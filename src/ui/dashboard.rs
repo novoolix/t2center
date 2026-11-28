@@ -27,6 +27,10 @@ struct LiveCard {
     status: gtk::Label,
     area: gtk::DrawingArea,
     history: Rc<RefCell<VecDeque<f64>>>,
+    /// Some((lo, hi)): draw with a fixed scale (e.g. battery 0..100) so a
+    /// flat signal still sits at its real position instead of auto-range
+    /// pinning a constant value to the bottom.
+    fixed_scale: Rc<RefCell<Option<(f64, f64)>>>,
 }
 
 impl LiveCard {
@@ -62,11 +66,13 @@ impl LiveCard {
         card.append(&row);
 
         let history = Rc::new(RefCell::new(VecDeque::with_capacity(HIST)));
+        let fixed_scale: Rc<RefCell<Option<(f64, f64)>>> = Rc::new(RefCell::new(None));
         let area = gtk::DrawingArea::new();
         area.set_content_height(42);
         area.set_hexpand(true);
         {
             let hist = history.clone();
+            let fs = fixed_scale.clone();
             area.set_draw_func(move |wgt, cr, w, h| {
                 let hist = hist.borrow();
                 if hist.len() < 2 {
@@ -76,11 +82,13 @@ impl LiveCard {
                 // paint-time color-resolution replacement in GTK 4.14.
                 #[allow(deprecated)]
                 let rgba = wgt.style_context().color();
-                let mut lo = f64::INFINITY;
-                let mut hi = f64::NEG_INFINITY;
-                for v in hist.iter() {
-                    lo = lo.min(*v);
-                    hi = hi.max(*v);
+                let fixed = *fs.borrow();
+                let (mut lo, mut hi) = fixed.unwrap_or((f64::INFINITY, f64::NEG_INFINITY));
+                if fixed.is_none() {
+                    for v in hist.iter() {
+                        lo = lo.min(*v);
+                        hi = hi.max(*v);
+                    }
                 }
                 let span = if hi - lo < 1e-6 { 1.0 } else { hi - lo };
                 let n = hist.len();
@@ -112,6 +120,7 @@ impl LiveCard {
             status,
             area,
             history,
+            fixed_scale,
         }
     }
 
@@ -183,6 +192,7 @@ pub fn build() -> gtk::Widget {
     let temp = Rc::new(LiveCard::new("dash-card-temp", "°C"));
     let cpu = Rc::new(LiveCard::new("dash-card-cpu", "GHz"));
     let batt = Rc::new(LiveCard::new("dash-card-batt", "%"));
+    batt.fixed_scale.replace(Some((0.0, 100.0)));
     let gpu = Rc::new(LiveCard::new("dash-card-gpu", ""));
 
     // Fan cards follow the HARDWARE: the T2 hwmon exposes one fanN_input per
@@ -275,17 +285,37 @@ fn refresh_tick(cards: &Cards) {
         Some(m) => cpu.set(&format!("{:.1}", m / 1000.0), "GHz", "pill-ok", "t2-pill-ok", Some(m)),
         None => cpu.set("–", "GHz", "pill-na", "t2-pill-off", None),
     }
-    match sensors::battery() {
-        Some((cap, status)) => {
-            let (pk, cls) = match status.as_str() {
+    match sensors::battery_info() {
+        Some(b) => {
+            let (pk, cls) = match b.status.as_str() {
                 "Charging" => ("pill-charging", "t2-pill-accent"),
                 "Full" | "Not charging" => ("pill-full", "t2-pill-ok"),
                 "Discharging" => ("pill-discharging", "t2-pill-warn"),
                 _ => ("pill-na", "t2-pill-off"),
             };
-            batt.set(&format!("{cap}"), "%", pk, cls, Some(cap as f64));
+            // big value: charge state in Wh (user asked for Wh, not bare %)
+            let wear = b
+                .wear_pct
+                .map(|w| format!(" · {:.0}% wear", w))
+                .unwrap_or_default();
+            batt.root.set_tooltip_text(Some(&format!(
+                "{} / {:.0} Wh · {}{}{} · {}",
+                b.energy_now_wh,
+                b.design_wh,
+                b.cap,
+                "%",
+                wear,
+                b.status
+            )));
+            batt.set(
+                &format!("{:.0}", b.energy_now_wh),
+                &format!("/ {:.0} Wh", b.energy_full_wh),
+                pk,
+                cls,
+                Some(b.cap as f64),
+            );
         }
-        None => batt.set("–", "%", "pill-na", "t2-pill-off", None),
+        None => batt.set("–", "Wh", "pill-na", "t2-pill-off", None),
     }
     let (present, power, blacklisted) = sensors::dgpu_state();
     if blacklisted || (!present && !blacklisted) {

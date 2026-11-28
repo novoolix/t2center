@@ -158,11 +158,11 @@ fn build_content(state: &Rc<AppState>, win: &Window) {
     // Modules in sidebar order. Implemented ones build their real page;
     // the rest are placeholders until their milestone (M4..M9).
     for (id, key, icon) in [
-        ("gpu", "nav-gpu", "video-display-symbolic"),
+        ("gpu", "nav-gpu", "t2-gpu-symbolic"),
         ("specs", "nav-specs", "computer-symbolic"),
         ("fan", "nav-fan", "fan-symbolic"),
         ("power", "nav-power", "battery-symbolic"),
-        ("touchbar", "nav-touchbar", "input-keyboard-symbolic"),
+        ("touchbar", "nav-touchbar", "t2-laptop-symbolic"),
         ("touchid", "nav-touchid", "dialog-password-symbolic"),
         ("touchpad", "nav-touchpad", "input-touchpad-symbolic"),
         ("audio", "nav-audio", "audio-speakers-symbolic"),

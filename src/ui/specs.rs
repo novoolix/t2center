@@ -79,10 +79,32 @@ pub fn gather() -> Vec<(&'static str, String, &'static str)> {
     let speed = ram_speed();
     out.push(("sp-cpu", format!("{cpu} · {cores} threads · {gov}"), "sp-cpu-body"));
 
-    // RAM
+    // RAM: total / used / free (free = MemAvailable: honest "reclaimable" view)
+    let ram_detail = read("/proc/meminfo")
+        .and_then(|m| {
+            let g = |k: &str| {
+                m.lines()
+                    .find(|l| l.starts_with(k))
+                    .and_then(|l| l.split_whitespace().nth(1))
+                    .and_then(|v| v.parse::<f64>().ok())
+            };
+            let (t, av) = (g("MemTotal:")?, g("MemAvailable:")?)
+                ;
+            Some(format!(
+                " · {:.1} GiB frei · {:.1} GiB belegt",
+                av / 1048576.0,
+                (t - av) / 1048576.0
+            ))
+        })
+        .unwrap_or_default();
     out.push((
         "sp-ram",
-        if speed.is_empty() { ram_total() } else { format!("{} · {}", ram_total(), speed) },
+        format!(
+            "{}{}{}",
+            ram_total(),
+            ram_detail,
+            if speed.is_empty() { String::new() } else { format!(" · {speed}") }
+        ),
         "sp-ram-body",
     ));
 
@@ -189,6 +211,33 @@ pub fn gather() -> Vec<(&'static str, String, &'static str)> {
     let bt = if std::path::Path::new("/sys/class/bluetooth/hci0").exists() { "hci0" } else { "-" };
     out.push(("sp-wifi", format!("{wlan} · BT {bt}"), "sp-wifi-body"));
 
+    // Battery: original design capacity vs what still fits, wear, cycles, runtime
+    if let Some(b) = crate::sensors::battery_info() {
+        let wear = b.wear_pct.map(|w| format!(" · {:.0}% {}", w, tr("sp-batt-wear"))).unwrap_or_default();
+        let cyc = b.cycles.map(|c| format!(" · {c} {}", tr("sp-batt-cycles"))).unwrap_or_default();
+        let est = b
+            .minutes_left
+            .map(|m| format!(" · {} {} h {:02} min", tr("sp-batt-est"), m / 60, m % 60))
+            .unwrap_or_else(|| match b.status.as_str() {
+                "Full" | "Not charging" => format!(" · {}", tr("sp-batt-full")),
+                _ => String::new(),
+            });
+        out.push((
+            "sp-batt",
+            format!(
+                "{:.1} Wh / {:.1} Wh original{} · {} · health {}{}{}",
+                b.energy_full_wh,
+                b.design_wh,
+                wear,
+                b.status,
+                b.health,
+                est,
+                cyc
+            ),
+            "sp-batt-body",
+        ));
+    }
+
     // machine + OS
     let prod = read("/sys/class/dmi/id/product_name").unwrap_or_else(|| "?".into());
     let kern = cmd("uname", &["-r"]).unwrap_or_default();
@@ -227,7 +276,7 @@ mod tests {
     #[test]
     fn gather_has_all_rows() {
         let g = gather();
-        assert_eq!(g.len(), 7);
+        assert!((7..=8).contains(&g.len()));
         assert!(g.iter().any(|(k, _, _)| *k == "sp-cpu" && !k.is_empty()));
         assert!(!ram_total().is_empty());
     }

@@ -115,6 +115,75 @@ pub fn battery() -> Option<(u32, String)> {
     Some((cap as u32, status))
 }
 
+/// Full battery readout for the dashboard card and specs page.
+/// Kernel power_supply units: energy = µWh, power = µW.
+/// Health (state of health) = energy_full / energy_full_design (same ratio
+/// UPower reports as "capacity"); wear = 100 - health. Runtime estimate from
+/// energy_now / power_now while discharging (kernel TIME_TO_EMPTY is 0 on
+/// macsmc, so we compute it ourselves when the driver does not fill it).
+#[derive(Clone, Debug)]
+pub struct BattInfo {
+    pub cap: u32,
+    pub status: String,
+    pub energy_now_wh: f64,
+    pub energy_full_wh: f64,
+    pub design_wh: f64,
+    pub power_w: f64,
+    pub cycles: Option<i64>,
+    pub health: String,
+    pub wear_pct: Option<f64>,
+    /// Estimated minutes to empty (discharging) or to full (charging).
+    pub minutes_left: Option<i64>,
+}
+
+pub fn battery_info() -> Option<BattInfo> {
+    let base = "/sys/class/power_supply/macsmc-battery";
+    let cap = read_i64(&format!("{base}/capacity"))? as u32;
+    let status = read_trimmed(&format!("{base}/status")).unwrap_or_else(|| "Unknown".into());
+    let energy_now_wh = read_i64(&format!("{base}/energy_now"))? as f64 / 1_000_000.0;
+    let energy_full_wh = read_i64(&format!("{base}/energy_full"))
+        .map(|v| v as f64 / 1_000_000.0)
+        .unwrap_or(energy_now_wh);
+    let design_wh = read_i64(&format!("{base}/energy_full_design"))
+        .map(|v| v as f64 / 1_000_000.0)
+        .unwrap_or(energy_full_wh);
+    let power_w = read_i64(&format!("{base}/power_now"))
+        .map(|v| v as f64 / 1_000_000.0)
+        .unwrap_or(0.0);
+    let cycles = read_i64(&format!("{base}/cycle_count"));
+    let health = read_trimmed(&format!("{base}/health")).unwrap_or_else(|| "Unknown".into());
+    let wear_pct = if design_wh > 0.0 {
+        Some(100.0 - (energy_full_wh / design_wh) * 100.0)
+    } else {
+        None
+    };
+    let tte = read_i64(&format!("{base}/time_to_empty_now")).unwrap_or(0);
+    let ttf = read_i64(&format!("{base}/time_to_full_now")).unwrap_or(0);
+    let minutes_left = if tte > 0 {
+        Some(tte / 60)
+    } else if ttf > 0 {
+        Some(ttf / 60)
+    } else if power_w > 0.1 && status.eq_ignore_ascii_case("Discharging") {
+        Some((energy_now_wh / power_w * 60.0) as i64)
+    } else if power_w > 0.1 && status.eq_ignore_ascii_case("Charging") {
+        Some(((energy_full_wh - energy_now_wh) / power_w * 60.0) as i64)
+    } else {
+        None
+    };
+    Some(BattInfo {
+        cap,
+        status,
+        energy_now_wh,
+        energy_full_wh,
+        design_wh,
+        power_w,
+        cycles,
+        health,
+        wear_pct,
+        minutes_left,
+    })
+}
+
 /// Average current CPU frequency in MHz over all online cpu* cpufreq dirs.
 pub fn cpu_avg_freq_mhz() -> Option<f64> {
     let mut sum = 0i64;
