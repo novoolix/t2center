@@ -71,7 +71,6 @@ dash-gpu-on = "動作中"
 dash-gpu-sleep = "サスペンド"
 
 # M6 audio DSP
-ad-group-status = "DSP状態"
 ad-default-sink = "現在の出力"
 ad-default-sink-body = "システムが現在音声を送り先。"
 ad-conf-state = "DSP設定ファイル"

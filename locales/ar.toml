@@ -71,7 +71,6 @@ dash-gpu-on = "نشط"
 dash-gpu-sleep = "معلّق"
 
 # M6 audio DSP
-ad-group-status = "حالة DSP"
 ad-default-sink = "الإخراج النشط"
 ad-default-sink-body = "إلى أي مخرج يرسل النظام الصوت."
 ad-conf-state = "ملف إعدادات DSP"

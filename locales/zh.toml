@@ -71,7 +71,6 @@ dash-gpu-on = "工作中"
 dash-gpu-sleep = "已暂停"
 
 # M6 audio DSP
-ad-group-status = "DSP 状态"
 ad-default-sink = "当前输出"
 ad-default-sink-body = "系统当前将音频发送到哪个输出。"
 ad-conf-state = "DSP 配置文件"

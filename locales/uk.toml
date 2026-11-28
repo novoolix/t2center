@@ -71,7 +71,6 @@ dash-gpu-on = "активна"
 dash-gpu-sleep = "призупинено"
 
 # M6 audio DSP
-ad-group-status = "Стан DSP"
 ad-default-sink = "Активний вихід"
 ad-default-sink-body = "На який вихід система подає звук."
 ad-conf-state = "Файл конфігурації DSP"

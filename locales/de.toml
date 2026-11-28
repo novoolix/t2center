@@ -201,7 +201,6 @@ fn-applied = "Lüftereinstellungen angewendet — t2fanrd neu gestartet"
 fn-apply-failed = "Lüftereinstellungen konnten nicht angewendet werden"
 
 # M6 audio DSP
-ad-group-status = "DSP-Status"
 ad-default-sink = "Aktiver Ausgang"
 ad-default-sink-body = "Wohin das System aktuell Audio sendet."
 ad-conf-state = "DSP-Konfigurationsdatei"

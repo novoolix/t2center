@@ -75,7 +75,8 @@ pub fn build(state: &Rc<AppState>) -> gtk::Widget {
     let fingers = enrolled_fingers(&user);
 
     // ---- status ----
-    let g = adw::PreferencesGroup::builder().title(tr("ad-group-status")).build();
+    // no group title — the page heading already names this page (user ask)
+    let g = adw::PreferencesGroup::builder().build();
     let mk = |key: &str, val: String, warn_body: Option<&'static str>| {
         let row = adw::ActionRow::builder()
             .title(tr(&format!("ti-{key}")))

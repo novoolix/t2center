@@ -279,8 +279,10 @@ fn build_content(state: &Rc<AppState>, win: &Window) {
         .width_request(360)
         .height_request(360)
         .build();
-    split.set_sidebar(Some(&adw::NavigationPage::new(&sidebar_toolbar, "Sidebar")));
-    split.set_content(Some(&adw::NavigationPage::new(&content_toolbar, "Content")));
+    // empty page titles: "Sidebar"/"Content" showed as header title in
+    // narrow mode — user wants them gone
+    split.set_sidebar(Some(&adw::NavigationPage::new(&sidebar_toolbar, "")));
+    split.set_content(Some(&adw::NavigationPage::new(&content_toolbar, "")));
     // Sidebar hugs its content: widest nav label + icon + chrome. No fixed
     // 220 px reservation (user: wasted space, esp. German; long languages
     // ellipsize instead of stretching the rail).

@@ -71,7 +71,6 @@ dash-gpu-on = "etkin"
 dash-gpu-sleep = "askıda"
 
 # M6 audio DSP
-ad-group-status = "DSP durumu"
 ad-default-sink = "Etkin çıkış"
 ad-default-sink-body = "Sistemin sesi hangi çıkışa gönderdiği."
 ad-conf-state = "DSP yapılandırma dosyası"

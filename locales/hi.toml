@@ -71,7 +71,6 @@ dash-gpu-on = "सक्रिय"
 dash-gpu-sleep = "निलंबित"
 
 # M6 audio DSP
-ad-group-status = "DSP स्थिति"
 ad-default-sink = "सक्रिय आउटपुट"
 ad-default-sink-body = "सिस्टम वर्तमान में ऑडियो किस सिंक को भेजता है।"
 ad-conf-state = "DSP कॉन्फ़िग फ़ाइल"

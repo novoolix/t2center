@@ -201,7 +201,6 @@ fn-applied = "Fan settings applied — t2fanrd restarted"
 fn-apply-failed = "Could not apply fan settings"
 
 # M6 audio DSP
-ad-group-status = "DSP status"
 ad-default-sink = "Active output"
 ad-default-sink-body = "Which sink the system currently sends audio to."
 ad-conf-state = "DSP config file"

@@ -210,7 +210,8 @@ pub fn build(state: &Rc<AppState>) -> gtk::Widget {
         .unwrap_or(200);
 
     // ---- status ----
-    let g_st = adw::PreferencesGroup::builder().title(tr("ad-group-status")).build();
+    // no group title — the page heading already names this page (user ask)
+    let g_st = adw::PreferencesGroup::builder().build();
     for (key, _body, val) in [
         ("tb-service", tr("tb-service-body"), service),
         ("tb-conf", tr("tb-conf-body"), if conf_found { tr("ad-conf-ok") } else { tr("ad-conf-missing") }),

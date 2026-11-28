@@ -334,9 +334,8 @@ pub fn build(state: &Rc<AppState>) -> gtk::Widget {
     outer.append(&crate::ui::page_head("nav-audio", "audio-speakers-symbolic"));
 
     // ---- live status ----
-    let g_status = adw::PreferencesGroup::builder()
-        .title(tr("ad-group-status"))
-        .build();
+    // no group title — the page heading already names this page (user ask)
+    let g_status = adw::PreferencesGroup::builder().build();
     let content = conf_path()
         .and_then(|p| std::fs::read_to_string(p).ok())
         .unwrap_or_default();
