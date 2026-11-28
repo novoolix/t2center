@@ -298,15 +298,21 @@ fn refresh_tick(cards: &Cards) {
     match sensors::cpu_package_temp() {
         Some(t) => {
             let (pk, pc) = temp_pill(t);
-            // honest axis with HYSTERESIS: bounds only expand when a sample
-            // leaves them, so jitter at a limit cannot make the curve
-            // rescale every tick (vertical flicker).
+            // axis follows the VISIBLE window (last minute): recomputed
+            // from the history each tick, so an outlier only stretches the
+            // axis while it is on screen and the axis rebases once it ages
+            // out. Fixed sanity clamp: no macsmc glitch sample (0/150 deg)
             {
-                let cur = temp.fixed_scale.borrow();
-                let (lo, hi) = cur.unwrap_or((20.0, 100.0));
-                let lo = lo.min(t);
-                let hi = hi.max(t);
-                drop(cur);
+                let h = temp.history.borrow();
+                let mut lo = t;
+                let mut hi = t;
+                for &v in h.iter() {
+                    lo = lo.min(v);
+                    hi = hi.max(v);
+                }
+                drop(h);
+                let lo = lo.clamp(5.0, 120.0);
+                let hi = hi.clamp(5.0, 120.0).max(lo + 5.0);
                 temp.fixed_scale.replace(Some((lo, hi)));
             }
             temp.set(&format!("{t:.0}"), "°C", pk, pc, Some(t));
@@ -323,13 +329,13 @@ fn refresh_tick(cards: &Cards) {
             None => card.set("–", "rpm", "pill-na", "t2-pill-off", None),
         }
     }
-    // governor ceiling moves (battery/TDP) — same hysteresis as temp:
-    // only expand the axis, never rescale per tick (flicker)
+    // governor ceiling moves (battery/TDP) — axis = the REAL bounds, set
+    // fresh each tick with a sanity clamp. NOT hysteresis: bounds are not
+    // samples, and an expand-only ratchet re-creates the "curve sticks at
+    // // bottom" bug after one AC spike
     if let Some((lo, hi)) = sensors::cpu_freq_bounds_ghz() {
-        let cur = cpu.fixed_scale.borrow();
-        let (clo, chi) = cur.unwrap_or((lo, hi));
-        let (lo, hi) = (clo.min(lo), chi.max(hi));
-        drop(cur);
+        let lo = lo.clamp(0.4, 6.0);
+        let hi = hi.clamp(0.4, 6.0).max(lo + 0.2);
         cpu.fixed_scale.replace(Some((lo, hi)));
     }
     match sensors::cpu_avg_freq_mhz() {
@@ -376,12 +382,19 @@ fn refresh_tick(cards: &Cards) {
             // unknown capacity -> "–", never fake "full = current level"
             let full_txt = match b.energy_full_wh {
                 Some(f) => format!("{} {:.1} Wh", tr("dash-batt-full-of"), f),
-                None => tr("dash-batt-full-of").to_string(),
+                // unknown capacity -> omit the segment entirely; a bare
+                // preposition ("von") reads broken in all 16 languages
+                None => String::new(),
             };
             // one fact once: wear% is the complement of SoH% -> the card
             // shows SoH only (user: no doubled values). The specs page
             // intentionally lists both as separate detail rows.
-            batt.subtitle.set_text(&format!("{full_txt} · {soh}{est}"));
+            let head = if full_txt.is_empty() {
+                String::new()
+            } else {
+                format!("{full_txt} · ")
+            };
+            batt.subtitle.set_text(&format!("{head}{soh}{est}"));
             match b.energy_full_wh {
                 Some(f) => batt.fixed_scale.replace(Some((0.0, f.max(1.0)))),
                 None => batt.fixed_scale.replace(None),

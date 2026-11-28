@@ -164,7 +164,9 @@ pub fn battery_info() -> Option<BattInfo> {
         .map(|v| v as f64 / 1_000_000.0)
         .filter(|v| *v > 0.0);
     let design_wh = read_i64(&format!("{base}/energy_full_design"))
-        .map(|v| v as f64 / 1_000_000.0);
+        .map(|v| v as f64 / 1_000_000.0)
+        // 0 is the uncalibrated-driver placeholder, never a "0 Wh Original"
+        .filter(|v| *v > 0.0);
     let power_w = read_i64(&format!("{base}/power_now"))
         .map(|v| v as f64 / 1_000_000.0)
         .unwrap_or(0.0);
@@ -187,7 +189,7 @@ pub fn battery_info() -> Option<BattInfo> {
     let minutes_left = if charging {
         if ttf > 0 {
             Some(ttf / 60)
-        } else if power_w > 0.1 && energy_full_wh.is_some() {
+        } else if power_w.abs() > 0.1 && energy_full_wh.is_some() {
             // battery-reported charge watt only — the AC adapter reading
             // includes system draw and would fake a too-short time
             let gap = energy_full_wh.unwrap() - energy_now_wh;
@@ -197,7 +199,7 @@ pub fn battery_info() -> Option<BattInfo> {
             if gap <= 0.0 {
                 None
             } else {
-                Some((gap / power_w * 60.0).clamp(1.0, 720.0) as i64)
+                Some((gap / power_w.abs() * 60.0).clamp(1.0, 720.0) as i64)
             }
         } else {
             None
@@ -207,8 +209,12 @@ pub fn battery_info() -> Option<BattInfo> {
         && !status.eq_ignore_ascii_case("Not charging")
     {
         Some(tte / 60)
-    } else if power_w.abs() > 0.1 && status.eq_ignore_ascii_case("Discharging") {
-        // magnitude: some drivers sign power_now negative on discharge
+    } else if power_w.abs() > 0.1
+        && energy_now_wh > 0.0
+        && status.eq_ignore_ascii_case("Discharging")
+    {
+        // magnitude: some drivers sign power_now negative on discharge;
+        // energy_now == 0 is the driver placeholder -> no "1 min" fake
         Some((energy_now_wh / power_w.abs() * 60.0).clamp(1.0, 1440.0) as i64)
     } else {
         None
