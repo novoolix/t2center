@@ -1,4 +1,4 @@
-//! M13 (user wish): Hardware detail page. Static-ish spec sheet: CPU, iGPU,
+//! M13 (user wish): Hardware detail page. Static-ish spec sheet: CPU, iGPU
 //! dGPU + VRAM, RAM size/speed, SSD size/model/link, WLAN/BT module.
 //! All values come from world-readable sysfs / lspci, with one optional
 //! dmidecode call (skipped silently when not root).
@@ -93,11 +93,9 @@ pub fn gather() -> Vec<(&'static str, String, &'static str)> {
     let igpu = lspci_all.clone()
         .lines()
         .find(|l| l.contains("VGA") && l.contains("Intel"))
-        .map(|l| {
-            let name = l.split(": ").nth(1).unwrap_or("").split(" [").next().unwrap_or("").trim();
-            let dom = l.rfind('[').map(|i| &l[i..]).unwrap_or("");
-            format!("{name}{dom}")
-        })
+        // keep the full product description ("Navi 14 [Radeon ...] [1002:7340]"):
+        // cutting at the first " [" left only the vendor (4/ regression)
+        .map(|l| l.split(": ").nth(1).unwrap_or("").trim().to_string())
         .unwrap_or_else(|| "?".into());
     out.push(("sp-igpu", igpu, "sp-igpu-body"));
 
@@ -110,11 +108,9 @@ pub fn gather() -> Vec<(&'static str, String, &'static str)> {
         .lines()
         .filter(|l| l.contains("[0300]") || l.contains("VGA") || l.contains("Display controller"))
         .find(|l| l.contains("[1002:"))
-        .map(|l| {
-            let name = l.split(": ").nth(1).unwrap_or("").split(" [").next().unwrap_or("").trim();
-            let dom = l.rfind('[').map(|i| &l[i..]).unwrap_or("");
-            format!("{name}{dom}")
-        })
+        // keep the full product description ("Navi 14 [Radeon ...] [1002:7340]"):
+        // cutting at the first " [" left only the vendor (4/ regression)
+        .map(|l| l.split(": ").nth(1).unwrap_or("").trim().to_string())
         .filter(|n| !n.is_empty())
         .unwrap_or_default();
     // resource lines: 0=Region0, 1=Region1, 2=Region2 (VRAM aperture on Navi).

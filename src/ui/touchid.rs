@@ -130,11 +130,13 @@ pub fn build(state: &Rc<AppState>) -> gtk::Widget {
             let child = std::process::Command::new("fprintd-enroll").spawn();
             let child = Rc::new(std::cell::RefCell::new(child.ok()));
             let started = std::time::Instant::now();
+            let killed = Rc::new(std::cell::Cell::new(false));
             let st5 = st2.clone();
             glib::timeout_add_local(std::time::Duration::from_millis(500), move || {
                 if started.elapsed().as_secs() > 60 {
-                    // kill failed or process unkillable: stop watching, std
-                    // reaps it when the app exits (std installs SIGCHLD handling)
+                    // kill failed or process unkillable (D-state): stop watching
+                    // and leave a trace in the app log for diagnostics
+                    crate::diag::log("touchid", "enroll watcher gave up after 60s; child may still hold the sensor");
                     return glib::ControlFlow::Break;
                 }
                 let done = match child.borrow_mut().as_mut() {
@@ -151,19 +153,23 @@ pub fn build(state: &Rc<AppState>) -> gtk::Widget {
                             st5.toast(&tr("ti-enroll-done"));
                             st5.rebuild_ui();
                         }
-                        Ok(false) => st5.toast(&tr("ti-enroll-fail")),
+                        Ok(false) => {
+                            if !killed.get() {
+                                st5.toast(&tr("ti-enroll-fail"));
+                            }
+                        }
                         Err(e) => st5.toast(&format!("{}: {}", tr("pw-apply-failed"), e)),
                     }
                     return glib::ControlFlow::Break;
                 }
-                if started.elapsed().as_secs() > 45 {
-                    // SIGKILL the sensor holder, then keep polling until reaped
-                    // (never sleep on the main loop; kill() is async).
+                if started.elapsed().as_secs() > 45 && !killed.get() {
+                    // SIGKILL the sensor holder once, then keep polling until
+                    // reaped (no main-loop sleeps; kill() is async). One toast.
                     if let Some(ch) = child.borrow_mut().as_mut() {
                         let _ = ch.kill();
                     }
+                    killed.set(true);
                     st5.toast(&tr("ti-enroll-fail"));
-                    return glib::ControlFlow::Continue;
                 }
                 glib::ControlFlow::Continue
             });
