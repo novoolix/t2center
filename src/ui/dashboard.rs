@@ -68,6 +68,12 @@ impl LiveCard {
         card.append(&row);
 
         let subtitle = gtk::Label::builder().label("").halign(gtk::Align::Start).wrap(true).xalign(0.0).build();
+        // HARD cap: an uncapped wrap-label (battery: capacity + wear + grade
+        // + runtime) blows the card's natural width so the FlowBox fits only
+        // ONE card per line -> 6 tall rows (user: "riesig, einer pro zeile").
+        // 20 chars keeps >=3 columns at normal window widths.
+        subtitle.set_max_width_chars(20);
+        subtitle.set_width_chars(-1);
         subtitle.add_css_class("caption");
         subtitle.add_css_class("dim-label");
         card.append(&subtitle);
