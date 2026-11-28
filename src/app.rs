@@ -75,7 +75,8 @@ fn page_wrap(child: &impl IsA<gtk::Widget>) -> gtk::ScrolledWindow {
     sc
 }
 
-fn nav_row(title: &str, icon_name: &str) -> gtk::ListBoxRow {
+/// (row, label, inner box): rail mode hides the label and centres the icon.
+fn nav_row(title: &str, icon_name: &str) -> (gtk::ListBoxRow, gtk::Label, gtk::Box) {
     let row = gtk::ListBoxRow::new();
     let box_ = gtk::Box::new(gtk::Orientation::Horizontal, 10);
     box_.set_margin_start(4);
@@ -85,15 +86,14 @@ fn nav_row(title: &str, icon_name: &str) -> gtk::ListBoxRow {
     let img = gtk::Image::from_icon_name(icon_name);
     img.set_pixel_size(16);
     box_.append(&img);
-    box_.append(
-        &gtk::Label::builder()
-            .label(title)
-            .halign(gtk::Align::Start)
-            .hexpand(true)
-            .build(),
-    );
+    let lbl = gtk::Label::builder()
+        .label(title)
+        .halign(gtk::Align::Start)
+        .hexpand(true)
+        .build();
+    box_.append(&lbl);
     row.set_child(Some(&box_));
-    row
+    (row, lbl, box_)
 }
 
 /// (re)build the window content: header, sidebar, stacked pages.
@@ -159,7 +159,7 @@ fn build_content(state: &Rc<AppState>, win: &Window) {
     for (id, key, icon) in [
         ("gpu", "nav-gpu", "video-display-symbolic"),
         ("specs", "nav-specs", "computer-symbolic"),
-        ("fan", "nav-fan", "cpu-symbolic"),
+        ("fan", "nav-fan", "fan-symbolic"),
         ("power", "nav-power", "battery-symbolic"),
         ("touchbar", "nav-touchbar", "input-keyboard-symbolic"),
         ("touchid", "nav-touchid", "dialog-password-symbolic"),
@@ -206,8 +206,12 @@ fn build_content(state: &Rc<AppState>, win: &Window) {
     sidebar_list.add_css_class("navigation-sidebar");
     let page_names: Vec<String> = stack_pages.iter().map(|(_, t, _)| t.clone()).collect();
     let icon_names: Vec<String> = stack_pages.iter().map(|(_, _, i)| i.clone()).collect();
+    // keep label/box refs so the <840sp rail breakpoint can collapse to icons
+    let mut nav_widgets: Vec<(gtk::Label, gtk::Box)> = Vec::new();
     for (title, icon) in page_names.iter().zip(icon_names.iter()) {
-        sidebar_list.append(&nav_row(title, icon));
+        let (row, lbl, box_) = nav_row(title, icon);
+        nav_widgets.push((lbl, box_));
+        sidebar_list.append(&row);
     }
     let stack_names: Vec<String> = stack_pages.iter().map(|(n, _, _)| n.clone()).collect();
     {
@@ -240,10 +244,50 @@ fn build_content(state: &Rc<AppState>, win: &Window) {
     content_toolbar.set_content(Some(&toast_overlay));
 
     let split = NavigationSplitView::new();
+    let bpbin = adw::BreakpointBin::builder()
+        .width_request(360)
+        .height_request(360)
+        .build();
     split.set_sidebar(Some(&adw::NavigationPage::new(&sidebar_toolbar, "Sidebar")));
     split.set_content(Some(&adw::NavigationPage::new(&content_toolbar, "Content")));
     split.set_sidebar_width_fraction(0.25);
     split.set_min_sidebar_width(220.0);
+
+    // <840px: sidebar shrinks to an icon rail (content wins over menu).
+    // notify::width on the bin, not a Breakpoint: breakpoint signal API is
+    // libadwaita 1.6 and off-limits here.
+    {
+        let split2 = split.clone();
+        let sb_title2 = sb_title.clone();
+        let navw = nav_widgets.clone();
+        let apply = move |on: bool| {
+            if on {
+                split2.set_min_sidebar_width(64.0);
+                split2.set_sidebar_width_fraction(0.09);
+                sb_title2.set_visible(false);
+                for (lbl, box_) in &navw {
+                    lbl.set_visible(false);
+                    box_.set_halign(gtk::Align::Center);
+                }
+            } else {
+                split2.set_min_sidebar_width(220.0);
+                split2.set_sidebar_width_fraction(0.25);
+                sb_title2.set_visible(true);
+                for (lbl, box_) in &navw {
+                    lbl.set_visible(true);
+                    box_.set_halign(gtk::Align::Fill);
+                }
+            }
+        };
+        // notify::width via connect_local (main-thread signal; the typed
+        // connect_notify variant demands Send+Sync captures we can't offer).
+        let a1 = apply.clone();
+        let bp_watch = bpbin.clone();
+        let _ = bpbin.connect_local("notify::width", false, move |_vals| {
+            a1(bp_watch.width() < 840);
+            None
+        });
+    }
 
     // <600sp: collapsed sidebar (AdwBreakpoint; ViewSwitcherSidebar is 1.6-only).
     let bp = adw::Breakpoint::new(adw::BreakpointCondition::new_length(
@@ -252,10 +296,6 @@ fn build_content(state: &Rc<AppState>, win: &Window) {
         adw::LengthUnit::Sp,
     ));
     bp.add_setter(&split, "collapsed", Some(&true.to_value()));
-    let bpbin = adw::BreakpointBin::builder()
-        .width_request(360)
-        .height_request(360)
-        .build();
     bpbin.add_breakpoint(bp);
     bpbin.set_child(Some(&split));
     win.set_content(Some(&bpbin));
@@ -267,9 +307,11 @@ fn build_content(state: &Rc<AppState>, win: &Window) {
 fn register_icon_theme() {
     let theme = gtk::IconTheme::for_display(&gdk::Display::default().unwrap());
     if let Ok(exe) = std::env::current_exe() {
-        if let Some(dir) = exe.parent().and_then(|p| p.parent()).map(|p| p.join("assets")) {
-            if dir.is_dir() {
+        for anc in exe.ancestors().skip(1).take(4) {
+            let dir = anc.join("assets");
+            if dir.join("scalable").is_dir() {
                 theme.add_search_path(&dir);
+                break;
             }
         }
     }

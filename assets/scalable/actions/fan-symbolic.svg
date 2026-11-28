@@ -1,0 +1,9 @@
+<svg xmlns="http://www.w3.org/2000/svg" width="16" height="16" viewBox="0 0 16 16">
+  <g fill="#2e3436">
+    <path id="b" d="M8 6.7C7.9 4.2 6.3 2.1 4.6 2.3 3.3 2.4 2.4 3.5 2.6 4.7 2.8 6 4.9 6.8 8 6.7Z"/>
+    <use href="#b" transform="rotate(90 8 8)"/>
+    <use href="#b" transform="rotate(180 8 8)"/>
+    <use href="#b" transform="rotate(270 8 8)"/>
+    <circle cx="8" cy="8" r="1.6"/>
+  </g>
+</svg>

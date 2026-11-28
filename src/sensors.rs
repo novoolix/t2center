@@ -78,15 +78,33 @@ pub fn cpu_package_temp() -> Option<f64> {
     None
 }
 
-/// (fan0 rpm, fan1 rpm) from macsmc_hwmon.
+/// Fan tachometer values from macsmc_hwmon, one entry per fan the hardware
+/// actually exposes (fan1..fanN_input — discovered, not hardcoded: 16" models
+/// have two fans, 13"/mini have one, iMacs up to three).
 pub fn fan_rpms() -> Vec<u32> {
     let Some(dir) = hwmon_by_name("macsmc_hwmon") else {
         return Vec::new();
     };
-    [1u32, 2, 3]
-        .iter()
+    fan_indices(&dir)
+        .into_iter()
         .filter_map(|i| read_i64(&format!("{dir}/fan{i}_input")).map(|v| v as u32))
         .collect()
+}
+
+/// Discover fan channel indices by scanning fanN_input files.
+fn fan_indices(dir: &str) -> Vec<u32> {
+    let mut idx: Vec<u32> = std::fs::read_dir(dir)
+        .ok()
+        .into_iter()
+        .flat_map(|rd| rd.flatten())
+        .filter_map(|e| {
+            let n = e.file_name().to_string_lossy().into_owned();
+            let rest = n.strip_prefix("fan")?.strip_suffix("_input")?;
+            rest.parse::<u32>().ok()
+        })
+        .collect();
+    idx.sort_unstable();
+    idx
 }
 
 /// (capacity %, status string) — None if no battery (iMac/MP).
@@ -252,8 +270,8 @@ pub fn fan_bounds() -> Vec<(u32, u32)> {
     let Some(dir) = hwmon_by_name("macsmc_hwmon") else {
         return Vec::new();
     };
-    [1u32, 2]
-        .iter()
+    fan_indices(&dir)
+        .into_iter()
         .filter_map(|i| {
             let mn = read_i64(&format!("{dir}/fan{i}_min"))? as u32;
             let mx = read_i64(&format!("{dir}/fan{i}_max"))? as u32;

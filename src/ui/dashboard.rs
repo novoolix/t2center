@@ -174,19 +174,28 @@ pub fn build() -> gtk::Widget {
     // ---------- card grid ----------
     let grid = gtk::FlowBox::new();
     grid.set_selection_mode(gtk::SelectionMode::None);
-    grid.set_max_children_per_line(5);
+    grid.set_max_children_per_line(6);
     grid.set_min_children_per_line(1);
     grid.set_homogeneous(true);
     grid.set_column_spacing(12);
     grid.set_row_spacing(12);
 
     let temp = Rc::new(LiveCard::new("dash-card-temp", "°C"));
-    let fan = Rc::new(LiveCard::new("dash-card-fan", "rpm"));
     let cpu = Rc::new(LiveCard::new("dash-card-cpu", "GHz"));
     let batt = Rc::new(LiveCard::new("dash-card-batt", "%"));
     let gpu = Rc::new(LiveCard::new("dash-card-gpu", ""));
 
-    for c in [&temp, &fan, &cpu, &batt, &gpu] {
+    // Fan cards follow the HARDWARE: the T2 hwmon exposes one fanN_input per
+    // installed fan (16" models: two, 13"/mini: one). Build as many live
+    // cards as there are tachometers — no hardcoded single fan.
+    let n_fans = sensors::fan_rpms().len().max(1);
+    let fan_cards: Vec<Rc<LiveCard>> = (1..=n_fans)
+        .map(|i| Rc::new(LiveCard::new(&format!("fn-live-f{i}"), "rpm")))
+        .collect();
+
+    let all_cards: Vec<&Rc<LiveCard>> =
+        std::iter::once(&temp).chain(fan_cards.iter()).chain([&cpu, &batt, &gpu]).collect();
+    for c in all_cards {
         let child = gtk::FlowBoxChild::new();
         child.add_css_class("activatable");
         child.set_child(Some(&c.root));
@@ -214,18 +223,13 @@ pub fn build() -> gtk::Widget {
     adv_box.update(&crate::ui::advisory::live());
 
     // ---------- refresh: re-derive all values every second ----------
-    let cards = (temp, fan, cpu, batt, gpu);
+    let cards = Cards { temp, cpu, batt, gpu, fans: fan_cards };
     refresh_tick(&cards);
-    let weak = (
-        cards.0.root.downgrade(),
-        cards.1.root.downgrade(),
-        cards.2.root.downgrade(),
-        cards.3.root.downgrade(),
-        cards.4.root.downgrade(),
-    );
+    let weak_temp = cards.temp.root.downgrade();
+    let weak_gpu = cards.gpu.root.downgrade();
     glib::timeout_add_local(std::time::Duration::from_millis(1000), move || {
         // After a UI rebuild the old page's widgets are gone -> stop ticking.
-        if weak.0.upgrade().is_none() || weak.4.upgrade().is_none() {
+        if weak_temp.upgrade().is_none() || weak_gpu.upgrade().is_none() {
             return glib::ControlFlow::Break;
         }
         refresh_tick(&cards);
@@ -238,10 +242,17 @@ pub fn build() -> gtk::Widget {
 
 /// Tick body (same logic as the initial refresh; kept as a free fn so the
 /// timeout closure can call it without moving the original closure out).
-type CardSet = (Rc<LiveCard>, Rc<LiveCard>, Rc<LiveCard>, Rc<LiveCard>, Rc<LiveCard>);
+struct Cards {
+    temp: Rc<LiveCard>,
+    cpu: Rc<LiveCard>,
+    batt: Rc<LiveCard>,
+    gpu: Rc<LiveCard>,
+    /// one card per physical fan detected at build time
+    fans: Vec<Rc<LiveCard>>,
+}
 
-fn refresh_tick(cards: &CardSet) {
-    let (temp, fan, cpu, batt, gpu) = cards;
+fn refresh_tick(cards: &Cards) {
+    let Cards { temp, cpu, batt, gpu, fans } = cards;
 
     match sensors::cpu_package_temp() {
         Some(t) => {
@@ -250,13 +261,15 @@ fn refresh_tick(cards: &CardSet) {
         }
         None => temp.set("–", "°C", "pill-na", "t2-pill-off", None),
     }
-    let fans = sensors::fan_rpms();
-    if let Some(&f0) = fans.first() {
-        let avg = fans.iter().sum::<u32>() as f64 / fans.len() as f64;
-        let (pk, pc) = if f0 == 0 { ("pill-off", "t2-pill-off") } else { ("pill-ok", "t2-pill-ok") };
-        fan.set(&format!("{f0}"), "rpm", pk, pc, Some(avg));
-    } else {
-        fan.set("–", "rpm", "pill-na", "t2-pill-off", None);
+    let rpms = sensors::fan_rpms();
+    for (i, card) in fans.iter().enumerate() {
+        match rpms.get(i) {
+            Some(&v) => {
+                let (pk, pc) = if v == 0 { ("pill-off", "t2-pill-off") } else { ("pill-ok", "t2-pill-ok") };
+                card.set(&format!("{v}"), "rpm", pk, pc, Some(v as f64));
+            }
+            None => card.set("–", "rpm", "pill-na", "t2-pill-off", None),
+        }
     }
     match sensors::cpu_avg_freq_mhz() {
         Some(m) => cpu.set(&format!("{:.1}", m / 1000.0), "GHz", "pill-ok", "t2-pill-ok", Some(m)),
