@@ -318,39 +318,30 @@ fn refresh_tick(cards: &Cards) {
                 "Discharging" => ("pill-discharging", "t2-pill-warn"),
                 _ => ("pill-na", "t2-pill-off"),
             };
-            // big value: charge state in Wh (user asked for Wh, not bare %)
-            let wear = b
-                .wear_pct
-                .map(|w| format!(" · {:.0}% wear", w))
-                .unwrap_or_default();
+            // big value = current charge in Wh, ONE decimal, shown ONCE.
+            // subtitle = the NOT-yet-shown extras only (capacity, wear,
+            // grade, runtime) — no value repeated twice (user 20:58).
             let draw = sensors::system_draw_w();
             let est = if draw > 0.5 {
                 let mins = (b.energy_now_wh / draw * 60.0) as i64;
-                format!(
-                    " · {} {}h {:02}min",
-                    tr("dash-batt-runtime"),
-                    mins / 60,
-                    mins % 60
-                )
+                format!(" · {} {}h {:02}min", tr("dash-batt-runtime"), mins / 60, mins % 60)
             } else {
                 String::new()
             };
+            let wear = b
+                .wear_pct
+                .map(|w| format!(" · {:.0}% {}", w, tr("sp-batt-wear")))
+                .unwrap_or_default();
             batt.subtitle.set_text(&format!(
-                "{:.1} / {:.1} Wh{}{} · {:.0} % {}",
-                b.energy_now_wh,
+                "{} {:.1} Wh{} · {:.0} % {}{}",
+                tr("dash-batt-full-of"),
                 b.energy_full_wh,
                 wear,
-                est,
                 b.soh_pct,
-                tr(sensors::soh_grade(b.soh_pct))
+                tr(sensors::soh_grade(b.soh_pct)),
+                est
             ));
-            batt.set(
-                &format!("{:.0}", b.energy_now_wh),
-                &format!("/ {:.0} Wh", b.energy_full_wh),
-                pk,
-                cls,
-                Some(b.cap as f64),
-            );
+            batt.set(&format!("{:.1}", b.energy_now_wh), "Wh", pk, cls, Some(b.cap as f64));
         }
         None => batt.set("–", "Wh", "pill-na", "t2-pill-off", None),
     }
