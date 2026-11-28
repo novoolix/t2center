@@ -1,0 +1,281 @@
+//! M2 live dashboard: real sensor values, 60 s sparklines, 1 s refresh.
+//! Read-only: no pkexec needed for any source. Missing hardware -> card
+//! shows an "n/a" pill instead of crashing.
+use crate::i18n::tr;
+use crate::sensors;
+use crate::ui::info;
+use adw::prelude::*;
+use gtk::glib;
+use std::cell::RefCell;
+use std::collections::VecDeque;
+use std::rc::Rc;
+
+const HIST: usize = 60;
+
+fn pill(label: &str, cls: &str) -> gtk::Label {
+    let l = gtk::Label::builder().label(label).build();
+    l.add_css_class("t2-pill");
+    l.add_css_class(cls);
+    l
+}
+
+/// One live card: title + status pill on top, big value, 60 s sparkline.
+struct LiveCard {
+    root: gtk::Box,
+    value: gtk::Label,
+    unit: gtk::Label,
+    status: gtk::Label,
+    area: gtk::DrawingArea,
+    history: Rc<RefCell<VecDeque<f64>>>,
+}
+
+impl LiveCard {
+    fn new(title_key: &str, unit: &str) -> Self {
+        let card = gtk::Box::new(gtk::Orientation::Vertical, 6);
+        card.add_css_class("t2-card");
+        card.add_css_class("card");
+        card.set_size_request(210, -1);
+
+        let top = gtk::Box::new(gtk::Orientation::Horizontal, 8);
+        let title = gtk::Label::builder()
+            .label(tr(title_key))
+            .halign(gtk::Align::Start)
+            .build();
+        title.add_css_class("caption");
+        top.append(&title);
+        let spacer = gtk::Label::new(None::<&str>);
+        spacer.set_hexpand(true);
+        top.append(&spacer);
+        let status = pill("", "t2-pill-off");
+        status.set_halign(gtk::Align::End);
+        status.set_valign(gtk::Align::Start);
+        top.append(&status);
+        card.append(&top);
+
+        let row = gtk::Box::new(gtk::Orientation::Horizontal, 4);
+        let value = gtk::Label::builder().label("–").build();
+        value.add_css_class("t2-value");
+        row.append(&value);
+        let unit_l = gtk::Label::builder().label(unit).valign(gtk::Align::End).build();
+        unit_l.add_css_class("t2-unit");
+        row.append(&unit_l);
+        card.append(&row);
+
+        let history = Rc::new(RefCell::new(VecDeque::with_capacity(HIST)));
+        let area = gtk::DrawingArea::new();
+        area.set_content_height(42);
+        area.set_hexpand(true);
+        {
+            let hist = history.clone();
+            area.set_draw_func(move |wgt, cr, w, h| {
+                let hist = hist.borrow();
+                if hist.len() < 2 {
+                    return;
+                }
+                // StyleContext sampling is deprecated in 4.10 but there is no
+                // paint-time color-resolution replacement in GTK 4.14.
+                #[allow(deprecated)]
+                let rgba = wgt.style_context().color();
+                let mut lo = f64::INFINITY;
+                let mut hi = f64::NEG_INFINITY;
+                for v in hist.iter() {
+                    lo = lo.min(*v);
+                    hi = hi.max(*v);
+                }
+                let span = if hi - lo < 1e-6 { 1.0 } else { hi - lo };
+                let n = hist.len();
+                cr.set_source_rgba(
+                    rgba.red() as f64,
+                    rgba.green() as f64,
+                    rgba.blue() as f64,
+                    0.85,
+                );
+                cr.set_line_width(2.0);
+                for (i, v) in hist.iter().enumerate() {
+                    let x = (i as f64 / (n as f64 - 1.0)) * (w as f64 - 4.0) + 2.0;
+                    let y = h as f64 - 4.0 - ((v - lo) / span) * (h as f64 - 8.0);
+                    if i == 0 {
+                        cr.move_to(x, y);
+                    } else {
+                        cr.line_to(x, y);
+                    }
+                }
+                let _ = cr.stroke();
+            });
+        }
+        card.append(&area);
+
+        LiveCard {
+            root: card,
+            value,
+            unit: unit_l,
+            status,
+            area,
+            history,
+        }
+    }
+
+    fn set(&self, value_text: &str, unit: &str, status_key: &str, cls: &str, sample: Option<f64>) {
+        self.value.set_text(value_text);
+        self.unit.set_text(unit);
+        self.status.set_text(&tr(status_key));
+        for old in ["t2-pill-ok", "t2-pill-warn", "t2-pill-off", "t2-pill-accent"] {
+            self.status.remove_css_class(old);
+        }
+        self.status.add_css_class(cls);
+        if let Some(v) = sample {
+            let mut h = self.history.borrow_mut();
+            if h.len() >= HIST {
+                h.pop_front();
+            }
+            h.push_back(v);
+        }
+        self.area.queue_draw();
+    }
+}
+
+fn temp_pill(t: f64) -> (&'static str, &'static str) {
+    if t >= 90.0 {
+        ("pill-hot", "t2-pill-warn")
+    } else if t >= 65.0 {
+        ("pill-warm", "t2-pill-warn")
+    } else {
+        ("pill-ok", "t2-pill-ok")
+    }
+}
+
+pub fn build() -> gtk::Widget {
+    let outer = gtk::Box::new(gtk::Orientation::Vertical, 18);
+    outer.set_margin_top(18);
+    outer.set_margin_bottom(18);
+    outer.set_margin_start(18);
+    outer.set_margin_end(18);
+
+    let title = gtk::Label::builder()
+        .label(tr("dash-title"))
+        .halign(gtk::Align::Start)
+        .build();
+    title.add_css_class("title-2");
+    title.add_css_class("heading");
+    outer.append(&title);
+    let sub = gtk::Label::builder()
+        .label(tr("dash-subtitle"))
+        .halign(gtk::Align::Start)
+        .wrap(true)
+        .xalign(0.0)
+        .build();
+    sub.add_css_class("dim-label");
+    outer.append(&sub);
+
+    let live = pill(&tr("dash-live"), "t2-pill-ok");
+    live.set_halign(gtk::Align::Start);
+    outer.append(&live);
+
+    // ---------- card grid ----------
+    let grid = gtk::FlowBox::new();
+    grid.set_selection_mode(gtk::SelectionMode::None);
+    grid.set_max_children_per_line(5);
+    grid.set_min_children_per_line(1);
+    grid.set_homogeneous(true);
+    grid.set_column_spacing(12);
+    grid.set_row_spacing(12);
+
+    let temp = Rc::new(LiveCard::new("dash-card-temp", "°C"));
+    let fan = Rc::new(LiveCard::new("dash-card-fan", "rpm"));
+    let cpu = Rc::new(LiveCard::new("dash-card-cpu", "GHz"));
+    let batt = Rc::new(LiveCard::new("dash-card-batt", "%"));
+    let gpu = Rc::new(LiveCard::new("dash-card-gpu", ""));
+
+    for c in [&temp, &fan, &cpu, &batt, &gpu] {
+        let child = gtk::FlowBoxChild::new();
+        child.add_css_class("activatable");
+        child.set_child(Some(&c.root));
+        grid.append(&child);
+    }
+    outer.append(&grid);
+
+    // Footer: where the data comes from (info popover, never a tooltip).
+    let note = gtk::Box::new(gtk::Orientation::Horizontal, 8);
+    note.append(&info::caption("dash-source-caption"));
+    let (info_btn, info_pop) = info::info_button_ex("dash-source-body", false);
+    note.append(&info_btn);
+    // test hook: open the popover shortly after show (screenshot QA)
+    if std::env::var("T2CENTER_TEST_OPEN_POPOVER").is_ok() {
+        gtk::glib::timeout_add_local_once(std::time::Duration::from_millis(900), move || {
+            info_pop.popup();
+        });
+    }
+    note.set_margin_top(6);
+    outer.append(&note);
+
+    // ---------- refresh: re-derive all values every second ----------
+    let cards = (temp, fan, cpu, batt, gpu);
+    refresh_tick(&cards);
+    let weak = (
+        cards.0.root.downgrade(),
+        cards.1.root.downgrade(),
+        cards.2.root.downgrade(),
+        cards.3.root.downgrade(),
+        cards.4.root.downgrade(),
+    );
+    glib::timeout_add_local(std::time::Duration::from_millis(1000), move || {
+        // After a UI rebuild the old page's widgets are gone -> stop ticking.
+        if weak.0.upgrade().is_none() || weak.4.upgrade().is_none() {
+            return glib::ControlFlow::Break;
+        }
+        refresh_tick(&cards);
+        glib::ControlFlow::Continue
+    });
+
+    outer.upcast()
+}
+
+/// Tick body (same logic as the initial refresh; kept as a free fn so the
+/// timeout closure can call it without moving the original closure out).
+type CardSet = (Rc<LiveCard>, Rc<LiveCard>, Rc<LiveCard>, Rc<LiveCard>, Rc<LiveCard>);
+
+fn refresh_tick(cards: &CardSet) {
+    let (temp, fan, cpu, batt, gpu) = cards;
+
+    match sensors::cpu_package_temp() {
+        Some(t) => {
+            let (pk, pc) = temp_pill(t);
+            temp.set(&format!("{t:.0}"), "°C", pk, pc, Some(t));
+        }
+        None => temp.set("–", "°C", "pill-na", "t2-pill-off", None),
+    }
+    let fans = sensors::fan_rpms();
+    if let Some(&f0) = fans.first() {
+        let avg = fans.iter().sum::<u32>() as f64 / fans.len() as f64;
+        let (pk, pc) = if f0 == 0 { ("pill-off", "t2-pill-off") } else { ("pill-ok", "t2-pill-ok") };
+        fan.set(&format!("{f0}"), "rpm", pk, pc, Some(avg));
+    } else {
+        fan.set("–", "rpm", "pill-na", "t2-pill-off", None);
+    }
+    match sensors::cpu_avg_freq_mhz() {
+        Some(m) => cpu.set(&format!("{:.1}", m / 1000.0), "GHz", "pill-ok", "t2-pill-ok", Some(m)),
+        None => cpu.set("–", "GHz", "pill-na", "t2-pill-off", None),
+    }
+    match sensors::battery() {
+        Some((cap, status)) => {
+            let (pk, cls) = match status.as_str() {
+                "Charging" => ("pill-charging", "t2-pill-accent"),
+                "Full" | "Not charging" => ("pill-full", "t2-pill-ok"),
+                "Discharging" => ("pill-discharging", "t2-pill-warn"),
+                _ => ("pill-na", "t2-pill-off"),
+            };
+            batt.set(&format!("{cap}"), "%", pk, cls, Some(cap as f64));
+        }
+        None => batt.set("–", "%", "pill-na", "t2-pill-off", None),
+    }
+    let (present, power, blacklisted) = sensors::dgpu_state();
+    if blacklisted || (!present && !blacklisted) {
+        gpu.set(&tr("dash-gpu-off"), "", "pill-off", "t2-pill-off", None);
+    } else if present {
+        if power.eq_ignore_ascii_case("D0") {
+            gpu.set(&tr("dash-gpu-on"), "", "pill-on", "t2-pill-warn", None);
+        } else {
+            gpu.set(&tr("dash-gpu-sleep"), "", "pill-sleep", "t2-pill-ok", None);
+        }
+    }
+}

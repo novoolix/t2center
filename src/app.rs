@@ -1,6 +1,6 @@
 //! Application shell: AdwApplicationWindow + AdwToolbarView + AdwNavigationSplitView.
 use crate::config::AppConfig;
-use crate::ui::{demo, settings};
+use crate::ui::{dashboard, settings};
 use adw::prelude::*;
 use adw::{NavigationSplitView, ToolbarView, Window};
 use gtk::gdk;
@@ -113,7 +113,7 @@ fn build_content(state: &Rc<AppState>, win: &Window) {
     stack.set_transition_type(gtk::StackTransitionType::SlideLeftRight);
     let mut stack_pages: Vec<(String, String, String)> = Vec::new(); // (name,title,icon)
     let p0 = stack.add_titled(
-        &page_wrap(&demo::build(state)),
+        &page_wrap(&dashboard::build()),
         Some("overview"),
         tr("nav-overview").as_str(),
     );

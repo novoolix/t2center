@@ -1,0 +1,163 @@
+// Live hardware sensors (read-only; no root needed for any of these paths).
+//
+// Discovery is by hwmon `name` (hwmon numbering is not stable across boots),
+// not by fixed hwmonN paths. Key sensors on macsmc_hwmon (T2):
+//   temp12 = TCXC (CPU max package core), temp16 = TC0P (CPU proximity),
+//   fan1/fan2 = the two T2 fans. coretemp gives per-core temps as fallback.
+
+use std::fs;
+
+fn read_trimmed(path: &str) -> Option<String> {
+    fs::read_to_string(path)
+        .ok()
+        .map(|s| s.trim().to_string())
+}
+
+fn read_i64(path: &str) -> Option<i64> {
+    read_trimmed(path)?.parse().ok()
+}
+
+/// Find the hwmon dir whose `name` file equals `name`.
+pub fn hwmon_by_name(name: &str) -> Option<String> {
+    let mut entries: Vec<String> = Vec::new();
+    if let Ok(rd) = fs::read_dir("/sys/class/hwmon") {
+        for e in rd.flatten() {
+            let p = e.path().join("name");
+            if let Some(n) = read_trimmed(p.to_str()?) {
+                if n == name {
+                    entries.push(e.path().to_string_lossy().into_owned());
+                }
+            }
+        }
+    }
+    // Prefer the lexicographically first for determinism.
+    entries.sort();
+    entries.into_iter().next()
+}
+
+/// Find a tempN_input in `hwmon_dir` whose tempN_label contains `label_substr`.
+fn temp_by_label(hwmon_dir: &str, label_substr: &str) -> Option<f64> {
+    for i in 1..=40 {
+        let label_path = format!("{hwmon_dir}/temp{i}_label");
+        if let Ok(label) = fs::read_to_string(&label_path) {
+            if label.contains(label_substr) {
+                if let Some(v) = read_i64(&format!("{hwmon_dir}/temp{i}_input")) {
+                    return Some(v as f64 / 1000.0);
+                }
+            }
+        }
+    }
+    None
+}
+
+pub fn cpu_package_temp() -> Option<f64> {
+    if let Some(dir) = hwmon_by_name("macsmc_hwmon") {
+        if let Some(v) = temp_by_label(&dir, "(TCXC)") {
+            return Some(v);
+        }
+    }
+    // Fallback: coretemp "Package id 0", else max over core temps.
+    if let Some(dir) = hwmon_by_name("coretemp") {
+        if let Some(v) = temp_by_label(&dir, "Package id 0") {
+            return Some(v);
+        }
+        let mut max = f64::MIN;
+        let mut any = false;
+        for i in 1..=32 {
+            if let Some(v) = read_i64(&format!("{dir}/temp{i}_input")) {
+                max = max.max(v as f64 / 1000.0);
+                any = true;
+            } else {
+                break;
+            }
+        }
+        if any {
+            return Some(max);
+        }
+    }
+    None
+}
+
+/// (fan0 rpm, fan1 rpm) from macsmc_hwmon.
+pub fn fan_rpms() -> Vec<u32> {
+    let Some(dir) = hwmon_by_name("macsmc_hwmon") else {
+        return Vec::new();
+    };
+    [1u32, 2, 3]
+        .iter()
+        .filter_map(|i| read_i64(&format!("{dir}/fan{i}_input")).map(|v| v as u32))
+        .collect()
+}
+
+/// (capacity %, status string) — None if no battery (iMac/MP).
+pub fn battery() -> Option<(u32, String)> {
+    let cap = read_i64("/sys/class/power_supply/macsmc-battery/capacity")?;
+    let status = read_trimmed("/sys/class/power_supply/macsmc-battery/status")
+        .unwrap_or_else(|| "Unknown".into());
+    Some((cap as u32, status))
+}
+
+/// Average current CPU frequency in MHz over all online cpu* cpufreq dirs.
+pub fn cpu_avg_freq_mhz() -> Option<f64> {
+    let mut sum = 0i64;
+    let mut n = 0i64;
+    if let Ok(rd) = fs::read_dir("/sys/devices/system/cpu") {
+        for e in rd.flatten() {
+            let name = e.file_name().to_string_lossy().into_owned();
+            if !name.starts_with("cpu") || !name[3..].chars().all(|c| c.is_ascii_digit()) {
+                continue;
+            }
+            if let Some(khz) = read_i64(&format!("{}/cpufreq/scaling_cur_freq", e.path().display())) {
+                sum += khz;
+                n += 1;
+            }
+        }
+    }
+    if n == 0 {
+        None
+    } else {
+        Some(sum as f64 / n as f64 / 1000.0)
+    }
+}
+
+/// dGPU state: (present, power_state e.g. "D3cold"|"D0", blacklisted).
+pub fn dgpu_state() -> (bool, String, bool) {
+    const PCI: &str = "0000:03:00.0";
+    let present = std::path::Path::new(&format!("/sys/bus/pci/devices/{PCI}")).exists();
+    let power = if present {
+        read_trimmed(&format!("/sys/bus/pci/devices/{PCI}/power_state")).unwrap_or_default()
+    } else {
+        String::new()
+    };
+    let blacklisted = fs::read_to_string("/etc/modprobe.d/blacklist-amdgpu.conf")
+        .map(|c| c.contains("blacklist amdgpu"))
+        .unwrap_or(false);
+    (present, power, blacklisted)
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn hwmon_discovery_finds_macsmc_on_this_machine_or_is_empty() {
+        // CI-safe: only assert the function runs and returns a consistent shape.
+        let d = hwmon_by_name("macsmc_hwmon");
+        if let Some(dir) = d {
+            assert!(std::path::Path::new(&format!("{dir}/name")).exists());
+        }
+    }
+
+    #[test]
+    fn fan_rpms_shape() {
+        let v = fan_rpms();
+        assert!(v.len() <= 3);
+    }
+
+    #[test]
+    fn cpu_temp_plausible_if_present() {
+        if let Some(t) = cpu_package_temp() {
+            assert!(t > -20.0 && t < 130.0, "implausible {t}");
+        }
+    }
+}
