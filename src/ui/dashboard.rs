@@ -298,6 +298,11 @@ fn refresh_tick(cards: &Cards) {
     match sensors::cpu_package_temp() {
         Some(t) => {
             let (pk, pc) = temp_pill(t);
+            // honest axis: re-derive bounds each tick so a hot day (>100 C)
+            // does not saturate the sparkline at the initial 20..100 guess
+            let lo = t.min(20.0);
+            let hi = t.max(100.0);
+            temp.fixed_scale.replace(Some((lo, hi)));
             temp.set(&format!("{t:.0}"), "°C", pk, pc, Some(t));
         }
         None => temp.set("–", "°C", "pill-na", "t2-pill-off", None),

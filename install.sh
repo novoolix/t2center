@@ -20,7 +20,13 @@ install -m 755 helpers/t2center-touchbar-apply.sh /usr/local/lib/t2center/helper
 install -Dm 644 helpers/de.t2center.App.policy /usr/share/polkit-1/actions/de.t2center.App.policy
 install -Dm 644 assets/de.t2center.App.desktop /usr/share/applications/de.t2center.App.desktop
 install -Dm 644 assets/hicolor/scalable/apps/de.t2center.App.svg /usr/share/icons/hicolor/scalable/apps/de.t2center.App.svg
+# custom symbolic action icons (sidebar/nav) — the installed binary has no
+# repo ./assets next to it, so register_icon_theme() cannot find them;
+# install them into the system hicolor theme instead.
+for svg in assets/hicolor/scalable/actions/*.svg; do
+    install -Dm 644 "$svg" "/usr/share/icons/hicolor/scalable/actions/$(basename "$svg")"
+done
 
 update-desktop-database /usr/share/applications 2>/dev/null || true
 gtk-update-icon-cache -q /usr/share/icons/hicolor 2>/dev/null || true
-echo "INSTALLED bin=/usr/local/bin/t2center helpers=3 policy=1 desktop=1 icon=1"
+echo "INSTALLED bin=/usr/local/bin/t2center helpers=3 policy=1 desktop=1 icon=1 actions=custom"
