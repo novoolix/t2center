@@ -502,6 +502,40 @@ pub fn build(state: &Rc<AppState>) -> gtk::Widget {
     arow.add_suffix(&info::info_button("ad-apply-body", false));
     arow.add_suffix(&apply_btn);
     g_apply.add(&arow);
+    // factory reset: restore the shipped DSP conf (repo factory/ snapshot)
+    let r_reset = adw::ActionRow::builder()
+        .title(tr("pw-reset"))
+        .subtitle(tr("pw-reset-caption"))
+        .build();
+    let b_reset = gtk::Button::builder().label(tr("pw-reset-btn")).valign(gtk::Align::Center).build();
+    b_reset.add_css_class("destructive-action");
+    {
+        let st2 = state.clone();
+        b_reset.connect_clicked(move |_| {
+            let Some(dir) = crate::privexec::helper_path("t2center-power-apply.sh")
+                .and_then(|h| std::path::Path::new(&h).parent().map(|p| p.to_path_buf())) else {
+                st2.toast(&format!("{}: factory", tr("pw-apply-failed")));
+                return;
+            };
+            // installed layout: /usr/local/lib/t2center/helpers -> factory at ../factory
+            // dev layout:    helpers/ -> factory/ next to it
+            let src = dir.join("../factory/10-t2_161_speakers.conf");
+            let dst = match conf_path() { Some(p) => p, None => { st2.toast(&format!("{}: conf", tr("pw-apply-failed"))); return; } };
+            if let Err(e) = std::fs::copy(&src, &dst) {
+                st2.toast(&format!("{}: {e}", tr("pw-apply-failed")));
+                return;
+            }
+            let out = std::process::Command::new("systemctl").args(["--user", "restart", "pipewire", "wireplumber"]).output();
+            match out {
+                Ok(o) if o.status.success() => st2.toast(&tr("pw-reset-applied")),
+                Ok(o) => st2.toast(&format!("{}: {}", tr("pw-apply-failed"), String::from_utf8_lossy(&o.stderr).trim())),
+                Err(e) => st2.toast(&format!("{}: {e}", tr("pw-apply-failed"))),
+            }
+        });
+    }
+    r_reset.add_suffix(&info::info_button("pw-reset-body", true));
+    r_reset.add_suffix(&b_reset);
+    g_apply.add(&r_reset);
     outer.append(&g_apply);
 
     // QA hook: click apply through the real button path

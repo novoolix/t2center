@@ -208,6 +208,11 @@ pub fn build() -> gtk::Widget {
     note.set_margin_top(6);
     outer.append(&note);
 
+    // ---------- cross-module advisories (contradictory settings) ----------
+    let adv_box = crate::ui::advisory::banner_card();
+    outer.append(&adv_box.inner);
+    adv_box.update(&crate::ui::advisory::live());
+
     // ---------- refresh: re-derive all values every second ----------
     let cards = (temp, fan, cpu, batt, gpu);
     refresh_tick(&cards);
@@ -224,6 +229,7 @@ pub fn build() -> gtk::Widget {
             return glib::ControlFlow::Break;
         }
         refresh_tick(&cards);
+        adv_box.update(&crate::ui::advisory::live());
         glib::ControlFlow::Continue
     });
 

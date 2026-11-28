@@ -251,6 +251,11 @@ pub fn build(state: &Rc<AppState>) -> gtk::Widget {
     outer.append(&live);
     update_live(&v_f1, &v_f2, &v_cpu);
 
+    // advisories (inverted curves, full-speed, power/fan contradictions)
+    let adv_box = crate::ui::advisory::banner_card();
+    outer.append(&adv_box.inner);
+    adv_box.update(&crate::ui::advisory::live());
+
     // ---------- per-fan editors ----------
     let cfgs = sensors::fan_conf().unwrap_or_default();
     let e1 = Rc::new(new_editor(cfgs.0));
@@ -350,6 +355,55 @@ pub fn build(state: &Rc<AppState>) -> gtk::Widget {
         actions.add(&row);
     }
 
+    // one-click factory reset (t2fanrd defaults 55/75 linear false)
+    {
+        let r_reset = adw::ActionRow::builder()
+            .title(tr("pw-reset"))
+            .subtitle(tr("pw-reset-caption"))
+            .build();
+        let b_reset = gtk::Button::builder().label(tr("pw-reset-btn")).valign(gtk::Align::Center).build();
+        b_reset.add_css_class("destructive-action");
+        let st = state.clone();
+        let (c1, c2) = (e1.cfg.clone(), e2.cfg.clone());
+        b_reset.connect_clicked(move |_| {
+            let st2 = st.clone();
+            let (c1, c2) = (c1.clone(), c2.clone());
+            let alert = adw::AlertDialog::builder()
+                .title(tr("fn-confirm-title"))
+                .body(tr("pw-reset-confirm"))
+                .build();
+            alert.add_response("cancel", tr("fn-cancel").as_str());
+            alert.add_response("apply", tr("fn-confirm-apply").as_str());
+            alert.set_response_appearance("apply", adw::ResponseAppearance::Destructive);
+            alert.set_default_response(Some("cancel"));
+            alert.set_close_response("cancel");
+            {
+                alert.connect_response(None, move |_, resp| {
+                    if resp != "apply" {
+                        return;
+                    }
+                    let res = privexec::run_helper("t2center-fan-apply.sh", &["reset"]);
+                    if res.ok {
+                        let d = sensors::FanCfg { low_temp: 55, high_temp: 75, speed_curve: "linear".into(), always_full_speed: false };
+                        *c1.borrow_mut() = d.clone();
+                        *c2.borrow_mut() = d;
+                        st2.toast(&tr("pw-reset-applied"));
+                        st2.rebuild_ui();
+                    } else {
+                        let detail = res.error.unwrap_or_else(|| res.stderr.trim().to_string());
+                        st2.toast(&format!("{}: {}", tr("fn-apply-failed"), detail));
+                    }
+                });
+            }
+            if let Some(win) = st.window.borrow().as_ref() {
+                alert.present(Some(win));
+            }
+        });
+        r_reset.add_suffix(&info::info_button("pw-reset-body", true));
+        r_reset.add_suffix(&b_reset);
+        actions.add(&r_reset);
+    }
+
     let warn = e1.cfg.borrow().always_full_speed || e2.cfg.borrow().always_full_speed;
     let (row_apply, btn_apply) = mk_action_row(
         "fn-apply",
@@ -370,6 +424,7 @@ pub fn build(state: &Rc<AppState>) -> gtk::Widget {
         } else {
             return glib::ControlFlow::Break;
         }
+        adv_box.update(&crate::ui::advisory::live());
         glib::ControlFlow::Continue
     });
 

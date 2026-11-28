@@ -42,8 +42,23 @@ case "$PRESET" in
     fi
     MAXPCT=100
     ;;
+  reset)
+    # Intel/kernel factory: turbo on, no perf cap, RAPL constraints 0 = uncapped.
+    # Remove our TLP drop-in (backup kept) so TLP falls back to its defaults.
+    echo 0 > "$PSTATE/no_turbo"
+    echo 100 > "$PSTATE/max_perf_pct"
+    echo 0 > "$RAPL/constraint_0_power_limit_uw" 2>/dev/null || true
+    echo 0 > "$RAPL/constraint_1_power_limit_uw" 2>/dev/null || true
+    if [ -f "$TLP_CONF" ]; then
+      cp -a "$TLP_CONF" "$TLP_CONF.t2center-bak"
+      rm -f "$TLP_CONF"
+    fi
+    systemctl is-active --quiet tlp && tlp start >/dev/null 2>&1 || true
+    echo "RESET factory defaults (uncapped, drop-in removed)"
+    exit 0
+    ;;
   *)
-    echo "usage: $0 <cool|balanced|performance>" >&2
+    echo "usage: $0 <cool|balanced|performance|status|reset>" >&2
     exit 2
     ;;
 esac

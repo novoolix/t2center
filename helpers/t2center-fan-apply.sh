@@ -50,6 +50,12 @@ case "$CMD" in
     esac
     exit 0
     ;;
+  reset)
+    # t2fanrd factory defaults (src/config.rs Default): 55/75 linear false
+    write_conf 55 75 linear false 55 75 linear false
+    echo "RESET factory defaults (55/75 linear)"
+    exit 0
+    ;;
   set)
     [ $# -eq 9 ] || { echo "usage: $0 set low1 high1 curve1 full1 low2 high2 curve2 full2" >&2; exit 2; }
     for n in "$4" "$8"; do valid_curve "$n" || { echo "bad curve: $n" >&2; exit 2; }; done

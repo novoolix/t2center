@@ -136,6 +136,11 @@ pub fn build(state: &Rc<AppState>) -> gtk::Widget {
         ("pl2", &v_pl2),
     ]);
 
+    // ---------- advisories (contradictory power+fan combos) ----------
+    let adv_box = crate::ui::advisory::banner_card();
+    outer.append(&adv_box.inner);
+    adv_box.update(&crate::ui::advisory::live());
+
     // ---------- presets ----------
     let presets = adw::PreferencesGroup::builder()
         .title(tr("pw-presets-group"))
@@ -147,6 +152,47 @@ pub fn build(state: &Rc<AppState>) -> gtk::Widget {
     presets.add(&r_cool);
     presets.add(&r_bal);
     presets.add(&r_perf);
+    // one-click factory reset: uncaps pstate+RAPL, removes the TLP drop-in
+    let r_reset = adw::ActionRow::builder()
+        .title(tr("pw-reset"))
+        .subtitle(tr("pw-reset-caption"))
+        .build();
+    let b_reset = gtk::Button::builder().label(tr("pw-reset-btn")).valign(gtk::Align::Center).build();
+    b_reset.add_css_class("destructive-action");
+    {
+        let st3 = state.clone();
+        b_reset.connect_clicked(move |_| {
+            let st4 = st3.clone();
+            let alert = adw::AlertDialog::builder()
+                .title(tr("pw-confirm-title"))
+                .body(tr("pw-reset-confirm"))
+                .build();
+            alert.add_response("cancel", tr("pw-cancel").as_str());
+            alert.add_response("apply", tr("pw-confirm-apply").as_str());
+            alert.set_response_appearance("apply", adw::ResponseAppearance::Destructive);
+            alert.set_default_response(Some("cancel"));
+            alert.set_close_response("cancel");
+            alert.connect_response(None, move |_, resp| {
+                if resp != "apply" {
+                    return;
+                }
+                let res = privexec::run_helper("t2center-power-apply.sh", &["reset"]);
+                if res.ok {
+                    st4.toast(&tr("pw-reset-applied"));
+                } else {
+                    let detail = res.error.unwrap_or_else(|| res.stderr.trim().to_string());
+                    st4.toast(&format!("{}: {}", tr("pw-apply-failed"), detail));
+                }
+                st4.refresh_power_rows();
+            });
+            if let Some(win) = st3.window.borrow().as_ref() {
+                alert.present(Some(win));
+            }
+        });
+    }
+    r_reset.add_suffix(&info::info_button("pw-reset-body", true));
+    r_reset.add_suffix(&b_reset);
+    presets.add(&r_reset);
     outer.append(&presets);
 
     // QA hook: click the requested preset's Apply button after show.
@@ -177,6 +223,7 @@ pub fn build(state: &Rc<AppState>) -> gtk::Widget {
             return glib::ControlFlow::Break;
         }
         st2.refresh_power_rows();
+        adv_box.update(&crate::ui::advisory::live());
         glib::ControlFlow::Continue
     });
 
