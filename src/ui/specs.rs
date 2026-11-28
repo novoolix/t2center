@@ -31,8 +31,16 @@ fn row(title_key: &str, value: String, body: &str) -> adw::ActionRow {
     r
 }
 
-/// Total RAM as a human GiB string.
+/// Total RAM as the installed marketing size (e.g. "32 GB").
+/// MemTotal lies (kernel/firmware reservations: 31.2 GiB on a 32 GB
+/// machine); the truth is online memory blocks in sysfs:
+/// block_size_bytes x count of state=="online" memoryN dirs.
+/// Industry convention: RAM sold as "GB" is binary GiB -> no 1000/1024
+/// fudge, just the label (DECISIONS.md).
 pub fn ram_total() -> String {
+    if let Some(gib) = ram_installed_gib() {
+        return format!("{:.0} GB", gib);
+    }
     read("/proc/meminfo")
         .and_then(|m| {
             m.lines()
@@ -40,8 +48,37 @@ pub fn ram_total() -> String {
                 .and_then(|l| l.split_whitespace().nth(1))
                 .and_then(|kb| kb.parse::<f64>().ok())
         })
-        .map(|kb| format!("{:.0} GiB", kb / 1024.0 / 1024.0))
+        .map(|kb| format!("{:.0} GB", (kb / 1024.0 / 1024.0).ceil()))
         .unwrap_or_else(|| "?".into())
+}
+
+fn ram_installed_gib() -> Option<f64> {
+    let bs = std::fs::read_to_string("/sys/devices/system/memory/block_size_bytes")
+        .ok()?
+        .split_whitespace()
+        .next()?
+        .parse::<u64>()
+        .ok()?;
+    if bs == 0 {
+        return None;
+    }
+    let mut blocks = 0u64;
+    for e in std::fs::read_dir("/sys/devices/system/memory").ok()? {
+        let p = e.ok()?.path();
+        let name = p.file_name()?.to_str()?.to_string();
+        if !name.starts_with("memory") || !name[6..].chars().all(|c| c.is_ascii_digit()) {
+            continue;
+        }
+        if let Ok(st) = std::fs::read_to_string(p.join("state")) {
+            if st.trim() == "online" {
+                blocks += 1;
+            }
+        }
+    }
+    if blocks == 0 {
+        return None;
+    }
+    Some((blocks * bs) as f64 / (1024.0 * 1024.0 * 1024.0))
 }
 
 /// RAM speed from dmidecode (needs root; "" when unavailable).
@@ -91,7 +128,7 @@ pub fn gather() -> Vec<(&'static str, String, &'static str)> {
             let (t, av) = (g("MemTotal:")?, g("MemAvailable:")?)
                 ;
             Some(format!(
-                " · {:.1} GiB frei · {:.1} GiB belegt",
+                " · {:.1} GB frei · {:.1} GB belegt",
                 av / 1048576.0,
                 (t - av) / 1048576.0
             ))

@@ -9,3 +9,4 @@
 - Icon-Namen aus Adwaita-Icon-Thema (symbolic), zur Build-Zeit nicht verifizierbar — M1-Screenshots zeigen echte Icons.
 - AppConfig-Felder: theme/auto-dark/light + accent ( # rrggbb, leer=System) + language (leer=OS) —
 - Cargo-Profile: release mit lto+strip für die spätere /usr/local/bin-Installation.
+- RAM-Einheit: "GB" statt "GiB" (Nutzer 2026-11-28: RAM wird als GB verkauft; RAM-GB sind konventionsgemäß binär — kein 1000/1024-Fudge). Größe nicht mehr aus MemTotal (31.2 von 32 wegen Kernel-/Firmware-Reservierungen), sondern sysfs memory*-Blöcke (online) — zeigt die verbaute 32 GB.
