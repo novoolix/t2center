@@ -256,16 +256,28 @@ fn build_content(state: &Rc<AppState>, win: &Window) {
     // Sidebar hugs its content: widest nav label + icon + chrome. No fixed
     // 220 px reservation (user: wasted space, esp. German; long languages
     // ellipsize instead of stretching the rail).
-    const CHROME: i32 = 44; // icon + margins only
-    let scale = bpbin.scale_factor().max(1); // labels measure in PHYS px
+    // label.measure returns LOGICAL px (GtkSnapshot measures without
+    // device scale; the old division by scale_factor halved German labels
+    // and clipped them — user report 2026-11-28 20:00). CHROME covers
+    // row margins 4+4, box spacing 10, icon 16, listbox/page padding.
+    const CHROME: i32 = 64;
     let natural = nav_widgets
         .iter()
         .map(|(lbl, _)| lbl.measure(gtk::Orientation::Horizontal, -1).1)
         .max()
         .unwrap_or(120)
-        / scale
         + CHROME;
-    let w_full = natural.clamp(132, 240) as f64;
+    if std::env::var("T2CENTER_SIDEBAR_DEBUG").is_ok() {
+        let per: Vec<i32> = nav_widgets
+            .iter()
+            .map(|(lbl, _)| lbl.measure(gtk::Orientation::Horizontal, -1).1)
+            .collect();
+        eprintln!(
+            "SIDEBAR-DEBUG label_logical={per:?} natural={natural} w_full={}",
+            natural.clamp(150, 260)
+        );
+    }
+    let w_full = natural.clamp(150, 260) as f64;
     // fraction 0 + min = natural: sidebar never reserves more than its text
     split.set_sidebar_width_fraction(0.0);
     split.set_min_sidebar_width(w_full);
