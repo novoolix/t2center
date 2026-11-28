@@ -336,7 +336,7 @@ fn refresh_tick(cards: &Cards) {
                 String::new()
             };
             batt.subtitle.set_text(&format!(
-                "{} / {:.0} Wh{}{} · {:.0} % {}",
+                "{:.1} / {:.1} Wh{}{} · {:.0} % {}",
                 b.energy_now_wh,
                 b.energy_full_wh,
                 wear,
