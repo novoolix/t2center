@@ -315,7 +315,7 @@ pub fn gather() -> Vec<(&'static str, String, &'static str)> {
     let prod = read("/sys/class/dmi/id/product_name").unwrap_or_else(|| "?".into());
     let kern = cmd("uname", &["-r"]).unwrap_or_default();
     let os = read("/etc/os-release")
-        .and_then(|r| r.lines().find(|l| l.starts_with("PRETTY_NAME=")).map(|l| l.trim_matches('"').trim_start_matches("PRETTY_NAME=").to_string()))
+        .and_then(|r| r.lines().find(|l| l.starts_with("PRETTY_NAME=")).map(|l| l.trim_start_matches("PRETTY_NAME=").trim().trim_matches('"').to_string()))
         .unwrap_or_default();
     out.push(("sp-machine", format!("{prod} · {os} · Linux {kern}"), "sp-machine-body"));
 
