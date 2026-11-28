@@ -1,6 +1,6 @@
 //! Application shell: AdwApplicationWindow + AdwToolbarView + AdwNavigationSplitView.
 use crate::config::AppConfig;
-use crate::ui::{dashboard, settings};
+use crate::ui::{dashboard, settings, touchpad};
 use adw::prelude::*;
 use adw::{NavigationSplitView, ToolbarView, Window};
 use gtk::gdk;
@@ -120,7 +120,8 @@ fn build_content(state: &Rc<AppState>, win: &Window) {
     p0.set_icon_name("view-grid-symbolic");
     stack_pages.push(("overview".into(), tr("nav-overview"), "view-grid-symbolic".into()));
 
-    // Module placeholders until M3..M9 implement them.
+    // Modules in sidebar order. Implemented ones build their real page;
+    // the rest are placeholders until their milestone (M4..M9).
     for (id, key, icon) in [
         ("gpu", "nav-gpu", "video-display-symbolic"),
         ("fan", "nav-fan", "cpu-symbolic"),
@@ -130,17 +131,24 @@ fn build_content(state: &Rc<AppState>, win: &Window) {
         ("touchpad", "nav-touchpad", "input-touchpad-symbolic"),
         ("audio", "nav-audio", "audio-speakers-symbolic"),
     ] {
-        let sp = adw::StatusPage::builder()
-            .title(tr(key))
-            .description(tr("placeholder-caption"))
-            .icon_name(icon)
-            .build();
-        let pill = gtk::Label::builder().label(tr("placeholder-soon")).build();
-        pill.add_css_class("t2-pill");
-        pill.add_css_class("t2-pill-off");
-        pill.set_halign(gtk::Align::Center);
-        sp.set_child(Some(&pill));
-        let pg = stack.add_titled(&page_wrap(&sp), Some(id), tr(key).as_str());
+        let page: gtk::Widget = match id {
+            // M3: real touchpad page (gsettings only, no root).
+            "touchpad" => page_wrap(&touchpad::build(state)).upcast(),
+            _ => {
+                let sp = adw::StatusPage::builder()
+                    .title(tr(key))
+                    .description(tr("placeholder-caption"))
+                    .icon_name(icon)
+                    .build();
+                let pill = gtk::Label::builder().label(tr("placeholder-soon")).build();
+                pill.add_css_class("t2-pill");
+                pill.add_css_class("t2-pill-off");
+                pill.set_halign(gtk::Align::Center);
+                sp.set_child(Some(&pill));
+                page_wrap(&sp).upcast()
+            }
+        };
+        let pg = stack.add_titled(&page, Some(id), tr(key).as_str());
         pg.set_icon_name(icon);
         stack_pages.push((id.to_string(), tr(key), icon.to_string()));
     }
@@ -273,11 +281,33 @@ pub fn run() {
         let open_settings = std::env::var("T2CENTER_TEST_OPEN_SETTINGS").is_ok();
         let lang = crate::i18n::detect_language(&cfg.language);
         rust_i18n::set_locale(lang);
+        let test_page = std::env::var("T2CENTER_TEST_PAGE").ok();
         crate::theme::apply_scheme(&cfg);
         crate::theme::apply_accent(&cfg);
         load_styles_css();
         register_icon_theme();
         build_shell(app, fullscreen);
+        if let Some(page) = test_page {
+            // QA hook: switch the stack to a named page shortly after show.
+            let app3 = app.clone();
+            gtk::glib::timeout_add_local_once(std::time::Duration::from_millis(700), move || {
+                for w in app3.windows() {
+                    if let Some(win) = w.downcast_ref::<adw::Window>() {
+                        if let Some(split) = win.content().and_then(|c| c.downcast::<adw::BreakpointBin>().ok()).and_then(|b| b.child()).and_then(|c| c.downcast::<NavigationSplitView>().ok()) {
+                            if let Some(content_page) = split.content() {
+                                if let Some(tv) = content_page.child().and_then(|c| c.downcast::<ToolbarView>().ok()) {
+                                    if let Some(ov) = tv.content().and_then(|c| c.downcast::<adw::ToastOverlay>().ok()) {
+                                        if let Some(st) = ov.child().and_then(|c| c.downcast::<gtk::Stack>().ok()) {
+                                            st.set_visible_child_name(&page);
+                                        }
+                                    }
+                                }
+                            }
+                        }
+                    }
+                }
+            });
+        }
         if let Some(hex) = test_accent {
             // test-only accent override, never persisted
             let cfg2 = AppConfig { accent: hex, ..Default::default() };
