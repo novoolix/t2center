@@ -286,7 +286,8 @@ pub fn gather() -> Vec<(&'static str, String, &'static str)> {
             "Charging" => tr("pill-charging"),
             "Full" | "Not charging" => tr("pill-full"),
             "Discharging" => tr("pill-discharging"),
-            _ => b.status.clone(),
+            // raw sysfs token never lands in the UI untranslated
+            _ => tr("pill-na"),
         };
         out.push((
             "sp-batt",

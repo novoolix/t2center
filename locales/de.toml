@@ -260,7 +260,7 @@ sp-group-body = "Aus sysfs/lspci gelesen — damit Fehlermeldungen deine exakte 
 sp-cpu = "CPU"
 sp-cpu-body = "Modell, Threadzahl und aktueller Takt-Governor."
 sp-ram = "RAM"
-sp-ram-body = "Gesamtgröße; Takt per dmidecode, falls root verfügbar."
+sp-ram-body = "Gesamtgröße (verbaute Blöcke) vs. „nutzbar“ (MemTotal); „frei“ = verfügbar inkl. Cache. Takt per dmidecode, falls root verfügbar."
 sp-igpu = "Intel iGPU"
 sp-igpu-body = "Die iGPU treibt das Display, solange der Intel-Mux aktiv ist."
 sp-dgpu = "AMD dGPU"

@@ -191,15 +191,17 @@ pub fn battery_info() -> Option<BattInfo> {
             Some(ttf / 60)
         } else if power_w.abs() > 0.1 {
             // battery-reported charge watt only — the AC adapter reading
-            // includes system draw and would fake a too-short time
-            let gap = energy_full_wh? - energy_now_wh;
-            // guard band: energy_now can exceed energy_full -> no real gap,
-            // no fake "1 min". CV-phase current taper inflates the estimate
-            // -> 12 h sanity cap.
-            if gap <= 0.0 {
-                None
-            } else {
-                Some((gap / power_w.abs() * 60.0).clamp(1.0, 720.0) as i64)
+            // includes system draw and would fake a too-short time.
+            // NO `?` here: it would poison the whole battery_info() (card
+            // vanishes) just because the time ESTIMATE lacks a capacity.
+            match energy_full_wh {
+                // guard band: energy_now can exceed energy_full -> no real
+                // gap, no fake "1 min". CV-phase current taper inflates the
+                // estimate -> 12 h sanity cap.
+                Some(full) if full - energy_now_wh > 0.0 =>
+                    Some(((full - energy_now_wh) / power_w.abs() * 60.0)
+                        .clamp(1.0, 720.0) as i64),
+                _ => None,
             }
         } else {
             None

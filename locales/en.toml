@@ -260,7 +260,7 @@ sp-group-body = "Read from sysfs/lspci — shown so bug reports can name your ex
 sp-cpu = "CPU"
 sp-cpu-body = "Model, thread count and current frequency governor."
 sp-ram = "RAM"
-sp-ram-body = "Total size; speed via dmidecode when root is available."
+sp-ram-body = "Total (installed blocks) vs. \"usable\" (MemTotal); \"free\" = available incl. cache. Speed via dmidecode when root is available."
 sp-igpu = "Intel iGPU"
 sp-igpu-body = "The iGPU drives the panel while the Intel mux is active."
 sp-dgpu = "AMD dGPU"

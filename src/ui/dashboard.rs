@@ -303,16 +303,20 @@ fn refresh_tick(cards: &Cards) {
             // axis while it is on screen and the axis rebases once it ages
             // out. Fixed sanity clamp: no macsmc glitch sample (0/150 deg)
             {
+                // glitch samples (macsmc can emit 0/150 deg) never take
+                // part in the axis, or one tick warps the whole chart
+                let sane = |v: f64| (5.0..=120.0).contains(&v);
                 let h = temp.history.borrow();
-                let mut lo = t;
-                let mut hi = t;
+                let (mut lo, mut hi) = (t, t);
+                if !sane(lo) { lo = 20.0; hi = 100.0; }
                 for &v in h.iter() {
-                    lo = lo.min(v);
-                    hi = hi.max(v);
+                    if sane(v) {
+                        lo = lo.min(v);
+                        hi = hi.max(v);
+                    }
                 }
                 drop(h);
-                let lo = lo.clamp(5.0, 120.0);
-                let hi = hi.clamp(5.0, 120.0).max(lo + 5.0);
+                let hi = hi.max(lo + 5.0);
                 temp.fixed_scale.replace(Some((lo, hi)));
             }
             temp.set(&format!("{t:.0}"), "°C", pk, pc, Some(t));
@@ -334,8 +338,19 @@ fn refresh_tick(cards: &Cards) {
     // samples, and an expand-only ratchet re-creates the "curve sticks at
     // // bottom" bug after one AC spike
     if let Some((lo, hi)) = sensors::cpu_freq_bounds_ghz() {
+        // axis covers bounds AND the visible samples (cur_freq can briefly
+        // exceed scaling_max) so the curve never glues itself to an edge;
+        // // recomputed fresh each tick — no ratchet
         let lo = lo.clamp(0.4, 6.0);
-        let hi = hi.clamp(0.4, 6.0).max(lo + 0.2);
+        let mut hi = hi.clamp(0.4, 6.0);
+        {
+            let h = cpu.history.borrow();
+            for &v in h.iter() {
+                // bounds carry the low end; visible samples can only raise hi
+                if v > hi && v < 6.5 { hi = v; }
+            }
+        }
+        let hi = hi.max(lo + 0.2);
         cpu.fixed_scale.replace(Some((lo, hi)));
     }
     match sensors::cpu_avg_freq_mhz() {
