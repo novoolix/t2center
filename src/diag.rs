@@ -123,28 +123,34 @@ pub fn install_gtk_capture() {
         }
         *i.borrow_mut() = true;
         glib::log_set_writer_func(|level, fields| {
+            let captured = matches!(
+                level,
+                glib::LogLevel::Message | glib::LogLevel::Warning | glib::LogLevel::Critical | glib::LogLevel::Error
+            );
+            if !captured {
+                // debug/info etc: leave to the default writer
+                return glib::LogWriterOutput::Unhandled;
+            }
             let msg = fields
-                    .iter()
+                .iter()
                 .filter(|fd| fd.key() == "MESSAGE")
                 .filter_map(|fd| fd.value_str())
                 .collect::<Vec<_>>()
                 .join(" ");
-            if matches!(level, glib::LogLevel::Message | glib::LogLevel::Warning | glib::LogLevel::Critical)
-                && !msg.is_empty()
-            {
-                log(match level {
-                    glib::LogLevel::Critical => "gtk-critical",
-                    glib::LogLevel::Warning => "gtk-warning",
-                    _ => "gtk-message",
-                }, &msg);
+            if msg.is_empty() {
+                return glib::LogWriterOutput::Unhandled;
             }
-            // we own the writer now: also mirror to stderr so console runs stay loud
-            if !msg.is_empty() {
-                eprintln!("[{msg}]");
-            }
+            let kind = match level {
+                glib::LogLevel::Critical => "gtk-critical",
+                glib::LogLevel::Warning => "gtk-warning",
+                glib::LogLevel::Error => "gtk-error",
+                _ => "gtk-message",
+            };
+            log(kind, &msg);
+            // mirror to stderr so console runs stay loud
+            eprintln!("[{kind}] {msg}");
             glib::LogWriterOutput::Handled
-        });
-    });
+        });    });
 }
 
 #[cfg(test)]

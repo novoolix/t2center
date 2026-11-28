@@ -58,7 +58,12 @@ pub fn daemon_variant() -> &'static str {
 pub fn build(state: &Rc<AppState>) -> gtk::Widget {
     let outer = gtk::Box::builder().orientation(gtk::Orientation::Vertical).spacing(18).build();
 
-    let user = std::env::var("USER").unwrap_or_default();
+    let user = std::process::Command::new("whoami")
+        .output()
+        .ok()
+        .filter(|o| o.status.success())
+        .map(|o| String::from_utf8_lossy(&o.stdout).trim().to_string())
+        .unwrap_or_default();
     let variant = daemon_variant();
     let kait = svc("kait2en-t2-touchid");
     let fprintd = svc("fprintd");
@@ -147,6 +152,11 @@ pub fn build(state: &Rc<AppState>) -> gtk::Widget {
                     return glib::ControlFlow::Break;
                 }
                 if started.elapsed().as_secs() > 45 {
+                    // don't leave a zombie holder on the sensor
+                    if let Some(ch) = child.borrow_mut().as_mut() {
+                        let _ = ch.kill();
+                        let _ = ch.wait();
+                    }
                     st5.toast(&tr("ti-enroll-fail"));
                     return glib::ControlFlow::Break;
                 }

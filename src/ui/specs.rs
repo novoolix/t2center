@@ -1,7 +1,7 @@
 //! M13 (user wish): Hardware detail page. Static-ish spec sheet: CPU, iGPU,
 //! dGPU + VRAM, RAM size/speed, SSD size/model/link, WLAN/BT module.
 //! All values come from world-readable sysfs / lspci, with one optional
-//! dmidecode call (sudo -n in QA, skipped silently otherwise).
+//! dmidecode call (skipped silently when not root).
 use crate::app::AppState;
 use crate::i18n::tr;
 use crate::ui::info;
@@ -46,21 +46,19 @@ pub fn ram_total() -> String {
 
 /// RAM speed from dmidecode (needs root; "" when unavailable).
 pub fn ram_speed() -> String {
+    // dmidecode needs root; run it plainly and skip silently when unavailable.
+    // Never sudo/pkexec from this page: RAM speed is a nice-to-have (UI rule:
+    // reports only with explicit user action, no implicit root calls).
     cmd("dmidecode", &["-t", "memory"])
-        .or_else(|| {
-            let o = std::process::Command::new("sudo")
-                .args(["-n", "dmidecode", "-t", "memory"])
-                .output()
-                .ok()?;
-            o.status
-                .success()
-                .then(|| String::from_utf8_lossy(&o.stdout).trim().to_string())
-        })
-        .and_then(|s| {
-            s.lines()
-                .map(str::trim)
-                .find(|l| l.starts_with("Configured Memory Speed:"))
-                .map(|l| l.split_once(':').map(|(_, v)| v.trim().to_string()).unwrap_or_default())
+        .and_then(|o| {
+            if o.contains("Configured Memory Speed") {
+                o.lines()
+                    .find(|l| l.contains("Configured Memory Speed"))
+                    .and_then(|l| l.split(':').nth(1))
+                    .map(|v| v.trim().to_string())
+            } else {
+                None
+            }
         })
         .unwrap_or_default()
 }
@@ -131,7 +129,14 @@ pub fn gather() -> Vec<(&'static str, String, &'static str)> {
         .and_then(|s| s.trim().parse::<f64>().ok())
         .map(|b| format!("{:.0} GB", b / 1e9))
         .unwrap_or_else(|| "?".into());
-    let link = read("/sys/bus/pci/devices/0000:04:00.0/current_link_speed")
+    let nvme_bdf = read("/sys/class/nvme/nvme0/device")
+        .or_else(|| {
+            std::fs::canonicalize("/sys/class/nvme/nvme0/device")
+                .ok()
+                .and_then(|p| p.file_name().map(|f| f.to_string_lossy().into_owned()))
+        })
+        .unwrap_or_default();
+    let link = read(&format!("/sys/bus/pci/devices/{nvme_bdf}/current_link_speed"))
         .map(|s| {
             // sysfs already spells "8.0 GT/s PCIe" on this kernel — don't double it
             if s.contains("PCIe") {

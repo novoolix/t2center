@@ -123,8 +123,7 @@ fn build_content(state: &Rc<AppState>, win: &Window) {
             }
             let cfg = st.config.borrow();
             crate::diag::set_level(crate::diag::level_from_str(&cfg.log_level));
-        crate::diag::install_gtk_capture();
-        crate::theme::apply_scheme(&cfg);
+            crate::theme::apply_scheme(&cfg);
         });
     }
     header.pack_end(&theme_btn);

@@ -124,7 +124,7 @@ fn parse_flag(content: &str, key: &str) -> Option<String> {
 }
 
 fn helper_status() -> (String, Vec<(String, String)>) {
-    let res = privexec::run_helper("t2center-touchbar-apply.sh", &["status"]);
+    let res = privexec::run_plain("t2center-touchbar-apply.sh", &["status"]);
     let mut pairs = Vec::new();
     if res.ok {
         for line in res.stdout.lines() {

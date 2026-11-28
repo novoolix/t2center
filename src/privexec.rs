@@ -78,6 +78,33 @@ pub fn run_helper(name: &str, args: &[&str]) -> PrivResult {
     }
 }
 
+/// Run a *read-only* helper subcommand without root (status queries never need
+/// privileges; the apply paths still go through run_helper/pkexec).
+pub fn run_plain(name: &str, args: &[&str]) -> PrivResult {
+    let Some(path) = helper_path(name) else {
+        return PrivResult {
+            ok: false,
+            stdout: String::new(),
+            stderr: String::new(),
+            error: Some(format!("helper not found: {name}")),
+        };
+    };
+    match Command::new(&path).args(args).output() {
+        Ok(out) => PrivResult {
+            ok: out.status.success(),
+            stdout: String::from_utf8_lossy(&out.stdout).into_owned(),
+            stderr: String::from_utf8_lossy(&out.stderr).into_owned(),
+            error: None,
+        },
+        Err(e) => PrivResult {
+            ok: false,
+            stdout: String::new(),
+            stderr: String::new(),
+            error: Some(e.to_string()),
+        },
+    }
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
