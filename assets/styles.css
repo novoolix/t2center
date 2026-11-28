@@ -4,20 +4,24 @@
    libadwaita 1.5 internals. No GTK3-isms, no filter:brightness.
    Card surfaces come from the libadwaita `.card` class; we only add motion. */
 
-/* ---------- cards: hover lift ---------- */
+/* ---------- cards: hover lift (accent inset ring makes it visible in dark too) ---------- */
 .t2-card {
     border-radius: 12px;
     transition: box-shadow 200ms ease, transform 200ms ease;
 }
 .t2-card:hover,
 .t2-card-force-hover {
-    transform: translateY(-1px);
-    box-shadow: 0 4px 12px alpha(black, 0.25);
+    transform: translateY(-2px);
+    box-shadow:
+        0 6px 14px alpha(black, 0.45),
+        inset 0 0 0 1.5px alpha(@accent_bg_color, 0.6);
 }
 .t2-card:active,
 .t2-card-force-hover:active {
     transform: translateY(0) scale(0.99);
-    box-shadow: 0 1px 3px alpha(black, 0.2);
+    box-shadow:
+        0 1px 3px alpha(black, 0.35),
+        inset 0 0 0 1.5px alpha(@accent_bg_color, 0.35);
 }
 
 /* big sensor numbers */
