@@ -1,0 +1,12 @@
+[Desktop Entry]
+Type=Application
+Name=T2 Center
+Name[de]=T2 Center
+Comment=Control center for Linux on Apple T2 Macs
+Comment[de]=Steuerungszentrale für Linux auf Apple-T2-Macs
+Exec=t2center
+Icon=de.t2center.App
+Terminal=false
+Categories=Settings;System;
+Keywords=t2;mac;fan;touchbar;touchid;dgpu;power;
+StartupNotify=true

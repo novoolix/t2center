@@ -1,4 +1,9 @@
 //! i18n via rust-i18n. Locale files live in locales/*.toml (16 languages).
+/// Translate a key to an owned String (t! yields Cow; widgets want owned/&str).
+pub fn tr(key: &str) -> String {
+    rust_i18n::t!(key).into_owned()
+}
+
 /// Pick the language: explicit config override, else system locale, else "en".
 pub fn detect_language(override_lang: &str) -> &'static str {
     const SUPPORTED: [&str; 16] = [

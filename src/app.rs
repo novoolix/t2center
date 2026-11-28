@@ -1,13 +1,54 @@
 //! Application shell: AdwApplicationWindow + AdwToolbarView + AdwNavigationSplitView.
 use crate::config::AppConfig;
+use crate::ui::{demo, settings};
 use adw::prelude::*;
 use adw::{NavigationSplitView, ToolbarView, Window};
-use rust_i18n::t;
+use gtk::gdk;
+use crate::i18n::tr;
+use std::cell::RefCell;
+use std::rc::Rc;
 
-/// Build a sidebar row for the navigation split view.
+/// Shared mutable UI state (single window, main thread only).
+#[derive(Default)]
+pub struct AppState {
+    pub config: RefCell<AppConfig>,
+    pub window: RefCell<Option<Window>>,
+    pub toast_overlay: RefCell<Option<adw::ToastOverlay>>,
+}
+
+impl AppState {
+    /// Re-create window content after a locale change (full i18n refresh).
+    pub fn rebuild_ui(self: &Rc<Self>) {
+        if let Some(win) = self.window.borrow().as_ref() {
+            let lang = crate::i18n::detect_language(&self.config.borrow().language);
+            rust_i18n::set_locale(lang);
+            build_content(self, win);
+        }
+    }
+
+    /// Show a toast on the content ToastOverlay.
+    pub fn toast(&self, text: &str) {
+        if let Some(ov) = self.toast_overlay.borrow().as_ref() {
+            ov.add_toast(adw::Toast::new(text));
+        }
+    }
+}
+
+/// Embed a widget into a scrollable page.
+fn page_wrap(child: &impl IsA<gtk::Widget>) -> gtk::ScrolledWindow {
+    let sc = gtk::ScrolledWindow::new();
+    sc.set_policy(gtk::PolicyType::Never, gtk::PolicyType::Automatic);
+    sc.set_child(Some(child));
+    sc
+}
+
 fn nav_row(title: &str, icon_name: &str) -> gtk::ListBoxRow {
     let row = gtk::ListBoxRow::new();
     let box_ = gtk::Box::new(gtk::Orientation::Horizontal, 10);
+    box_.set_margin_start(4);
+    box_.set_margin_end(4);
+    box_.set_margin_top(4);
+    box_.set_margin_bottom(4);
     let img = gtk::Image::from_icon_name(icon_name);
     img.set_pixel_size(16);
     box_.append(&img);
@@ -22,54 +63,196 @@ fn nav_row(title: &str, icon_name: &str) -> gtk::ListBoxRow {
     row
 }
 
-pub fn build_shell(app: &adw::Application) {
-    let win = Window::builder().application(app).build();
-    win.set_default_size(1000, 680);
-
+/// (re)build the window content: header, sidebar, stacked pages.
+fn build_content(state: &Rc<AppState>, win: &Window) {
     let header = adw::HeaderBar::new();
-    header.set_title_widget(Some(&gtk::Label::builder().label(t!("app-title")).build()));
+    let title_lbl = gtk::Label::builder().label(tr("app-title")).build();
+    title_lbl.add_css_class("title-4");
+    title_lbl.add_css_class("heading");
+    header.set_title_widget(Some(&title_lbl));
 
-    let split = NavigationSplitView::new();
+    // Quick light/dark/auto button (cycles) + settings button.
+    let theme_btn = gtk::Button::builder()
+        .icon_name("preferences-desktop-appearance-symbolic")
+        .css_classes(["flat", "t2-theme-btn"])
+        .build();
+    {
+        let st = state.clone();
+        theme_btn.connect_clicked(move |_| {
+            {
+                let mut cfg = st.config.borrow_mut();
+                cfg.theme = match cfg.theme.as_str() {
+                    "auto" => "light".to_string(),
+                    "light" => "dark".to_string(),
+                    _ => "auto".to_string(),
+                };
+                let _ = cfg.save();
+            }
+            let cfg = st.config.borrow();
+            crate::theme::apply_scheme(&cfg);
+        });
+    }
+    header.pack_end(&theme_btn);
 
+    let settings_btn = gtk::Button::builder()
+        .icon_name("emblem-system-symbolic")
+        .css_classes(["flat"])
+        .build();
+    {
+        let st = state.clone();
+        let win2 = win.clone();
+        settings_btn.connect_clicked(move |_| {
+            let dlg = settings::build(&st);
+            dlg.present(Some(&win2));
+        });
+    }
+    header.pack_end(&settings_btn);
+
+    // ---------- pages stack ----------
+    let stack = gtk::Stack::new();
+    stack.set_transition_type(gtk::StackTransitionType::SlideLeftRight);
+    let mut stack_pages: Vec<(String, String, String)> = Vec::new(); // (name,title,icon)
+    let p0 = stack.add_titled(
+        &page_wrap(&demo::build(state)),
+        Some("overview"),
+        tr("nav-overview").as_str(),
+    );
+    p0.set_icon_name("view-grid-symbolic");
+    stack_pages.push(("overview".into(), tr("nav-overview"), "view-grid-symbolic".into()));
+
+    // Module placeholders until M3..M9 implement them.
+    for (id, key, icon) in [
+        ("gpu", "nav-gpu", "video-display-symbolic"),
+        ("fan", "nav-fan", "cpu-symbolic"),
+        ("power", "nav-power", "battery-symbolic"),
+        ("touchbar", "nav-touchbar", "input-keyboard-symbolic"),
+        ("touchid", "nav-touchid", "dialog-password-symbolic"),
+        ("touchpad", "nav-touchpad", "input-touchpad-symbolic"),
+        ("audio", "nav-audio", "audio-speakers-symbolic"),
+    ] {
+        let sp = adw::StatusPage::builder()
+            .title(tr(key))
+            .description(tr("placeholder-caption"))
+            .icon_name(icon)
+            .build();
+        let pill = gtk::Label::builder().label(tr("placeholder-soon")).build();
+        pill.add_css_class("t2-pill");
+        pill.add_css_class("t2-pill-off");
+        pill.set_halign(gtk::Align::Center);
+        sp.set_child(Some(&pill));
+        let pg = stack.add_titled(&page_wrap(&sp), Some(id), tr(key).as_str());
+        pg.set_icon_name(icon);
+        stack_pages.push((id.to_string(), tr(key), icon.to_string()));
+    }
+
+    // ---------- sidebar ----------
     let sidebar_list = gtk::ListBox::new();
     sidebar_list.set_selection_mode(gtk::SelectionMode::Single);
     sidebar_list.add_css_class("navigation-sidebar");
-    for (title, icon) in [
-        (t!("nav-overview"), "view-grid-symbolic"),
-        (t!("nav-gpu"), "video-display-symbolic"),
-        (t!("nav-fan"), "cpu-symbolic"),
-        (t!("nav-power"), "battery-symbolic"),
-        (t!("nav-touchbar"), "input-keyboard-symbolic"),
-        (t!("nav-touchid"), "dialog-password-symbolic"),
-        (t!("nav-touchpad"), "input-touchpad-symbolic"),
-        (t!("nav-audio"), "audio-speakers-symbolic"),
-    ] {
-        sidebar_list.append(&nav_row(&title, icon));
+    let page_names: Vec<String> = stack_pages.iter().map(|(_, t, _)| t.clone()).collect();
+    let icon_names: Vec<String> = stack_pages.iter().map(|(_, _, i)| i.clone()).collect();
+    for (title, icon) in page_names.iter().zip(icon_names.iter()) {
+        sidebar_list.append(&nav_row(title, icon));
+    }
+    let stack_names: Vec<String> = stack_pages.iter().map(|(n, _, _)| n.clone()).collect();
+    {
+        let st = stack.clone();
+        sidebar_list.connect_row_selected(move |_list, row| {
+            if let Some(row) = row {
+                let idx = row.index();
+                if let Some(name) = stack_names.get(idx as usize) {
+                    st.set_visible_child_name(name);
+                }
+            }
+        });
     }
     let scroller = gtk::ScrolledWindow::new();
     scroller.set_policy(gtk::PolicyType::Never, gtk::PolicyType::Automatic);
     scroller.set_child(Some(&sidebar_list));
     let sidebar_toolbar = ToolbarView::new();
-    sidebar_toolbar.add_top_bar(&adw::HeaderBar::new());
+    let sidebar_header = adw::HeaderBar::new();
+    let sb_title = gtk::Label::builder().label(tr("app-title")).build();
+    sb_title.add_css_class("title-4");
+    sidebar_header.set_title_widget(Some(&sb_title));
+    sidebar_toolbar.add_top_bar(&sidebar_header);
     sidebar_toolbar.set_content(Some(&scroller));
-    let sidebar_page = adw::NavigationPage::new(&sidebar_toolbar, "Sidebar");
-    split.set_sidebar(Some(&sidebar_page));
 
-    let content_page = gtk::Box::new(gtk::Orientation::Vertical, 0);
-    content_page.append(
-        &gtk::Label::builder()
-            .label("Overview (placeholder)")
-            .vexpand(true)
-            .build(),
-    );
+    // ---------- content ----------
+    let toast_overlay = adw::ToastOverlay::new();
+    toast_overlay.set_child(Some(&stack));
     let content_toolbar = ToolbarView::new();
     content_toolbar.add_top_bar(&header);
-    content_toolbar.set_content(Some(&content_page));
-    let content_page_adw = adw::NavigationPage::new(&content_toolbar, "Content");
-    split.set_content(Some(&content_page_adw));
+    content_toolbar.set_content(Some(&toast_overlay));
 
-    win.set_content(Some(&split));
+    let split = NavigationSplitView::new();
+    split.set_sidebar(Some(&adw::NavigationPage::new(&sidebar_toolbar, "Sidebar")));
+    split.set_content(Some(&adw::NavigationPage::new(&content_toolbar, "Content")));
+    split.set_sidebar_width_fraction(0.25);
+    split.set_min_sidebar_width(220.0);
+
+    // <600sp: collapsed sidebar (AdwBreakpoint; ViewSwitcherSidebar is 1.6-only).
+    let bp = adw::Breakpoint::new(adw::BreakpointCondition::new_length(
+        adw::BreakpointConditionLengthType::MaxWidth,
+        600.0,
+        adw::LengthUnit::Sp,
+    ));
+    bp.add_setter(&split, "collapsed", Some(&true.to_value()));
+    let bpbin = adw::BreakpointBin::builder()
+        .width_request(360)
+        .height_request(360)
+        .build();
+    bpbin.add_breakpoint(bp);
+    bpbin.set_child(Some(&split));
+    win.set_content(Some(&bpbin));
+    *state.toast_overlay.borrow_mut() = Some(toast_overlay);
+}
+
+/// Make the app icon findable: dev = assets/ next to the binary,
+/// installed = hicolor theme (installed by M10).
+fn register_icon_theme() {
+    let theme = gtk::IconTheme::for_display(&gdk::Display::default().unwrap());
+    if let Ok(exe) = std::env::current_exe() {
+        if let Some(dir) = exe.parent().and_then(|p| p.parent()).map(|p| p.join("assets")) {
+            if dir.is_dir() {
+                theme.add_search_path(&dir);
+            }
+        }
+    }
+}
+
+/// Load assets/styles.css at application CSS priority (design system).
+fn load_styles_css() {
+    let css = include_str!("../assets/styles.css");
+    let provider = gtk::CssProvider::new();
+    provider.load_from_string(css);
+    if let Some(display) = gdk::Display::default() {
+        gtk::style_context_add_provider_for_display(
+            &display,
+            &provider,
+            gtk::STYLE_PROVIDER_PRIORITY_APPLICATION,
+        );
+    }
+}
+
+pub fn build_shell(app: &adw::Application, fullscreen: bool) {
+    let state = Rc::new(AppState {
+        config: RefCell::new(AppConfig::load()),
+        ..Default::default()
+    });
+
+    let win = Window::builder().application(app).build();
+    win.set_icon_name(Some("de.t2center.App"));
+    win.set_default_size(1050, 700);
+    *state.window.borrow_mut() = Some(win.clone());
+
+    build_content(&state, &win);
+    if fullscreen {
+        win.fullscreen();
+    }
     win.present();
+    // AppState intentionally shares a refcycle with window callbacks; the app
+    // quits on window destroy (GTK destroys the window regardless of the ref).
+    let _ = state;
 }
 
 pub fn run() {
@@ -77,10 +260,46 @@ pub fn run() {
         .application_id("de.t2center.App")
         .build();
     app.connect_activate(|app| {
-        let cfg = AppConfig::load();
+        let mut cfg = AppConfig::load();
+        // Test hooks for screenshot QA (env-only; never touch user config).
+        if let Ok(t) = std::env::var("T2CENTER_TEST_THEME") {
+            cfg.theme = t;
+        }
+        if let Ok(l) = std::env::var("T2CENTER_TEST_LANG") {
+            cfg.language = l;
+        }
+        let fullscreen = std::env::var("T2CENTER_TEST_FULLSCREEN").is_ok();
+        let test_accent = std::env::var("T2CENTER_TEST_ACCENT").ok();
+        let open_settings = std::env::var("T2CENTER_TEST_OPEN_SETTINGS").is_ok();
         let lang = crate::i18n::detect_language(&cfg.language);
         rust_i18n::set_locale(lang);
-        build_shell(app);
+        crate::theme::apply_scheme(&cfg);
+        crate::theme::apply_accent(&cfg);
+        load_styles_css();
+        register_icon_theme();
+        build_shell(app, fullscreen);
+        if let Some(hex) = test_accent {
+            // test-only accent override, never persisted
+            let cfg2 = AppConfig { accent: hex, ..Default::default() };
+            crate::theme::apply_accent(&cfg2);
+        }
+        if open_settings {
+            let app2 = app.clone();
+            gtk::glib::timeout_add_local_once(std::time::Duration::from_millis(900), move || {
+                // open via the app's settings button path: find window
+                for w in app2.windows() {
+                    if let Some(win) = w.downcast_ref::<adw::Window>() {
+                        let st = std::rc::Rc::new(crate::app::AppState {
+                            config: std::cell::RefCell::new(AppConfig::load()),
+                            ..Default::default()
+                        });
+                        let dlg = crate::ui::settings::build(&st);
+                        dlg.present(Some(win));
+                        break;
+                    }
+                }
+            });
+        }
     });
     let _ = app.run();
 }

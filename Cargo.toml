@@ -6,7 +6,7 @@ description = "T2 Center — control center for Linux on Apple T2 Macs"
 license = "MIT"
 
 [dependencies]
-gtk = { package = "gtk4", version = "0.9" }
+gtk = { package = "gtk4", version = "0.9", features = ["v4_14"] }
 adw = { package = "libadwaita", version = "0.7", features = ["v1_5"] }
 rust-i18n = "3"
 serde = { version = "1", features = ["derive"] }

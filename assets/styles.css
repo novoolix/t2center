@@ -1,0 +1,90 @@
+/* T2 Center design system — GTK4 (4.14) CSS.
+   GTK 4.14 has NO var()/color-mix() support (parser errors) — named colors
+   (@name, @define-color) and alpha() are the correct primitives, matching
+   libadwaita 1.5 internals. No GTK3-isms, no filter:brightness.
+   Card surfaces come from the libadwaita `.card` class; we only add motion. */
+
+/* ---------- cards: hover lift ---------- */
+.t2-card {
+    border-radius: 12px;
+    transition: box-shadow 200ms ease, transform 200ms ease;
+}
+.t2-card:hover,
+.t2-card-force-hover {
+    transform: translateY(-1px);
+    box-shadow: 0 4px 12px alpha(black, 0.25);
+}
+.t2-card:active,
+.t2-card-force-hover:active {
+    transform: translateY(0) scale(0.99);
+    box-shadow: 0 1px 3px alpha(black, 0.2);
+}
+
+/* big sensor numbers */
+.t2-value {
+    font-size: 2.2em;
+    font-weight: 800;
+}
+.t2-unit {
+    color: alpha(@window_fg_color, 0.55);
+    font-weight: 600;
+}
+
+/* ---------- status pills ---------- */
+.t2-pill {
+    border-radius: 999px;
+    padding: 3px 10px;
+    font-size: 0.75em;
+    font-weight: 700;
+}
+.t2-pill-accent {
+    color: @accent_fg_color;
+    background-color: @accent_bg_color;
+}
+.t2-pill-ok {
+    color: @window_fg_color;
+    background-color: alpha(@green_3, 0.35);
+}
+.t2-pill-warn {
+    color: @window_fg_color;
+    background-color: alpha(@yellow_2, 0.4);
+}
+.t2-pill-off {
+    color: alpha(@window_fg_color, 0.75);
+    background-color: alpha(@window_fg_color, 0.12);
+}
+
+/* ---------- sidebar polish ---------- */
+list.navigation-sidebar row {
+    border-radius: 8px;
+    margin: 2px 8px;
+    padding: 4px 6px;
+    transition: background-color 150ms ease;
+}
+list.navigation-sidebar row:hover:not(:selected) {
+    background-color: alpha(@accent_bg_color, 0.12);
+}
+
+/* ---------- accent swatches in Settings ---------- */
+.t2-swatch {
+    min-width: 26px;
+    min-height: 26px;
+    padding: 0;
+    border-radius: 999px;
+    border: 2px solid alpha(@window_fg_color, 0.25);
+    transition: transform 150ms ease, border-color 150ms ease;
+}
+.t2-swatch:hover {
+    transform: scale(1.12);
+    border-color: @accent_bg_color;
+}
+
+/* ---------- info popover text ---------- */
+.t2-popover-text {
+    margin: 10px 12px;
+}
+
+/* ---------- header quick-theme button ---------- */
+.t2-theme-btn {
+    min-width: 34px;
+}

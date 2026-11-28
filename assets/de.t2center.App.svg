@@ -1,0 +1,30 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 128 128" width="128" height="128">
+  <defs>
+    <linearGradient id="bg" x1="0" y1="0" x2="0" y2="1">
+      <stop offset="0" stop-color="#3d3d3d"/>
+      <stop offset="1" stop-color="#1f1f1f"/>
+    </linearGradient>
+  </defs>
+  <rect x="8" y="8" width="112" height="112" rx="26" fill="url(#bg)"/>
+  <rect x="8" y="8" width="112" height="112" rx="26" fill="none" stroke="#000" stroke-opacity=".35" stroke-width="2"/>
+  <!-- fan -->
+  <g transform="translate(42 44)">
+    <circle r="17" fill="#4a4a4a"/>
+    <g fill="#3584e4">
+      <path d="M0 -14 C6 -10 6 -3 0 0 C-3 -4 -3 -10 0 -14Z"/>
+      <path d="M12 7 C8 12 2 12 0 0 C5 -1 10 -3 12 7Z" transform="rotate(0)"/>
+      <path d="M-12 7 C-14 -3 -8 -5 -3 -4 C-2 2 -6 6 -12 7Z"/>
+    </g>
+    <circle r="4.5" fill="#ddd"/>
+  </g>
+  <!-- thermometer -->
+  <g transform="translate(86 52)">
+    <rect x="-5" y="-24" width="10" height="34" rx="5" fill="#e01b24"/>
+    <circle cy="14" r="9" fill="#e01b24"/>
+    <rect x="-2.5" y="-18" width="5" height="26" rx="2.5" fill="#ff7800"/>
+  </g>
+  <!-- bolt -->
+  <path d="M60 78 l-14 26 h10 l-6 20 20 -28 h-10 l8 -18z" fill="#f6d32b"/>
+  <!-- T2 -->
+  <text x="24" y="106" font-family="sans-serif" font-size="20" font-weight="800" fill="#ffffff">T2</text>
+</svg>
