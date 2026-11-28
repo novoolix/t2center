@@ -100,7 +100,16 @@ pub fn gather() -> Vec<(&'static str, String, &'static str)> {
     out.push(("sp-igpu", igpu, "sp-igpu-body"));
 
     // dGPU + VRAM size from BAR (BAR2 is usually VRAM aperture on Navi)
-    let (dgpu_present, dgpu_name, dgpu_off) = crate::sensors::dgpu_state();
+    let (dgpu_present, dgpu_power, dgpu_off) = crate::sensors::dgpu_state();
+    // resolve the AMD dGPU's real name via lspci (sensors only gives power state)
+    let dgpu_name = cmd("lspci", &["-nn"])
+        .and_then(|all| {
+            all.lines()
+                .find(|l| l.contains("([1002:"))
+                .map(|l| l.split(": ").nth(1).unwrap_or("").trim().to_string())
+        })
+        .filter(|n| !n.is_empty())
+        .unwrap_or_else(|| if dgpu_power.is_empty() { String::new() } else { dgpu_power.clone() });
     // resource lines: 0=header, 1=Region0, 2=Region1, 3=Region2 (VRAM aperture).
     // While the dGPU is muxed off its BARs read as 0, so only show a real size.
     let bar2 = read("/sys/bus/pci/devices/0000:03:00.0/resource")

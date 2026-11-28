@@ -57,9 +57,12 @@ pub fn run_helper(name: &str, args: &[&str]) -> PrivResult {
         Ok(out) => PrivResult {
             ok: {
                 if !out.status.success() {
+                    // only the subcommand + exit + stderr (never full args:
+                    // reports get shared by users; keep argv out of them)
                     crate::diag::log_error(&format!(
-                        "helper {name} {:?}: {}",
-                        args,
+                        "helper {name} {} failed (exit {:?}): {}",
+                        args.first().copied().unwrap_or(""),
+                        out.status.code(),
                         String::from_utf8_lossy(&out.stderr).trim()
                     ));
                 }

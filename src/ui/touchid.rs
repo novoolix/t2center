@@ -152,10 +152,16 @@ pub fn build(state: &Rc<AppState>) -> gtk::Widget {
                     return glib::ControlFlow::Break;
                 }
                 if started.elapsed().as_secs() > 45 {
-                    // don't leave a zombie holder on the sensor
+                    // don't leave a zombie holder on the sensor: SIGKILL +
+                    // bounded reap (max ~0.5 s) so the main loop can't freeze
                     if let Some(ch) = child.borrow_mut().as_mut() {
                         let _ = ch.kill();
-                        let _ = ch.wait();
+                        for _ in 0..50 {
+                            if ch.try_wait().map(|s| s.is_some()).unwrap_or(true) {
+                                break;
+                            }
+                            std::thread::sleep(std::time::Duration::from_millis(10));
+                        }
                     }
                     st5.toast(&tr("ti-enroll-fail"));
                     return glib::ControlFlow::Break;

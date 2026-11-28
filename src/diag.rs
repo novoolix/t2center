@@ -127,8 +127,8 @@ pub fn install_gtk_capture() {
                 level,
                 glib::LogLevel::Message | glib::LogLevel::Warning | glib::LogLevel::Critical | glib::LogLevel::Error
             );
-            if !captured {
-                // debug/info etc: leave to the default writer
+            // user turned logging off: keep GLib's default behaviour entirely
+            if !captured || LEVEL.load(Ordering::Relaxed) == LEVEL_OFF {
                 return glib::LogWriterOutput::Unhandled;
             }
             let msg = fields
@@ -150,7 +150,9 @@ pub fn install_gtk_capture() {
             // mirror to stderr so console runs stay loud
             eprintln!("[{kind}] {msg}");
             glib::LogWriterOutput::Handled
-        });    });
+        });
+    });
+
 }
 
 #[cfg(test)]
