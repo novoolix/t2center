@@ -247,9 +247,16 @@ pub fn cpu_freq_bounds_ghz() -> Option<(f64, f64)> {
     for n in names {
         let base = format!("/sys/devices/system/cpu/{n}/cpufreq");
         // cpufreq values are kHz: 800000 kHz = 0.8 GHz
+        // scaling_max_freq = the governor's CURRENT ceiling (battery/TDP
+        // throttled), matching what scaling_cur_freq can actually reach;
+        // cpuinfo_max_freq only as fallback -> axis top stays honest so the
+        // curve does not stick in the lower third under throttling.
+        let hi = read_trimmed(&format!("{base}/scaling_max_freq"))
+            .and_then(|v| v.parse::<f64>().ok())
+            .or_else(|| read_trimmed(&format!("{base}/cpuinfo_max_freq")).and_then(|v| v.parse::<f64>().ok()));
         let (Some(lo), Some(hi)) = (
             read_trimmed(&format!("{base}/scaling_min_freq")).and_then(|v| v.parse::<f64>().ok()),
-            read_trimmed(&format!("{base}/cpuinfo_max_freq")).and_then(|v| v.parse::<f64>().ok()),
+            hi,
         ) else {
             continue;
         };
