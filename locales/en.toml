@@ -242,7 +242,7 @@ ad-applied = "DSP settings applied — audio server restarted"
 # reset+advisories
 adv-group = "Checkups"
 adv-inverted = "Fan curve broken: start temperature is at or above the full-speed temperature — the fan never spins up properly."
-adv-fullspeed = "'Always full speed' is on for a fan — constant max noise and battery drain while the CPU is capped anyway."
+adv-fullspeed = "'Always full speed' is on for a fan — constant max noise and battery drain."
 adv-perf-latefan = "CPU is uncapped (turbo + ≥90 %) but the fans only start at ≥70 °C — expect thermal throttling in this thin chassis."
 adv-cap-fullfan = "CPU is capped hard (≤20 W) while the fans run full/very early — extra noise and battery use for nothing."
 pw-reset = "Restore factory defaults"

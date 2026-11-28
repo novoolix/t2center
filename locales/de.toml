@@ -242,7 +242,7 @@ ad-applied = "DSP-Einstellungen angewendet — Audioserver neu gestartet"
 # reset+advisories
 adv-group = "Prüfungen"
 adv-inverted = "Lüfterkurve kaputt: Starttemperatur liegt auf/über der Vollgas-Temperatur — der Lüfter dreht nie richtig hoch."
-adv-fullspeed = "„Immer volle Drehzahl“ ist bei einem Lüfter an — dauerhaft Max-Lärm und Akkuverbrauch, obwohl die CPU ohnehin gedeckelt ist."
+adv-fullspeed = "„Immer volle Drehzahl“ ist bei einem Lüfter an — dauerhaft Max-Lärm und Akkuverbrauch."
 adv-perf-latefan = "CPU ist ungedeckelt (Turbo + ≥90 %), aber die Lüfter starten erst ab ≥70 °C — bei diesem flachen Gehäuse droht Drosselung."
 adv-cap-fullfan = "CPU ist hart gedeckelt (≤20 W), aber die Lüfter laufen voll/sehr früh — unnützer Lärm und Akkuverbrauch."
 pw-reset = "Werkseinstellungen wiederherstellen"
