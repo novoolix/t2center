@@ -192,10 +192,7 @@ pub fn battery_info() -> Option<BattInfo> {
         } else if power_w.abs() > 0.1 {
             // battery-reported charge watt only — the AC adapter reading
             // includes system draw and would fake a too-short time
-            let gap = match energy_full_wh {
-                Some(full) => full - energy_now_wh,
-                None => return None,
-            };
+            let gap = energy_full_wh? - energy_now_wh;
             // guard band: energy_now can exceed energy_full -> no real gap,
             // no fake "1 min". CV-phase current taper inflates the estimate
             // -> 12 h sanity cap.
