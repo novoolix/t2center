@@ -12,4 +12,20 @@
     <annotate key="org.freedesktop.policykit.exec.path">/usr/local/lib/t2center/helpers/t2center-power-apply.sh</annotate>
     <annotate key="org.freedesktop.policykit.exec.allow_gui">true</annotate>
   </action>
+  <action id="de.t2center.App.fan-apply">
+    <description>Apply T2 Center fan curve</description>
+    <description xml:lang="de">Lüfterkurve in T2 Center anwenden</description>
+    <message>Authentication is required to change fan control settings</message>
+    <message xml:lang="de">Authentifizierung ist erforderlich, um die Lüftersteuerung zu ändern</message>
+    <annotate key="org.freedesktop.policykit.exec.path">/usr/local/lib/t2center/helpers/t2center-fan-apply.sh</annotate>
+    <annotate key="org.freedesktop.policykit.exec.allow_gui">true</annotate>
+  </action>
+  <action id="de.t2center.App.touchbar-apply">
+    <description>Apply T2 Center Touch Bar layout</description>
+    <description xml:lang="de">Touch-Bar-Belegung in T2 Center anwenden</description>
+    <message>Authentication is required to change the Touch Bar configuration</message>
+    <message xml:lang="de">Authentifizierung ist erforderlich, um die Touch-Bar-Konfiguration zu ändern</message>
+    <annotate key="org.freedesktop.policykit.exec.allow_gui">true</annotate>
+    <annotate key="org.freedesktop.policykit.exec.path">/usr/local/lib/t2center/helpers/t2center-touchbar-apply.sh</annotate>
+  </action>
 </policyconfig>

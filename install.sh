@@ -1,0 +1,26 @@
+#!/usr/bin/env bash
+# T2 Center installer. Run as root: sudo bash install.sh
+# Layout:
+#   /usr/local/bin/t2center                      binary
+#   /usr/local/lib/t2center/helpers/*.sh         privileged helpers (pkexec)
+#   /usr/share/polkit-1/actions/de.t2center.App.policy
+#   /usr/share/applications/de.t2center.App.desktop
+#   /usr/share/icons/hicolor/scalable/apps/de.t2center.App.svg
+set -eu
+cd "$(dirname "$0")"
+
+BIN=target/release/t2center
+[ -x "$BIN" ] || { echo "build first: cargo build --release" >&2; exit 1; }
+
+install -Dm 755 "$BIN" /usr/local/bin/t2center
+install -d /usr/local/lib/t2center/helpers
+install -m 755 helpers/t2center-fan-apply.sh /usr/local/lib/t2center/helpers/
+install -m 755 helpers/t2center-power-apply.sh /usr/local/lib/t2center/helpers/
+install -m 755 helpers/t2center-touchbar-apply.sh /usr/local/lib/t2center/helpers/
+install -Dm 644 helpers/de.t2center.App.policy /usr/share/polkit-1/actions/de.t2center.App.policy
+install -Dm 644 assets/de.t2center.App.desktop /usr/share/applications/de.t2center.App.desktop
+install -Dm 644 assets/de.t2center.App.svg /usr/share/icons/hicolor/scalable/apps/de.t2center.App.svg
+
+update-desktop-database /usr/share/applications 2>/dev/null || true
+gtk-update-icon-cache -q /usr/share/icons/hicolor 2>/dev/null || true
+echo "INSTALLED bin=/usr/local/bin/t2center helpers=3 policy=1 desktop=1 icon=1"
