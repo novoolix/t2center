@@ -220,7 +220,7 @@ pub fn build() -> gtk::Widget {
     let batt = Rc::new(LiveCard::new("dash-card-batt", "Wh"));
     // axis is set from capacity at first tick (0..full Wh) so the curve
     // shows the same quantity as the big Wh label
-    batt.fixed_scale.replace(Some((0.0, 100.0)));
+    // capacity axis arrives with the first real tick (None -> auto range)
     let gpu = Rc::new(LiveCard::new("dash-card-gpu", ""));
 
     // Fan cards follow the HARDWARE: the T2 hwmon exposes one fanN_input per
@@ -298,11 +298,17 @@ fn refresh_tick(cards: &Cards) {
     match sensors::cpu_package_temp() {
         Some(t) => {
             let (pk, pc) = temp_pill(t);
-            // honest axis: re-derive bounds each tick so a hot day (>100 C)
-            // does not saturate the sparkline at the initial 20..100 guess
-            let lo = t.min(20.0);
-            let hi = t.max(100.0);
-            temp.fixed_scale.replace(Some((lo, hi)));
+            // honest axis with HYSTERESIS: bounds only expand when a sample
+            // leaves them, so jitter at a limit cannot make the curve
+            // rescale every tick (vertical flicker).
+            {
+                let cur = temp.fixed_scale.borrow();
+                let (lo, hi) = cur.unwrap_or((20.0, 100.0));
+                let lo = lo.min(t);
+                let hi = hi.max(t);
+                drop(cur);
+                temp.fixed_scale.replace(Some((lo, hi)));
+            }
             temp.set(&format!("{t:.0}"), "°C", pk, pc, Some(t));
         }
         None => temp.set("–", "°C", "pill-na", "t2-pill-off", None),
@@ -375,7 +381,10 @@ fn refresh_tick(cards: &Cards) {
                 Some(f) => format!("{} {:.1} Wh", tr("dash-batt-full-of"), f),
                 None => tr("dash-batt-full-of").to_string(),
             };
-            batt.subtitle.set_text(&format!("{full_txt}{wear} · {soh}{est}"));
+            // one fact once: SoH% implies wear% -> drop the wear segment
+            // (user: no doubled values); keeps caption ~1-2 wrapped lines
+            let _ = wear;
+            batt.subtitle.set_text(&format!("{full_txt} · {soh}{est}"));
             match b.energy_full_wh {
                 Some(f) => batt.fixed_scale.replace(Some((0.0, f.max(1.0)))),
                 None => batt.fixed_scale.replace(None),

@@ -123,7 +123,6 @@ pub fn battery() -> Option<(u32, String)> {
 /// macsmc, so we compute it ourselves when the driver does not fill it).
 #[derive(Clone, Debug)]
 pub struct BattInfo {
-    pub cap: u32,
     pub status: String,
     pub energy_now_wh: f64,
     pub energy_full_wh: Option<f64>,
@@ -158,7 +157,6 @@ pub fn soh_grade(soh_pct: f64) -> &'static str {
 
 pub fn battery_info() -> Option<BattInfo> {
     let base = "/sys/class/power_supply/macsmc-battery";
-    let cap = read_i64(&format!("{base}/capacity"))? as u32;
     let status = read_trimmed(&format!("{base}/status")).unwrap_or_else(|| "Unknown".into());
     let energy_now_wh = read_i64(&format!("{base}/energy_now"))? as f64 / 1_000_000.0;
     // energy_full==0 is an uncalibrated placeholder, not a capacity
@@ -193,8 +191,14 @@ pub fn battery_info() -> Option<BattInfo> {
             // battery-reported charge watt only — the AC adapter reading
             // includes system draw and would fake a too-short time
             let gap = energy_full_wh.unwrap() - energy_now_wh;
-            // CV-phase current taper can inflate this wildly -> 12 h sanity cap
-            Some(((gap / power_w * 60.0).clamp(1.0, 720.0)) as i64)
+            // guard band: energy_now can exceed energy_full -> no real gap,
+            // no fake "1 min". CV-phase current taper inflates the estimate
+            // -> 12 h sanity cap.
+            if gap <= 0.0 {
+                None
+            } else {
+                Some((gap / power_w * 60.0).clamp(1.0, 720.0) as i64)
+            }
         } else {
             None
         }
@@ -212,7 +216,6 @@ pub fn battery_info() -> Option<BattInfo> {
     // 0 min is a sysfs placeholder, not an estimate -> show nothing
     let minutes_left = minutes_left.filter(|m| *m > 0);
     Some(BattInfo {
-        cap,
         status,
         energy_now_wh,
         energy_full_wh,
