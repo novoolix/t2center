@@ -139,7 +139,7 @@ pub fn gather() -> Vec<(&'static str, String, &'static str)> {
                 Some(end.saturating_sub(start) + 1)
             })
         })
-        .filter(|span| *span > 0)
+        .filter(|span| *span > 1) // disabled BAR (start==end) yields span 1 -> drop
         .map(|span| {
             let gib = span as f64 / (1024.0 * 1024.0 * 1024.0);
             if gib >= 1.0 {
