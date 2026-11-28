@@ -21,7 +21,8 @@ fn main() {
     let soh = match b.soh_pct { Some(v) => format!("{:.0} % {}", v, t2center::i18n::tr(t2center::sensors::soh_grade(v))), None => t2center::i18n::tr("pill-na").to_string() };
     let full_txt = match b.energy_full_wh {
         Some(f) => format!("{} {:.1} Wh", t2center::i18n::tr("dash-batt-full-of"), f),
-        None => t2center::i18n::tr("dash-batt-full-of").to_string(),
+        None => String::new(),
     };
-    println!("SUB: {full_txt} · {soh}{est}");
+    let head = if full_txt.is_empty() { String::new() } else { format!("{full_txt} · ") };
+    println!("SUB: {head}{soh}{est}");
 }
