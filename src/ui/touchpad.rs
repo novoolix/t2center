@@ -107,6 +107,19 @@ pub fn build(state: &Rc<AppState>) -> gtk::Widget {
     speed.set_value(st.double("speed"));
     speed.set_hexpand(true);
     speed.set_size_request(220, -1);
+    // always-visible readout: "slow <-o-> fast" plus percent offset
+    let speed_val = gtk::Label::builder()
+        .label(format!("{:+.0} %", st.double("speed") * 100.0))
+        .build();
+    speed_val.add_css_class("t2-slider-value");
+    speed_val.set_width_chars(6);
+    speed_val.set_xalign(1.0);
+    {
+        let sv = speed_val.clone();
+        speed.connect_value_changed(move |s| {
+            sv.set_text(&format!("{:+.0} %", s.value() * 100.0));
+        });
+    }
     let (speed_info_btn, speed_pop) = info::info_button_ex("tp-speed-body", false);
     let speed_row = {
         let r = adw::ActionRow::builder()
@@ -114,6 +127,7 @@ pub fn build(state: &Rc<AppState>) -> gtk::Widget {
             .subtitle(tr("tp-speed-caption"))
             .build();
         r.add_suffix(&speed_info_btn);
+        r.add_suffix(&speed_val);
         speed.set_valign(gtk::Align::Center);
         r.add_suffix(&speed);
         r

@@ -1,6 +1,6 @@
 //! Application shell: AdwApplicationWindow + AdwToolbarView + AdwNavigationSplitView.
 use crate::config::AppConfig;
-use crate::ui::{dashboard, power, settings, touchpad};
+use crate::ui::{dashboard, fan, power, settings, touchpad};
 use adw::prelude::*;
 use adw::{NavigationSplitView, ToolbarView, Window};
 use gtk::gdk;
@@ -169,6 +169,8 @@ fn build_content(state: &Rc<AppState>, win: &Window) {
             "touchpad" => page_wrap(&touchpad::build(state)).upcast(),
             // M4: power dashboard (status live; presets via pkexec helper).
             "power" => page_wrap(&power::build(state)).upcast(),
+            // M5: fan curve editor (pkexec helper writes t2fand.conf).
+            "fan" => page_wrap(&fan::build(state)).upcast(),
             _ => {
                 let sp = adw::StatusPage::builder()
                     .title(tr(key))

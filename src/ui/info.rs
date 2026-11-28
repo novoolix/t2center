@@ -58,3 +58,23 @@ pub fn caption(text_key: &str) -> gtk::Label {
     lbl.add_css_class("dim-label");
     lbl
 }
+
+/// QA helper: depth-first search for a button with the given CSS class and
+/// emit a click on it (used by the headless apply-path hooks).
+pub fn click_button_by_class(root: &gtk::Widget, cls: &str) -> bool {
+    if let Some(b) = root.downcast_ref::<gtk::Button>() {
+        if b.has_css_class(cls) {
+            b.emit_clicked();
+            return true;
+        }
+    }
+    let mut child = root.first_child();
+    while let Some(w) = child {
+        let next = w.next_sibling();
+        if click_button_by_class(&w.upcast(), cls) {
+            return true;
+        }
+        child = next;
+    }
+    false
+}

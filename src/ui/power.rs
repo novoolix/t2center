@@ -11,26 +11,6 @@ use adw::prelude::*;
 use gtk::glib;
 use std::rc::Rc;
 
-/// QA helper: depth-first search for a button with the given CSS class and
-/// emit a click on it (used by the headless apply-path hook).
-fn click_button_by_class(root: &gtk::Widget, cls: &str) -> bool {
-    if let Some(b) = root.downcast_ref::<gtk::Button>() {
-        if b.has_css_class(cls) {
-            b.emit_clicked();
-            return true;
-        }
-    }
-    let mut child = root.first_child();
-    while let Some(w) = child {
-        let next = w.next_sibling();
-        if click_button_by_class(&w.upcast(), cls) {
-            return true;
-        }
-        child = next;
-    }
-    false
-}
-
 fn kv_row(title_key: &str, caption_key: &str) -> (adw::ActionRow, gtk::Label) {
     let row = adw::ActionRow::builder()
         .title(tr(title_key))
@@ -89,14 +69,14 @@ fn preset_row(state: &Rc<AppState>, key: &str, preset: &'static str) -> (adw::Ac
                 // AlertDialog has no programmatic respond(); click the
                 // suggested ("Apply") response button, retrying until the
                 // dialog's native surface has mapped its buttons.
-                let a2 = alert.clone().upcast::<gtk::Widget>();
+                let a2 = alert.clone();
                 let attempts = std::rc::Rc::new(std::cell::Cell::new(0u32));
                 gtk::glib::timeout_add_local(
                     std::time::Duration::from_millis(300),
                     move || {
                         let n = attempts.get();
                         attempts.set(n + 1);
-                        if click_button_by_class(&a2, "suggested-action") || n > 10 {
+                        if crate::ui::fan::respond_alert(&a2, "apply") || n > 10 {
                             return glib::ControlFlow::Break;
                         }
                         glib::ControlFlow::Continue

@@ -186,6 +186,82 @@ pub fn package_power_w() -> Option<f64> {
     Some(de / 1e6 / dt)
 }
 
+/// Parsed /etc/t2fand.conf (per-fan curve settings). Missing file -> defaults.
+#[derive(Clone, Debug, PartialEq)]
+pub struct FanCfg {
+    pub low_temp: i32,
+    pub high_temp: i32,
+    pub speed_curve: String, // linear|exponential|logarithmic
+    pub always_full_speed: bool,
+}
+
+impl Default for FanCfg {
+    fn default() -> Self {
+        Self {
+            low_temp: 65,
+            high_temp: 85,
+            speed_curve: "logarithmic".into(),
+            always_full_speed: false,
+        }
+    }
+}
+
+/// Minimal ini reader for the two known fan sections.
+pub fn fan_conf() -> Option<(FanCfg, FanCfg)> {
+    let text = fs::read_to_string("/etc/t2fand.conf").ok()?;
+    let mut out: [Option<FanCfg>; 2] = [None, None];
+    let mut cur: Option<&mut Option<FanCfg>> = None;
+    // borrow-checker-friendly: two passes over lines
+    let mut section = String::new();
+    let mut vals: [Vec<(String, String)>; 2] = Default::default();
+    for line in text.lines() {
+        let l = line.trim();
+        if l.starts_with('[') && l.ends_with(']') {
+            section = l[1..l.len() - 1].to_lowercase();
+        } else if let Some((k, v)) = l.split_once('=') {
+            let idx = match section.as_str() {
+                "fan1" => 0,
+                "fan2" => 1,
+                _ => continue,
+            };
+            vals[idx].push((k.trim().to_string(), v.trim().to_string()));
+        }
+    }
+    let _ = &mut cur;
+    for idx in 0..2 {
+        if vals[idx].is_empty() {
+            return None;
+        }
+        let mut cfg = FanCfg::default();
+        for (k, v) in &vals[idx] {
+            match k.as_str() {
+                "low_temp" => cfg.low_temp = v.parse().unwrap_or(cfg.low_temp),
+                "high_temp" => cfg.high_temp = v.parse().unwrap_or(cfg.high_temp),
+                "speed_curve" => cfg.speed_curve = v.clone(),
+                "always_full_speed" => cfg.always_full_speed = v == "true",
+                _ => {}
+            }
+        }
+        out[idx] = Some(cfg);
+    }
+    Some((out[0].clone()?, out[1].clone()?))
+}
+
+/// fan*_min / fan*_max rpm bounds for live scale ranges.
+pub fn fan_bounds() -> Vec<(u32, u32)> {
+    let Some(dir) = hwmon_by_name("macsmc_hwmon") else {
+        return Vec::new();
+    };
+    [1u32, 2]
+        .iter()
+        .filter_map(|i| {
+            let mn = read_i64(&format!("{dir}/fan{i}_min"))? as u32;
+            let mx = read_i64(&format!("{dir}/fan{i}_max"))? as u32;
+            Some((mn, mx))
+        })
+        .collect()
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -203,6 +279,17 @@ mod tests {
     fn fan_rpms_shape() {
         let v = fan_rpms();
         assert!(v.len() <= 3);
+    }
+
+    #[test]
+    fn fan_conf_parses_or_none() {
+        if let Some((a, b)) = fan_conf() {
+            assert!(a.low_temp > 20 && a.low_temp < a.high_temp && a.high_temp < 110);
+            assert!(matches!(
+                b.speed_curve.as_str(),
+                "linear" | "exponential" | "logarithmic"
+            ));
+        }
     }
 
     #[test]
