@@ -100,19 +100,11 @@ fn nav_row(title: &str, icon_name: &str) -> (gtk::ListBoxRow, gtk::Label, gtk::B
 /// (re)build the window content: header, sidebar, stacked pages.
 fn build_content(state: &Rc<AppState>, win: &Window) {
     let header = adw::HeaderBar::new();
-    // name once, with the package version next to it
-    let title_box = gtk::Box::new(gtk::Orientation::Horizontal, 6);
+    // name once; the version moved to the sidebar top (user ask)
     let title_lbl = gtk::Label::builder().label(tr("app-title")).build();
     title_lbl.add_css_class("title-4");
     title_lbl.add_css_class("heading");
-    let ver_lbl = gtk::Label::builder()
-        .label(concat!("v", env!("CARGO_PKG_VERSION")))
-        .build();
-    ver_lbl.add_css_class("dim-label");
-    ver_lbl.set_valign(gtk::Align::Center);
-    title_box.append(&title_lbl);
-    title_box.append(&ver_lbl);
-    header.set_title_widget(Some(&title_box));
+    header.set_title_widget(Some(&title_lbl));
 
     // Quick light/dark/auto button (cycles) + settings button.
     let theme_btn = gtk::Button::builder()
@@ -244,6 +236,14 @@ fn build_content(state: &Rc<AppState>, win: &Window) {
     // empty bar only for height alignment with the content header —
     // the app name lives in the content header ALONE (was duplicated)
     let sidebar_header = adw::HeaderBar::new();
+    // version sits above the menu: thin, grey, smaller than before
+    let ver_lbl = gtk::Label::builder()
+        .label(concat!("v", env!("CARGO_PKG_VERSION")))
+        .build();
+    ver_lbl.add_css_class("dim-label");
+    ver_lbl.add_css_class("caption");
+    ver_lbl.set_halign(gtk::Align::Start);
+    sidebar_header.set_title_widget(Some(&ver_lbl));
     sidebar_toolbar.add_top_bar(&sidebar_header);
     sidebar_toolbar.set_content(Some(&scroller));
 
