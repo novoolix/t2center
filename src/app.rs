@@ -339,7 +339,15 @@ pub fn build_shell(app: &adw::Application, fullscreen: bool) {
 
     let win = Window::builder().application(app).build();
     win.set_icon_name(Some("de.t2center.App"));
-    win.set_default_size(1050, 700);
+    // QA hook: T2CENTER_TEST_SIZE=700x600 exercises narrow layouts (icon rail)
+    let (dw, dh) = match std::env::var("T2CENTER_TEST_SIZE").ok().and_then(|s| {
+        let mut it = s.split('x');
+        Some((it.next()?.parse::<i32>().ok()?, it.next()?.parse::<i32>().ok()?))
+    }) {
+        Some(v) => v,
+        None => (1050, 700),
+    };
+    win.set_default_size(dw, dh);
     *state.window.borrow_mut() = Some(win.clone());
 
     build_content(&state, &win);
