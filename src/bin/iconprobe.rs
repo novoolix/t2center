@@ -11,7 +11,7 @@ fn main() {
             }
         }
     }
-    for name in ["fan-symbolic", "gpu-symbolic", "touchbar-symbolic", "laptop-symbolic", "image-missing"] {
+    for name in ["t2-fan-symbolic", "t2-gpu-symbolic", "t2-laptop-symbolic", "image-missing"] {
         let p = theme.lookup_icon(name, &[name], 16, 1, gtk::TextDirection::None, gtk::IconLookupFlags::empty());
         println!("{name} => file={:?} icon_name={:?}", p.file(), p.icon_name());
     }

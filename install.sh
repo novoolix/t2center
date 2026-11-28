@@ -23,6 +23,7 @@ install -Dm 644 assets/hicolor/scalable/apps/de.t2center.App.svg /usr/share/icon
 # custom symbolic action icons (sidebar/nav) — the installed binary has no
 # repo ./assets next to it, so register_icon_theme() cannot find them;
 # install them into the system hicolor theme instead.
+shopt -s nullglob
 for svg in assets/hicolor/scalable/actions/*.svg; do
     install -Dm 644 "$svg" "/usr/share/icons/hicolor/scalable/actions/$(basename "$svg")"
 done

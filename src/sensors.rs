@@ -161,8 +161,10 @@ pub fn battery_info() -> Option<BattInfo> {
     let cap = read_i64(&format!("{base}/capacity"))? as u32;
     let status = read_trimmed(&format!("{base}/status")).unwrap_or_else(|| "Unknown".into());
     let energy_now_wh = read_i64(&format!("{base}/energy_now"))? as f64 / 1_000_000.0;
+    // energy_full==0 is an uncalibrated placeholder, not a capacity
     let energy_full_wh = read_i64(&format!("{base}/energy_full"))
-        .map(|v| v as f64 / 1_000_000.0);
+        .map(|v| v as f64 / 1_000_000.0)
+        .filter(|v| *v > 0.0);
     let design_wh = read_i64(&format!("{base}/energy_full_design"))
         .map(|v| v as f64 / 1_000_000.0);
     let power_w = read_i64(&format!("{base}/power_now"))
@@ -172,8 +174,10 @@ pub fn battery_info() -> Option<BattInfo> {
     let health = read_trimmed(&format!("{base}/health")).unwrap_or_else(|| "Unknown".into());
     // both readings must genuinely exist; guard band can push energy_full
     // over design -> cap SoH at 100, wear >= 0
+    // both readings must genuinely exist (energy_full==0 = uncalibrated, not
+    // "0% health"); guard band can push energy_full over design -> cap at 100
     let soh_raw = match (energy_full_wh, design_wh) {
-        (Some(f), Some(d)) if d > 0.0 => Some((f / d * 100.0).min(100.0)),
+        (Some(f), Some(d)) if d > 0.0 && f > 0.0 => Some((f / d * 100.0).clamp(1.0, 100.0)),
         _ => None,
     };
     let wear_pct = soh_raw.map(|soh| (100.0 - soh).clamp(0.0, 100.0));
@@ -189,7 +193,8 @@ pub fn battery_info() -> Option<BattInfo> {
             // battery-reported charge watt only — the AC adapter reading
             // includes system draw and would fake a too-short time
             let gap = energy_full_wh.unwrap() - energy_now_wh;
-            Some(((gap / power_w * 60.0).max(0.0)) as i64)
+            // CV-phase current taper can inflate this wildly -> 12 h sanity cap
+            Some(((gap / power_w * 60.0).clamp(1.0, 720.0)) as i64)
         } else {
             None
         }
@@ -198,8 +203,9 @@ pub fn battery_info() -> Option<BattInfo> {
         && !status.eq_ignore_ascii_case("Not charging")
     {
         Some(tte / 60)
-    } else if power_w > 0.1 && status.eq_ignore_ascii_case("Discharging") {
-        Some((energy_now_wh / power_w * 60.0).max(0.0) as i64)
+    } else if power_w.abs() > 0.1 && status.eq_ignore_ascii_case("Discharging") {
+        // magnitude: some drivers sign power_now negative on discharge
+        Some((energy_now_wh / power_w.abs() * 60.0).clamp(1.0, 1440.0) as i64)
     } else {
         None
     };
