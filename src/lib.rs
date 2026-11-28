@@ -4,6 +4,7 @@ rust_i18n::i18n!("locales", fallback = "en");
 pub mod app;
 pub mod config;
 pub mod i18n;
+pub mod privexec;
 pub mod sensors;
 pub mod theme;
 pub mod ui;

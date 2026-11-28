@@ -1,6 +1,6 @@
 //! Application shell: AdwApplicationWindow + AdwToolbarView + AdwNavigationSplitView.
 use crate::config::AppConfig;
-use crate::ui::{dashboard, settings, touchpad};
+use crate::ui::{dashboard, power, settings, touchpad};
 use adw::prelude::*;
 use adw::{NavigationSplitView, ToolbarView, Window};
 use gtk::gdk;
@@ -14,6 +14,9 @@ pub struct AppState {
     pub config: RefCell<AppConfig>,
     pub window: RefCell<Option<Window>>,
     pub toast_overlay: RefCell<Option<adw::ToastOverlay>>,
+    /// Live labels of the power page (weak: die on page rebuild).
+    power_labels: RefCell<Vec<(String, gtk::glib::WeakRef<gtk::Label>)>>,
+    power_draw: RefCell<Option<gtk::glib::WeakRef<gtk::Label>>>,
 }
 
 impl AppState {
@@ -24,6 +27,36 @@ impl AppState {
             rust_i18n::set_locale(lang);
             build_content(self, win);
         }
+    }
+
+    /// Register the power page's live labels.
+    pub fn set_power_labels(&self, pairs: &[(&str, &gtk::Label)]) {
+        self.power_labels.replace(
+            pairs
+                .iter()
+                .map(|(k, l)| (k.to_string(), l.downgrade()))
+                .collect(),
+        );
+    }
+
+    pub fn power_label(&self, key: &str) -> Option<gtk::Label> {
+        self.power_labels
+            .borrow()
+            .iter()
+            .find(|(k, _)| k == key)
+            .and_then(|(_, w)| w.upgrade())
+    }
+
+    pub fn set_power_draw_label(&self, l: &gtk::Label) {
+        self.power_draw.replace(Some(l.downgrade()));
+    }
+
+    pub fn power_draw_label(&self) -> Option<gtk::Label> {
+        self.power_draw.borrow().as_ref().and_then(|w| w.upgrade())
+    }
+
+    pub fn refresh_power_rows(self: &Rc<Self>) {
+        power::refresh_from_state(self);
     }
 
     /// Show a toast on the content ToastOverlay.
@@ -134,6 +167,8 @@ fn build_content(state: &Rc<AppState>, win: &Window) {
         let page: gtk::Widget = match id {
             // M3: real touchpad page (gsettings only, no root).
             "touchpad" => page_wrap(&touchpad::build(state)).upcast(),
+            // M4: power dashboard (status live; presets via pkexec helper).
+            "power" => page_wrap(&power::build(state)).upcast(),
             _ => {
                 let sp = adw::StatusPage::builder()
                     .title(tr(key))

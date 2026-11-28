@@ -1,0 +1,15 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<!DOCTYPE policyconfig PUBLIC
+ "-//freedesktop//DTD PolicyKit Policy Configuration 1.0//EN"
+ "http://www.freedesktop.org/standards/PolicyKit/1/policyconfig.dtd">
+<policyconfig>
+  <vendor>T2 Center</vendor>
+  <action id="de.t2center.App.power-apply">
+    <description>Apply T2 Center power preset</description>
+    <description xml:lang="de">Energie-Preset in T2 Center anwenden</description>
+    <message>Authentication is required to change CPU power limits</message>
+    <message xml:lang="de">Authentifizierung ist erforderlich, um CPU-Leistungsgrenzen zu ändern</message>
+    <annotate key="org.freedesktop.policykit.exec.path">/usr/local/lib/t2center/helpers/t2center-power-apply.sh</annotate>
+    <annotate key="org.freedesktop.policykit.exec.allow_gui">true</annotate>
+  </action>
+</policyconfig>

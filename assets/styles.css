@@ -7,6 +7,8 @@
 /* ---------- cards: hover lift (accent inset ring makes it visible in dark too) ---------- */
 .t2-card {
     border-radius: 12px;
+    /* inner breathing room: text/labels must never touch the card edge */
+    padding: 12px 14px;
     transition: box-shadow 200ms ease, transform 200ms ease;
 }
 .t2-card:hover,
@@ -25,6 +27,9 @@
 }
 
 /* big sensor numbers */
+.t2-value-sm {
+    font-weight: 600;
+}
 .t2-value {
     font-size: 2.2em;
     font-weight: 800;

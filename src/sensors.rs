@@ -135,6 +135,57 @@ pub fn dgpu_state() -> (bool, String, bool) {
     (present, power, blacklisted)
 }
 
+
+/// Current power-management state (all readable without root on this box).
+pub struct PowerState {
+    pub no_turbo: bool,
+    pub max_perf_pct: u32,
+    pub epp_ac: String,
+    pub pl1_w: f64,
+    pub pl2_w: f64,
+    pub tlp_active: bool,
+}
+
+pub fn power_state() -> PowerState {
+    let no_turbo = read_i64("/sys/devices/system/cpu/intel_pstate/no_turbo").unwrap_or(0) == 1;
+    let max_perf_pct = read_i64("/sys/devices/system/cpu/intel_pstate/max_perf_pct").unwrap_or(100) as u32;
+    // EPP of cpu0 (AC state while plugged in)
+    let epp_ac = read_trimmed("/sys/devices/system/cpu/cpu0/cpufreq/energy_performance_preference")
+        .unwrap_or_default();
+    let pl1_uw = read_i64("/sys/class/powercap/intel-rapl:0/constraint_0_power_limit_uw").unwrap_or(0);
+    let pl2_uw = read_i64("/sys/class/powercap/intel-rapl:0/constraint_1_power_limit_uw").unwrap_or(0);
+    let tlp_active = std::process::Command::new("systemctl")
+        .args(["is-active", "--quiet", "tlp"])
+        .output()
+        .map(|o| o.status.success())
+        .unwrap_or(false);
+    PowerState {
+        no_turbo,
+        max_perf_pct,
+        epp_ac,
+        pl1_w: if pl1_uw == 0 { f64::MAX } else { pl1_uw as f64 / 1e6 },
+        pl2_w: if pl2_uw == 0 { f64::MAX } else { pl2_uw as f64 / 1e6 },
+        tlp_active,
+    }
+}
+
+/// Live package power draw in watts (needs read access to energy_uj; None if denied).
+pub fn package_power_w() -> Option<f64> {
+    use std::thread;
+    use std::time::Instant;
+    let path = "/sys/class/powercap/intel-rapl:0/energy_uj";
+    let e0 = read_i64(path)?;
+    let t0 = Instant::now();
+    thread::sleep(std::time::Duration::from_millis(300));
+    let e1 = read_i64(path)?;
+    let dt = t0.elapsed().as_secs_f64();
+    let mut de = (e1 - e0) as f64;
+    if de < 0.0 {
+        de = 0.0; // counter wrap / max_energy_range reset
+    }
+    Some(de / 1e6 / dt)
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
