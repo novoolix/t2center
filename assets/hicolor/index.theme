@@ -2,4 +2,15 @@
 Name=T2 Center fallback
 Comment=t2center custom icons
 Directories=scalable/actions,scalable/apps
-Inherits=Adwaita
+
+[scalable/actions]
+Size=16
+Type=Scalable
+MinSize=8
+MaxSize=256
+
+[scalable/apps]
+Size=128
+Type=Scalable
+MinSize=8
+MaxSize=512
