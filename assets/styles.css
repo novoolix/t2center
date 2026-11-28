@@ -109,3 +109,29 @@ list.navigation-sidebar row:hover:not(:selected) {
     color: @accent_bg_color;
     font-weight: 800;
 }
+
+/* disabled device: whole card grey (GPU/dGPU off etc.) */
+.t2-card-dim .t2-big,
+.t2-card-dim .t2-unit {
+    color: alpha(@window_fg_color, 0.45);
+}
+.t2-card-dim .t2-card-title,
+.t2-card-dim .t2-card-sub {
+    color: alpha(@window_fg_color, 0.55);
+}
+/* chevron on cards: this card is a link to its module page */
+.t2-card-link {
+    opacity: 0.3;
+    margin: 8px;
+}
+flowboxchild.activatable {
+    border-radius: 12px;
+}
+flowboxchild.activatable:hover .t2-card-link {
+    opacity: 0.7;
+}
+
+.t2-head-icon {
+    -gtk-icon-size: 24px;
+    color: alpha(@window_fg_color, 0.65);
+}

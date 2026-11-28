@@ -327,6 +327,11 @@ fn write_conf_and_restart(store: &HashMap<String, f64>, content: &str) -> Result
 
 pub fn build(state: &Rc<AppState>) -> gtk::Widget {
     let outer = gtk::Box::builder().orientation(gtk::Orientation::Vertical).spacing(18).build();
+    outer.set_margin_top(18);
+    outer.set_margin_bottom(18);
+    outer.set_margin_start(18);
+    outer.set_margin_end(18);
+    outer.append(&crate::ui::page_head("nav-audio", "audio-speakers-symbolic"));
 
     // ---- live status ----
     let g_status = adw::PreferencesGroup::builder()

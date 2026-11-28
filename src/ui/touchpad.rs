@@ -55,13 +55,7 @@ pub fn build(state: &Rc<AppState>) -> gtk::Widget {
     outer.set_margin_start(18);
     outer.set_margin_end(18);
 
-    let title = gtk::Label::builder()
-        .label(tr("tp-title"))
-        .halign(gtk::Align::Start)
-        .build();
-    title.add_css_class("title-2");
-    title.add_css_class("heading");
-    outer.append(&title);
+    outer.append(&crate::ui::page_head("nav-touchpad", "input-touchpad-symbolic"));
     let sub = gtk::Label::builder()
         .label(tr("tp-subtitle"))
         .halign(gtk::Align::Start)

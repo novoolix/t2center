@@ -189,6 +189,11 @@ fn btn_row(b: &Btn, idx: usize) -> adw::ActionRow {
 
 pub fn build(state: &Rc<AppState>) -> gtk::Widget {
     let outer = gtk::Box::builder().orientation(gtk::Orientation::Vertical).spacing(18).build();
+    outer.set_margin_top(18);
+    outer.set_margin_bottom(18);
+    outer.set_margin_start(18);
+    outer.set_margin_end(18);
+    outer.append(&crate::ui::page_head("nav-touchbar", "t2-laptop-symbolic"));
 
     let (_raw, pairs) = helper_status();
     let get = |k: &str| pairs.iter().find(|(a, _)| a == k).map(|(_, v)| v.clone()).unwrap_or_default();

@@ -104,7 +104,8 @@ fn build_content(state: &Rc<AppState>, win: &Window) {
     let title_lbl = gtk::Label::builder().label(tr("app-title")).build();
     title_lbl.add_css_class("title-3");
     title_lbl.add_css_class("t2-app-title");
-    header.set_title_widget(Some(&title_lbl));
+    // left-aligned at the sidebar edge (user ask), not centered
+    header.pack_start(&title_lbl);
 
     // Quick light/dark/auto button (cycles) + settings button.
     let theme_btn = gtk::Button::builder()
@@ -146,10 +147,13 @@ fn build_content(state: &Rc<AppState>, win: &Window) {
 
     // ---------- pages stack ----------
     let stack = gtk::Stack::new();
+    let nav_ref = stack.clone();
     stack.set_transition_type(gtk::StackTransitionType::SlideLeftRight);
     let mut stack_pages: Vec<(String, String, String)> = Vec::new(); // (name,title,icon)
     let p0 = stack.add_titled(
-        &page_wrap(&dashboard::build()),
+        &page_wrap(&dashboard::build(Box::new(move |page: &str| {
+            nav_ref.set_visible_child_name(page);
+        }))),
         Some("overview"),
         tr("nav-overview").as_str(),
     );
@@ -220,11 +224,27 @@ fn build_content(state: &Rc<AppState>, win: &Window) {
     let stack_names: Vec<String> = stack_pages.iter().map(|(n, _, _)| n.clone()).collect();
     {
         let st = stack.clone();
+        let stack_names = stack_names.clone();
         sidebar_list.connect_row_selected(move |_list, row| {
             if let Some(row) = row {
                 let idx = row.index();
                 if let Some(name) = stack_names.get(idx as usize) {
                     st.set_visible_child_name(name);
+                }
+            }
+        });
+    }
+    // card clicks switch the stack directly — mirror that in the sidebar
+    {
+        let list = sidebar_list.clone();
+        let names = stack_names.clone();
+        stack.connect_visible_child_notify(move |st| {
+            let cur = st.visible_child_name().unwrap_or_default();
+            if let Some(i) = names.iter().position(|n| *n == cur) {
+                if let Some(row) = list.row_at_index(i as i32) {
+                    if !row.is_selected() {
+                        list.select_row(Some(&row));
+                    }
                 }
             }
         });

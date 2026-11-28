@@ -6,7 +6,7 @@ use crate::sensors;
 use crate::ui::info;
 use adw::prelude::*;
 use gtk::glib;
-use std::cell::RefCell;
+use std::cell::{Cell, RefCell};
 use std::collections::VecDeque;
 use std::rc::Rc;
 
@@ -33,6 +33,8 @@ struct LiveCard {
     /// flat signal still sits at its real position instead of auto-range
     /// pinning a constant value to the bottom.
     fixed_scale: Rc<RefCell<Option<(f64, f64)>>>,
+    /// grey out the whole card (incl. the curve) while the device is off
+    dim: Rc<Cell<bool>>,
 }
 
 impl LiveCard {
@@ -83,9 +85,11 @@ impl LiveCard {
         let area = gtk::DrawingArea::new();
         area.set_content_height(42);
         area.set_hexpand(true);
+        let dim = Rc::new(Cell::new(false));
         {
             let hist = history.clone();
             let fs = fixed_scale.clone();
+            let dim = dim.clone();
             area.set_draw_func(move |wgt, cr, w, h| {
                 let hist = hist.borrow();
                 if hist.len() < 2 {
@@ -109,7 +113,7 @@ impl LiveCard {
                     rgba.red() as f64,
                     rgba.green() as f64,
                     rgba.blue() as f64,
-                    0.85,
+                    if dim.get() { 0.3 } else { 0.85 },
                 );
                 cr.set_line_width(2.0);
                 for (i, v) in hist.iter().enumerate() {
@@ -138,6 +142,7 @@ impl LiveCard {
             area,
             history,
             fixed_scale,
+            dim,
         }
     }
 
@@ -149,6 +154,15 @@ impl LiveCard {
             self.status.remove_css_class(old);
         }
         self.status.add_css_class(cls);
+        // the status class drives whole-card dimming: a disabled device is
+        // grey EVERYWHERE (pill, big value, unit, curve) — colour says "off"
+        let off = cls == "t2-pill-off";
+        self.dim.set(off);
+        if off {
+            self.root.add_css_class("t2-card-dim");
+        } else {
+            self.root.remove_css_class("t2-card-dim");
+        }
         if let Some(v) = sample {
             let mut h = self.history.borrow_mut();
             if h.len() >= HIST {
@@ -170,20 +184,15 @@ fn temp_pill(t: f64) -> (&'static str, &'static str) {
     }
 }
 
-pub fn build() -> gtk::Widget {
+/// `nav` switches the stack to the given page id (card click -> module).
+pub fn build(nav: Box<dyn Fn(&str)>) -> gtk::Widget {
     let outer = gtk::Box::new(gtk::Orientation::Vertical, 18);
     outer.set_margin_top(18);
     outer.set_margin_bottom(18);
     outer.set_margin_start(18);
     outer.set_margin_end(18);
 
-    let title = gtk::Label::builder()
-        .label(tr("dash-title"))
-        .halign(gtk::Align::Start)
-        .build();
-    title.add_css_class("title-2");
-    title.add_css_class("heading");
-    outer.append(&title);
+    outer.append(&crate::ui::page_head("nav-overview", "view-grid-symbolic"));
     let sub = gtk::Label::builder()
         .label(tr("dash-subtitle"))
         .halign(gtk::Align::Start)
@@ -199,7 +208,9 @@ pub fn build() -> gtk::Widget {
 
     // ---------- card grid ----------
     let grid = gtk::FlowBox::new();
-    grid.set_selection_mode(gtk::SelectionMode::None);
+    // single-click activatable (cards are links to their module page)
+    grid.set_selection_mode(gtk::SelectionMode::Single);
+    grid.set_activate_on_single_click(true);
     grid.set_max_children_per_line(6);
     grid.set_min_children_per_line(1);
     grid.set_homogeneous(true);
@@ -231,13 +242,50 @@ pub fn build() -> gtk::Widget {
         .map(|i| Rc::new(LiveCard::new(&format!("fn-live-f{i}"), "rpm")))
         .collect();
 
-    let all_cards: Vec<&Rc<LiveCard>> =
-        std::iter::once(&temp).chain(fan_cards.iter()).chain([&cpu, &batt, &gpu]).collect();
-    for c in all_cards {
+    // every card links to its module page (user: "alle graphen klickbar ...
+    // zu dem passenden menuepunkt verlinken"): temp->specs (sensors live in
+    // the specs detail), cpu/batt->power, gpu->gpu, fan cards->fan.
+    let mut dests: Vec<(&Rc<LiveCard>, &'static str)> =
+        vec![(&temp, "specs"), (&cpu, "power"), (&batt, "power"), (&gpu, "gpu")];
+    for c in fan_cards.iter() {
+        dests.push((c, "fan"));
+    }
+    for (c, _page) in &dests {
+        // small chevron = visual affordance that the card is a link
+        let chevron = gtk::Image::from_icon_name("pan-end-symbolic");
+        chevron.add_css_class("t2-card-link");
+        // inert so it never steals the card's click (no pass-through API
+        // before GTK 4.16)
+        chevron.set_can_target(false);
+        let ov = gtk::Overlay::new();
+        ov.set_child(Some(&c.root));
+        ov.add_overlay(&chevron);
+        chevron.set_halign(gtk::Align::End);
+        chevron.set_valign(gtk::Align::End);
         let child = gtk::FlowBoxChild::new();
         child.add_css_class("activatable");
-        child.set_child(Some(&c.root));
+        child.set_child(Some(&ov));
         grid.append(&child);
+    }
+    let nav: Rc<dyn Fn(&str)> = Rc::new(nav);
+    {
+        let nav = nav.clone();
+        let g = grid.clone();
+        let pages: Vec<&'static str> = dests.iter().map(|(_, p)| *p).collect();
+        grid.connect_child_activated(move |_g, child| {
+            // append order == dests order: resolve by child index
+            let idx = child.index();
+            let page = if idx >= 0 {
+                pages.get(idx as usize).copied().unwrap_or("")
+            } else {
+                ""
+            };
+            if !page.is_empty() {
+                (nav)(page);
+            }
+            // this is a link, not a selectable list — never keep a selection
+            g.unselect_child(child);
+        });
     }
     outer.append(&grid);
 
