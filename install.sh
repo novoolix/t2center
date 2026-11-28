@@ -19,7 +19,7 @@ install -m 755 helpers/t2center-power-apply.sh /usr/local/lib/t2center/helpers/
 install -m 755 helpers/t2center-touchbar-apply.sh /usr/local/lib/t2center/helpers/
 install -Dm 644 helpers/de.t2center.App.policy /usr/share/polkit-1/actions/de.t2center.App.policy
 install -Dm 644 assets/de.t2center.App.desktop /usr/share/applications/de.t2center.App.desktop
-install -Dm 644 assets/de.t2center.App.svg /usr/share/icons/hicolor/scalable/apps/de.t2center.App.svg
+install -Dm 644 assets/hicolor/scalable/apps/de.t2center.App.svg /usr/share/icons/hicolor/scalable/apps/de.t2center.App.svg
 
 update-desktop-database /usr/share/applications 2>/dev/null || true
 gtk-update-icon-cache -q /usr/share/icons/hicolor 2>/dev/null || true
