@@ -86,9 +86,11 @@ pub fn gather() -> Vec<(&'static str, String, &'static str)> {
         "sp-ram-body",
     ));
 
+    // one lspci pass reused by iGPU/dGPU/WLAN lookups
+    let lspci_all = cmd("lspci", &["-nn"]).unwrap_or_default();
+
     // iGPU
-    let igpu = cmd("lspci", &["-nn"])
-        .unwrap_or_default()
+    let igpu = lspci_all.clone()
         .lines()
         .find(|l| l.contains("VGA") && l.contains("Intel"))
         .map(|l| {
@@ -100,17 +102,21 @@ pub fn gather() -> Vec<(&'static str, String, &'static str)> {
     out.push(("sp-igpu", igpu, "sp-igpu-body"));
 
     // dGPU + VRAM size from BAR (BAR2 is usually VRAM aperture on Navi)
-    let (dgpu_present, dgpu_power, dgpu_off) = crate::sensors::dgpu_state();
+    let (dgpu_present, _dgpu_power, dgpu_off) = crate::sensors::dgpu_state();
     // resolve the AMD dGPU's real name via lspci (sensors only gives power state)
-    let dgpu_name = cmd("lspci", &["-nn"])
-        .and_then(|all| {
-            all.lines()
-                .filter(|l| l.contains("[0300]") || l.contains("VGA") || l.contains("Display"))
-                .find(|l| l.contains("[1002:"))
-                .map(|l| l.split(": ").nth(1).unwrap_or("").trim().to_string())
+    // class-filtered (display controllers only) so other AMD chips can't match;
+    // NO fallback to dgpu_power — a power state ("D0") is not a product name.
+    let dgpu_name = lspci_all
+        .lines()
+        .filter(|l| l.contains("[0300]") || l.contains("VGA") || l.contains("Display controller"))
+        .find(|l| l.contains("[1002:"))
+        .map(|l| {
+            let name = l.split(": ").nth(1).unwrap_or("").split(" [").next().unwrap_or("").trim();
+            let dom = l.rfind('[').map(|i| &l[i..]).unwrap_or("");
+            format!("{name}{dom}")
         })
         .filter(|n| !n.is_empty())
-        .unwrap_or_else(|| if dgpu_power.is_empty() { String::new() } else { dgpu_power.clone() });
+        .unwrap_or_default();
     // resource lines: 0=Region0, 1=Region1, 2=Region2 (VRAM aperture on Navi).
     // Format per line: start end flags -> size = end - start + 1.
     // While the dGPU is muxed off its BARs read as 0, so only show a real size.
@@ -162,8 +168,7 @@ pub fn gather() -> Vec<(&'static str, String, &'static str)> {
     out.push(("sp-ssd", format!("{model} · {size}{link}"), "sp-ssd-body"));
 
     // WLAN/BT
-    let wlan = cmd("lspci", &["-nn"])
-        .unwrap_or_default()
+    let wlan = lspci_all
         .lines()
         .find(|l| l.contains("Network controller"))
         .map(|l| {

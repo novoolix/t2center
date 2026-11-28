@@ -127,7 +127,10 @@ pub fn install_gtk_capture() {
                 level,
                 glib::LogLevel::Message | glib::LogLevel::Warning | glib::LogLevel::Critical | glib::LogLevel::Error
             );
-            // user turned logging off: keep GLib's default behaviour entirely
+            // Semantics of "off": NO app.log entries at all; GLib's own stderr
+            // output stays untouched (as if this app were not instrumented).
+            // GLib's default writer does not abort on criticals (only g_error
+            // itself is fatal, writer or not), so passing through is safe.
             if !captured || LEVEL.load(Ordering::Relaxed) == LEVEL_OFF {
                 return glib::LogWriterOutput::Unhandled;
             }
