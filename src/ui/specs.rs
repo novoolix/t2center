@@ -116,7 +116,21 @@ pub fn gather() -> Vec<(&'static str, String, &'static str)> {
     // resource lines: 0=Region0, 1=Region1, 2=Region2 (VRAM aperture on Navi).
     // Format per line: start end flags -> size = end - start + 1.
     // While the dGPU is muxed off its BARs read as 0, so only show a real size.
-    let bar2 = read("/sys/bus/pci/devices/0000:03:00.0/resource")
+    // dynamic BDF: scan class 0x030000 display controllers for the AMD vendor
+    // chip, mirroring the lspci name match (4: no hardcoded slot)
+    let amd_bdf = std::path::Path::new("/sys/bus/pci/devices")
+        .read_dir()
+        .ok()
+        .into_iter()
+        .flat_map(|d| d.flatten().map(|e| e.file_name().to_string_lossy().into_owned()))
+        .find(|bdf| {
+            let base = format!("/sys/bus/pci/devices/{bdf}");
+            read(&format!("{base}/class")).as_deref().map(|c| c.trim() == "0x030000").unwrap_or(false)
+                && read(&format!("{base}/vendor")).as_deref().map(|v| v.trim() == "0x1002").unwrap_or(false)
+        });
+    let bar2 = amd_bdf
+        .as_ref()
+        .and_then(|bdf| read(&format!("/sys/bus/pci/devices/{bdf}/resource")))
         .and_then(|r| {
             r.lines().nth(2).and_then(|l| {
                 let cols: Vec<&str> = l.split_whitespace().collect();
