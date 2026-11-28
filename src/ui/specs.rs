@@ -105,18 +105,22 @@ pub fn gather() -> Vec<(&'static str, String, &'static str)> {
     let dgpu_name = cmd("lspci", &["-nn"])
         .and_then(|all| {
             all.lines()
-                .find(|l| l.contains("([1002:"))
+                .filter(|l| l.contains("[0300]") || l.contains("VGA") || l.contains("Display"))
+                .find(|l| l.contains("[1002:"))
                 .map(|l| l.split(": ").nth(1).unwrap_or("").trim().to_string())
         })
         .filter(|n| !n.is_empty())
         .unwrap_or_else(|| if dgpu_power.is_empty() { String::new() } else { dgpu_power.clone() });
-    // resource lines: 0=header, 1=Region0, 2=Region1, 3=Region2 (VRAM aperture).
+    // resource lines: 0=Region0, 1=Region1, 2=Region2 (VRAM aperture on Navi).
+    // Format per line: start end flags -> size = end - start + 1.
     // While the dGPU is muxed off its BARs read as 0, so only show a real size.
     let bar2 = read("/sys/bus/pci/devices/0000:03:00.0/resource")
         .and_then(|r| {
-            r.lines().nth(3).and_then(|l| {
+            r.lines().nth(2).and_then(|l| {
                 let cols: Vec<&str> = l.split_whitespace().collect();
-                cols.get(2).and_then(|h| u64::from_str_radix(h.trim_start_matches("0x"), 16).ok())
+                let start = cols.first().and_then(|h| u64::from_str_radix(h.trim_start_matches("0x"), 16).ok())?;
+                let end = cols.get(1).and_then(|h| u64::from_str_radix(h.trim_start_matches("0x"), 16).ok())?;
+                Some(end.saturating_sub(start) + 1)
             })
         })
         .filter(|span| *span > 0)
