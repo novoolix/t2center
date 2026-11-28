@@ -134,6 +134,39 @@ pub struct BattInfo {
     pub wear_pct: Option<f64>,
     /// Estimated minutes to empty (discharging) or to full (charging).
     pub minutes_left: Option<i64>,
+    /// State of health in percent (energy_full / energy_full_design).
+    pub soh_pct: f64,
+}
+
+/// Wear-based condition grade as a locale key. The kernel "health" sysfs
+/// field is a static factory attribute (almost always "Good") and says
+/// nothing about wear; industry convention: <80% SoH -> service the
+/// battery (what macOS labels "Service Recommend"/"Service Battery").
+pub fn soh_grade(soh_pct: f64) -> &'static str {
+    if soh_pct >= 90.0 {
+        "b-grade-high"
+    } else if soh_pct >= 80.0 {
+        "b-grade-good"
+    } else if soh_pct >= 70.0 {
+        "b-grade-fair"
+    } else {
+        "b-grade-service"
+    }
+}
+
+/// Watt the system is drawing right now: battery power_now while
+/// discharging, else the AC adapter's power_now (system draw while
+/// plugged in; the battery itself reports 0 there on macsmc).
+pub fn system_draw_w() -> f64 {
+    let b = read_i64("/sys/class/power_supply/macsmc-battery/power_now")
+        .map(|v| v as f64 / 1_000_000.0)
+        .unwrap_or(0.0);
+    if b > 0.1 {
+        return b;
+    }
+    read_i64("/sys/class/power_supply/macsmc-ac/power_now")
+        .map(|v| v as f64 / 1_000_000.0)
+        .unwrap_or(0.0)
 }
 
 pub fn battery_info() -> Option<BattInfo> {
@@ -181,7 +214,27 @@ pub fn battery_info() -> Option<BattInfo> {
         health,
         wear_pct,
         minutes_left,
+        soh_pct: if design_wh > 0.0 {
+            energy_full_wh / design_wh * 100.0
+        } else {
+            0.0
+        },
     })
+}
+
+/// Current frequency operating range (GHz) from cpufreq scaling bounds —
+/// used to plot the CPU-takt sparkline at its REAL scale instead of
+/// auto-ranging noise to full height.
+pub fn cpu_freq_bounds_ghz() -> Option<(f64, f64)> {
+    let first = std::fs::read_dir("/sys/devices/system/cpu")
+        .ok()?
+        .filter_map(|e| e.ok().map(|e| e.file_name().to_string_lossy().into_owned()))
+        .find(|n| n.starts_with("cpu") && n[3..].chars().all(|c| c.is_ascii_digit()))?;
+    let base = format!("/sys/devices/system/cpu/{first}/cpufreq");
+    // cpufreq values are kHz: 800000 kHz = 0.8 GHz
+    let lo = read_trimmed(&format!("{base}/scaling_min_freq"))?.parse::<f64>().ok()? / 1_000_000.0;
+    let hi = read_trimmed(&format!("{base}/cpuinfo_max_freq"))?.parse::<f64>().ok()? / 1_000_000.0;
+    if hi > lo { Some((lo, hi)) } else { None }
 }
 
 /// Average current CPU frequency in MHz over all online cpu* cpufreq dirs.

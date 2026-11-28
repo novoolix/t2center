@@ -53,12 +53,15 @@ pub fn ram_total() -> String {
 }
 
 fn ram_installed_gib() -> Option<f64> {
-    let bs = std::fs::read_to_string("/sys/devices/system/memory/block_size_bytes")
-        .ok()?
-        .split_whitespace()
-        .next()?
-        .parse::<u64>()
-        .ok()?;
+    // the file is HEX (8000000 = 128 MiB), not decimal
+    let bs = u64::from_str_radix(
+        std::fs::read_to_string("/sys/devices/system/memory/block_size_bytes")
+            .ok()?
+            .split_whitespace()
+            .next()?,
+        16,
+    )
+    .ok()?;
     if bs == 0 {
         return None;
     }
@@ -262,12 +265,13 @@ pub fn gather() -> Vec<(&'static str, String, &'static str)> {
         out.push((
             "sp-batt",
             format!(
-                "{:.1} Wh / {:.1} Wh original{} · {} · health {}{}{}",
+                "{:.1} Wh / {:.1} Wh original{} · {:.0} % {} · {}{}{}",
                 b.energy_full_wh,
                 b.design_wh,
                 wear,
+                b.soh_pct,
+                tr(crate::sensors::soh_grade(b.soh_pct)),
                 b.status,
-                b.health,
                 est,
                 cyc
             ),

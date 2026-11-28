@@ -24,6 +24,8 @@ struct LiveCard {
     root: gtk::Box,
     value: gtk::Label,
     unit: gtk::Label,
+    /// small context line under the big value (Wh, wear, runtime est.)
+    subtitle: gtk::Label,
     status: gtk::Label,
     area: gtk::DrawingArea,
     history: Rc<RefCell<VecDeque<f64>>>,
@@ -64,6 +66,11 @@ impl LiveCard {
         unit_l.add_css_class("t2-unit");
         row.append(&unit_l);
         card.append(&row);
+
+        let subtitle = gtk::Label::builder().label("").halign(gtk::Align::Start).wrap(true).xalign(0.0).build();
+        subtitle.add_css_class("caption");
+        subtitle.add_css_class("dim-label");
+        card.append(&subtitle);
 
         let history = Rc::new(RefCell::new(VecDeque::with_capacity(HIST)));
         let fixed_scale: Rc<RefCell<Option<(f64, f64)>>> = Rc::new(RefCell::new(None));
@@ -117,6 +124,7 @@ impl LiveCard {
             root: card,
             value,
             unit: unit_l,
+            subtitle,
             status,
             area,
             history,
@@ -190,7 +198,13 @@ pub fn build() -> gtk::Widget {
     grid.set_row_spacing(12);
 
     let temp = Rc::new(LiveCard::new("dash-card-temp", "°C"));
+    // fixed axes: auto-range stretched 1 °C jitter / idle freq noise across
+    // the whole chart (user: "curve jumps but the value is constant").
+    temp.fixed_scale.replace(Some((20.0, 100.0)));
     let cpu = Rc::new(LiveCard::new("dash-card-cpu", "GHz"));
+    if let Some((lo, hi)) = sensors::cpu_freq_bounds_ghz() {
+        cpu.fixed_scale.replace(Some((lo.floor(), hi.ceil())));
+    }
     let batt = Rc::new(LiveCard::new("dash-card-batt", "%"));
     batt.fixed_scale.replace(Some((0.0, 100.0)));
     let gpu = Rc::new(LiveCard::new("dash-card-gpu", ""));
@@ -214,6 +228,9 @@ pub fn build() -> gtk::Widget {
     outer.append(&grid);
 
     // Footer: where the data comes from (info popover, never a tooltip).
+    let note = gtk::Box::new(gtk::Orientation::Horizontal, 8);
+    note.append(&info::caption("dash-graph-caption"));
+    outer.append(&note);
     let note = gtk::Box::new(gtk::Orientation::Horizontal, 8);
     note.append(&info::caption("dash-source-caption"));
     let (info_btn, info_pop) = info::info_button_ex("dash-source-body", false);
@@ -282,7 +299,15 @@ fn refresh_tick(cards: &Cards) {
         }
     }
     match sensors::cpu_avg_freq_mhz() {
-        Some(m) => cpu.set(&format!("{:.1}", m / 1000.0), "GHz", "pill-ok", "t2-pill-ok", Some(m)),
+        // sample in GHz — the fixed axis is GHz (raw MHz would pin the
+        // line far above the chart)
+        Some(m) => cpu.set(
+            &format!("{:.1}", m / 1000.0),
+            "GHz",
+            "pill-ok",
+            "t2-pill-ok",
+            Some(m / 1000.0),
+        ),
         None => cpu.set("–", "GHz", "pill-na", "t2-pill-off", None),
     }
     match sensors::battery_info() {
@@ -298,15 +323,27 @@ fn refresh_tick(cards: &Cards) {
                 .wear_pct
                 .map(|w| format!(" · {:.0}% wear", w))
                 .unwrap_or_default();
-            batt.root.set_tooltip_text(Some(&format!(
-                "{} / {:.0} Wh · {}{}{} · {}",
+            let draw = sensors::system_draw_w();
+            let est = if draw > 0.5 {
+                let mins = (b.energy_now_wh / draw * 60.0) as i64;
+                format!(
+                    " · {} {}h {:02}min",
+                    tr("dash-batt-runtime"),
+                    mins / 60,
+                    mins % 60
+                )
+            } else {
+                String::new()
+            };
+            batt.subtitle.set_text(&format!(
+                "{} / {:.0} Wh{}{} · {:.0} % {}",
                 b.energy_now_wh,
-                b.design_wh,
-                b.cap,
-                "%",
+                b.energy_full_wh,
                 wear,
-                b.status
-            )));
+                est,
+                b.soh_pct,
+                tr(sensors::soh_grade(b.soh_pct))
+            ));
             batt.set(
                 &format!("{:.0}", b.energy_now_wh),
                 &format!("/ {:.0} Wh", b.energy_full_wh),
