@@ -102,8 +102,8 @@ fn build_content(state: &Rc<AppState>, win: &Window) {
     let header = adw::HeaderBar::new();
     // name once; the version moved to the sidebar top (user ask)
     let title_lbl = gtk::Label::builder().label(tr("app-title")).build();
-    title_lbl.add_css_class("title-4");
-    title_lbl.add_css_class("heading");
+    title_lbl.add_css_class("title-3");
+    title_lbl.add_css_class("t2-app-title");
     header.set_title_widget(Some(&title_lbl));
 
     // Quick light/dark/auto button (cycles) + settings button.

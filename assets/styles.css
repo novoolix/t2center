@@ -103,3 +103,9 @@ list.navigation-sidebar row:hover:not(:selected) {
 .t2-theme-btn {
     min-width: 34px;
 }
+
+/* ---------- app name in the header: bigger, accent-colored ---------- */
+.t2-app-title {
+    color: @accent_bg_color;
+    font-weight: 800;
+}
