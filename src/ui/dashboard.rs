@@ -205,9 +205,10 @@ pub fn build() -> gtk::Widget {
     // the whole chart (user: "curve jumps but the value is constant").
     temp.fixed_scale.replace(Some((20.0, 100.0)));
     let cpu = Rc::new(LiveCard::new("dash-card-cpu", "GHz"));
+    // NOTE: no floor() — 0.8 GHz floored to 0 squashed the curve upward.
+    // scaling_max moves with battery/TDP, so refresh_tick re-reads the
+    // bounds; a frozen build-time axis re-created the "curve sticks" bug.
     if let Some((lo, hi)) = sensors::cpu_freq_bounds_ghz() {
-        // do NOT floor(): 0.8 GHz floored to 0 squashed the whole curve
-        // toward the top of the chart — keep the true bounds.
         cpu.fixed_scale.replace(Some((lo, hi)));
     }
     let batt = Rc::new(LiveCard::new("dash-card-batt", "Wh"));
@@ -305,6 +306,14 @@ fn refresh_tick(cards: &Cards) {
             None => card.set("–", "rpm", "pill-na", "t2-pill-off", None),
         }
     }
+    // governor ceiling moves (battery/TDP) — keep the axis honest per tick
+    if let Some((lo, hi)) = sensors::cpu_freq_bounds_ghz() {
+        let cur = cpu.fixed_scale.borrow();
+        if *cur != Some((lo, hi)) {
+            drop(cur);
+            cpu.fixed_scale.replace(Some((lo, hi)));
+        }
+    }
     match sensors::cpu_avg_freq_mhz() {
         // sample in GHz — the fixed axis is GHz (raw MHz would pin the
         // line far above the chart)
@@ -361,7 +370,10 @@ fn refresh_tick(cards: &Cards) {
             batt.fixed_scale.replace(Some((0.0, b.energy_full_wh.max(1.0))));
             batt.set(&format!("{:.1}", b.energy_now_wh), "Wh", pk, cls, Some(b.energy_now_wh));
         }
-        None => batt.set("–", "Wh", "pill-na", "t2-pill-off", None),
+        None => {
+            batt.subtitle.set_text("");
+            batt.set("–", "Wh", "pill-na", "t2-pill-off", None);
+        }
     }
     let (present, power, blacklisted) = sensors::dgpu_state();
     if blacklisted || (!present && !blacklisted) {

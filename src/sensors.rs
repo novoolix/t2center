@@ -156,30 +156,15 @@ pub fn soh_grade(soh_pct: f64) -> &'static str {
     }
 }
 
-/// Watt the system is drawing right now: battery power_now while
-/// discharging, else the AC adapter's power_now (system draw while
-/// plugged in; the battery itself reports 0 there on macsmc).
-pub fn system_draw_w() -> f64 {
-    let b = read_i64("/sys/class/power_supply/macsmc-battery/power_now")
-        .map(|v| v as f64 / 1_000_000.0)
-        .unwrap_or(0.0);
-    if b > 0.1 {
-        return b;
-    }
-    read_i64("/sys/class/power_supply/macsmc-ac/power_now")
-        .map(|v| v as f64 / 1_000_000.0)
-        .unwrap_or(0.0)
-}
-
 pub fn battery_info() -> Option<BattInfo> {
     let base = "/sys/class/power_supply/macsmc-battery";
     let cap = read_i64(&format!("{base}/capacity"))? as u32;
     let status = read_trimmed(&format!("{base}/status")).unwrap_or_else(|| "Unknown".into());
     let energy_now_wh = read_i64(&format!("{base}/energy_now"))? as f64 / 1_000_000.0;
-    let energy_full_wh = read_i64(&format!("{base}/energy_full"))
-        .map(|v| v as f64 / 1_000_000.0)
-        .unwrap_or(energy_now_wh);
-    // NO energy_full fallback here: that would fake SoH 100 % / 0 % wear
+    let energy_full_raw = read_i64(&format!("{base}/energy_full"))
+        .map(|v| v as f64 / 1_000_000.0);
+    // axis/label fallback only — SoH must NOT be computed from it
+    let energy_full_wh = energy_full_raw.unwrap_or(energy_now_wh);
     let design_wh = read_i64(&format!("{base}/energy_full_design"))
         .map(|v| v as f64 / 1_000_000.0);
     let power_w = read_i64(&format!("{base}/power_now"))
@@ -187,28 +172,42 @@ pub fn battery_info() -> Option<BattInfo> {
         .unwrap_or(0.0);
     let cycles = read_i64(&format!("{base}/cycle_count"));
     let health = read_trimmed(&format!("{base}/health")).unwrap_or_else(|| "Unknown".into());
-    // guard band can push energy_full over design -> cap SoH at 100, wear >= 0
-    let soh_raw = design_wh.map(|d| (energy_full_wh / d * 100.0).min(100.0));
-    // guard band can push energy_full over design -> SoH capped at 100, wear >= 0
+    // both readings must genuinely exist; guard band can push energy_full
+    // over design -> cap SoH at 100, wear >= 0
+    let soh_raw = match (energy_full_raw, design_wh) {
+        (Some(f), Some(d)) if d > 0.0 => Some((f / d * 100.0).min(100.0)),
+        _ => None,
+    };
     let wear_pct = soh_raw.map(|soh| (100.0 - soh).clamp(0.0, 100.0));
     let tte = read_i64(&format!("{base}/time_to_empty_now")).unwrap_or(0);
     let ttf = read_i64(&format!("{base}/time_to_full_now")).unwrap_or(0);
     // bind the time source to the STATUS so number and runtime/charge-time
     // label can never disagree (a stale tte while charging must not win)
     let charging = status.eq_ignore_ascii_case("Charging");
+    let charge_rate = if power_w > 0.1 {
+        power_w
+    } else {
+        // battery power_now reads 0 at AC — adapter input is the proxy
+        read_i64("/sys/class/power_supply/macsmc-ac/power_now")
+            .map(|v| v as f64 / 1_000_000.0)
+            .unwrap_or(0.0)
+    };
     let minutes_left = if charging {
         if ttf > 0 {
             Some(ttf / 60)
-        } else if power_w > 0.1 {
+        } else if charge_rate > 0.1 {
             // guard band can push energy_now over energy_full -> never negative
-            Some((((energy_full_wh - energy_now_wh) / power_w * 60.0).max(0.0)) as i64)
+            Some((((energy_full_wh - energy_now_wh) / charge_rate * 60.0).max(0.0)) as i64)
         } else {
             None
         }
-    } else if tte > 0 {
+    } else if tte > 0
+        && !status.eq_ignore_ascii_case("Full")
+        && !status.eq_ignore_ascii_case("Not charging")
+    {
         Some(tte / 60)
     } else if power_w > 0.1 && status.eq_ignore_ascii_case("Discharging") {
-        Some((energy_now_wh / power_w * 60.0) as i64)
+        Some((energy_now_wh / power_w * 60.0).max(0.0) as i64)
     } else {
         None
     };
@@ -231,29 +230,31 @@ pub fn battery_info() -> Option<BattInfo> {
 /// used to plot the CPU-takt sparkline at its REAL scale instead of
 /// auto-ranging noise to full height.
 pub fn cpu_freq_bounds_ghz() -> Option<(f64, f64)> {
-    // read_dir order is kernel-dependent; sort and take the FIRST cpuN that
-    // actually has cpufreq files (an offline core may not). "cpuN" requires
-    // at least one digit (plain "cpu" dir must not match).
-    let mut names: Vec<String> = std::fs::read_dir("/sys/devices/system/cpu")
-        .ok()?
-        .filter_map(|e| e.ok().map(|e| e.file_name().to_string_lossy().into_owned()))
-        .filter(|n| {
-            n.len() > 3
-                && n.starts_with("cpu")
-                && n[3..].chars().all(|c| c.is_ascii_digit())
-        })
-        .collect();
-    names.sort();
-    for n in names {
-        let base = format!("/sys/devices/system/cpu/{n}/cpufreq");
-        // cpufreq values are kHz: 800000 kHz = 0.8 GHz
+    // aggregate over ALL cores with cpufreq: the average samples every core,
+    // so the axis must span what the average can reach (a single core can be
+    // heterogeneous or offline). kHz -> GHz.
+    let rd = std::fs::read_dir("/sys/devices/system/cpu").ok()?;
+    let mut lo_a = f64::INFINITY;
+    let mut hi_a = 0.0f64;
+    for e in rd.flatten() {
+        let name = e.file_name().to_string_lossy().into_owned();
+        if name.len() <= 3
+            || !name.starts_with("cpu")
+            || !name[3..].chars().all(|c| c.is_ascii_digit())
+        {
+            continue;
+        }
+        let base = format!("/sys/devices/system/cpu/{name}/cpufreq");
         // scaling_max_freq = the governor's CURRENT ceiling (battery/TDP
         // throttled), matching what scaling_cur_freq can actually reach;
         // cpuinfo_max_freq only as fallback -> axis top stays honest so the
         // curve does not stick in the lower third under throttling.
         let hi = read_trimmed(&format!("{base}/scaling_max_freq"))
             .and_then(|v| v.parse::<f64>().ok())
-            .or_else(|| read_trimmed(&format!("{base}/cpuinfo_max_freq")).and_then(|v| v.parse::<f64>().ok()));
+            .or_else(|| {
+                read_trimmed(&format!("{base}/cpuinfo_max_freq"))
+                    .and_then(|v| v.parse::<f64>().ok())
+            });
         let (Some(lo), Some(hi)) = (
             read_trimmed(&format!("{base}/scaling_min_freq")).and_then(|v| v.parse::<f64>().ok()),
             hi,
@@ -262,10 +263,15 @@ pub fn cpu_freq_bounds_ghz() -> Option<(f64, f64)> {
         };
         let (lo, hi) = (lo / 1_000_000.0, hi / 1_000_000.0);
         if hi > lo {
-            return Some((lo, hi));
+            lo_a = lo_a.min(lo);
+            hi_a = hi_a.max(hi);
         }
     }
-    None
+    if hi_a > lo_a && lo_a.is_finite() {
+        Some((lo_a, hi_a))
+    } else {
+        None
+    }
 }
 
 /// Average current CPU frequency in MHz over all online cpu* cpufreq dirs.
@@ -275,7 +281,10 @@ pub fn cpu_avg_freq_mhz() -> Option<f64> {
     if let Ok(rd) = fs::read_dir("/sys/devices/system/cpu") {
         for e in rd.flatten() {
             let name = e.file_name().to_string_lossy().into_owned();
-            if !name.starts_with("cpu") || !name[3..].chars().all(|c| c.is_ascii_digit()) {
+            if name.len() <= 3
+                || !name.starts_with("cpu")
+                || !name[3..].chars().all(|c| c.is_ascii_digit())
+            {
                 continue;
             }
             if let Some(khz) = read_i64(&format!("{}/cpufreq/scaling_cur_freq", e.path().display())) {
