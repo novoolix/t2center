@@ -278,10 +278,8 @@ pub fn gather() -> Vec<(&'static str, String, &'static str)> {
                 };
                 format!(" · {} {} h {:02} min", lbl, m / 60, m % 60)
             })
-            .unwrap_or_else(|| match b.status.as_str() {
-                "Full" | "Not charging" => format!(" · {}", tr("sp-batt-full")),
-                _ => String::new(),
-            });
+            // status label already says "voll" — no second one here
+            .unwrap_or_default();
         let status_lbl = match b.status.as_str() {
             "Charging" => tr("pill-charging"),
             "Full" | "Not charging" => tr("pill-full"),
@@ -291,11 +289,14 @@ pub fn gather() -> Vec<(&'static str, String, &'static str)> {
         out.push((
             "sp-batt",
             format!(
-                "{:.1} Wh{}{} · {} · {}{}{}",
-                b.energy_full_wh,
-                match b.design_wh {
-                    Some(d) => format!(" / {:.1} Wh original", d),
-                    None => String::new(),
+                "{}{}{} · {} · {}{}{}",
+                match b.energy_full_wh {
+                    Some(f) => format!("{f:.1} Wh"),
+                    None => "–".to_string(),
+                },
+                match (b.energy_full_wh, b.design_wh) {
+                    (Some(_), Some(d)) => format!(" / {:.1} Wh {}", d, tr("sp-batt-original")),
+                    _ => String::new(),
                 },
                 wear,
                 match b.soh_pct {

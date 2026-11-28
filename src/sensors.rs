@@ -126,7 +126,7 @@ pub struct BattInfo {
     pub cap: u32,
     pub status: String,
     pub energy_now_wh: f64,
-    pub energy_full_wh: f64,
+    pub energy_full_wh: Option<f64>,
     /// None when energy_full_design is unavailable — never fake a design figure.
     pub design_wh: Option<f64>,
     pub power_w: f64,
@@ -161,10 +161,8 @@ pub fn battery_info() -> Option<BattInfo> {
     let cap = read_i64(&format!("{base}/capacity"))? as u32;
     let status = read_trimmed(&format!("{base}/status")).unwrap_or_else(|| "Unknown".into());
     let energy_now_wh = read_i64(&format!("{base}/energy_now"))? as f64 / 1_000_000.0;
-    let energy_full_raw = read_i64(&format!("{base}/energy_full"))
+    let energy_full_wh = read_i64(&format!("{base}/energy_full"))
         .map(|v| v as f64 / 1_000_000.0);
-    // axis/label fallback only — SoH must NOT be computed from it
-    let energy_full_wh = energy_full_raw.unwrap_or(energy_now_wh);
     let design_wh = read_i64(&format!("{base}/energy_full_design"))
         .map(|v| v as f64 / 1_000_000.0);
     let power_w = read_i64(&format!("{base}/power_now"))
@@ -174,7 +172,7 @@ pub fn battery_info() -> Option<BattInfo> {
     let health = read_trimmed(&format!("{base}/health")).unwrap_or_else(|| "Unknown".into());
     // both readings must genuinely exist; guard band can push energy_full
     // over design -> cap SoH at 100, wear >= 0
-    let soh_raw = match (energy_full_raw, design_wh) {
+    let soh_raw = match (energy_full_wh, design_wh) {
         (Some(f), Some(d)) if d > 0.0 => Some((f / d * 100.0).min(100.0)),
         _ => None,
     };
@@ -184,20 +182,14 @@ pub fn battery_info() -> Option<BattInfo> {
     // bind the time source to the STATUS so number and runtime/charge-time
     // label can never disagree (a stale tte while charging must not win)
     let charging = status.eq_ignore_ascii_case("Charging");
-    let charge_rate = if power_w > 0.1 {
-        power_w
-    } else {
-        // battery power_now reads 0 at AC — adapter input is the proxy
-        read_i64("/sys/class/power_supply/macsmc-ac/power_now")
-            .map(|v| v as f64 / 1_000_000.0)
-            .unwrap_or(0.0)
-    };
     let minutes_left = if charging {
         if ttf > 0 {
             Some(ttf / 60)
-        } else if charge_rate > 0.1 {
-            // guard band can push energy_now over energy_full -> never negative
-            Some((((energy_full_wh - energy_now_wh) / charge_rate * 60.0).max(0.0)) as i64)
+        } else if power_w > 0.1 && energy_full_wh.is_some() {
+            // battery-reported charge watt only — the AC adapter reading
+            // includes system draw and would fake a too-short time
+            let gap = energy_full_wh.unwrap() - energy_now_wh;
+            Some(((gap / power_w * 60.0).max(0.0)) as i64)
         } else {
             None
         }
@@ -211,6 +203,8 @@ pub fn battery_info() -> Option<BattInfo> {
     } else {
         None
     };
+    // 0 min is a sysfs placeholder, not an estimate -> show nothing
+    let minutes_left = minutes_left.filter(|m| *m > 0);
     Some(BattInfo {
         cap,
         status,

@@ -365,15 +365,16 @@ fn refresh_tick(cards: &Cards) {
                 Some(v) => format!("{:.0} % {}", v, tr(sensors::soh_grade(v))),
                 None => tr("pill-na").to_string(),
             };
-            batt.subtitle.set_text(&format!(
-                "{} {:.1} Wh{} · {}{}",
-                tr("dash-batt-full-of"),
-                b.energy_full_wh,
-                wear,
-                soh,
-                est
-            ));
-            batt.fixed_scale.replace(Some((0.0, b.energy_full_wh.max(1.0))));
+            // unknown capacity -> "–", never fake "full = current level"
+            let full_txt = match b.energy_full_wh {
+                Some(f) => format!("{} {:.1} Wh", tr("dash-batt-full-of"), f),
+                None => tr("dash-batt-full-of").to_string(),
+            };
+            batt.subtitle.set_text(&format!("{full_txt}{wear} · {soh}{est}"));
+            match b.energy_full_wh {
+                Some(f) => batt.fixed_scale.replace(Some((0.0, f.max(1.0)))),
+                None => batt.fixed_scale.replace(None),
+            };
             batt.set(&format!("{:.1}", b.energy_now_wh), "Wh", pk, cls, Some(b.energy_now_wh));
         }
         None => {
