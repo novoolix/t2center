@@ -1,0 +1,553 @@
+//! M6: Audio-DSP module. GUI over ~/.config/pipewire/pipewire.conf.d/
+//! 10-t2_161_speakers.conf (LV2 multiband compressor controls). The filter
+//! chain exposes no live PipeWire controls (pw-dump PropInfo empty), so the
+//! only working shape is: rewrite the conf (+ backup) and restart the user's
+//! PipeWire/WirePlumber. Output switching (DSP sink vs raw ALSA sink) goes
+//! through wpctl set-default. User-level only — no root, no polkit.
+use crate::app::AppState;
+use crate::i18n::tr;
+use crate::ui::info;
+use adw::prelude::*;
+use gtk::glib;
+use std::cell::RefCell;
+use std::collections::HashMap;
+use std::path::PathBuf;
+use std::rc::Rc;
+
+pub const DSP_SINK_NAME: &str = "effect_input.filter-chain-speakers";
+pub const RAW_SINK_NAME: &str = "alsa_output.pci-0000_04_00.3.Speakers";
+const CONF_RELPATH: &str = ".config/pipewire/pipewire.conf.d/10-t2_161_speakers.conf";
+
+/// (band index, has split frequency)
+const BANDS: [(u32, bool); 4] = [(0, false), (1, true), (2, true), (7, true)];
+
+pub fn conf_path() -> Option<PathBuf> {
+    let home = dirs::home_dir()?;
+    let p = home.join(CONF_RELPATH);
+    p.exists().then_some(p)
+}
+
+/// Parse `key = value` from the conf text (first match, comment after # ignored).
+pub fn parse_control(content: &str, key: &str) -> Option<f64> {
+    for line in content.lines() {
+        let t = line.trim_start();
+        if t.starts_with('#') {
+            continue;
+        }
+        if let Some(eq) = t.find('=') {
+            if t[..eq].trim() == key {
+                let rhs = &t[eq + 1..];
+                let rhs = rhs.split('#').next().unwrap_or("").trim().replace(',', ".");
+                if let Ok(v) = rhs.parse::<f64>() {
+                    return Some(v);
+                }
+            }
+        }
+    }
+    None
+}
+
+/// Replace the numeric value of `key = value` in-place, keeping line + comment.
+pub fn set_control(content: &mut String, key: &str, value: &str) -> bool {
+    let mut done = false;
+    let mut out = String::with_capacity(content.len());
+    for line in content.lines() {
+        let t = line.trim_start();
+        if !done && !t.starts_with('#') {
+            if let Some(eq) = t.find('=') {
+                if t[..eq].trim() == key {
+                    let rhs = &t[eq + 1..];
+                    let comment = rhs.find('#').map(|i| rhs[i..].to_string()).unwrap_or_default();
+                    // prefix keeps indentation + "key =" — replace only the value part
+                    out.push_str(&line[..line.len() - rhs.len()]);
+                    out.push(' ');
+                    out.push_str(value);
+                    if !comment.is_empty() {
+                        out.push(' ');
+                        out.push_str(&comment);
+                    }
+                    out.push('\n');
+                    done = true;
+                    continue;
+                }
+            }
+        }
+        out.push_str(line);
+        out.push('\n');
+    }
+    if done {
+        *content = out;
+    }
+    done
+}
+
+pub fn db_to_gain(db: f64) -> f64 {
+    10f64.powf(db / 20.0)
+}
+
+pub fn gain_to_db(g: f64) -> f64 {
+    20.0 * (g.max(1e-6)).log10()
+}
+
+/// Parse `wpctl status` -> (default_sink_id, default_sink_name, [(id, name)]).
+pub fn parse_wpctl_sinks(status: &str) -> (Option<u32>, Option<String>, Vec<(u32, String)>) {
+    let mut sinks = Vec::new();
+    let mut def_id = None;
+    let mut def_name = None;
+    let mut in_sinks = false;
+    for line in status.lines() {
+        let t = line.trim_end();
+        let trimmed = t.trim();
+        // box-drawing frame precedes section headers: "├─ Sinks:"
+        let bare = trimmed.trim_start_matches(['│', '├', '└', '─', ' ']);
+        if bare.starts_with("Sinks:") {
+            in_sinks = true;
+            continue;
+        }
+        if in_sinks && bare.starts_with("Sink endpoints") {
+            break;
+        }
+        if !in_sinks {
+            continue;
+        }
+        // lines look like: "  *   39. MacBook Pro T2 DSP Speakers    [vol: 0.88]"
+        let body = bare;
+        let is_default = body.starts_with('*');
+        let body = body.trim_start_matches('*').trim();
+        if let Some(dot) = body.find(". ") {
+            if let Ok(id) = body[..dot].trim().parse::<u32>() {
+                let name = body[dot + 2..].split("  [").next().unwrap_or("").trim().to_string();
+                sinks.push((id, name.clone()));
+                if is_default {
+                    def_id = Some(id);
+                    def_name = Some(name);
+                }
+            }
+        }
+    }
+    (def_id, def_name, sinks)
+}
+
+fn wpctl_status() -> Option<String> {
+    let out = std::process::Command::new("wpctl").arg("status").output().ok()?;
+    out.status.success().then(|| String::from_utf8_lossy(&out.stdout).into_owned())
+}
+
+fn find_sink_id(sinks: &[(u32, String)], needle: &str) -> Option<u32> {
+    // match by description keyword: DSP chain vs raw Apple device
+    let l = needle.to_lowercase();
+    sinks
+        .iter()
+        .find(|(_, n)| n.to_lowercase().contains(&l))
+        .map(|(id, _)| *id)
+}
+
+fn value_label(text: &str) -> gtk::Label {
+    let l = gtk::Label::builder().label(text).build();
+    l.add_css_class("t2-slider-value");
+    l.set_width_chars(7);
+    l.set_xalign(1.0);
+    l
+}
+
+fn gain_row(
+    title_key: &str,
+    body_key: &str,
+    initial_gain: f64,
+    db_lo: f64,
+    db_hi: f64,
+    store: &Rc<RefCell<HashMap<String, f64>>>,
+    key: &'static str,
+) -> adw::ActionRow {
+    let row = adw::ActionRow::builder()
+        .title(tr(title_key))
+        .subtitle(tr(body_key))
+        .build();
+    let db = gain_to_db(initial_gain);
+    let val = value_label(&format!("{db:+.1} dB"));
+    let scale = gtk::Scale::builder().draw_value(false).hexpand(true).build();
+    scale.set_range(db_lo, db_hi);
+    scale.set_value(db);
+    scale.add_css_class("t2-card");
+    let st = store.clone();
+    {
+        let v2 = val.clone();
+        scale.connect_value_changed(move |s| {
+            let d = s.value();
+            st.borrow_mut().insert(key.to_string(), db_to_gain(d));
+            v2.set_text(&format!("{d:+.1} dB"));
+        });
+    }
+    row.add_suffix(&info::info_button(body_key, false));
+    row.add_suffix(&val);
+    row.add_suffix(&scale);
+    row
+}
+
+fn pct_row(
+    title_key: &str,
+    body_key: &str,
+    initial: f64,
+    store: &Rc<RefCell<HashMap<String, f64>>>,
+    key: &'static str,
+) -> adw::ActionRow {
+    let row = adw::ActionRow::builder()
+        .title(tr(title_key))
+        .subtitle(tr(body_key))
+        .build();
+    let val = value_label(&format!("{:.0} %", initial * 100.0));
+    let scale = gtk::Scale::builder().draw_value(false).hexpand(true).build();
+    scale.set_range(0.0, 1.0);
+    scale.set_value(initial);
+    scale.add_css_class("t2-card");
+    let st = store.clone();
+    {
+        let v2 = val.clone();
+        scale.connect_value_changed(move |s| {
+            st.borrow_mut().insert(key.to_string(), s.value());
+            v2.set_text(&format!("{:.0} %", s.value() * 100.0));
+        });
+    }
+    row.add_suffix(&info::info_button(body_key, false));
+    row.add_suffix(&val);
+    row.add_suffix(&scale);
+    row
+}
+
+fn log_hz_row(
+    title_key: &str,
+    body_key: &str,
+    initial_hz: f64,
+    store: &Rc<RefCell<HashMap<String, f64>>>,
+    key: &'static str,
+) -> adw::ActionRow {
+    // linear slider 0..300 maps to 10 Hz .. 10^(0+3)*10 = 100 kHz; clamp 20k
+    let row = adw::ActionRow::builder()
+        .title(tr(title_key))
+        .subtitle(tr(body_key))
+        .build();
+    let hz = initial_hz.max(10.0);
+    let pos = 100.0 * ((hz / 10.0).log10()).clamp(0.0, 3.0);
+    let val = value_label(&format!("{:.0} Hz", hz));
+    let scale = gtk::Scale::builder().draw_value(false).hexpand(true).build();
+    scale.set_range(0.0, 300.0);
+    scale.set_value(pos);
+    scale.add_css_class("t2-card");
+    let st = store.clone();
+    {
+        let v2 = val.clone();
+        scale.connect_value_changed(move |s| {
+            let hz = (10f64.powf(s.value() / 100.0) * 10.0).min(20000.0);
+            st.borrow_mut().insert(key.to_string(), hz);
+            v2.set_text(&format!("{:.0} Hz", hz));
+        });
+    }
+    row.add_suffix(&info::info_button(body_key, false));
+    row.add_suffix(&val);
+    row.add_suffix(&scale);
+    row
+}
+
+/// (min, max, unit) for a band control
+struct Spec {
+    lo: f64,
+    hi: f64,
+    unit: &'static str,
+}
+
+fn band_row(
+    title_key: &str,
+    body_key: &str,
+    initial: f64,
+    spec: Spec,
+    store: &Rc<RefCell<HashMap<String, f64>>>,
+    key: &'static str,
+) -> adw::ActionRow {
+    let Spec { lo, hi, unit } = spec;
+    let row = adw::ActionRow::builder()
+        .title(tr(title_key))
+        .subtitle(tr(body_key))
+        .build();
+    let shown = if unit == "dB" {
+        format!("{:+.0} dB", gain_to_db(initial))
+    } else {
+        format!("{initial:.1} {unit}")
+    };
+    let val = value_label(&shown);
+    let scale = gtk::Scale::builder().draw_value(false).hexpand(true).build();
+    scale.set_range(lo, hi);
+    scale.set_value(initial);
+    scale.add_css_class("t2-card");
+    let st = store.clone();
+    {
+        let v2 = val.clone();
+        scale.connect_value_changed(move |s| {
+            let x = s.value();
+            st.borrow_mut().insert(key.to_string(), x);
+            v2.set_text(&if unit == "dB" {
+                format!("{:+.0} dB", gain_to_db(x))
+            } else {
+                format!("{x:.1} {unit}")
+            });
+        });
+    }
+    row.add_suffix(&info::info_button(body_key, false));
+    row.add_suffix(&val);
+    row.add_suffix(&scale);
+    row
+}
+
+fn write_conf_and_restart(store: &HashMap<String, f64>, content: &str) -> Result<(), String> {
+    let path = conf_path().ok_or_else(|| "conf not found".to_string())?;
+    let mut text = content.to_string();
+    for (k, v) in store {
+        // bm_* are booleans written as 0/1
+        let s = if k.starts_with("bm_") {
+            if *v >= 0.5 { "1".to_string() } else { "0".to_string() }
+        } else {
+            format!("{v:.6}")
+        };
+        set_control(&mut text, k, &s);
+    }
+    // backup once per session pattern like other helpers
+    if let Err(e) = std::fs::copy(&path, path.with_file_name(format!("{}.t2center-bak", path.file_name().map(|s| s.to_string_lossy().into_owned()).unwrap_or_default()))) {
+        eprintln!("backup failed: {e}");
+    }
+    std::fs::write(&path, text).map_err(|e| e.to_string())?;
+    let out = std::process::Command::new("systemctl")
+        .args(["--user", "restart", "pipewire", "wireplumber"])
+        .output()
+        .map_err(|e| e.to_string())?;
+    if out.status.success() {
+        Ok(())
+    } else {
+        Err(String::from_utf8_lossy(&out.stderr).trim().to_string())
+    }
+}
+
+pub fn build(state: &Rc<AppState>) -> gtk::Widget {
+    let outer = gtk::Box::builder().orientation(gtk::Orientation::Vertical).spacing(18).build();
+
+    // ---- live status ----
+    let g_status = adw::PreferencesGroup::builder()
+        .title(tr("ad-group-status"))
+        .build();
+    let content = conf_path()
+        .and_then(|p| std::fs::read_to_string(p).ok())
+        .unwrap_or_default();
+    let (_def_id, def_name, _sinks) = wpctl_status().as_deref().map(parse_wpctl_sinks).unwrap_or_default();
+    let (r_sink, l_sink) = {
+        let row = adw::ActionRow::builder()
+            .title(tr("ad-default-sink"))
+            .subtitle(tr("ad-default-sink-body"))
+            .build();
+        let v = gtk::Label::builder()
+            .label(def_name.as_deref().unwrap_or("?"))
+            .build();
+        v.add_css_class("t2-value-sm");
+        v.set_valign(gtk::Align::Center);
+        row.add_suffix(&v);
+        (row, v)
+    };
+    let r_conf = adw::ActionRow::builder()
+        .title(tr("ad-conf-state"))
+        .subtitle(tr("ad-conf-state-body"))
+        .build();
+    let v_conf = gtk::Label::builder()
+        .label(if content.is_empty() { tr("ad-conf-missing") } else { tr("ad-conf-ok") })
+        .build();
+    v_conf.add_css_class("t2-value-sm");
+    v_conf.set_valign(gtk::Align::Center);
+    r_conf.add_suffix(&v_conf);
+    g_status.add(&r_sink);
+    g_status.add(&r_conf);
+    outer.append(&g_status);
+
+    // ---- output switching (wpctl) ----
+    let g_sw = adw::PreferencesGroup::builder()
+        .title(tr("ad-group-switch"))
+        .description(tr("ad-group-switch-body"))
+        .build();
+    for (label_key, body_key, needle, toast_key) in [
+        ("ad-sink-dsp", "ad-sink-dsp-body", "dsp", "ad-switched-dsp"),
+        ("ad-sink-raw", "ad-sink-raw-body", "apple audio device speakers", "ad-switched-raw"),
+    ] {
+        let row = adw::ActionRow::builder()
+            .title(tr(label_key))
+            .subtitle(tr(body_key))
+            .build();
+        row.add_suffix(&info::info_button(body_key, false));
+        let btn = gtk::Button::builder().label(tr("pw-apply")).valign(gtk::Align::Center).build();
+        let st = state.clone();
+        let ls = l_sink.clone();
+        let needle = needle.to_string();
+        let is_dsp = needle == "dsp";
+        btn.connect_clicked(move |_| {
+            let Some(status) = wpctl_status() else {
+                st.toast(&format!("{}: wpctl", tr("pw-apply-failed")));
+                return;
+            };
+            let (_, _, sinks) = parse_wpctl_sinks(&status);
+            let Some(id) = find_sink_id(&sinks, &needle) else {
+                st.toast(&format!("{}: sink", tr("pw-apply-failed")));
+                return;
+            };
+            let r = std::process::Command::new("wpctl")
+                .args(["set-default", &id.to_string()])
+                .output();
+            match r {
+                Ok(o) if o.status.success() => {
+                    st.toast(&tr(if is_dsp { "ad-switched-dsp" } else { "ad-switched-raw" }));
+                    ls.set_text(if is_dsp { "MacBook Pro T2 DSP Speakers" } else { "Apple Audio Device Speakers" });
+                }
+                Ok(o) => st.toast(&format!("{}: {}", tr("pw-apply-failed"), String::from_utf8_lossy(&o.stderr).trim())),
+                Err(e) => st.toast(&format!("{}: {}", tr("pw-apply-failed"), e)),
+            }
+            let _ = toast_key;
+        });
+        row.add_suffix(&btn);
+        g_sw.add(&row);
+        if is_dsp && std::env::var("T2CENTER_TEST_APPLY").as_deref() == Ok("dsp_sink") {
+            let b = btn.clone();
+            glib::timeout_add_local_once(std::time::Duration::from_millis(1200), move || {
+                b.emit_clicked();
+            });
+        }
+    }
+    outer.append(&g_sw);
+
+    // ---- editor state ----
+    let get = |k: &str, d: f64| parse_control(&content, k).unwrap_or(d);
+    let store: Rc<RefCell<HashMap<String, f64>>> = Rc::new(RefCell::new(HashMap::new()));
+    for k in ["g_in", "g_out", "g_dry", "g_wet"] {
+        store.borrow_mut().insert(k.to_string(), get(k, 1.0));
+    }
+    for (b, has_f) in BANDS {
+        store.borrow_mut().insert(format!("al_{b}"), get(&format!("al_{b}"), 0.25));
+        store.borrow_mut().insert(format!("cr_{b}"), get(&format!("cr_{b}"), 2.0));
+        store.borrow_mut().insert(format!("bm_{b}"), get(&format!("bm_{b}"), 0.0));
+        if has_f {
+            store.borrow_mut().insert(format!("sf_{b}"), get(&format!("sf_{b}"), 100.0));
+        }
+    }
+
+    // ---- preamp / mix ----
+    let g_pre = adw::PreferencesGroup::builder()
+        .title(tr("ad-group-preamp"))
+        .description(tr("ad-preamp-body"))
+        .build();
+    g_pre.add(&gain_row("ad-gin", "ad-gin-body", get("g_in", 1.0), -20.0, 12.0, &store, "g_in"));
+    g_pre.add(&gain_row("ad-gout", "ad-gout-body", get("g_out", 1.0), -20.0, 12.0, &store, "g_out"));
+    g_pre.add(&pct_row("ad-gdry", "ad-gdry-body", get("g_dry", 0.0), &store, "g_dry"));
+    g_pre.add(&pct_row("ad-gwet", "ad-gwet-body", get("g_wet", 1.0), &store, "g_wet"));
+    outer.append(&g_pre);
+
+    // ---- bands ----
+    let bands_snapshot = content.clone();
+    for (b, has_f) in BANDS {
+        let g = adw::PreferencesGroup::builder()
+            .title(format!("{} {}", tr("ad-band-title"), b))
+            .build();
+        if has_f {
+            g.add(&log_hz_row("ad-band-f", "ad-band-f-body", parse_control(&bands_snapshot, &format!("sf_{b}")).unwrap_or(100.0), &store, Box::leak(format!("sf_{b}").into_boxed_str()) as &'static str));
+        }
+        g.add(&band_row("ad-band-th", "ad-band-th-body", parse_control(&bands_snapshot, &format!("al_{b}")).unwrap_or(0.25), Spec { lo: 0.001, hi: 1.0, unit: "dB" }, &store, Box::leak(format!("al_{b}").into_boxed_str()) as &'static str));
+        g.add(&band_row("ad-band-ratio", "ad-band-ratio-body", parse_control(&bands_snapshot, &format!("cr_{b}")).unwrap_or(2.0), Spec { lo: 1.0, hi: 20.0, unit: "1:n" }, &store, Box::leak(format!("cr_{b}").into_boxed_str()) as &'static str));
+        // mute switch
+        let mrow = adw::ActionRow::builder()
+            .title(tr("ad-band-mute"))
+            .subtitle(tr("ad-band-mute-body"))
+            .build();
+        let sw = gtk::Switch::builder()
+            .active(parse_control(&bands_snapshot, &format!("bm_{b}")).unwrap_or(0.0) >= 0.5)
+            .valign(gtk::Align::Center)
+            .build();
+        {
+            let st = store.clone();
+            let key: &'static str = Box::leak(format!("bm_{b}").into_boxed_str());
+            sw.connect_state_set(move |_, on| {
+                st.borrow_mut().insert(key.to_string(), if on { 1.0 } else { 0.0 });
+                glib::Propagation::Proceed
+            });
+        }
+        mrow.add_suffix(&info::info_button("ad-band-mute-body", false));
+        mrow.add_suffix(&sw);
+        g.add(&mrow);
+        outer.append(&g);
+    }
+
+    // ---- apply ----
+    let g_apply = adw::PreferencesGroup::builder()
+        .title(tr("pw-presets-group"))
+        .build();
+    let arow = adw::ActionRow::builder()
+        .title(tr("ad-apply"))
+        .subtitle(tr("ad-apply-body"))
+        .build();
+    let apply_btn = gtk::Button::builder()
+        .label(tr("pw-apply"))
+        .valign(gtk::Align::Center)
+        .build();
+    apply_btn.add_css_class("suggested-action");
+    let stc = state.clone();
+    let conf_text = content.clone();
+    let store_c = store.clone();
+    apply_btn.connect_clicked(move |_| {
+        let snap = store_c.borrow().clone();
+        match write_conf_and_restart(&snap, &conf_text) {
+            Ok(()) => stc.toast(&tr("ad-applied")),
+            Err(e) => stc.toast(&format!("{}: {}", tr("pw-apply-failed"), e)),
+        }
+    });
+    arow.add_suffix(&info::info_button("ad-apply-body", false));
+    arow.add_suffix(&apply_btn);
+    g_apply.add(&arow);
+    outer.append(&g_apply);
+
+    // QA hook: click apply through the real button path
+    if std::env::var("T2CENTER_TEST_APPLY").as_deref() == Ok("audio") {
+        let b = apply_btn.clone();
+        glib::timeout_add_local_once(std::time::Duration::from_millis(1500), move || {
+            b.emit_clicked();
+        });
+    }
+
+    outer.upcast()
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    const SAMPLE: &str = "                        control = {\n                            g_in = 1.0\n                            g_dry = 0.0\n                            al_1 = 0.251189 #-12 db\n                            cr_1 = 2.0 # Ratio 0: 1..100\n                            bm_1 = 0 # Mute band 1 [boolean]\n                        }\n";
+
+    #[test]
+    fn parse_roundtrip() {
+        assert_eq!(parse_control(SAMPLE, "g_in"), Some(1.0));
+        assert_eq!(parse_control(SAMPLE, "al_1"), Some(0.251189));
+        assert_eq!(parse_control(SAMPLE, "missing"), None);
+        let mut c = SAMPLE.to_string();
+        assert!(set_control(&mut c, "al_1", "0.177828"));
+        assert_eq!(parse_control(&c, "al_1"), Some(0.177828));
+        // comment preserved
+        assert!(c.contains("al_1 = 0.177828 #-12 db"));
+        assert!(set_control(&mut c, "bm_1", "1"));
+        assert_eq!(parse_control(&c, "bm_1"), Some(1.0));
+    }
+
+    #[test]
+    fn wpctl_parse_finds_default() {
+        let s = " ├─ Sinks:\n │  *   39. MacBook Pro T2 DSP Speakers         [vol: 0.88]\n │      64. Apple Audio Device Speakers         [vol: 1.00]\n ├─ Sink endpoints:\n";
+        let (id, name, sinks) = parse_wpctl_sinks(s);
+        assert_eq!(id, Some(39));
+        assert_eq!(name.as_deref(), Some("MacBook Pro T2 DSP Speakers"));
+        assert_eq!(sinks.len(), 2);
+        assert_eq!(find_sink_id(&sinks, "dsp"), Some(39));
+        assert_eq!(find_sink_id(&sinks, "apple audio device speakers"), Some(64));
+    }
+
+    #[test]
+    fn db_gain_roundtrip() {
+        assert!((db_to_gain(gain_to_db(0.251189)) - 0.251189).abs() < 1e-6);
+    }
+}

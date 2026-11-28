@@ -1,6 +1,6 @@
 //! Application shell: AdwApplicationWindow + AdwToolbarView + AdwNavigationSplitView.
 use crate::config::AppConfig;
-use crate::ui::{dashboard, fan, power, settings, touchpad};
+use crate::ui::{audio, dashboard, fan, power, settings, touchpad};
 use adw::prelude::*;
 use adw::{NavigationSplitView, ToolbarView, Window};
 use gtk::gdk;
@@ -171,6 +171,8 @@ fn build_content(state: &Rc<AppState>, win: &Window) {
             "power" => page_wrap(&power::build(state)).upcast(),
             // M5: fan curve editor (pkexec helper writes t2fand.conf).
             "fan" => page_wrap(&fan::build(state)).upcast(),
+            // M6: audio DSP editor (user-level pipewire conf, no root).
+            "audio" => page_wrap(&audio::build(state)).upcast(),
             _ => {
                 let sp = adw::StatusPage::builder()
                     .title(tr(key))
