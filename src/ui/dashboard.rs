@@ -323,13 +323,14 @@ fn refresh_tick(cards: &Cards) {
             None => card.set("–", "rpm", "pill-na", "t2-pill-off", None),
         }
     }
-    // governor ceiling moves (battery/TDP) — keep the axis honest per tick
+    // governor ceiling moves (battery/TDP) — same hysteresis as temp:
+    // only expand the axis, never rescale per tick (flicker)
     if let Some((lo, hi)) = sensors::cpu_freq_bounds_ghz() {
         let cur = cpu.fixed_scale.borrow();
-        if *cur != Some((lo, hi)) {
-            drop(cur);
-            cpu.fixed_scale.replace(Some((lo, hi)));
-        }
+        let (clo, chi) = cur.unwrap_or((lo, hi));
+        let (lo, hi) = (clo.min(lo), chi.max(hi));
+        drop(cur);
+        cpu.fixed_scale.replace(Some((lo, hi)));
     }
     match sensors::cpu_avg_freq_mhz() {
         // sample in GHz — the fixed axis is GHz (raw MHz would pin the
@@ -368,10 +369,6 @@ fn refresh_tick(cards: &Cards) {
                     format!(" · {lbl} {}h {:02}min", m / 60, m % 60)
                 })
                 .unwrap_or_default();
-            let wear = b
-                .wear_pct
-                .map(|w| format!(" · {:.0}% {}", w, tr("sp-batt-wear")))
-                .unwrap_or_default();
             let soh = match b.soh_pct {
                 Some(v) => format!("{:.0} % {}", v, tr(sensors::soh_grade(v))),
                 None => tr("pill-na").to_string(),
@@ -381,9 +378,9 @@ fn refresh_tick(cards: &Cards) {
                 Some(f) => format!("{} {:.1} Wh", tr("dash-batt-full-of"), f),
                 None => tr("dash-batt-full-of").to_string(),
             };
-            // one fact once: SoH% implies wear% -> drop the wear segment
-            // (user: no doubled values); keeps caption ~1-2 wrapped lines
-            let _ = wear;
+            // one fact once: wear% is the complement of SoH% -> the card
+            // shows SoH only (user: no doubled values). The specs page
+            // intentionally lists both as separate detail rows.
             batt.subtitle.set_text(&format!("{full_txt} · {soh}{est}"));
             match b.energy_full_wh {
                 Some(f) => batt.fixed_scale.replace(Some((0.0, f.max(1.0)))),
