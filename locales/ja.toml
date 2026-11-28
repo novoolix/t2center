@@ -203,3 +203,7 @@ b-grade-service = "整備推奨"
 dash-graph-caption = "グラフ：表示値の直近1分。軸は固定：温度20〜100 °C、周波数 最小〜最大、バッテリー0〜100%。"
 dash-batt-full-of = "満容量"
 sp-batt-chargestime = "充電時間"
+sp-ram-usable = "利用可能"
+sp-ram-free = "空き"
+
+sp-ram-used = "使用済み"

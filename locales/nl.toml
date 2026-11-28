@@ -203,3 +203,7 @@ b-grade-service = "onderhoud aanbevolen"
 dash-graph-caption = "Grafieken: laatste minuut van de weergegeven waarde. Vaste assen: temp 20–100 °C, klok min–max, accu 0–100 %."
 dash-batt-full-of = "van"
 sp-batt-chargestime = "laadtijd"
+sp-ram-usable = "bruikbaar"
+sp-ram-free = "vrij"
+
+sp-ram-used = "gebruikt"

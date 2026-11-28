@@ -203,3 +203,7 @@ b-grade-service = "सेवा की अनुशंसा"
 dash-graph-caption = "ग्राफ़: प्रदर्शित मान का अंतिम मिनट। अक्ष स्थिर: ताप 20–100 °C, क्लॉक न्यूनतम–अधिकतम, बैटरी 0–100 %।"
 dash-batt-full-of = "का"
 sp-batt-chargestime = "चार्ज समय"
+sp-ram-usable = "उपलब्ध"
+sp-ram-free = "खाली"
+
+sp-ram-used = "उपयोग"

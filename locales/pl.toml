@@ -203,3 +203,7 @@ b-grade-service = "zalecana wymiana"
 dash-graph-caption = "Wykresy: ostatnia minuta wyświetlanej wartości. Osie stałe: temperatura 20–100 °C, taktowanie min–maks, bateria 0–100 %."
 dash-batt-full-of = "z"
 sp-batt-chargestime = "czas ładowania"
+sp-ram-usable = "dostępne"
+sp-ram-free = "wolne"
+
+sp-ram-used = "użyte"

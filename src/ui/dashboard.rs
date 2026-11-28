@@ -108,7 +108,10 @@ impl LiveCard {
                 cr.set_line_width(2.0);
                 for (i, v) in hist.iter().enumerate() {
                     let x = (i as f64 / (n as f64 - 1.0)) * (w as f64 - 4.0) + 2.0;
-                    let y = h as f64 - 4.0 - ((v - lo) / span) * (h as f64 - 8.0);
+                    // clamp to the axis band: guard-band overshoots (energy_now
+                    // > energy_full) and >100C samples must not leave the card
+                    let t = ((v - lo) / span).clamp(0.0, 1.0);
+                    let y = h as f64 - 4.0 - t * (h as f64 - 8.0);
                     if i == 0 {
                         cr.move_to(x, y);
                     } else {

@@ -203,3 +203,7 @@ b-grade-service = "bakım önerilir"
 dash-graph-caption = "Grafikler: gösterilen değerin son bir dakikası. Sabit eksenler: sıcaklık 20–100 °C, saat min–maks, pil 0–100 %."
 dash-batt-full-of = "dolu iken"
 sp-batt-chargestime = "şarj süresi"
+sp-ram-usable = "kullanılabilir"
+sp-ram-free = "boş"
+
+sp-ram-used = "kullanılan"

@@ -203,3 +203,7 @@ b-grade-service = "정비 권장"
 dash-graph-caption = "그래프: 표시 값의 최근 1분. 축 고정: 온도 20–100 °C, 클럭 최소–최대, 배터리 0–100 %."
 dash-batt-full-of = "만충 대비"
 sp-batt-chargestime = "충전 시간"
+sp-ram-usable = "사용 가능"
+sp-ram-free = "여유"
+
+sp-ram-used = "사용량"

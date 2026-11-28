@@ -186,22 +186,30 @@ pub fn battery_info() -> Option<BattInfo> {
         .unwrap_or(0.0);
     let cycles = read_i64(&format!("{base}/cycle_count"));
     let health = read_trimmed(&format!("{base}/health")).unwrap_or_else(|| "Unknown".into());
+    // guard band can push energy_full over design -> cap SoH at 100, wear >= 0
     let wear_pct = if design_wh > 0.0 {
-        Some(100.0 - (energy_full_wh / design_wh) * 100.0)
+        Some((100.0 - (energy_full_wh / design_wh) * 100.0).clamp(0.0, 100.0))
     } else {
         None
     };
     let tte = read_i64(&format!("{base}/time_to_empty_now")).unwrap_or(0);
     let ttf = read_i64(&format!("{base}/time_to_full_now")).unwrap_or(0);
-    let minutes_left = if tte > 0 {
+    // bind the time source to the STATUS so number and runtime/charge-time
+    // label can never disagree (a stale tte while charging must not win)
+    let charging = status.eq_ignore_ascii_case("Charging");
+    let minutes_left = if charging {
+        if ttf > 0 {
+            Some(ttf / 60)
+        } else if power_w > 0.1 {
+            // guard band can push energy_now over energy_full -> never negative
+            Some((((energy_full_wh - energy_now_wh) / power_w * 60.0).max(0.0)) as i64)
+        } else {
+            None
+        }
+    } else if tte > 0 {
         Some(tte / 60)
-    } else if ttf > 0 {
-        Some(ttf / 60)
     } else if power_w > 0.1 && status.eq_ignore_ascii_case("Discharging") {
         Some((energy_now_wh / power_w * 60.0) as i64)
-    } else if power_w > 0.1 && status.eq_ignore_ascii_case("Charging") {
-        // guard band can push energy_now over energy_full -> never negative
-        Some((((energy_full_wh - energy_now_wh) / power_w * 60.0).max(0.0)) as i64)
     } else {
         None
     };
@@ -217,7 +225,7 @@ pub fn battery_info() -> Option<BattInfo> {
         wear_pct,
         minutes_left,
         soh_pct: if design_wh > 0.0 {
-            Some(energy_full_wh / design_wh * 100.0)
+            Some((energy_full_wh / design_wh * 100.0).min(100.0))
         } else {
             None
         },

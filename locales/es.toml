@@ -203,3 +203,7 @@ b-grade-service = "servicio recomendado"
 dash-graph-caption = "Gráficos: último minuto del valor mostrado. Ejes fijos: temperatura 20–100 °C, reloj mín–máx, batería 0–100 %."
 dash-batt-full-of = "de"
 sp-batt-chargestime = "tiempo de carga"
+sp-ram-usable = "útil"
+sp-ram-free = "libre"
+
+sp-ram-used = "usado"

@@ -203,3 +203,7 @@ b-grade-service = "يُنصح بالخدمة"
 dash-graph-caption = "الرسوم: آخر دقيقة من القيمة المعروضة. محاور ثابتة: الحرارة 20–100 °م، التردد الأدنى–الأعلى، البطارية 0–100 %."
 dash-batt-full-of = "من"
 sp-batt-chargestime = "وقت الشحن"
+sp-ram-usable = "قابلة للاستخدام"
+sp-ram-free = "حر"
+
+sp-ram-used = "مستخدم"

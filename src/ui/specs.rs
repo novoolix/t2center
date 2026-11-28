@@ -38,7 +38,7 @@ fn row(title_key: &str, value: String, body: &str) -> adw::ActionRow {
 /// Industry convention: RAM sold as "GB" is binary GiB -> no 1000/1024
 /// fudge, just the label (DECISIONS.md).
 pub fn ram_total() -> String {
-    if let Some(gib) = ram_installed_gib() {
+    if let Some(gib) = ram_online_gib() {
         return format!("{:.0} GB", gib);
     }
     read("/proc/meminfo")
@@ -52,7 +52,8 @@ pub fn ram_total() -> String {
         .unwrap_or_else(|| "?".into())
 }
 
-fn ram_installed_gib() -> Option<f64> {
+/// Online memory blocks == installed on the T2 (no hotplug; DECISIONS.md).
+fn ram_online_gib() -> Option<f64> {
     // the file is HEX (8000000 = 128 MiB), not decimal
     let bs = u64::from_str_radix(
         std::fs::read_to_string("/sys/devices/system/memory/block_size_bytes")
@@ -67,9 +68,14 @@ fn ram_installed_gib() -> Option<f64> {
     }
     let mut blocks = 0u64;
     for e in std::fs::read_dir("/sys/devices/system/memory").ok()? {
-        let p = e.ok()?.path();
+        // a single unreadable entry must not sink the whole read
+        let Ok(e) = e else { continue };
+        let p = e.path();
         let name = p.file_name()?.to_str()?.to_string();
-        if !name.starts_with("memory") || !name[6..].chars().all(|c| c.is_ascii_digit()) {
+        if name.len() <= 6
+            || !name.starts_with("memory")
+            || !name[6..].chars().all(|c| c.is_ascii_digit())
+        {
             continue;
         }
         if let Ok(st) = std::fs::read_to_string(p.join("state")) {
@@ -130,10 +136,13 @@ pub fn gather() -> Vec<(&'static str, String, &'static str)> {
             };
             let (t, av) = (g("MemTotal:")?, g("MemAvailable:")?)
                 ;
+            // headline shows INSTALLED size; the detail closes
+            // frei + belegt = usable (MemTotal) so nothing contradicts
             Some(format!(
-                " · {:.1} GB frei · {:.1} GB belegt",
-                av / 1048576.0,
-                (t - av) / 1048576.0
+                " · {} {:.1} GB · {} {:.1} GB · {} {:.1} GB",
+                tr("sp-ram-free"), av / 1048576.0,
+                tr("sp-ram-used"), (t - av) / 1048576.0,
+                tr("sp-ram-usable"), t / 1048576.0,
             ))
         })
         .unwrap_or_default();
