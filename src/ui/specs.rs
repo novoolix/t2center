@@ -71,7 +71,10 @@ fn ram_online_gib() -> Option<f64> {
         // a single unreadable entry must not sink the whole read
         let Ok(e) = e else { continue };
         let p = e.path();
-        let name = p.file_name()?.to_str()?.to_string();
+        // an entry without a usable name is skipped, not fatal
+        let Some(name) = p.file_name().and_then(|o| o.to_str()).map(String::from) else {
+            continue;
+        };
         if name.len() <= 6
             || !name.starts_with("memory")
             || !name[6..].chars().all(|c| c.is_ascii_digit())
