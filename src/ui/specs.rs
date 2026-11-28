@@ -48,7 +48,9 @@ pub fn ram_total() -> String {
                 .and_then(|l| l.split_whitespace().nth(1))
                 .and_then(|kb| kb.parse::<f64>().ok())
         })
-        .map(|kb| format!("{:.0} GB", (kb / 1024.0 / 1024.0).ceil()))
+        // no ceil(): 31.3 GiB must not masquerade as "32 GB" installed —
+        // this path measures MemTotal (usable), so show it honestly
+        .map(|kb| format!("{:.1} GB", kb / 1024.0 / 1024.0))
         .unwrap_or_else(|| "?".into())
 }
 
