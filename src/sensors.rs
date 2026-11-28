@@ -135,7 +135,8 @@ pub struct BattInfo {
     /// Estimated minutes to empty (discharging) or to full (charging).
     pub minutes_left: Option<i64>,
     /// State of health in percent (energy_full / energy_full_design).
-    pub soh_pct: f64,
+    /// None when design capacity is unknown — never fake 100 %/0 % wear.
+    pub soh_pct: Option<f64>,
 }
 
 /// Wear-based condition grade as a locale key. The kernel "health" sysfs
@@ -199,7 +200,8 @@ pub fn battery_info() -> Option<BattInfo> {
     } else if power_w > 0.1 && status.eq_ignore_ascii_case("Discharging") {
         Some((energy_now_wh / power_w * 60.0) as i64)
     } else if power_w > 0.1 && status.eq_ignore_ascii_case("Charging") {
-        Some(((energy_full_wh - energy_now_wh) / power_w * 60.0) as i64)
+        // guard band can push energy_now over energy_full -> never negative
+        Some((((energy_full_wh - energy_now_wh) / power_w * 60.0).max(0.0)) as i64)
     } else {
         None
     };
@@ -215,9 +217,9 @@ pub fn battery_info() -> Option<BattInfo> {
         wear_pct,
         minutes_left,
         soh_pct: if design_wh > 0.0 {
-            energy_full_wh / design_wh * 100.0
+            Some(energy_full_wh / design_wh * 100.0)
         } else {
-            0.0
+            None
         },
     })
 }
@@ -226,15 +228,34 @@ pub fn battery_info() -> Option<BattInfo> {
 /// used to plot the CPU-takt sparkline at its REAL scale instead of
 /// auto-ranging noise to full height.
 pub fn cpu_freq_bounds_ghz() -> Option<(f64, f64)> {
-    let first = std::fs::read_dir("/sys/devices/system/cpu")
+    // read_dir order is kernel-dependent; sort and take the FIRST cpuN that
+    // actually has cpufreq files (an offline core may not). "cpuN" requires
+    // at least one digit (plain "cpu" dir must not match).
+    let mut names: Vec<String> = std::fs::read_dir("/sys/devices/system/cpu")
         .ok()?
         .filter_map(|e| e.ok().map(|e| e.file_name().to_string_lossy().into_owned()))
-        .find(|n| n.starts_with("cpu") && n[3..].chars().all(|c| c.is_ascii_digit()))?;
-    let base = format!("/sys/devices/system/cpu/{first}/cpufreq");
-    // cpufreq values are kHz: 800000 kHz = 0.8 GHz
-    let lo = read_trimmed(&format!("{base}/scaling_min_freq"))?.parse::<f64>().ok()? / 1_000_000.0;
-    let hi = read_trimmed(&format!("{base}/cpuinfo_max_freq"))?.parse::<f64>().ok()? / 1_000_000.0;
-    if hi > lo { Some((lo, hi)) } else { None }
+        .filter(|n| {
+            n.len() > 3
+                && n.starts_with("cpu")
+                && n[3..].chars().all(|c| c.is_ascii_digit())
+        })
+        .collect();
+    names.sort();
+    for n in names {
+        let base = format!("/sys/devices/system/cpu/{n}/cpufreq");
+        // cpufreq values are kHz: 800000 kHz = 0.8 GHz
+        let (Some(lo), Some(hi)) = (
+            read_trimmed(&format!("{base}/scaling_min_freq")).and_then(|v| v.parse::<f64>().ok()),
+            read_trimmed(&format!("{base}/cpuinfo_max_freq")).and_then(|v| v.parse::<f64>().ok()),
+        ) else {
+            continue;
+        };
+        let (lo, hi) = (lo / 1_000_000.0, hi / 1_000_000.0);
+        if hi > lo {
+            return Some((lo, hi));
+        }
+    }
+    None
 }
 
 /// Average current CPU frequency in MHz over all online cpu* cpufreq dirs.

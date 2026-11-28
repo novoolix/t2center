@@ -203,9 +203,13 @@ pub fn build() -> gtk::Widget {
     temp.fixed_scale.replace(Some((20.0, 100.0)));
     let cpu = Rc::new(LiveCard::new("dash-card-cpu", "GHz"));
     if let Some((lo, hi)) = sensors::cpu_freq_bounds_ghz() {
-        cpu.fixed_scale.replace(Some((lo.floor(), hi.ceil())));
+        // do NOT floor(): 0.8 GHz floored to 0 squashed the whole curve
+        // toward the top of the chart — keep the true bounds.
+        cpu.fixed_scale.replace(Some((lo, hi)));
     }
-    let batt = Rc::new(LiveCard::new("dash-card-batt", "%"));
+    let batt = Rc::new(LiveCard::new("dash-card-batt", "Wh"));
+    // axis is set from capacity at first tick (0..full Wh) so the curve
+    // shows the same quantity as the big Wh label
     batt.fixed_scale.replace(Some((0.0, 100.0)));
     let gpu = Rc::new(LiveCard::new("dash-card-gpu", ""));
 
@@ -321,27 +325,38 @@ fn refresh_tick(cards: &Cards) {
             // big value = current charge in Wh, ONE decimal, shown ONCE.
             // subtitle = the NOT-yet-shown extras only (capacity, wear,
             // grade, runtime) — no value repeated twice (user 20:58).
-            let draw = sensors::system_draw_w();
-            let est = if draw > 0.5 {
-                let mins = (b.energy_now_wh / draw * 60.0) as i64;
-                format!(" · {} {}h {:02}min", tr("dash-batt-runtime"), mins / 60, mins % 60)
-            } else {
-                String::new()
-            };
+            // minutes_left already picks the status-correct source
+            // (time_to_empty/time_to_full, else power_now per status) —
+            // a second estimate from AC draw showed nonsense while charging.
+            let est = b
+                .minutes_left
+                .map(|m| {
+                    let lbl = if b.status.eq_ignore_ascii_case("Charging") {
+                        tr("sp-batt-chargestime")
+                    } else {
+                        tr("dash-batt-runtime")
+                    };
+                    format!(" · {lbl} {}h {:02}min", m / 60, m % 60)
+                })
+                .unwrap_or_default();
             let wear = b
                 .wear_pct
                 .map(|w| format!(" · {:.0}% {}", w, tr("sp-batt-wear")))
                 .unwrap_or_default();
+            let soh = match b.soh_pct {
+                Some(v) => format!("{:.0} % {}", v, tr(sensors::soh_grade(v))),
+                None => tr("pill-na").to_string(),
+            };
             batt.subtitle.set_text(&format!(
-                "{} {:.1} Wh{} · {:.0} % {}{}",
+                "{} {:.1} Wh{} · {}{}",
                 tr("dash-batt-full-of"),
                 b.energy_full_wh,
                 wear,
-                b.soh_pct,
-                tr(sensors::soh_grade(b.soh_pct)),
+                soh,
                 est
             ));
-            batt.set(&format!("{:.1}", b.energy_now_wh), "Wh", pk, cls, Some(b.cap as f64));
+            batt.fixed_scale.replace(Some((0.0, b.energy_full_wh.max(1.0))));
+            batt.set(&format!("{:.1}", b.energy_now_wh), "Wh", pk, cls, Some(b.energy_now_wh));
         }
         None => batt.set("–", "Wh", "pill-na", "t2-pill-off", None),
     }

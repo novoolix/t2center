@@ -257,21 +257,37 @@ pub fn gather() -> Vec<(&'static str, String, &'static str)> {
         let cyc = b.cycles.map(|c| format!(" · {c} {}", tr("sp-batt-cycles"))).unwrap_or_default();
         let est = b
             .minutes_left
-            .map(|m| format!(" · {} {} h {:02} min", tr("sp-batt-est"), m / 60, m % 60))
+            .map(|m| {
+                // wording must match the direction: time TO EMPTY vs time TO FULL
+                let lbl = if b.status.eq_ignore_ascii_case("Charging") {
+                    tr("sp-batt-chargestime")
+                } else {
+                    tr("sp-batt-runtime")
+                };
+                format!(" · {} {} h {:02} min", lbl, m / 60, m % 60)
+            })
             .unwrap_or_else(|| match b.status.as_str() {
                 "Full" | "Not charging" => format!(" · {}", tr("sp-batt-full")),
                 _ => String::new(),
             });
+        let status_lbl = match b.status.as_str() {
+            "Charging" => tr("pill-charging"),
+            "Full" | "Not charging" => tr("pill-full"),
+            "Discharging" => tr("pill-discharging"),
+            _ => b.status.clone(),
+        };
         out.push((
             "sp-batt",
             format!(
-                "{:.1} Wh / {:.1} Wh original{} · {:.0} % {} · {}{}{}",
+                "{:.1} Wh / {:.1} Wh original{} · {} · {}{}{}",
                 b.energy_full_wh,
                 b.design_wh,
                 wear,
-                b.soh_pct,
-                tr(crate::sensors::soh_grade(b.soh_pct)),
-                b.status,
+                match b.soh_pct {
+                    Some(v) => format!("{:.0} % {}", v, tr(crate::sensors::soh_grade(v))),
+                    None => tr("pill-na").to_string(),
+                },
+                status_lbl,
                 est,
                 cyc
             ),
