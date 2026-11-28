@@ -44,6 +44,7 @@ fn apply_and_save(state: &Rc<AppState>, save: impl FnOnce(&mut crate::config::Ap
         let _ = cfg.save();
     }
     let cfg = state.config.borrow();
+    crate::diag::set_level(crate::diag::level_from_str(&cfg.log_level));
     crate::theme::apply_scheme(&cfg);
     crate::theme::apply_accent(&cfg);
     if crate::i18n::detect_language(&cfg.language) != rust_i18n::locale().to_string() {
@@ -105,6 +106,7 @@ pub fn build(state: &Rc<AppState>) -> adw::PreferencesDialog {
 
     // ---------- Appearance page ----------
     let page = adw::PreferencesPage::new();
+    page.set_name(Some("appearance"));
     page.set_visible(true);
     page.set_title(&tr("appearance"));
     page.set_icon_name(Some("preferences-desktop-appearance-symbolic"));
@@ -235,5 +237,77 @@ pub fn build(state: &Rc<AppState>) -> adw::PreferencesDialog {
     page.add(&accent_group);
 
     dlg.add(&page);
+
+    // ---------- Diagnostics page (user wish: user-reportable app errors) ----------
+    let dpage = adw::PreferencesPage::new();
+    dpage.set_visible(true);
+    dpage.set_name(Some("diagnostics"));
+    dpage.set_title(&tr("diag-page"));
+    dpage.set_icon_name(Some("dialog-information-symbolic"));
+
+    let dgroup = adw::PreferencesGroup::new();
+    dgroup.set_title(&tr("diag-logging"));
+    dgroup.set_description(Some(&tr("diag-logging-caption")));
+
+    let lvl_row = adw::ComboRow::new();
+    lvl_row.set_title(&tr("diag-level"));
+    lvl_row.set_subtitle(&tr("diag-level-caption"));
+    let lvl_txt = [tr("diag-level-off"), tr("diag-level-errors"), tr("diag-level-verbose")];
+    lvl_row.set_model(Some(&gtk::StringList::new(
+        &lvl_txt.iter().map(String::as_str).collect::<Vec<_>>(),
+    )));
+    lvl_row.set_selected(match state.config.borrow().log_level.as_str() {
+        "off" => 0,
+        "verbose" => 2,
+        _ => 1,
+    });
+    {
+        let st = state.clone();
+        lvl_row.connect_selected_notify(move |row| {
+            let name = match row.selected() { 0 => "off", 2 => "verbose", _ => "errors" };
+            apply_and_save(&st, move |cfg| cfg.log_level = name.to_string());
+        });
+    }
+    dgroup.add(&lvl_row);
+
+    let rep_row = adw::ActionRow::builder()
+        .title(tr("diag-report"))
+        .subtitle(tr("diag-report-caption"))
+        .build();
+    let rep_btn = gtk::Button::builder().label(tr("diag-report-btn")).valign(gtk::Align::Center).build();
+    rep_btn.add_css_class("suggested-action");
+    {
+        let st = state.clone();
+        rep_btn.connect_clicked(move |btn| {
+            let text = crate::diag::build_report();
+            // always keep a file copy so the user can attach it anywhere
+            let path = crate::diag::log_path().with_file_name("report.txt");
+            let saved = std::fs::write(&path, &text).is_ok();
+            crate::diag::clipboard_copy(btn, &text);
+            if saved {
+                st.toast(&format!("{} · {}", tr("diag-report-copied"), path.display()));
+            } else {
+                st.toast(&tr("pw-apply-failed"));
+            }
+        });
+    }
+    rep_row.add_suffix(&info::info_button("diag-report-body", false));
+    rep_row.add_suffix(&rep_btn);
+    dgroup.add(&rep_row);
+
+    let log_row = adw::ActionRow::builder()
+        .title(tr("diag-logfile"))
+        .subtitle(crate::diag::log_path().display().to_string())
+        .build();
+    let open_btn = gtk::Button::builder().label(tr("diag-open")).valign(gtk::Align::Center).build();
+    open_btn.connect_clicked(move |_| {
+        let p = crate::diag::log_path();
+        let _ = std::process::Command::new("xdg-open").arg(&p).spawn();
+    });
+    log_row.add_suffix(&open_btn);
+    dgroup.add(&log_row);
+
+    dpage.add(&dgroup);
+    dlg.add(&dpage);
     dlg
 }

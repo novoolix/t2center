@@ -11,6 +11,8 @@ pub struct AppConfig {
     pub accent: String,
     /// Language override (e.g. "de"); empty = follow system locale.
     pub language: String,
+    /// Diagnostic log level: "off" | "errors" | "verbose" (default errors).
+    pub log_level: String,
 }
 
 impl AppConfig {
@@ -47,17 +49,20 @@ mod tests {
             theme: "dark".into(),
             accent: "#ff8800".into(),
             language: "de".into(),
+            log_level: "verbose".into(),
         };
         let s = serde_json::to_string(&c).unwrap();
         let d: AppConfig = serde_json::from_str(&s).unwrap();
         assert_eq!(d.theme, "dark");
         assert_eq!(d.accent, "#ff8800");
         assert_eq!(d.language, "de");
+        assert_eq!(d.log_level, "verbose");
     }
 
     #[test]
     fn defaults_on_missing_fields() {
         let d: AppConfig = serde_json::from_str("{}").unwrap();
+        assert_eq!(d.log_level, "");
         assert_eq!(d.theme, "");
     }
 }

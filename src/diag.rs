@@ -1,0 +1,169 @@
+//! App-side diagnostic log (user wish 2026-11-28): capture the app's own
+//! errors/warnings so users can file them together with their hardware
+//! details — helping support other T2 configurations. Level is a user
+//! setting ("off" | "errors" | "verbose"); default "errors". The log lives at
+//! ~/.local/state/t2center/app.log (rotated at ~256 KB) and the report
+//! composer bundles log tail + spec sheet into one text the user can paste
+//! into a bug report (GitHub/Matrix — no telemetry, nothing is auto-sent).
+use gtk::glib;
+use std::cell::RefCell;
+use std::io::Write;
+use std::path::PathBuf;
+use std::sync::atomic::{AtomicU8, Ordering};
+
+pub const LEVEL_OFF: u8 = 0;
+pub const LEVEL_ERRORS: u8 = 1;
+pub const LEVEL_VERBOSE: u8 = 2;
+
+pub fn level_from_str(s: &str) -> u8 {
+    match s {
+        "off" => LEVEL_OFF,
+        "verbose" => LEVEL_VERBOSE,
+        _ => LEVEL_ERRORS,
+    }
+}
+
+pub fn level_to_str(l: u8) -> &'static str {
+    match l {
+        LEVEL_OFF => "off",
+        LEVEL_VERBOSE => "verbose",
+        _ => "errors",
+    }
+}
+
+static LEVEL: AtomicU8 = AtomicU8::new(LEVEL_ERRORS);
+
+pub fn set_level(l: u8) {
+    LEVEL.store(l, Ordering::Relaxed);
+}
+
+pub fn log_path() -> PathBuf {
+    dirs::state_dir()
+        .unwrap_or_else(|| dirs::config_dir().unwrap_or_else(|| PathBuf::from(".")))
+        .join("t2center")
+        .join("app.log")
+}
+
+/// Append one line if the current level allows it. Never panics on I/O error.
+pub fn log(kind: &str, msg: &str) {
+    let level = LEVEL.load(Ordering::Relaxed);
+    if level == LEVEL_OFF {
+        return;
+    }
+    if level == LEVEL_ERRORS && kind == "info" {
+        return;
+    }
+    let path = log_path();
+    if let Some(dir) = path.parent() {
+        let _ = std::fs::create_dir_all(dir);
+    }
+    // crude rotation: restart the file when it grew past ~256 KB
+    if path.metadata().map(|m| m.len() > 256 * 1024).unwrap_or(false) {
+        let _ = std::fs::rename(&path, path.with_file_name("app.log.old"));
+    }
+    if let Ok(mut f) = std::fs::OpenOptions::new().create(true).append(true).open(&path) {
+        let now = std::time::SystemTime::now()
+            .duration_since(std::time::UNIX_EPOCH)
+            .map(|d| d.as_secs())
+            .unwrap_or(0);
+        let _ = writeln!(f, "{now} [{kind}] {msg}");
+    }
+}
+
+pub fn log_error(msg: &str) {
+    log("error", msg);
+}
+
+pub fn tail(max_lines: usize) -> String {
+    match std::fs::read_to_string(log_path()) {
+        Ok(s) => {
+            let lines: Vec<&str> = s.lines().collect();
+            let start = lines.len().saturating_sub(max_lines);
+            lines[start..].join("\n")
+        }
+        Err(_) => String::new(),
+    }
+}
+
+/// The full diagnostic text for a bug report: version, spec sheet, log tail.
+pub fn build_report() -> String {
+    let mut s = String::new();
+    s.push_str(&format!("T2 Center v{}\n", env!("CARGO_PKG_VERSION")));
+    for (key, value, _body) in crate::ui::specs::gather() {
+        s.push_str(&format!("{key}: {value}\n"));
+    }
+    s.push_str("\n--- app log (tail) ---\n");
+    let t = tail(120);
+    if t.is_empty() {
+        s.push_str("(log empty or logging off)\n");
+    } else {
+        s.push_str(&t);
+        s.push('\n');
+    }
+    s
+}
+
+/// Copy text to the clipboard through a live widget's clipboard (GTK4/Wayland).
+pub fn clipboard_copy<W: gtk::prelude::IsA<gtk::Widget>>(widget: &W, text: &str) {
+    use gtk::prelude::WidgetExt;
+    let cb = widget.clipboard();
+    cb.set(&glib::GString::from(text));
+}
+
+thread_local! {
+    static _INIT: RefCell<bool> = const { RefCell::new(false) };
+}
+
+/// Route GTK/GLib warnings+errors into our log (once). GTK messages go to
+/// stderr otherwise; we hook the GLib log handler so they also land in app.log.
+pub fn install_gtk_capture() {
+    _INIT.with(|i| {
+        if *i.borrow() {
+            return;
+        }
+        *i.borrow_mut() = true;
+        glib::log_set_writer_func(|level, fields| {
+            let msg = fields
+                    .iter()
+                .filter(|fd| fd.key() == "MESSAGE")
+                .filter_map(|fd| fd.value_str())
+                .collect::<Vec<_>>()
+                .join(" ");
+            if matches!(level, glib::LogLevel::Message | glib::LogLevel::Warning | glib::LogLevel::Critical)
+                && !msg.is_empty()
+            {
+                log(match level {
+                    glib::LogLevel::Critical => "gtk-critical",
+                    glib::LogLevel::Warning => "gtk-warning",
+                    _ => "gtk-message",
+                }, &msg);
+            }
+            // we own the writer now: also mirror to stderr so console runs stay loud
+            if !msg.is_empty() {
+                eprintln!("[{msg}]");
+            }
+            glib::LogWriterOutput::Handled
+        });
+    });
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn level_mapping() {
+        assert_eq!(level_from_str("off"), LEVEL_OFF);
+        assert_eq!(level_from_str("verbose"), LEVEL_VERBOSE);
+        assert_eq!(level_from_str("garbage"), LEVEL_ERRORS);
+        assert_eq!(level_to_str(LEVEL_VERBOSE), "verbose");
+    }
+
+    #[test]
+    fn report_contains_specs_and_log_marker() {
+        let r = build_report();
+        assert!(r.contains("T2 Center v"));
+        assert!(r.contains("sp-cpu"));
+        assert!(r.contains("app log"));
+    }
+}

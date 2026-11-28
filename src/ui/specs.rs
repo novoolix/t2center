@@ -1,0 +1,201 @@
+//! M13 (user wish): Hardware detail page. Static-ish spec sheet: CPU, iGPU,
+//! dGPU + VRAM, RAM size/speed, SSD size/model/link, WLAN/BT module.
+//! All values come from world-readable sysfs / lspci, with one optional
+//! dmidecode call (sudo -n in QA, skipped silently otherwise).
+use crate::app::AppState;
+use crate::i18n::tr;
+use crate::ui::info;
+use adw::prelude::*;
+use std::rc::Rc;
+
+fn read(path: &str) -> Option<String> {
+    std::fs::read_to_string(path).ok().map(|s| s.trim().to_string())
+}
+
+/// First line of a command's stdout, None when the command is unavailable.
+fn cmd(prog: &str, args: &[&str]) -> Option<String> {
+    let o = std::process::Command::new(prog).args(args).output().ok()?;
+    o.status.success().then_some(o.stdout).map(|b| String::from_utf8_lossy(&b).trim().to_string())
+}
+
+fn row(title_key: &str, value: String, body: &str) -> adw::ActionRow {
+    let r = adw::ActionRow::builder()
+        .title(tr(title_key))
+        .build();
+    let v = gtk::Label::builder().label(value).wrap(true).xalign(1.0).build();
+    v.add_css_class("t2-value-sm");
+    v.set_valign(gtk::Align::Center);
+    v.set_max_width_chars(42);
+    r.add_suffix(&info::info_button(body, false));
+    r.add_suffix(&v);
+    r
+}
+
+/// Total RAM as a human GiB string.
+pub fn ram_total() -> String {
+    read("/proc/meminfo")
+        .and_then(|m| {
+            m.lines()
+                .find(|l| l.starts_with("MemTotal:"))
+                .and_then(|l| l.split_whitespace().nth(1))
+                .and_then(|kb| kb.parse::<f64>().ok())
+        })
+        .map(|kb| format!("{:.0} GiB", kb / 1024.0 / 1024.0))
+        .unwrap_or_else(|| "?".into())
+}
+
+/// RAM speed from dmidecode (needs root; "" when unavailable).
+pub fn ram_speed() -> String {
+    cmd("dmidecode", &["-t", "memory"])
+        .or_else(|| {
+            let o = std::process::Command::new("sudo")
+                .args(["-n", "dmidecode", "-t", "memory"])
+                .output()
+                .ok()?;
+            o.status
+                .success()
+                .then(|| String::from_utf8_lossy(&o.stdout).trim().to_string())
+        })
+        .and_then(|s| {
+            s.lines()
+                .map(str::trim)
+                .find(|l| l.starts_with("Configured Memory Speed:"))
+                .map(|l| l.split_once(':').map(|(_, v)| v.trim().to_string()).unwrap_or_default())
+        })
+        .unwrap_or_default()
+}
+
+pub fn gather() -> Vec<(&'static str, String, &'static str)> {
+    let mut out: Vec<(&'static str, String, &'static str)> = Vec::new();
+
+    // CPU
+    let cpu = read("/proc/cpuinfo")
+        .unwrap_or_default()
+        .lines()
+        .find(|l| l.starts_with("model name"))
+        .and_then(|l| l.split_once(':'))
+        .map(|(_, v)| v.trim().to_string())
+        .unwrap_or_else(|| "?".into());
+    let cores = cmd("nproc", &[]).unwrap_or_else(|| "?".into());
+    let gov = read("/sys/devices/system/cpu/cpu0/cpufreq/scaling_governor").unwrap_or_default();
+    let speed = ram_speed();
+    out.push(("sp-cpu", format!("{cpu} · {cores} threads · {gov}"), "sp-cpu-body"));
+
+    // RAM
+    out.push((
+        "sp-ram",
+        if speed.is_empty() { ram_total() } else { format!("{} · {}", ram_total(), speed) },
+        "sp-ram-body",
+    ));
+
+    // iGPU
+    let igpu = cmd("lspci", &["-nn"])
+        .unwrap_or_default()
+        .lines()
+        .find(|l| l.contains("VGA") && l.contains("Intel"))
+        .map(|l| {
+            let name = l.split(": ").nth(1).unwrap_or("").split(" [").next().unwrap_or("").trim();
+            let dom = l.rfind('[').map(|i| &l[i..]).unwrap_or("");
+            format!("{name}{dom}")
+        })
+        .unwrap_or_else(|| "?".into());
+    out.push(("sp-igpu", igpu, "sp-igpu-body"));
+
+    // dGPU + VRAM size from BAR (BAR2 is usually VRAM aperture on Navi)
+    let (dgpu_present, dgpu_name, dgpu_off) = crate::sensors::dgpu_state();
+    // resource lines: 0=header, 1=Region0, 2=Region1, 3=Region2 (VRAM aperture).
+    // While the dGPU is muxed off its BARs read as 0, so only show a real size.
+    let bar2 = read("/sys/bus/pci/devices/0000:03:00.0/resource")
+        .and_then(|r| {
+            r.lines().nth(3).and_then(|l| {
+                let cols: Vec<&str> = l.split_whitespace().collect();
+                cols.get(2).and_then(|h| u64::from_str_radix(h.trim_start_matches("0x"), 16).ok())
+            })
+        })
+        .filter(|span| *span > 0)
+        .map(|span| {
+            let gib = span as f64 / (1024.0 * 1024.0 * 1024.0);
+            if gib >= 1.0 {
+                format!(" · {:.0} GiB BAR", gib)
+            } else {
+                format!(" · {:.0} MiB BAR", span as f64 / (1024.0 * 1024.0))
+            }
+        })
+        .unwrap_or_default();
+    let dstate = if dgpu_off { tr("sp-dgpu-off") } else { String::new() };
+    out.push(("sp-dgpu", format!("{}{}{}", if dgpu_present { dgpu_name } else { tr("sp-dgpu-none") }, bar2, dstate), "sp-dgpu-body"));
+
+    // SSD
+    let model = read("/sys/class/nvme/nvme0/model").unwrap_or_else(|| "?".into());
+    let size = cmd("lsblk", &["-d", "-b", "-o", "SIZE", "/dev/nvme0n1"])
+        .and_then(|s| s.trim().parse::<f64>().ok())
+        .map(|b| format!("{:.0} GB", b / 1e9))
+        .unwrap_or_else(|| "?".into());
+    let link = read("/sys/bus/pci/devices/0000:04:00.0/current_link_speed")
+        .map(|s| {
+            // sysfs already spells "8.0 GT/s PCIe" on this kernel — don't double it
+            if s.contains("PCIe") {
+                format!(" · {s}")
+            } else {
+                format!(" · {s} PCIe")
+            }
+        })
+        .unwrap_or_default();
+    out.push(("sp-ssd", format!("{model} · {size}{link}"), "sp-ssd-body"));
+
+    // WLAN/BT
+    let wlan = cmd("lspci", &["-nn"])
+        .unwrap_or_default()
+        .lines()
+        .find(|l| l.contains("Network controller"))
+        .map(|l| {
+            let name = l.split(": ").nth(1).unwrap_or("").split(" [").next().unwrap_or("").trim();
+            name.to_string()
+        })
+        .unwrap_or_else(|| "?".into());
+    let bt = if std::path::Path::new("/sys/class/bluetooth/hci0").exists() { "hci0" } else { "-" };
+    out.push(("sp-wifi", format!("{wlan} · BT {bt}"), "sp-wifi-body"));
+
+    // machine + OS
+    let prod = read("/sys/class/dmi/id/product_name").unwrap_or_else(|| "?".into());
+    let kern = cmd("uname", &["-r"]).unwrap_or_default();
+    let os = read("/etc/os-release")
+        .and_then(|r| r.lines().find(|l| l.starts_with("PRETTY_NAME=")).map(|l| l.trim_matches('"').trim_start_matches("PRETTY_NAME=").to_string()))
+        .unwrap_or_default();
+    out.push(("sp-machine", format!("{prod} · {os} · Linux {kern}"), "sp-machine-body"));
+
+    out
+}
+
+pub fn build(_state: &Rc<AppState>) -> gtk::Widget {
+    let outer = gtk::Box::builder().orientation(gtk::Orientation::Vertical).spacing(18).build();
+
+    let g = adw::PreferencesGroup::builder()
+        .title(tr("sp-group"))
+        .description(tr("sp-group-body"))
+        .build();
+    for (key, value, body) in gather() {
+        g.add(&row(key, value, body));
+    }
+    outer.append(&g);
+
+    let note = gtk::Box::builder().orientation(gtk::Orientation::Horizontal).spacing(8).build();
+    note.append(&info::caption("sp-source-caption"));
+    note.append(&info::info_button("sp-source-body", false));
+    outer.append(&note);
+
+    outer.upcast()
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn gather_has_all_rows() {
+        let g = gather();
+        assert_eq!(g.len(), 7);
+        assert!(g.iter().any(|(k, _, _)| *k == "sp-cpu" && !k.is_empty()));
+        assert!(!ram_total().is_empty());
+    }
+}

@@ -55,7 +55,16 @@ pub fn run_helper(name: &str, args: &[&str]) -> PrivResult {
     argv.extend(args.iter().copied());
     match Command::new(prog).args(&argv).output() {
         Ok(out) => PrivResult {
-            ok: out.status.success(),
+            ok: {
+                if !out.status.success() {
+                    crate::diag::log_error(&format!(
+                        "helper {name} {:?}: {}",
+                        args,
+                        String::from_utf8_lossy(&out.stderr).trim()
+                    ));
+                }
+                out.status.success()
+            },
             stdout: String::from_utf8_lossy(&out.stdout).into_owned(),
             stderr: String::from_utf8_lossy(&out.stderr).into_owned(),
             error: None,

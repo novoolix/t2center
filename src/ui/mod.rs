@@ -5,6 +5,8 @@ pub mod info;
 pub mod audio;
 pub mod power;
 pub mod fan;
+pub mod specs;
+pub mod touchid;
 pub mod settings;
 pub mod touchbar;
 pub mod touchpad;

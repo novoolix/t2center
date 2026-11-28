@@ -1,6 +1,6 @@
 //! Application shell: AdwApplicationWindow + AdwToolbarView + AdwNavigationSplitView.
 use crate::config::AppConfig;
-use crate::ui::{audio, dashboard, fan, power, settings, touchbar, touchpad};
+use crate::ui::{audio, dashboard, fan, power, settings, specs, touchbar, touchid, touchpad};
 use adw::prelude::*;
 use adw::{NavigationSplitView, ToolbarView, Window};
 use gtk::gdk;
@@ -122,7 +122,9 @@ fn build_content(state: &Rc<AppState>, win: &Window) {
                 let _ = cfg.save();
             }
             let cfg = st.config.borrow();
-            crate::theme::apply_scheme(&cfg);
+            crate::diag::set_level(crate::diag::level_from_str(&cfg.log_level));
+        crate::diag::install_gtk_capture();
+        crate::theme::apply_scheme(&cfg);
         });
     }
     header.pack_end(&theme_btn);
@@ -157,6 +159,7 @@ fn build_content(state: &Rc<AppState>, win: &Window) {
     // the rest are placeholders until their milestone (M4..M9).
     for (id, key, icon) in [
         ("gpu", "nav-gpu", "video-display-symbolic"),
+        ("specs", "nav-specs", "computer-symbolic"),
         ("fan", "nav-fan", "cpu-symbolic"),
         ("power", "nav-power", "battery-symbolic"),
         ("touchbar", "nav-touchbar", "input-keyboard-symbolic"),
@@ -175,6 +178,10 @@ fn build_content(state: &Rc<AppState>, win: &Window) {
             "audio" => page_wrap(&audio::build(state)).upcast(),
             // M7: touch bar editor (tiny-dfr conf via pkexec helper).
             "touchbar" => page_wrap(&touchbar::build(state)).upcast(),
+            // M8: Touch ID front-end (fprintd/kait2en, user-level).
+            "touchid" => page_wrap(&touchid::build(state)).upcast(),
+            // M13 (user wish): hardware specs detail page.
+            "specs" => page_wrap(&specs::build(state)).upcast(),
             _ => {
                 let sp = adw::StatusPage::builder()
                     .title(tr(key))
@@ -323,6 +330,8 @@ pub fn run() {
         let lang = crate::i18n::detect_language(&cfg.language);
         rust_i18n::set_locale(lang);
         let test_page = std::env::var("T2CENTER_TEST_PAGE").ok();
+        crate::diag::set_level(crate::diag::level_from_str(&cfg.log_level));
+        crate::diag::install_gtk_capture();
         crate::theme::apply_scheme(&cfg);
         crate::theme::apply_accent(&cfg);
         load_styles_css();
@@ -365,6 +374,9 @@ pub fn run() {
                             ..Default::default()
                         });
                         let dlg = crate::ui::settings::build(&st);
+                        if let Ok(p) = std::env::var("T2CENTER_TEST_SETTINGS_PAGE") {
+                            dlg.set_visible_page_name(&p);
+                        }
                         dlg.present(Some(win));
                         break;
                     }
