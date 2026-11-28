@@ -132,6 +132,11 @@ pub fn build(state: &Rc<AppState>) -> gtk::Widget {
             let started = std::time::Instant::now();
             let st5 = st2.clone();
             glib::timeout_add_local(std::time::Duration::from_millis(500), move || {
+                if started.elapsed().as_secs() > 60 {
+                    // kill failed or process unkillable: stop watching, std
+                    // reaps it when the app exits (std installs SIGCHLD handling)
+                    return glib::ControlFlow::Break;
+                }
                 let done = match child.borrow_mut().as_mut() {
                     Some(ch) => match ch.try_wait() {
                         Ok(Some(st)) => Some(Ok(st.success())),
@@ -152,19 +157,13 @@ pub fn build(state: &Rc<AppState>) -> gtk::Widget {
                     return glib::ControlFlow::Break;
                 }
                 if started.elapsed().as_secs() > 45 {
-                    // don't leave a zombie holder on the sensor: SIGKILL +
-                    // bounded reap (max ~0.5 s) so the main loop can't freeze
+                    // SIGKILL the sensor holder, then keep polling until reaped
+                    // (never sleep on the main loop; kill() is async).
                     if let Some(ch) = child.borrow_mut().as_mut() {
                         let _ = ch.kill();
-                        for _ in 0..50 {
-                            if ch.try_wait().map(|s| s.is_some()).unwrap_or(true) {
-                                break;
-                            }
-                            std::thread::sleep(std::time::Duration::from_millis(10));
-                        }
                     }
                     st5.toast(&tr("ti-enroll-fail"));
-                    return glib::ControlFlow::Break;
+                    return glib::ControlFlow::Continue;
                 }
                 glib::ControlFlow::Continue
             });

@@ -36,6 +36,16 @@ pub struct PrivResult {
     pub error: Option<String>,
 }
 
+/// Collapse to one line and cap length (shared-report hygiene).
+fn truncate_one_line(s: &str, max_chars: usize) -> String {
+    let one = s.lines().collect::<Vec<_>>().join(" | ");
+    if one.chars().count() <= max_chars {
+        return one;
+    }
+    let cut: String = one.chars().take(max_chars).collect();
+    format!("{cut}…")
+}
+
 /// Run a helper script with root privileges.
 pub fn run_helper(name: &str, args: &[&str]) -> PrivResult {
     let Some(path) = helper_path(name) else {
@@ -63,7 +73,8 @@ pub fn run_helper(name: &str, args: &[&str]) -> PrivResult {
                         "helper {name} {} failed (exit {:?}): {}",
                         args.first().copied().unwrap_or(""),
                         out.status.code(),
-                        String::from_utf8_lossy(&out.stderr).trim()
+                        // cap stderr: reports are shared by users (3)
+                        truncate_one_line(String::from_utf8_lossy(&out.stderr).trim(), 300)
                     ));
                 }
                 out.status.success()
