@@ -288,9 +288,12 @@ pub fn gather() -> Vec<(&'static str, String, &'static str)> {
         out.push((
             "sp-batt",
             format!(
-                "{:.1} Wh / {:.1} Wh original{} · {} · {}{}{}",
+                "{:.1} Wh{}{} · {} · {}{}{}",
                 b.energy_full_wh,
-                b.design_wh,
+                match b.design_wh {
+                    Some(d) => format!(" / {:.1} Wh original", d),
+                    None => String::new(),
+                },
                 wear,
                 match b.soh_pct {
                     Some(v) => format!("{:.0} % {}", v, tr(crate::sensors::soh_grade(v))),
@@ -342,8 +345,11 @@ mod tests {
     #[test]
     fn gather_has_all_rows() {
         let g = gather();
-        assert!((7..=8).contains(&g.len()));
-        assert!(g.iter().any(|(k, _, _)| *k == "sp-cpu" && !k.is_empty()));
+        assert!(g.len() >= 7);
+        // count is battery-conditional — assert the rows that MUST exist
+        for key in ["sp-cpu", "sp-ram", "sp-igpu", "sp-dgpu", "sp-ssd", "sp-wifi", "sp-machine"] {
+            assert!(g.iter().any(|(k, _, _)| *k == key), "missing row {key}");
+        }
         assert!(!ram_total().is_empty());
     }
 }

@@ -127,7 +127,8 @@ pub struct BattInfo {
     pub status: String,
     pub energy_now_wh: f64,
     pub energy_full_wh: f64,
-    pub design_wh: f64,
+    /// None when energy_full_design is unavailable — never fake a design figure.
+    pub design_wh: Option<f64>,
     pub power_w: f64,
     pub cycles: Option<i64>,
     pub health: String,
@@ -178,20 +179,18 @@ pub fn battery_info() -> Option<BattInfo> {
     let energy_full_wh = read_i64(&format!("{base}/energy_full"))
         .map(|v| v as f64 / 1_000_000.0)
         .unwrap_or(energy_now_wh);
+    // NO energy_full fallback here: that would fake SoH 100 % / 0 % wear
     let design_wh = read_i64(&format!("{base}/energy_full_design"))
-        .map(|v| v as f64 / 1_000_000.0)
-        .unwrap_or(energy_full_wh);
+        .map(|v| v as f64 / 1_000_000.0);
     let power_w = read_i64(&format!("{base}/power_now"))
         .map(|v| v as f64 / 1_000_000.0)
         .unwrap_or(0.0);
     let cycles = read_i64(&format!("{base}/cycle_count"));
     let health = read_trimmed(&format!("{base}/health")).unwrap_or_else(|| "Unknown".into());
     // guard band can push energy_full over design -> cap SoH at 100, wear >= 0
-    let wear_pct = if design_wh > 0.0 {
-        Some((100.0 - (energy_full_wh / design_wh) * 100.0).clamp(0.0, 100.0))
-    } else {
-        None
-    };
+    let soh_raw = design_wh.map(|d| (energy_full_wh / d * 100.0).min(100.0));
+    // guard band can push energy_full over design -> SoH capped at 100, wear >= 0
+    let wear_pct = soh_raw.map(|soh| (100.0 - soh).clamp(0.0, 100.0));
     let tte = read_i64(&format!("{base}/time_to_empty_now")).unwrap_or(0);
     let ttf = read_i64(&format!("{base}/time_to_full_now")).unwrap_or(0);
     // bind the time source to the STATUS so number and runtime/charge-time
@@ -224,11 +223,7 @@ pub fn battery_info() -> Option<BattInfo> {
         health,
         wear_pct,
         minutes_left,
-        soh_pct: if design_wh > 0.0 {
-            Some((energy_full_wh / design_wh * 100.0).min(100.0))
-        } else {
-            None
-        },
+        soh_pct: soh_raw,
     })
 }
 
