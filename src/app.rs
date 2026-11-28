@@ -90,6 +90,7 @@ fn nav_row(title: &str, icon_name: &str) -> (gtk::ListBoxRow, gtk::Label, gtk::B
         .label(title)
         .halign(gtk::Align::Start)
         .hexpand(true)
+        .ellipsize(gtk::pango::EllipsizeMode::End)
         .build();
     box_.append(&lbl);
     row.set_child(Some(&box_));
@@ -210,6 +211,8 @@ fn build_content(state: &Rc<AppState>, win: &Window) {
     let mut nav_widgets: Vec<(gtk::Label, gtk::Box)> = Vec::new();
     for (title, icon) in page_names.iter().zip(icon_names.iter()) {
         let (row, lbl, box_) = nav_row(title, icon);
+        // rail mode hides labels; the title stays available as hover info
+        row.set_tooltip_text(Some(title));
         nav_widgets.push((lbl, box_));
         sidebar_list.append(&row);
     }
@@ -250,53 +253,42 @@ fn build_content(state: &Rc<AppState>, win: &Window) {
         .build();
     split.set_sidebar(Some(&adw::NavigationPage::new(&sidebar_toolbar, "Sidebar")));
     split.set_content(Some(&adw::NavigationPage::new(&content_toolbar, "Content")));
-    split.set_sidebar_width_fraction(0.25);
-    split.set_min_sidebar_width(220.0);
+    // Sidebar hugs its content: widest nav label + icon + chrome. No fixed
+    // 220 px reservation (user: wasted space, esp. German; long languages
+    // ellipsize instead of stretching the rail).
+    const CHROME: i32 = 44; // icon + margins only
+    let scale = bpbin.scale_factor().max(1); // labels measure in PHYS px
+    let natural = nav_widgets
+        .iter()
+        .map(|(lbl, _)| lbl.measure(gtk::Orientation::Horizontal, -1).1)
+        .max()
+        .unwrap_or(120)
+        / scale
+        + CHROME;
+    let w_full = natural.clamp(132, 240) as f64;
+    // fraction 0 + min = natural: sidebar never reserves more than its text
+    split.set_sidebar_width_fraction(0.0);
+    split.set_min_sidebar_width(w_full);
 
-    // <840px: sidebar shrinks to an icon rail (content wins over menu).
-    // notify::width on the bin, not a Breakpoint: breakpoint signal API is
-    // libadwaita 1.6 and off-limits here.
-    {
-        let split2 = split.clone();
-        let sb_title2 = sb_title.clone();
-        let navw = nav_widgets.clone();
-        let apply = move |on: bool| {
-            if on {
-                split2.set_min_sidebar_width(64.0);
-                split2.set_sidebar_width_fraction(0.09);
-                sb_title2.set_visible(false);
-                for (lbl, box_) in &navw {
-                    lbl.set_visible(false);
-                    box_.set_halign(gtk::Align::Center);
-                }
-            } else {
-                split2.set_min_sidebar_width(220.0);
-                split2.set_sidebar_width_fraction(0.25);
-                sb_title2.set_visible(true);
-                for (lbl, box_) in &navw {
-                    lbl.set_visible(true);
-                    box_.set_halign(gtk::Align::Fill);
-                }
-            }
-        };
-        // notify::width via connect_local (main-thread signal; the typed
-        // connect_notify variant demands Send+Sync captures we can't offer).
-        let a1 = apply.clone();
-        let bp_watch = bpbin.clone();
-        let _ = bpbin.connect_local("notify::width", false, move |_vals| {
-            a1(bp_watch.width() < 840);
-            None
-        });
-    }
-
-    // <600sp: collapsed sidebar (AdwBreakpoint; ViewSwitcherSidebar is 1.6-only).
-    let bp = adw::Breakpoint::new(adw::BreakpointCondition::new_length(
+    // <840px: sidebar shrinks to an icon rail (content wins over menu):
+    // label texts and the sidebar title get hidden via Breakpoint setters
+    // (libadwaita 1.4/1.5 API; breakpoint SIGNALS would be 1.6). The nav
+    // rows carry tooltips so the text stays available on hover.
+    let bp_rail = adw::Breakpoint::new(adw::BreakpointCondition::new_length(
         adw::BreakpointConditionLengthType::MaxWidth,
-        600.0,
+        840.0,
         adw::LengthUnit::Sp,
     ));
-    bp.add_setter(&split, "collapsed", Some(&true.to_value()));
-    bpbin.add_breakpoint(bp);
+    bp_rail.add_setter(&split, "collapsed", Some(&false.to_value()));
+    bp_rail.add_setter(&split, "min-sidebar-width", Some(&64.0f64.to_value()));
+    bp_rail.add_setter(&split, "sidebar-width-fraction", Some(&0.0f64.to_value()));
+    bp_rail.add_setter(&sb_title, "visible", Some(&false.to_value()));
+    for (lbl, box_) in &nav_widgets {
+        bp_rail.add_setter(lbl, "visible", Some(&false.to_value()));
+        bp_rail.add_setter(box_, "halign", Some(&gtk::Align::Center.to_value()));
+    }
+    bpbin.add_breakpoint(bp_rail);
+
     bpbin.set_child(Some(&split));
     win.set_content(Some(&bpbin));
     *state.toast_overlay.borrow_mut() = Some(toast_overlay);
@@ -309,7 +301,7 @@ fn register_icon_theme() {
     if let Ok(exe) = std::env::current_exe() {
         for anc in exe.ancestors().skip(1).take(4) {
             let dir = anc.join("assets");
-            if dir.join("scalable").is_dir() {
+            if dir.join("hicolor").is_dir() {
                 theme.add_search_path(&dir);
                 break;
             }
@@ -340,13 +332,13 @@ pub fn build_shell(app: &adw::Application, fullscreen: bool) {
     let win = Window::builder().application(app).build();
     win.set_icon_name(Some("de.t2center.App"));
     // QA hook: T2CENTER_TEST_SIZE=700x600 exercises narrow layouts (icon rail)
-    let (dw, dh) = match std::env::var("T2CENTER_TEST_SIZE").ok().and_then(|s| {
-        let mut it = s.split('x');
-        Some((it.next()?.parse::<i32>().ok()?, it.next()?.parse::<i32>().ok()?))
-    }) {
-        Some(v) => v,
-        None => (1050, 700),
-    };
+    let (dw, dh) = std::env::var("T2CENTER_TEST_SIZE")
+        .ok()
+        .and_then(|s| {
+            let mut it = s.split('x');
+            Some((it.next()?.parse::<i32>().ok()?, it.next()?.parse::<i32>().ok()?))
+        })
+        .unwrap_or((1050, 700));
     win.set_default_size(dw, dh);
     *state.window.borrow_mut() = Some(win.clone());
 

@@ -1,0 +1,5 @@
+[Icon Theme]
+Name=T2 Center fallback
+Comment=t2center custom icons
+Directories=scalable/actions,scalable/apps
+Inherits=Adwaita
