@@ -139,8 +139,10 @@ pub fn gather() -> Vec<(&'static str, String, &'static str)> {
             };
             let (t, av) = (g("MemTotal:")?, g("MemAvailable:")?)
                 ;
-            // headline shows INSTALLED size; the detail closes
-            // frei + belegt = usable (MemTotal) so nothing contradicts
+            // headline = INSTALLED size (online memory blocks), detail =
+            // USABLE size (MemTotal): deliberately two different measures —
+            // the gap is kernel/firmware reservation, labelled "nutzbar"
+            // so the two numbers never read as a contradiction
             Some(format!(
                 " · {} {:.1} GB · {} {:.1} GB · {} {:.1} GB",
                 tr("sp-ram-free"), av / 1048576.0,
