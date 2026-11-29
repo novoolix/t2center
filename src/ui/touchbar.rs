@@ -900,6 +900,28 @@ pub fn build(state: &Rc<AppState>) -> gtk::Widget {
     }
     r_rs.add_suffix(&b_rs);
     g_ap.add(&r_rs);
+    // deep repair: the OLED panel (USB) itself can wedge (kernel -110 errors);
+    // restarting the daemon alone does not help there -> re-enumerate USB.
+    let r_rp = adw::ActionRow::builder()
+        .title(tr("tb-repair"))
+        .subtitle(tr("tb-repair-body"))
+        .build();
+    let b_rp = gtk::Button::builder().label(tr("tb-repair-btn")).valign(gtk::Align::Center).build();
+    {
+        let st2 = state.clone();
+        b_rp.connect_clicked(move |_| {
+            let res = privexec::run_helper("t2center-touchbar-apply.sh", &["repair"]);
+            if res.ok {
+                st2.toast(&tr("tb-repair-done"));
+                st2.rebuild_ui();
+            } else {
+                let detail = res.error.unwrap_or_else(|| res.stderr.trim().to_string());
+                st2.toast(&format!("{}: {}", tr("pw-apply-failed"), detail));
+            }
+        });
+    }
+    r_rp.add_suffix(&b_rp);
+    g_ap.add(&r_rp);
     outer.append(&g_ap);
 
     if std::env::var("T2CENTER_TEST_APPLY").as_deref() == Ok("touchbar") {

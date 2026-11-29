@@ -44,8 +44,32 @@ case "${1:-}" in
     systemctl restart tiny-dfr
     echo "RESTARTED service=$(systemctl is-active tiny-dfr 2>/dev/null)"
     ;;
+  repair)
+    # The OLED panel itself can wedge (kernel: appletbdrm "Failed to send
+    # message (-110)"). Restarting tiny-dfr does NOT fix that: the USB
+    # function must be re-enumerated (config 0 -> 2, the udev rule's trick),
+    # then the backlight is re-enabled and the daemon restarted.
+    DEV=""
+    for d in /sys/bus/usb/devices/*/; do
+      if [ "$(cat "$d/idVendor" 2>/dev/null)" = "05ac" ] && \
+         [ "$(cat "$d/idProduct" 2>/dev/null)" = "8302" ]; then DEV=${d%/}; break; fi
+    done
+    [ -n "$DEV" ] || { echo "repair: touch bar usb device not found" >&2; exit 3; }
+    echo 0 > "$DEV/bConfigurationValue" || true
+    sleep 1
+    echo 2 > "$DEV/bConfigurationValue" || exit 4
+    sleep 2
+    # NOTE: on this driver bl_power uses VESA semantics (0=ON, 1=OFF) — writing
+    # 1 there KILLS the bar. Only raise brightness (0..max), never bl_power.
+    BL=/sys/class/backlight/appletb_backlight
+    if [ -f "$BL/brightness" ] && [ -f "$BL/max_brightness" ]; then
+      cat "$BL/max_brightness" > "$BL/brightness" || true
+    fi
+    systemctl restart tiny-dfr
+    echo "REPAIRED usb=re-enumerated service=$(systemctl is-active tiny-dfr 2>/dev/null)"
+    ;;
   *)
-    echo "usage: $0 status | set <src.toml> | reset | restart" >&2
+    echo "usage: $0 status | set <src.toml> | reset | restart | repair" >&2
     exit 2
     ;;
 esac
