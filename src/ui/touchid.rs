@@ -39,6 +39,49 @@ pub fn enrolled_fingers(user: &str) -> Vec<String> {
         .collect()
 }
 
+/// True if the kait2en daemon auto-binds macOS fingers to `user`
+/// (T2_TOUCHID_BIND_USER in /etc/kait2en/t2-touchid.conf or the package
+/// template). Manual enrollment is then unnecessary.
+pub fn autobind_for(user: &str) -> bool {
+    for path in ["/etc/kait2en/t2-touchid.conf", "/usr/share/kait2en/t2-touchid.conf"] {
+        if let Ok(txt) = std::fs::read_to_string(path) {
+            if bind_user_matches(&txt, user) {
+                return true;
+            }
+        }
+    }
+    false
+}
+
+/// Parse T2_TOUCHID_BIND_USER= out of a t2-touchid config (last wins,
+/// comments never match since they start with '#').
+fn bind_user_matches(txt: &str, user: &str) -> bool {
+    txt.lines()
+        .filter_map(|l| l.trim().strip_prefix("T2_TOUCHID_BIND_USER="))
+        .next_back()
+        .map(|v| v.trim() == user)
+        .unwrap_or(false)
+}
+
+/// The kait2en daemon talks to the sensor over the T2 bridge network
+/// (t2_ncm). No link-local IPv6 there means enroll/verify WILL time out —
+/// the exact failure users hit silently. None if the iface does not exist.
+pub fn bridge_ready() -> Option<bool> {
+    let ok = std::process::Command::new("ip")
+        .args(["-o", "link", "show", "t2_ncm"])
+        .output()
+        .map(|o| o.status.success())
+        .unwrap_or(false);
+    if !ok {
+        return None;
+    }
+    std::process::Command::new("ip")
+        .args(["-6", "addr", "show", "dev", "t2_ncm", "scope", "link"])
+        .output()
+        .ok()
+        .map(|o| String::from_utf8_lossy(&o.stdout).contains("inet6 fe80"))
+}
+
 /// Which Touch ID daemon owns the machine (both claim the fprintd D-Bus name,
 /// so exactly one can be active).
 pub fn daemon_variant() -> &'static str {
@@ -53,6 +96,58 @@ pub fn daemon_variant() -> &'static str {
     } else {
         "none"
     }
+}
+
+/// Spawn fprintd-enroll and poll it in the main loop; toasts tell the user
+/// exactly what to do while it runs (single touch of an enrolled finger).
+fn start_enroll(st: &Rc<AppState>) {
+    st.toast(&tr("ti-enroll-touch"));
+    let child = std::process::Command::new("fprintd-enroll").spawn();
+    let child = Rc::new(std::cell::RefCell::new(child.ok()));
+    let started = std::time::Instant::now();
+    let killed = Rc::new(std::cell::Cell::new(false));
+    let st5 = st.clone();
+    glib::timeout_add_local(std::time::Duration::from_millis(500), move || {
+        if started.elapsed().as_secs() > 60 {
+            // kill failed or process unkillable (D-state): stop watching
+            // and leave a trace in the app log for diagnostics
+            crate::diag::log("touchid", "enroll watcher gave up after 60s; child may still hold the sensor");
+            return glib::ControlFlow::Break;
+        }
+        let done = match child.borrow_mut().as_mut() {
+            Some(ch) => match ch.try_wait() {
+                Ok(Some(st)) => Some(Ok(st.success())),
+                Ok(None) => None,
+                Err(e) => Some(Err(e.to_string())),
+            },
+            None => Some(Err("fprintd-enroll not found".into())),
+        };
+        if let Some(res) = done {
+            match res {
+                Ok(true) => {
+                    st5.toast(&tr("ti-enroll-done"));
+                    st5.rebuild_ui();
+                }
+                Ok(false) => {
+                    if !killed.get() {
+                        st5.toast(&tr("ti-enroll-fail-hint"));
+                    }
+                }
+                Err(e) => st5.toast(&format!("{}: {}", tr("pw-apply-failed"), e)),
+            }
+            return glib::ControlFlow::Break;
+        }
+        if started.elapsed().as_secs() > 45 && !killed.get() {
+            // SIGKILL the sensor holder once, then keep polling until
+            // reaped (no main-loop sleeps; kill() is async). One toast.
+            if let Some(ch) = child.borrow_mut().as_mut() {
+                let _ = ch.kill();
+            }
+            killed.set(true);
+            st5.toast(&tr("ti-enroll-fail-hint"));
+        }
+        glib::ControlFlow::Continue
+    });
 }
 
 pub fn build(state: &Rc<AppState>) -> gtk::Widget {
@@ -103,6 +198,51 @@ pub fn build(state: &Rc<AppState>) -> gtk::Widget {
     g.add(&mk("fprintd", fprintd.to_string(), if fprintd != "active" { Some("ti-warn-inactive") } else { None }));
     let finger_txt = if fingers.is_empty() { tr("ti-none") } else { fingers.join(", ") };
     g.add(&mk("fingers", finger_txt, if fingers.is_empty() { Some("ti-warn-noenroll") } else { None }));
+    // T2 bridge network: without link-local IPv6 on t2_ncm the daemon cannot
+    // reach the sensor — enrollment fails with a bare timeout. Repairable
+    // user-level via nmcli (no root).
+    let bridge = bridge_ready();
+    let bridge_val = match bridge {
+        Some(true) => tr("ti-bridge-ok"),
+        Some(false) => tr("ti-bridge-down"),
+        None => tr("ti-bridge-none"),
+    };
+    let r_bridge = adw::ActionRow::builder()
+        .title(tr("ti-bridge"))
+        .subtitle(tr("ti-bridge-body"))
+        .build();
+    let v_bridge = gtk::Label::builder().label(bridge_val).build();
+    v_bridge.add_css_class("t2-value-sm");
+    v_bridge.set_valign(gtk::Align::Center);
+    r_bridge.add_suffix(&info::info_button("ti-bridge-more", bridge != Some(true)));
+    r_bridge.add_suffix(&v_bridge);
+    if bridge != Some(true) {
+        let b_conn = gtk::Button::builder().label(tr("ti-bridge-connect")).valign(gtk::Align::Center).build();
+        b_conn.add_css_class("suggested-action");
+        let stb = state.clone();
+        b_conn.connect_clicked(move |_| {
+            match std::process::Command::new("nmcli").args(["device", "connect", "t2_ncm"]).output() {
+                Ok(o) if o.status.success() => {
+                    stb.toast(&tr("ti-bridge-connected"));
+                    stb.rebuild_ui();
+                }
+                Ok(o) => stb.toast(&format!("{}: {}", tr("pw-apply-failed"), String::from_utf8_lossy(&o.stderr).trim())),
+                Err(e) => stb.toast(&format!("{}: {e}", tr("pw-apply-failed"))),
+            }
+        });
+        r_bridge.add_suffix(&b_conn);
+    }
+    g.add(&r_bridge);
+    // autobind: with T2_TOUCHID_BIND_USER set the daemon binds every
+    // macOS-enrolled finger itself — manual enroll is usually unnecessary.
+    if variant == "kait2en" && autobind_for(&user) {
+        let arow = adw::ActionRow::builder()
+            .title(tr("ti-autobind"))
+            .subtitle(tr("ti-autobind-body"))
+            .build();
+        arow.add_suffix(&info::info_button("ti-autobind-more", false));
+        g.add(&arow);
+    }
     outer.append(&g);
 
     // ---- solution comparison (always visible, before any activation) ----
@@ -182,54 +322,31 @@ pub fn build(state: &Rc<AppState>) -> gtk::Widget {
     {
         let st2 = state.clone();
         ebtn.connect_clicked(move |_| {
-            st2.toast(&tr("ti-enroll-start"));
-            // non-blocking: spawn fprintd-enroll and poll it in the main loop
-            let child = std::process::Command::new("fprintd-enroll").spawn();
-            let child = Rc::new(std::cell::RefCell::new(child.ok()));
-            let started = std::time::Instant::now();
-            let killed = Rc::new(std::cell::Cell::new(false));
-            let st5 = st2.clone();
-            glib::timeout_add_local(std::time::Duration::from_millis(500), move || {
-                if started.elapsed().as_secs() > 60 {
-                    // kill failed or process unkillable (D-state): stop watching
-                    // and leave a trace in the app log for diagnostics
-                    crate::diag::log("touchid", "enroll watcher gave up after 60s; child may still hold the sensor");
-                    return glib::ControlFlow::Break;
+            // Guide the user before anything runs: kait2en does not do a
+            // multi-scan enrollment — ONE touch of an already-enrolled
+            // (macOS) finger is the whole job. Saying so is what was missing.
+            let guide_key = if bridge_ready() == Some(false) {
+                "ti-enroll-guide-bridge"
+            } else {
+                "ti-enroll-guide-body"
+            };
+            let alert = adw::AlertDialog::builder()
+                .title(tr("ti-enroll-guide-title"))
+                .body(tr(guide_key))
+                .build();
+            alert.add_response("cancel", tr("pw-cancel").as_str());
+            alert.add_response("start", tr("ti-enroll-btn").as_str());
+            alert.set_default_response(Some("start"));
+            alert.set_close_response("cancel");
+            let st7 = st2.clone();
+            alert.connect_response(None, move |_, resp| {
+                if resp == "start" {
+                    start_enroll(&st7);
                 }
-                let done = match child.borrow_mut().as_mut() {
-                    Some(ch) => match ch.try_wait() {
-                        Ok(Some(st)) => Some(Ok(st.success())),
-                        Ok(None) => None,
-                        Err(e) => Some(Err(e.to_string())),
-                    },
-                    None => Some(Err("fprintd-enroll not found".into())),
-                };
-                if let Some(res) = done {
-                    match res {
-                        Ok(true) => {
-                            st5.toast(&tr("ti-enroll-done"));
-                            st5.rebuild_ui();
-                        }
-                        Ok(false) => {
-                            if !killed.get() {
-                                st5.toast(&tr("ti-enroll-fail"));
-                            }
-                        }
-                        Err(e) => st5.toast(&format!("{}: {}", tr("pw-apply-failed"), e)),
-                    }
-                    return glib::ControlFlow::Break;
-                }
-                if started.elapsed().as_secs() > 45 && !killed.get() {
-                    // SIGKILL the sensor holder once, then keep polling until
-                    // reaped (no main-loop sleeps; kill() is async). One toast.
-                    if let Some(ch) = child.borrow_mut().as_mut() {
-                        let _ = ch.kill();
-                    }
-                    killed.set(true);
-                    st5.toast(&tr("ti-enroll-fail"));
-                }
-                glib::ControlFlow::Continue
             });
+            if let Some(win) = st2.window.borrow().as_ref() {
+                alert.present(Some(win));
+            }
         });
     }
     erow.add_suffix(&info::info_button("ti-enroll-body", false));
@@ -302,5 +419,16 @@ mod tests {
             })
             .collect();
         assert_eq!(got, vec!["right-middle-finger", "right-index-finger"]);
+    }
+
+    #[test]
+    fn bind_user_last_wins_and_comments_never_match() {
+        use super::bind_user_matches;
+        // The package template comments T2_TOUCHID_BIND_USER=... then the
+        // real value follows; only the last uncommented line may decide.
+        let conf = "# Linux account ... \n# T2_TOUCHID_BIND_USER=none\nT2_TOUCHID_BIND_USER=novoolix\n";
+        assert!(bind_user_matches(conf, "novoolix"));
+        assert!(!bind_user_matches(conf, "none"));
+        assert!(!bind_user_matches("T2_TOUCHID_BIND_USER=none", "novoolix"));
     }
 }
