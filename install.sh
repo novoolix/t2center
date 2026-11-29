@@ -18,6 +18,7 @@ install -m 755 helpers/t2center-fan-apply.sh /usr/local/lib/t2center/helpers/
 install -m 755 helpers/t2center-power-apply.sh /usr/local/lib/t2center/helpers/
 install -m 755 helpers/t2center-touchbar-apply.sh /usr/local/lib/t2center/helpers/
 install -m 755 helpers/t2center-gpu-apply.sh /usr/local/lib/t2center/helpers/
+install -m 755 helpers/t2center-setup-apply.sh /usr/local/lib/t2center/helpers/
 install -Dm 644 helpers/de.t2center.App.policy /usr/share/polkit-1/actions/de.t2center.App.policy
 install -Dm 644 assets/de.t2center.App.desktop /usr/share/applications/de.t2center.App.desktop
 install -Dm 644 assets/hicolor/scalable/apps/de.t2center.App.svg /usr/share/icons/hicolor/scalable/apps/de.t2center.App.svg

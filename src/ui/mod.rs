@@ -9,6 +9,7 @@ pub mod fan;
 pub mod specs;
 pub mod touchid;
 pub mod settings;
+pub mod setup;
 pub mod touchbar;
 pub mod touchpad;
 

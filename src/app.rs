@@ -1,6 +1,6 @@
 //! Application shell: AdwApplicationWindow + AdwToolbarView + AdwNavigationSplitView.
 use crate::config::AppConfig;
-use crate::ui::{audio, dashboard, fan, gpu, power, settings, specs, touchbar, touchid, touchpad};
+use crate::ui::{audio, dashboard, fan, gpu, power, settings, setup, specs, touchbar, touchid, touchpad};
 use adw::prelude::*;
 use adw::{NavigationSplitView, ToolbarView, Window};
 use gtk::gdk;
@@ -172,6 +172,7 @@ fn build_content(state: &Rc<AppState>, win: &Window) {
         ("touchid", "nav-touchid", "dialog-password-symbolic"),
         ("touchpad", "nav-touchpad", "input-touchpad-symbolic"),
         ("audio", "nav-audio", "audio-speakers-symbolic"),
+        ("setup", "nav-setup", "applications-system-symbolic"),
     ] {
         let page: gtk::Widget = match id {
             // M3: real touchpad page (gsettings only, no root).
@@ -190,6 +191,8 @@ fn build_content(state: &Rc<AppState>, win: &Window) {
             "specs" => page_wrap(&specs::build(state)).upcast(),
             // M9: dGPU status + on/off toggle (pkexec helper, reboot manual).
             "gpu" => page_wrap(&gpu::build(state)).upcast(),
+            // M14: setup assistant (detect + install missing T2 stack).
+            "setup" => page_wrap(&setup::build(state)).upcast(),
             _ => {
                 let sp = adw::StatusPage::builder()
                     .title(tr(key))
