@@ -992,6 +992,7 @@ dependencies = [
  "dirs",
  "gtk4",
  "libadwaita",
+ "libc",
  "rust-i18n",
  "serde",
  "serde_json",

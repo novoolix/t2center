@@ -1,0 +1,245 @@
+//! M15: Beleuchtung (keyboard + touch bar auto-dim / ambient light).
+//! Front-end for the t2center-backlightd daemon: per-power-source profiles
+//! (Akku/Netz) with idle dim time, keyboard link, screen-off blanking and
+//! ALS level coupling. Config JSON is streamed to the pkexec helper which
+//! installs /etc/t2center/backlight.json and (re)starts the service.
+use crate::app::AppState;
+use crate::backlightd::{Config, Profile};
+use crate::i18n::tr;
+use crate::privexec;
+use crate::ui::info;
+use adw::prelude::*;
+use std::cell::RefCell;
+use std::rc::Rc;
+
+const TIMES: [(u64, &str); 6] = [
+    (15, "lig-time-15s"),
+    (30, "lig-time-30s"),
+    (60, "lig-time-1m"),
+    (120, "lig-time-2m"),
+    (300, "lig-time-5m"),
+    (0, "lig-time-never"),
+];
+
+fn default_profile() -> Profile {
+    Profile { dim_after: 60, link_kbd: true, als: false, kbd_max: 100, tb_max: 128, screen_off_blanks: false }
+}
+
+/// parse helper `status` output: kv lines + optional trailing config JSON
+fn read_status() -> (Vec<(String, String)>, Option<(Profile, Profile)>) {
+    let res = privexec::run_plain("t2center-backlight-apply.sh", &["status"]);
+    let mut kv = Vec::new();
+    let mut profs = None;
+    if res.ok {
+        if let Some(idx) = res.stdout.find("---config---") {
+            let json = res.stdout[idx + "---config---".len()..].trim();
+            if let Ok(c) = serde_json::from_str::<Config>(json) {
+                profs = Some((c.ac, c.battery));
+            }
+        }
+        for line in res.stdout.lines() {
+            if line.starts_with("---config---") {
+                break;
+            }
+            if let Some((k, v)) = line.split_once('=') {
+                kv.push((k.trim().to_string(), v.trim().to_string()));
+            }
+        }
+    }
+    (kv, profs)
+}
+
+/// live capture of the widgets of one profile (applied on Apply click)
+struct Cap {
+    sw_dim: gtk::Switch,
+    dd: gtk::DropDown,
+    sw_kbd: gtk::Switch,
+    sw_screen: gtk::Switch,
+    sw_als: gtk::Switch,
+    sc_kbd: gtk::Scale,
+    sc_tb: gtk::Scale,
+}
+
+impl Cap {
+    fn snapshot(&self, base: &RefCell<Profile>) -> Profile {
+        let mut p = *base.borrow();
+        p.dim_after = if self.sw_dim.is_active() { TIMES[self.dd.selected() as usize].0 } else { 0 };
+        p.link_kbd = self.sw_kbd.is_active();
+        p.screen_off_blanks = self.sw_screen.is_active();
+        p.als = self.sw_als.is_active();
+        p.kbd_max = self.sc_kbd.value() as u32;
+        p.tb_max = self.sc_tb.value() as u32;
+        p
+    }
+}
+
+/// one profile block: switches + dim time + level sliders
+fn profile_group(title_key: &str, body_key: &str, p: Profile, base: Rc<RefCell<Profile>>) -> (adw::PreferencesGroup, Cap) {
+    let g = adw::PreferencesGroup::builder().title(tr(title_key)).description(tr(body_key)).build();
+
+    let r1 = adw::ActionRow::builder().title(tr("lig-autodim")).build();
+    let sw1 = gtk::Switch::builder().active(p.dim_after > 0).valign(gtk::Align::Center).build();
+    r1.add_suffix(&info::info_button("lig-autodim-body", false));
+    r1.add_suffix(&sw1);
+
+    let r2 = adw::ActionRow::builder().title(tr("lig-dim-after")).build();
+    let labels: Vec<String> = TIMES.iter().map(|(_, k)| tr(k)).collect();
+    let refs: Vec<&str> = labels.iter().map(|s| s.as_str()).collect();
+    let dd = gtk::DropDown::from_strings(&refs);
+    let sel = TIMES.iter().position(|(v, _)| *v == p.dim_after).unwrap_or(2) as u32;
+    dd.set_selected(sel);
+    dd.set_valign(gtk::Align::Center);
+    r2.add_suffix(&dd);
+
+    let r3 = adw::ActionRow::builder().title(tr("lig-kbd-link")).subtitle(tr("lig-kbd-link-body")).build();
+    let sw3 = gtk::Switch::builder().active(p.link_kbd).valign(gtk::Align::Center).build();
+    r3.add_suffix(&sw3);
+
+    let r4 = adw::ActionRow::builder().title(tr("lig-screen")).subtitle(tr("lig-screen-body")).build();
+    let sw4 = gtk::Switch::builder().active(p.screen_off_blanks).valign(gtk::Align::Center).build();
+    r4.add_suffix(&sw4);
+
+    let r5 = adw::ActionRow::builder().title(tr("lig-als")).subtitle(tr("lig-als-body")).build();
+    let sw5 = gtk::Switch::builder().active(p.als).valign(gtk::Align::Center).build();
+    r5.add_suffix(&sw5);
+
+    let r6 = adw::ActionRow::builder().title(tr("lig-kbd-level")).build();
+    let sc6 = gtk::Scale::builder().orientation(gtk::Orientation::Horizontal).digits(0).round_digits(0).build();
+    sc6.set_range(0.0, 100.0);
+    sc6.set_value(p.kbd_max as f64);
+    sc6.set_hexpand(true);
+    r6.add_suffix(&sc6);
+
+    let r7 = adw::ActionRow::builder().title(tr("lig-tb-level")).build();
+    let sc7 = gtk::Scale::builder().orientation(gtk::Orientation::Horizontal).digits(0).round_digits(0).build();
+    sc7.set_range(0.0, 255.0);
+    sc7.set_value(p.tb_max as f64);
+    sc7.set_hexpand(true);
+    r7.add_suffix(&sc7);
+
+    for r in [&r1, &r2, &r3, &r4, &r5, &r6, &r7] {
+        g.add(r);
+    }
+    let _ = &base; // base read at snapshot time
+    (
+        g,
+        Cap { sw_dim: sw1, dd, sw_kbd: sw3, sw_screen: sw4, sw_als: sw5, sc_kbd: sc6, sc_tb: sc7 },
+    )
+}
+
+fn prof_json(c: &Config) -> String {
+    serde_json::to_string(c).unwrap_or_default()
+}
+
+pub fn build(state: &Rc<AppState>) -> gtk::Widget {
+    let outer = gtk::Box::new(gtk::Orientation::Vertical, 18);
+    outer.append(&crate::ui::page_head("nav-lighting", "display-brightness-symbolic"));
+
+    let (kv, profs) = read_status();
+    let (ac, batt) = profs.unwrap_or((default_profile(), default_profile()));
+
+    // service status row
+    let g_st = adw::PreferencesGroup::builder().title(tr("lig-status-group")).build();
+    let running = kv.iter().find(|(k, _)| k == "service").map(|(_, v)| v == "active").unwrap_or(false);
+    let r_st = adw::ActionRow::builder().title(tr("lig-service")).build();
+    let pill = gtk::Label::builder()
+        .label(if running { tr("lig-service-on") } else { tr("lig-service-off") })
+        .build();
+    pill.add_css_class("t2-pill");
+    pill.add_css_class(if running { "t2-pill-on" } else { "t2-pill-off" });
+    pill.set_valign(gtk::Align::Center);
+    r_st.add_suffix(&pill);
+    if let Some((_, l)) = kv.iter().find(|(k, _)| k == "als") {
+        r_st.set_subtitle(&format!("{}: {} lx", tr("lig-als-value"), l));
+    }
+    // service self-service controls (same pkexec path as Apply)
+    for (label_key, verb, css) in [
+        ("lig-svc-start", "start", ""),
+        ("lig-svc-restart", "restart", ""),
+        ("lig-svc-repair", "repair", ""),
+    ] {
+        let b = gtk::Button::builder().label(tr(label_key)).valign(gtk::Align::Center).build();
+        if !css.is_empty() {
+            b.add_css_class(css);
+        }
+        let st2 = state.clone();
+        let verb = verb.to_string();
+        b.connect_clicked(move |_| {
+            let res = privexec::run_helper("t2center-backlight-apply.sh", &[&verb]);
+            if res.ok {
+                st2.toast(&tr("lig-svc-done"));
+                st2.rebuild_ui();
+            } else {
+                let detail = res.error.unwrap_or_else(|| res.stderr.trim().to_string());
+                st2.toast(&format!("{}: {}", tr("pw-apply-failed"), detail));
+            }
+        });
+        r_st.add_suffix(&b);
+    }
+    g_st.add(&r_st);
+    outer.append(&g_st);
+
+    // how the two-stage dimming works
+    let g_info = adw::PreferencesGroup::new();
+    let r_info = adw::ActionRow::builder().title(tr("lig-how")).build();
+    r_info.add_suffix(&info::info_button("lig-how-body", false));
+    g_info.add(&r_info);
+    outer.append(&g_info);
+
+    let ac_cell = Rc::new(RefCell::new(ac));
+    let batt_cell = Rc::new(RefCell::new(batt));
+    let (g_ac, cap_ac) = profile_group("lig-profile-ac", "lig-profile-ac-body", ac, ac_cell.clone());
+    let (g_batt, cap_batt) = profile_group("lig-profile-batt", "lig-profile-batt-body", batt, batt_cell.clone());
+    outer.append(&g_ac);
+    outer.append(&g_batt);
+
+    // apply / disable
+    let g_ap = adw::PreferencesGroup::builder().title(tr("lig-actions-group")).build();
+    let r_ap = adw::ActionRow::builder().title(tr("lig-apply")).subtitle(tr("lig-apply-body")).build();
+    let b_ap = gtk::Button::builder().label(tr("lig-apply-btn")).valign(gtk::Align::Center).build();
+    b_ap.add_css_class("suggested-action");
+    {
+        let st2 = state.clone();
+        b_ap.connect_clicked(move |_| {
+            let cfg = Config { ac: cap_ac.snapshot(&ac_cell), battery: cap_batt.snapshot(&batt_cell) };            let json = prof_json(&cfg);
+            let tmp = std::env::temp_dir().join(format!("t2center-backlight-{}.json", std::process::id()));
+            if std::fs::write(&tmp, &json).is_err() {
+                st2.toast(&format!("{}: tmp write", tr("pw-apply-failed")));
+                return;
+            }
+            let res = privexec::run_helper("t2center-backlight-apply.sh", &["set", tmp.to_str().unwrap_or("")]);
+            let _ = std::fs::remove_file(&tmp);
+            if res.ok {
+                st2.toast(&tr("lig-applied"));
+                st2.rebuild_ui();
+            } else {
+                let detail = res.error.unwrap_or_else(|| res.stderr.trim().to_string());
+                st2.toast(&format!("{}: {}", tr("pw-apply-failed"), detail));
+            }
+        });
+    }
+    r_ap.add_suffix(&b_ap);
+    g_ap.add(&r_ap);
+
+    let r_off = adw::ActionRow::builder().title(tr("lig-disable")).subtitle(tr("lig-disable-body")).build();
+    let b_off = gtk::Button::builder().label(tr("lig-disable-btn")).valign(gtk::Align::Center).build();
+    b_off.add_css_class("destructive-action");
+    {
+        let st2 = state.clone();
+        b_off.connect_clicked(move |_| {
+            let res = privexec::run_helper("t2center-backlight-apply.sh", &["stop"]);
+            if res.ok {
+                st2.toast(&tr("lig-disabled"));
+                st2.rebuild_ui();
+            } else {
+                let detail = res.error.unwrap_or_else(|| res.stderr.trim().to_string());
+                st2.toast(&format!("{}: {}", tr("pw-apply-failed"), detail));
+            }
+        });
+    }
+    r_off.add_suffix(&b_off);
+    g_ap.add(&r_off);
+    outer.append(&g_ap);
+
+    outer.upcast()
+}

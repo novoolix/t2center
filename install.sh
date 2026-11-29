@@ -19,6 +19,10 @@ install -m 755 helpers/t2center-power-apply.sh /usr/local/lib/t2center/helpers/
 install -m 755 helpers/t2center-touchbar-apply.sh /usr/local/lib/t2center/helpers/
 install -m 755 helpers/t2center-gpu-apply.sh /usr/local/lib/t2center/helpers/
 install -m 755 helpers/t2center-setup-apply.sh /usr/local/lib/t2center/helpers/
+install -m 755 helpers/t2center-backlight-apply.sh /usr/local/lib/t2center/helpers/
+install -Dm 644 helpers/t2center-backlightd.service /etc/systemd/system/t2center-backlightd.service
+install -Dm 755 "$(dirname "$BIN")/t2center-backlightd" /usr/local/bin/t2center-backlightd 2>/dev/null || true
+systemctl daemon-reload
 install -Dm 644 factory/10-t2_161_speakers.conf /usr/local/lib/t2center/factory/10-t2_161_speakers.conf
 install -Dm 644 factory/11-t2_161_mic.conf /usr/local/lib/t2center/factory/11-t2_161_mic.conf
 install -Dm 644 factory/touchbar.toml /usr/local/lib/t2center/factory/touchbar.toml

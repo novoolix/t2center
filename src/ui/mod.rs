@@ -11,6 +11,7 @@ pub mod touchid;
 pub mod settings;
 pub mod setup;
 pub mod touchbar;
+pub mod lighting;
 pub mod touchpad;
 
 use crate::i18n::tr;

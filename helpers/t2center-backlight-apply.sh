@@ -1,0 +1,69 @@
+#!/usr/bin/env bash
+# T2 Center — keyboard/touchbar auto-dim helper. Run via pkexec.
+# status         : service state + current config.json (or defaults)
+# set <src.json> : install config.json (world-readable tmp streamed by the app),
+#                  enable+restart t2center-backlightd
+# stop           : disable+stop the daemon, reset kernel autodim to defaults
+set -u
+CONF=/etc/t2center/backlight.json
+SVC=t2center-backlightd
+
+case "${1:-}" in
+  status)
+    echo "service=$(systemctl is-active $SVC 2>/dev/null)"
+    echo "enabled=$(systemctl is-enabled $SVC 2>/dev/null)"
+    echo "als=$(cat /sys/bus/iio/devices/iio:device0/in_illuminance_raw 2>/dev/null)"
+    echo "kbd=$(cat /sys/class/leds/:white:kbd_backlight/brightness 2>/dev/null)"
+    echo "kbd_max=$(cat /sys/class/leds/:white:kbd_backlight/max_brightness 2>/dev/null)"
+    echo "tb_autodim=$(cat /sys/module/hid_appletb_kbd/parameters/autodim 2>/dev/null)"
+    echo "tb_dim_timeout=$(cat /sys/module/hid_appletb_kbd/parameters/dim_timeout 2>/dev/null)"
+    echo "tb_idle_timeout=$(cat /sys/module/hid_appletb_kbd/parameters/idle_timeout 2>/dev/null)"
+    if [ -f "$CONF" ]; then echo "---config---"; cat "$CONF"; fi
+    ;;
+  set)
+    SRC=${2:-}
+    [ -f "$SRC" ] || { echo "source json missing" >&2; exit 2; }
+    python3 -c "import json,sys; json.load(open('$SRC'))" || { echo "invalid json" >&2; exit 2; }
+    install -d /etc/t2center
+    install -m 644 "$SRC" "$CONF"
+    systemctl enable "$SVC" >/dev/null 2>&1 || true
+    systemctl restart "$SVC"
+    echo "APPLIED service=$(systemctl is-active $SVC 2>/dev/null)"
+    ;;
+  start)
+    systemctl enable "$SVC" >/dev/null 2>&1 || true
+    systemctl start "$SVC"
+    echo "STARTED service=$(systemctl is-active $SVC 2>/dev/null)"
+    ;;
+  restart)
+    systemctl restart "$SVC"
+    echo "RESTARTED service=$(systemctl is-active $SVC 2>/dev/null)"
+    ;;
+  repair)
+    # self-heal: fix unit state, restart daemon, re-assert kernel params and
+    # make sure the config parses; prints what it checked.
+    ERR=0
+    python3 -c "import json; json.load(open('$CONF'))" 2>/dev/null || { echo "repair: config unreadable/invalid (leaving defaults in effect)" >&2; ERR=1; }
+    systemctl reset-failed "$SVC" >/dev/null 2>&1 || true
+    systemctl restart "$SVC" && echo "service=$(systemctl is-active $SVC 2>/dev/null)" || { echo "repair: service failed to start" >&2; ERR=1; }
+    # touch bar display stack: if tiny-dfr is wedged, restart it too
+    systemctl is-active tiny-dfr >/dev/null 2>&1 || systemctl restart tiny-dfr 2>/dev/null || true
+    # sanity: input devices the daemon needs
+    [ -e /dev/input/by-path/pci-0000:04:00.1-usb-0:5:1.1-event-kbd ] || { echo "repair: keyboard input node missing (T2 kbd not enumerated)" >&2; ERR=1; }
+    [ $ERR -eq 0 ] && echo "REPAIRED ok" || echo "REPAIRED with warnings (see stderr)"
+    ;;
+  stop)
+    systemctl disable "$SVC" >/dev/null 2>&1 || true
+    systemctl stop "$SVC" 2>/dev/null || true
+    # leave kernel touchbar autodim in its stock state
+    [ -w /sys/module/hid_appletb_kbd/parameters/autodim ] || true
+    echo Y > /sys/module/hid_appletb_kbd/parameters/autodim
+    echo 60 > /sys/module/hid_appletb_kbd/parameters/dim_timeout
+    echo 15 > /sys/module/hid_appletb_kbd/parameters/idle_timeout
+    echo STOPPED
+    ;;
+  *)
+    echo "usage: $0 status | set <src.json> | start | restart | repair | stop" >&2
+    exit 2
+    ;;
+esac

@@ -1,6 +1,6 @@
 [package]
 name = "t2center"
-version = "0.5.2"
+version = "0.6.0"
 edition = "2021"
 description = "T2 Center — control center for Linux on Apple T2 Macs"
 license = "MIT"
@@ -12,6 +12,7 @@ rust-i18n = "3"
 serde = { version = "1", features = ["derive"] }
 serde_json = "1"
 dirs = "5"
+libc = "0.2"
 
 [profile.release]
 lto = true

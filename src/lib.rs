@@ -2,6 +2,7 @@
 rust_i18n::i18n!("locales", fallback = "en");
 
 pub mod app;
+pub mod backlightd;
 pub mod config;
 pub mod diag;
 pub mod i18n;

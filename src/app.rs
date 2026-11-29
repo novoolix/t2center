@@ -1,6 +1,6 @@
 //! Application shell: AdwApplicationWindow + AdwToolbarView + AdwNavigationSplitView.
 use crate::config::AppConfig;
-use crate::ui::{audio, dashboard, fan, gpu, power, settings, setup, specs, touchbar, touchid, touchpad};
+use crate::ui::{audio, dashboard, fan, gpu, lighting, power, settings, setup, specs, touchbar, touchid, touchpad};
 use adw::prelude::*;
 use adw::{NavigationSplitView, ToolbarView, Window};
 use gtk::gdk;
@@ -169,6 +169,7 @@ fn build_content(state: &Rc<AppState>, win: &Window) {
         ("fan", "nav-fan", "t2-fan-symbolic"),
         ("power", "nav-power", "battery-symbolic"),
         ("touchbar", "nav-touchbar", "t2-laptop-symbolic"),
+        ("lighting", "nav-lighting", "display-brightness-symbolic"),
         ("touchid", "nav-touchid", "dialog-password-symbolic"),
         ("touchpad", "nav-touchpad", "input-touchpad-symbolic"),
         ("audio", "nav-audio", "audio-speakers-symbolic"),
@@ -185,6 +186,8 @@ fn build_content(state: &Rc<AppState>, win: &Window) {
             "audio" => page_wrap(&audio::build(state)).upcast(),
             // M7: touch bar editor (tiny-dfr conf via pkexec helper).
             "touchbar" => page_wrap(&touchbar::build(state)).upcast(),
+            // M15: keyboard/touchbar auto-dim + ALS daemon front-end.
+            "lighting" => page_wrap(&lighting::build(state)).upcast(),
             // M8: Touch ID front-end (fprintd/kait2en, user-level).
             "touchid" => page_wrap(&touchid::build(state)).upcast(),
             // M13 (user wish): hardware specs detail page.
