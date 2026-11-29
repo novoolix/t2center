@@ -150,6 +150,11 @@ fn value_label(text: &str) -> gtk::Label {
     l
 }
 
+/// key -> updater that snaps one editor control (slider/switch + label +
+/// store) to a value parsed from conf text. Used by the factory reset so
+/// the visible controls match the file on disk.
+type RegMap = Rc<RefCell<HashMap<String, Rc<dyn Fn(f64)>>>>;
+
 fn gain_row(
     title_key: &str,
     body_key: &str,
@@ -158,6 +163,7 @@ fn gain_row(
     db_hi: f64,
     store: &Rc<RefCell<HashMap<String, f64>>>,
     key: &'static str,
+    regs: &RegMap,
 ) -> adw::ActionRow {
     let row = adw::ActionRow::builder()
         .title(tr(title_key))
@@ -178,6 +184,14 @@ fn gain_row(
             v2.set_text(&format!("{d:+.1} dB"));
         });
     }
+    {
+        let s2 = scale.clone();
+        let st2 = store.clone();
+        regs.borrow_mut().insert(key.to_string(), Rc::new(move |x: f64| {
+            s2.set_value(gain_to_db(x));
+            st2.borrow_mut().insert(key.to_string(), x);
+        }));
+    }
     row.add_suffix(&info::info_button(body_key, false));
     row.add_suffix(&val);
     row.add_suffix(&scale);
@@ -190,6 +204,7 @@ fn pct_row(
     initial: f64,
     store: &Rc<RefCell<HashMap<String, f64>>>,
     key: &'static str,
+    regs: &RegMap,
 ) -> adw::ActionRow {
     let row = adw::ActionRow::builder()
         .title(tr(title_key))
@@ -208,6 +223,16 @@ fn pct_row(
             v2.set_text(&format!("{:.0} %", s.value() * 100.0));
         });
     }
+    {
+        let s2 = scale.clone();
+        let st2 = store.clone();
+        let v2 = val.clone();
+        regs.borrow_mut().insert(key.to_string(), Rc::new(move |x: f64| {
+            s2.set_value(x);
+            v2.set_text(&format!("{:.0} %", x * 100.0));
+            st2.borrow_mut().insert(key.to_string(), x);
+        }));
+    }
     row.add_suffix(&info::info_button(body_key, false));
     row.add_suffix(&val);
     row.add_suffix(&scale);
@@ -220,6 +245,7 @@ fn log_hz_row(
     initial_hz: f64,
     store: &Rc<RefCell<HashMap<String, f64>>>,
     key: &'static str,
+    regs: &RegMap,
 ) -> adw::ActionRow {
     // linear slider 0..300 maps to 10 Hz .. 10^(0+3)*10 = 100 kHz; clamp 20k
     let row = adw::ActionRow::builder()
@@ -242,6 +268,17 @@ fn log_hz_row(
             v2.set_text(&format!("{:.0} Hz", hz));
         });
     }
+    {
+        let s2 = scale.clone();
+        let st2 = store.clone();
+        let v2 = val.clone();
+        regs.borrow_mut().insert(key.to_string(), Rc::new(move |x: f64| {
+            let hz = x.max(10.0);
+            s2.set_value((100.0 * ((hz / 10.0).log10())).clamp(0.0, 300.0));
+            v2.set_text(&format!("{:.0} Hz", hz));
+            st2.borrow_mut().insert(key.to_string(), x);
+        }));
+    }
     row.add_suffix(&info::info_button(body_key, false));
     row.add_suffix(&val);
     row.add_suffix(&scale);
@@ -262,6 +299,7 @@ fn band_row(
     spec: Spec,
     store: &Rc<RefCell<HashMap<String, f64>>>,
     key: &'static str,
+    regs: &RegMap,
 ) -> adw::ActionRow {
     let Spec { lo, hi, unit } = spec;
     let row = adw::ActionRow::builder()
@@ -290,6 +328,20 @@ fn band_row(
                 format!("{x:.1} {unit}")
             });
         });
+    }
+    {
+        let s2 = scale.clone();
+        let st2 = store.clone();
+        let v2 = val.clone();
+        regs.borrow_mut().insert(key.to_string(), Rc::new(move |x: f64| {
+            s2.set_value(x.clamp(lo, hi));
+            v2.set_text(&if unit == "dB" {
+                format!("{:+.0} dB", gain_to_db(x))
+            } else {
+                format!("{x:.1} {unit}")
+            });
+            st2.borrow_mut().insert(key.to_string(), x);
+        }));
     }
     row.add_suffix(&info::info_button(body_key, false));
     row.add_suffix(&val);
@@ -463,14 +515,15 @@ pub fn build(state: &Rc<AppState>) -> gtk::Widget {
     }
 
     // ---- preamp / mix ----
+    let regs: RegMap = Rc::new(RefCell::new(HashMap::new()));
     let g_pre = adw::PreferencesGroup::builder()
         .title(tr("ad-group-preamp"))
         .description(tr("ad-preamp-body"))
         .build();
-    g_pre.add(&gain_row("ad-gin", "ad-gin-body", get("g_in", 1.0), -20.0, 12.0, &store, "g_in"));
-    g_pre.add(&gain_row("ad-gout", "ad-gout-body", get("g_out", 1.0), -20.0, 12.0, &store, "g_out"));
-    g_pre.add(&pct_row("ad-gdry", "ad-gdry-body", get("g_dry", 0.0), &store, "g_dry"));
-    g_pre.add(&pct_row("ad-gwet", "ad-gwet-body", get("g_wet", 1.0), &store, "g_wet"));
+    g_pre.add(&gain_row("ad-gin", "ad-gin-body", get("g_in", 1.0), -20.0, 12.0, &store, "g_in", &regs));
+    g_pre.add(&gain_row("ad-gout", "ad-gout-body", get("g_out", 1.0), -20.0, 12.0, &store, "g_out", &regs));
+    g_pre.add(&pct_row("ad-gdry", "ad-gdry-body", get("g_dry", 0.0), &store, "g_dry", &regs));
+    g_pre.add(&pct_row("ad-gwet", "ad-gwet-body", get("g_wet", 1.0), &store, "g_wet", &regs));
     outer.append(&g_pre);
 
     // ---- bands ----
@@ -480,10 +533,10 @@ pub fn build(state: &Rc<AppState>) -> gtk::Widget {
             .title(format!("{} {}", tr("ad-band-title"), b))
             .build();
         if has_f {
-            g.add(&log_hz_row("ad-band-f", "ad-band-f-body", parse_control(&bands_snapshot, &format!("sf_{b}")).unwrap_or(100.0), &store, Box::leak(format!("sf_{b}").into_boxed_str()) as &'static str));
+            g.add(&log_hz_row("ad-band-f", "ad-band-f-body", parse_control(&bands_snapshot, &format!("sf_{b}")).unwrap_or(100.0), &store, Box::leak(format!("sf_{b}").into_boxed_str()) as &'static str, &regs));
         }
-        g.add(&band_row("ad-band-th", "ad-band-th-body", parse_control(&bands_snapshot, &format!("al_{b}")).unwrap_or(0.25), Spec { lo: 0.001, hi: 1.0, unit: "dB" }, &store, Box::leak(format!("al_{b}").into_boxed_str()) as &'static str));
-        g.add(&band_row("ad-band-ratio", "ad-band-ratio-body", parse_control(&bands_snapshot, &format!("cr_{b}")).unwrap_or(2.0), Spec { lo: 1.0, hi: 20.0, unit: "1:n" }, &store, Box::leak(format!("cr_{b}").into_boxed_str()) as &'static str));
+        g.add(&band_row("ad-band-th", "ad-band-th-body", parse_control(&bands_snapshot, &format!("al_{b}")).unwrap_or(0.25), Spec { lo: 0.001, hi: 1.0, unit: "dB" }, &store, Box::leak(format!("al_{b}").into_boxed_str()) as &'static str, &regs));
+        g.add(&band_row("ad-band-ratio", "ad-band-ratio-body", parse_control(&bands_snapshot, &format!("cr_{b}")).unwrap_or(2.0), Spec { lo: 1.0, hi: 20.0, unit: "1:n" }, &store, Box::leak(format!("cr_{b}").into_boxed_str()) as &'static str, &regs));
         // mute switch
         let mrow = adw::ActionRow::builder()
             .title(tr("ad-band-mute"))
@@ -500,6 +553,12 @@ pub fn build(state: &Rc<AppState>) -> gtk::Widget {
                 st.borrow_mut().insert(key.to_string(), if on { 1.0 } else { 0.0 });
                 glib::Propagation::Proceed
             });
+            let sw2 = sw.clone();
+            let st2 = store.clone();
+            regs.borrow_mut().insert(format!("bm_{b}"), Rc::new(move |x: f64| {
+                sw2.set_active(x >= 0.5);
+                st2.borrow_mut().insert(key.to_string(), if x >= 0.5 { 1.0 } else { 0.0 });
+            }));
         }
         mrow.add_suffix(&info::info_button("ad-band-mute-body", false));
         mrow.add_suffix(&sw);
@@ -542,6 +601,7 @@ pub fn build(state: &Rc<AppState>) -> gtk::Widget {
     b_reset.add_css_class("destructive-action");
     {
         let st2 = state.clone();
+        let regs2 = regs.clone();
         b_reset.connect_clicked(move |_| {
             // factory snapshot locations, in order: installed
             // (/usr/local/lib/t2center/factory, next to helpers/), dev CWD
@@ -567,6 +627,20 @@ pub fn build(state: &Rc<AppState>) -> gtk::Widget {
             if let Err(e) = std::fs::copy(&src, &dst) {
                 st2.toast(&format!("{}: {e}", tr("pw-apply-failed")));
                 return;
+            }
+            // snap all sliders/switches to the restored factory values so the
+            // visible controls match the file (user-reported: they stayed put)
+            if let Ok(txt) = std::fs::read_to_string(&src) {
+                let updaters = regs2.borrow().clone();
+                for (key, upd) in updaters {
+                    match parse_control(&txt, &key) {
+                        Some(x) => upd(x),
+                        // absent keys mean the factory default; band mutes
+                        // are not in the stock conf at all -> off
+                        None if key.starts_with("bm_") => upd(0.0),
+                        None => {}
+                    }
+                }
             }
             let out = std::process::Command::new("systemctl").args(["--user", "restart", "pipewire", "wireplumber"]).output();
             match out {
