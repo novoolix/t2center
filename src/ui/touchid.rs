@@ -105,6 +105,57 @@ pub fn build(state: &Rc<AppState>) -> gtk::Widget {
     g.add(&mk("fingers", finger_txt, if fingers.is_empty() { Some("ti-warn-noenroll") } else { None }));
     outer.append(&g);
 
+    // ---- solution comparison (always visible, before any activation) ----
+    let gc = adw::PreferencesGroup::builder()
+        .title(tr("ti-cmp-title"))
+        .description(tr("ti-cmp-body"))
+        .build();
+    {
+        let row = adw::ActionRow::builder()
+            .title(tr("ti-cmp-kait-title"))
+            .subtitle(tr("ti-cmp-kait-pros"))
+            .build();
+        let cons = gtk::Label::builder().label(tr("ti-cmp-kait-cons")).wrap(true).xalign(0.0).build();
+        cons.add_css_class("caption");
+        row.add_suffix(&cons);
+        let v = gtk::Label::builder()
+            .label(tr(if variant == "kait2en" { "ti-cmp-active" } else { "ti-cmp-inactive" }))
+            .build();
+        v.add_css_class("t2-value-sm");
+        v.set_valign(gtk::Align::Center);
+        row.add_suffix(&v);
+        row.add_suffix(&info::info_button("ti-cmp-kait-more", false));
+        gc.add(&row);
+    }
+    {
+        let row = adw::ActionRow::builder()
+            .title(tr("ti-cmp-res-title"))
+            .subtitle(tr("ti-cmp-res-pros"))
+            .build();
+        let cons = gtk::Label::builder().label(tr("ti-cmp-res-cons")).wrap(true).xalign(0.0).build();
+        cons.add_css_class("caption");
+        row.add_suffix(&cons);
+        let v = gtk::Label::builder()
+            .label(tr(if variant == "jmurth" { "ti-cmp-active" } else { "ti-cmp-inactive" }))
+            .build();
+        v.add_css_class("t2-value-sm");
+        v.set_valign(gtk::Align::Center);
+        row.add_suffix(&v);
+        row.add_suffix(&info::info_button("ti-cmp-res-more", true));
+        gc.add(&row);
+    }
+    {
+        let row = adw::ActionRow::builder()
+            .title(tr("ti-cmp-common-title"))
+            .build();
+        let lbl = gtk::Label::builder().label(tr("ti-cmp-common-body")).wrap(true).xalign(0.0).build();
+        lbl.add_css_class("caption");
+        row.add_suffix(&lbl);
+        row.add_suffix(&info::info_button("ti-cmp-common-more", true));
+        gc.add(&row);
+    }
+    outer.append(&gc);
+
     // ---- SEP keybag caveat (always shown, warning-styled) ----
     let caveat = adw::PreferencesGroup::builder().build();
     let crow = adw::ActionRow::builder()
