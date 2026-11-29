@@ -366,7 +366,9 @@ impl LayerCtl {
 
     fn build_row(self: &Rc<Self>, b: Btn, idx: usize) -> adw::ActionRow {
         let row = adw::ActionRow::builder().title(Self::row_title(&b, idx)).build();
-        row.add_suffix(&info::info_button(help_key_for(&b.kind.borrow()), false));
+        let ib = info::info_button(help_key_for(&b.kind.borrow()), false);
+        ib.add_css_class("tb-col-info");
+        row.add_suffix(&ib);
         // kind dropdown
         let kl0 = tr("tb-kind-text");
         let kl1 = tr("tb-kind-icon");
@@ -374,6 +376,7 @@ impl LayerCtl {
         let kl3 = tr("tb-kind-battery");
         let dd = gtk::DropDown::from_strings(&[kl0.as_str(), kl1.as_str(), kl2.as_str(), kl3.as_str()]);
         dd.set_valign(gtk::Align::Center);
+        dd.add_css_class("tb-col-kind");
         if let Some(pos) = KINDS.iter().position(|k| *k == *b.kind.borrow()) {
             dd.set_selected(pos as u32);
         }
@@ -402,6 +405,7 @@ impl LayerCtl {
                 .placeholder_text(tr("tb-ph-text"))
                 .build();
             lbl.set_tooltip_text(Some(&tr("tb-field-display")));
+            lbl.add_css_class("tb-col-disp");
             {
                 let store = b.label.clone();
                 let weak_row = row.downgrade();
@@ -439,6 +443,7 @@ impl LayerCtl {
                 });
             }
             dd_disp.set_tooltip_text(Some(&tr("tb-field-display")));
+            dd_disp.add_css_class("tb-col-disp");
             row.add_suffix(&dd_disp);
         }
         // action dropdown: every key code tiny-dfr accepts (searchable)
@@ -462,6 +467,7 @@ impl LayerCtl {
             });
         }
         dd_act.set_tooltip_text(Some(&tr("tb-field-action")));
+        dd_act.add_css_class("tb-col-act");
         row.add_suffix(&dd_act);
         // stretch (button width): 1 = normal, 2 = wide, 3/4 = extra wide
         let s1 = tr("tb-stretch-1");
@@ -473,6 +479,7 @@ impl LayerCtl {
         let cur_st = b.stretch.borrow().clamp(1, 4);
         dd_st.set_selected((cur_st - 1) as u32);
         dd_st.set_tooltip_text(Some(&tr("tb-stretch-help")));
+        dd_st.add_css_class("tb-col-str");
         {
             let store = b.stretch.clone();
             let dd2 = dd_st.clone();
@@ -483,7 +490,7 @@ impl LayerCtl {
         row.add_suffix(&dd_st);
         // reorder + delete
         for (icon, delta) in [("go-up-symbolic", -1isize), ("go-down-symbolic", 1isize)] {
-            let mv = gtk::Button::builder().icon_name(icon).css_classes(["flat", "circle"]).valign(gtk::Align::Center).build();
+            let mv = gtk::Button::builder().icon_name(icon).css_classes(["flat", "circle", "tb-col-ico"]).valign(gtk::Align::Center).build();
             {
                 let weak = Rc::downgrade(self);
                 mv.connect_clicked(move |_| {
@@ -494,7 +501,7 @@ impl LayerCtl {
             }
             row.add_suffix(&mv);
         }
-        let dup = gtk::Button::builder().icon_name("edit-copy-symbolic").css_classes(["flat", "circle"]).valign(gtk::Align::Center).build();
+        let dup = gtk::Button::builder().icon_name("edit-copy-symbolic").css_classes(["flat", "circle", "tb-col-ico"]).valign(gtk::Align::Center).build();
         dup.set_tooltip_text(Some(&tr("tb-dup-btn")));
         {
             let weak = Rc::downgrade(self);
@@ -505,7 +512,7 @@ impl LayerCtl {
             });
         }
         row.add_suffix(&dup);
-        let del = gtk::Button::builder().icon_name("user-trash-symbolic").css_classes(["flat", "circle", "destructive"]).valign(gtk::Align::Center).build();
+        let del = gtk::Button::builder().icon_name("user-trash-symbolic").css_classes(["flat", "circle", "destructive", "tb-col-ico"]).valign(gtk::Align::Center).build();
         {
             let weak = Rc::downgrade(self);
             del.connect_clicked(move |_| {
@@ -725,15 +732,26 @@ pub fn build(state: &Rc<AppState>) -> gtk::Widget {
     g_pr.add(&r_pr);
     outer.append(&g_pr);
 
-    // ---- button editor header: name every column so nothing must be guessed
-    let hdr = gtk::Box::builder().orientation(gtk::Orientation::Horizontal).spacing(10).build();
+    // ---- button editor header: mirrors the row's suffix layout exactly
+    // (same CSS column classes + spacers for icon/tool buttons) so every
+    // caption sits over its own column and widths never drift per row.
+    let hdr = gtk::Box::builder().orientation(gtk::Orientation::Horizontal).spacing(0).build();
     hdr.set_margin_top(6);
     hdr.set_halign(gtk::Align::End);
-    for key in ["tb-col-type", "tb-field-display", "tb-field-action", "tb-col-stretch"] {
-        let h = gtk::Label::builder().label(tr(key)).build();
-        h.add_css_class("caption");
-        h.add_css_class("dim-label");
-        hdr.append(&h);
+    let hcell = |cls: &str, key: Option<&str>| {
+        let l = gtk::Label::builder().label(key.map(tr).unwrap_or_else(|| String::from(" "))).build();
+        l.add_css_class("caption");
+        l.add_css_class("dim-label");
+        l.add_css_class(cls);
+        hdr.append(&l);
+    };
+    hcell("tb-col-info", None);
+    hcell("tb-col-kind", Some("tb-col-type"));
+    hcell("tb-col-disp", Some("tb-field-display"));
+    hcell("tb-col-act", Some("tb-field-action"));
+    hcell("tb-col-str", Some("tb-col-stretch"));
+    for _ in 0..4 {
+        hcell("tb-col-ico", None);
     }
     outer.append(&hdr);
 

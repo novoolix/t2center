@@ -144,3 +144,40 @@ flowboxchild.activatable:hover .t2-card-link {
     -gtk-icon-size: 24px;
     color: @accent_bg_color;
 }
+
+/* ---- touchbar editor grid: fixed column widths so every row aligns.
+   Suffix widgets take natural width by default, which drifts per row. ---- */
+row.tb-col-info, .tb-col-info {
+    min-width: 34px;
+}
+dropdown.tb-col-kind, label.tb-col-kind {
+    min-width: 104px;
+    max-width: 104px;
+}
+entry.tb-col-disp, dropdown.tb-col-disp, label.tb-col-disp {
+    min-width: 168px;
+    max-width: 168px;
+}
+dropdown.tb-col-act, label.tb-col-act {
+    min-width: 150px;
+    max-width: 150px;
+}
+dropdown.tb-col-str, label.tb-col-str {
+    min-width: 122px;
+    max-width: 122px;
+}
+button.tb-col-ico, label.tb-col-ico {
+    min-width: 34px;
+    max-width: 34px;
+    margin-left: 2px;
+    margin-right: 2px;
+}
+dropdown.tb-col-kind > button,
+dropdown.tb-col-disp > button,
+dropdown.tb-col-act > button,
+dropdown.tb-col-str > button {
+    min-width: 0;
+}
+entry.tb-col-disp {
+    text-align: center;
+}
