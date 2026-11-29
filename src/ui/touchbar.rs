@@ -179,6 +179,15 @@ fn parse_flag(content: &str, key: &str) -> Option<String> {
 }
 
 fn factory_content() -> String {
+    // T2 Center's OWN default layout (full set: F1-F12 + Print + Sleep + clock
+    // + battery / 11 media icons + clock). The tiny-dfr package template only
+    // has bare F-keys + 12 media icons — users consider THAT incomplete, so
+    // the app ships and resets to its own factory file.
+    for p in ["/usr/local/lib/t2center/factory/touchbar.toml", "factory/touchbar.toml"] {
+        if let Ok(s) = std::fs::read_to_string(p) {
+            return s;
+        }
+    }
     std::fs::read_to_string("/usr/share/tiny-dfr/config.toml").unwrap_or_default()
 }
 

@@ -28,12 +28,13 @@ case "${1:-}" in
     echo "APPLIED service=$(systemctl is-active tiny-dfr 2>/dev/null)"
     ;;
   reset)
-    # Reset = load the FACTORY layout into /etc (copy, never delete).
-    # Deleting the personal conf used to leave the daemon with whatever the
-    # app last wrote; an empty layer then panics tiny-dfr ("layer has 0
-    # buttons"). The old personal conf is kept as a backup.
-    FACTORY=/usr/share/tiny-dfr/config.toml
-    [ -f "$FACTORY" ] || { echo "factory config missing: $FACTORY" >&2; exit 4; }
+    # Reset = load the FULL T2 Center default layout into /etc (copy, never
+    # delete). factory/touchbar.toml has the complete set (F1-F12 + Print +
+    # Sleep + clock + battery; 11 media icons + clock) — the distro template
+    # alone (bare F-keys) reads as "incomplete" to users.
+    FACTORY=/usr/local/lib/t2center/factory/touchbar.toml
+    [ -f "$FACTORY" ] || FACTORY=/usr/share/tiny-dfr/config.toml
+    [ -f "$FACTORY" ] || { echo "factory config missing" >&2; exit 4; }
     [ -f "$CONF" ] && cp "$CONF" "$CONF.t2center-bak"
     install -m 644 "$FACTORY" "$CONF"
     systemctl restart tiny-dfr 2>/dev/null || true
