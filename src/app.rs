@@ -254,6 +254,23 @@ fn build_content(state: &Rc<AppState>, win: &Window) {
     let scroller = gtk::ScrolledWindow::new();
     scroller.set_policy(gtk::PolicyType::Never, gtk::PolicyType::Automatic);
     scroller.set_child(Some(&sidebar_list));
+    // App logo pinned at the bottom of the sidebar (user pick): icon +
+    // product name, centered, below the scrolling nav list.
+    let logo_box = gtk::Box::new(gtk::Orientation::Vertical, 6);
+    logo_box.set_halign(gtk::Align::Center);
+    logo_box.set_margin_top(10);
+    logo_box.set_margin_bottom(12);
+    let logo_img = gtk::Image::from_icon_name("de.t2center.App");
+    logo_img.set_pixel_size(40);
+    logo_box.append(&logo_img);
+    let logo_lbl = gtk::Label::builder().label("T2 Center").build();
+    logo_lbl.add_css_class("caption");
+    logo_lbl.add_css_class("dim-label");
+    logo_box.append(&logo_lbl);
+    let sidebar_body = gtk::Box::new(gtk::Orientation::Vertical, 0);
+    scroller.set_vexpand(true);
+    sidebar_body.append(&scroller);
+    sidebar_body.append(&logo_box);
     let sidebar_toolbar = ToolbarView::new();
     // empty bar only for height alignment with the content header —
     // the app name lives in the content header ALONE (was duplicated)
@@ -267,7 +284,7 @@ fn build_content(state: &Rc<AppState>, win: &Window) {
     ver_lbl.set_halign(gtk::Align::Start);
     sidebar_header.set_title_widget(Some(&ver_lbl));
     sidebar_toolbar.add_top_bar(&sidebar_header);
-    sidebar_toolbar.set_content(Some(&scroller));
+    sidebar_toolbar.set_content(Some(&sidebar_body));
 
     // ---------- content ----------
     let toast_overlay = adw::ToastOverlay::new();
@@ -330,6 +347,8 @@ fn build_content(state: &Rc<AppState>, win: &Window) {
         bp_rail.add_setter(lbl, "visible", Some(&false.to_value()));
         bp_rail.add_setter(box_, "halign", Some(&gtk::Align::Center.to_value()));
     }
+    // narrow rail: drop the wordmark, keep just the logo glyph
+    bp_rail.add_setter(&logo_lbl, "visible", Some(&false.to_value()));
     bpbin.add_breakpoint(bp_rail);
 
     bpbin.set_child(Some(&split));
