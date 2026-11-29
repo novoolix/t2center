@@ -146,31 +146,48 @@ flowboxchild.activatable:hover .t2-card-link {
 }
 
 /* ---- touchbar editor grid: fixed column widths so every row aligns.
-   Suffix widgets take natural width by default, which drifts per row. ---- */
+   Suffix widgets take natural width by default, which drifts per row.
+   Dropdowns use a smaller font so the columns need less horizontal room. ---- */
+dropdown.tb-col-kind,
+dropdown.tb-col-disp,
+dropdown.tb-col-act,
+dropdown.tb-col-str {
+    font-size: 0.8em;
+}
+entry.tb-col-disp {
+    font-size: 0.85em;
+}
 row.tb-col-info, .tb-col-info {
-    min-width: 34px;
+    min-width: 30px;
 }
 dropdown.tb-col-kind, label.tb-col-kind {
-    min-width: 104px;
-    max-width: 104px;
+    min-width: 86px;
+    max-width: 86px;
 }
 entry.tb-col-disp, dropdown.tb-col-disp, label.tb-col-disp {
-    min-width: 168px;
-    max-width: 168px;
+    min-width: 138px;
+    max-width: 138px;
 }
 dropdown.tb-col-act, label.tb-col-act {
-    min-width: 150px;
-    max-width: 150px;
+    min-width: 118px;
+    max-width: 118px;
 }
 dropdown.tb-col-str, label.tb-col-str {
-    min-width: 122px;
-    max-width: 122px;
+    min-width: 96px;
+    max-width: 96px;
 }
 button.tb-col-ico, label.tb-col-ico {
-    min-width: 34px;
-    max-width: 34px;
+    min-width: 32px;
+    max-width: 32px;
     margin-left: 2px;
     margin-right: 2px;
+}
+/* smaller font also for the popup list of these dropdowns */
+dropdown.tb-col-kind popover,
+dropdown.tb-col-disp popover,
+dropdown.tb-col-act popover,
+dropdown.tb-col-str popover {
+    font-size: 0.8em;
 }
 dropdown.tb-col-kind > button,
 dropdown.tb-col-disp > button,
