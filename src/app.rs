@@ -85,6 +85,7 @@ fn nav_row(title: &str, icon_name: &str) -> (gtk::ListBoxRow, gtk::Label, gtk::B
     box_.set_margin_bottom(4);
     let img = gtk::Image::from_icon_name(icon_name);
     img.set_pixel_size(16);
+    img.add_css_class("t2-nav-icon");
     box_.append(&img);
     let lbl = gtk::Label::builder()
         .label(title)
@@ -261,7 +262,7 @@ fn build_content(state: &Rc<AppState>, win: &Window) {
     logo_box.set_margin_top(10);
     logo_box.set_margin_bottom(12);
     let logo_img = gtk::Image::from_icon_name("de.t2center.App");
-    logo_img.set_pixel_size(40);
+    logo_img.set_pixel_size(56);
     logo_box.append(&logo_img);
     let logo_lbl = gtk::Label::builder().label("T2 Center").build();
     logo_lbl.add_css_class("caption");

@@ -81,6 +81,10 @@ list.navigation-sidebar row {
 list.navigation-sidebar row:hover:not(:selected) {
     background-color: alpha(@accent_bg_color, 0.12);
 }
+/* active menu item: its icon reads accent (user ask) */
+list.navigation-sidebar row:selected image.t2-nav-icon {
+    color: @accent_bg_color;
+}
 
 /* ---------- accent swatches in Settings ---------- */
 .t2-swatch {
@@ -138,5 +142,5 @@ flowboxchild.activatable:hover .t2-card-link {
 
 .t2-head-icon {
     -gtk-icon-size: 24px;
-    color: alpha(@window_fg_color, 0.65);
+    color: @accent_bg_color;
 }
