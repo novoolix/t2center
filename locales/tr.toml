@@ -373,3 +373,12 @@ gpu-val-mux-intel = "Intel önce"
 gpu-val-notloaded = "yüklü değil"
 gpu-val-panel-amd = "AMD dGPU"
 gpu-val-panel-intel = "Intel iGPU"
+
+# --- GPU reboot prompt ---
+gpu-reboot-now-title = "Değişiklik uygulandı — şimdi yeniden başlatılsın mı?"
+gpu-reboot-now-body = "dGPU ayarı yalnızca yeniden başlatmadan sonra etkili olur. Şimdi yeniden başlatmak tüm pencereleri kapatır — önce işlerinizi kaydedin."
+gpu-reboot-now-btn = "Şimdi yeniden başlat"
+gpu-reboot-later = "Sonra"
+gpu-reboot-failed = "Yeniden başlatma başarısız"
+gpu-pending-title = "Yeniden başlatma bekliyor"
+gpu-pending-caption = "Kaydedilen dGPU ayarı çalışan durumdan farklı — yalnızca yeniden başlatma uygular."

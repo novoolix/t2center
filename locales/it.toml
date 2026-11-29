@@ -373,3 +373,12 @@ gpu-val-mux-intel = "Intel prioritaria"
 gpu-val-notloaded = "non caricato"
 gpu-val-panel-amd = "dGPU AMD"
 gpu-val-panel-intel = "iGPU Intel"
+
+# --- GPU reboot prompt ---
+gpu-reboot-now-title = "Modifica applicata — riavviare ora?"
+gpu-reboot-now-body = "L'impostazione dGPU ha effetto solo dopo il riavvio. Riavviare ora chiude tutte le finestre — salva prima il lavoro."
+gpu-reboot-now-btn = "Riavvia ora"
+gpu-reboot-later = "Dopo"
+gpu-reboot-failed = "Riavvio fallito"
+gpu-pending-title = "Riavvio in sospeso"
+gpu-pending-caption = "L'impostazione dGPU salvata differisce dallo stato attuale — solo il riavvio la applica."

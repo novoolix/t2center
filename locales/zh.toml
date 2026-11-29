@@ -373,3 +373,12 @@ gpu-val-mux-intel = "Intel 优先"
 gpu-val-notloaded = "未加载"
 gpu-val-panel-amd = "AMD 独显"
 gpu-val-panel-intel = "Intel 核显"
+
+# --- GPU reboot prompt ---
+gpu-reboot-now-title = "更改已应用 — 现在重启？"
+gpu-reboot-now-body = "dGPU 设置仅在重启后生效。立即重启会关闭所有窗口 — 请先保存工作。"
+gpu-reboot-now-btn = "立即重启"
+gpu-reboot-later = "稍后"
+gpu-reboot-failed = "重启失败"
+gpu-pending-title = "等待重启"
+gpu-pending-caption = "已保存的 dGPU 设置与当前运行状态不一致 — 只有重启才会生效。"

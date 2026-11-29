@@ -373,3 +373,12 @@ gpu-val-mux-intel = "Intel أولًا"
 gpu-val-notloaded = "غير محمّل"
 gpu-val-panel-amd = "AMD dGPU"
 gpu-val-panel-intel = "Intel iGPU"
+
+# --- GPU reboot prompt ---
+gpu-reboot-now-title = "تم تطبيق التغيير — إعادة التشغيل الآن؟"
+gpu-reboot-now-body = "لا يعمل إعداد dGPU إلا بعد إعادة التشغيل. إعادة التشغيل الآن تغلق كل النوافذ — احفظ عملك أولًا."
+gpu-reboot-now-btn = "إعادة التشغيل الآن"
+gpu-reboot-later = "لاحقًا"
+gpu-reboot-failed = "فشلت إعادة التشغيل"
+gpu-pending-title = "إعادة تشغيل معلقة"
+gpu-pending-caption = "إعداد dGPU المحفوظ يختلف عن الحالة الحالية — إعادة التشغيل فقط تطبّقه."

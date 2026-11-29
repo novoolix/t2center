@@ -373,3 +373,12 @@ gpu-val-mux-intel = "Intel первым"
 gpu-val-notloaded = "не загружен"
 gpu-val-panel-amd = "dGPU AMD"
 gpu-val-panel-intel = "iGPU Intel"
+
+# --- GPU reboot prompt ---
+gpu-reboot-now-title = "Изменение применено — перезагрузить?"
+gpu-reboot-now-body = "Параметр dGPU действует только после перезагрузки. Перезагрузка закроет все окна — сначала сохраните работу."
+gpu-reboot-now-btn = "Перезагрузить сейчас"
+gpu-reboot-later = "Позже"
+gpu-reboot-failed = "Ошибка перезагрузки"
+gpu-pending-title = "Ожидает перезагрузки"
+gpu-pending-caption = "Сохранённый параметр dGPU отличается от текущего состояния — только перезагрузка применит его."

@@ -64,6 +64,60 @@ fn refresh(l: &Live) {
     }
 }
 
+/// After a successful apply: modal "reboot now?" dialog (user explicitly
+/// asked for a real window, not a toast). "Jetzt neu starten" goes through
+/// systemd-logind over D-Bus with interactive auth — GNOME shows its native
+/// polkit prompt; no helper script or custom policy file needed.
+fn offer_reboot(state: &Rc<AppState>) {
+    let st = state.clone();
+    let alert = adw::AlertDialog::builder()
+        .title(tr("gpu-reboot-now-title"))
+        .body(tr("gpu-reboot-now-body"))
+        .build();
+    alert.add_response("later", tr("gpu-reboot-later").as_str());
+    alert.add_response("reboot", tr("gpu-reboot-now-btn").as_str());
+    alert.set_response_appearance("reboot", adw::ResponseAppearance::Destructive);
+    alert.set_default_response(Some("reboot"));
+    alert.set_close_response("later");
+    {
+        let st = st.clone();
+        alert.connect_response(None, move |_, resp| {
+            if resp != "reboot" {
+                return;
+            }
+            reboot_via_logind(&st);
+        });
+    }
+    if let Some(win) = state.window.borrow().as_ref() {
+        alert.present(Some(win));
+    }
+}
+
+fn reboot_via_logind(st: &Rc<AppState>) {
+    let conn = match gtk::gio::bus_get_sync(gtk::gio::BusType::System, gtk::gio::Cancellable::NONE) {
+        Ok(c) => c,
+        Err(e) => {
+            st.toast(&format!("{}: {}", tr("gpu-reboot-failed"), e));
+            return;
+        }
+    };
+    // logind honours InteractiveAuth=true by popping the desktop auth agent.
+    match conn.call_sync(
+        Some("org.freedesktop.login1"),
+        "/org/freedesktop/login1",
+        "org.freedesktop.login1.Manager",
+        "Reboot",
+        Some(&true.to_variant()),
+        None,
+        gtk::gio::DBusCallFlags::NONE,
+        -1,
+        gtk::gio::Cancellable::NONE,
+    ) {
+        Ok(_) => {} // system goes down; app goes with it
+        Err(e) => st.toast(&format!("{}: {}", tr("gpu-reboot-failed"), e)),
+    }
+}
+
 fn toggle_row(
     state: &Rc<AppState>,
     key: &'static str,
@@ -105,6 +159,7 @@ fn toggle_row(
             let res = privexec::run_helper("t2center-gpu-apply.sh", &[target]);
             if res.ok {
                 st2.toast(&tr(&format!("gpu-applied-{target}")));
+                offer_reboot(&st2);
             } else {
                 let detail = res
                     .error
@@ -212,6 +267,31 @@ pub fn build(state: &Rc<AppState>) -> gtk::Widget {
             refresh(&l2);
             glib::ControlFlow::Continue
         });
+    }
+
+    // ---------- pending reboot banner ----------
+    // Desired boot state (blacklist file) differs from runtime state (driver
+    // loaded): an apply hasn't been rebooted into yet. Offer the reboot here.
+    let (_, _, blacklisted0) = sensors::dgpu_state();
+    let loaded0 = sensors::amdgpu_loaded();
+    if blacklisted0 == loaded0 {
+        let pend = adw::PreferencesGroup::new();
+        let prow = adw::ActionRow::builder()
+            .title(tr("gpu-pending-title"))
+            .subtitle(tr("gpu-pending-caption"))
+            .build();
+        let pbtn = gtk::Button::builder()
+            .label(tr("gpu-reboot-now-btn"))
+            .valign(gtk::Align::Center)
+            .build();
+        pbtn.add_css_class("destructive-action");
+        {
+            let st = state.clone();
+            pbtn.connect_clicked(move |_| offer_reboot(&st));
+        }
+        prow.add_suffix(&pbtn);
+        pend.add(&prow);
+        outer.append(&pend);
     }
 
     // ---------- reboot note ----------

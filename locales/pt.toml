@@ -373,3 +373,12 @@ gpu-val-mux-intel = "Intel primeiro"
 gpu-val-notloaded = "não carregado"
 gpu-val-panel-amd = "dGPU AMD"
 gpu-val-panel-intel = "iGPU Intel"
+
+# --- GPU reboot prompt ---
+gpu-reboot-now-title = "Alteração aplicada — reiniciar agora?"
+gpu-reboot-now-body = "A definição dGPU só tem efeito após reinício. Reiniciar agora fecha todas as janelas — guarda o trabalho antes."
+gpu-reboot-now-btn = "Reiniciar agora"
+gpu-reboot-later = "Depois"
+gpu-reboot-failed = "Falha ao reiniciar"
+gpu-pending-title = "Reinício pendente"
+gpu-pending-caption = "A definição dGPU guardada difere do estado atual — só um reinício a aplica."

@@ -373,3 +373,12 @@ gpu-val-mux-intel = "Intel 우선"
 gpu-val-notloaded = "로드되지 않음"
 gpu-val-panel-amd = "AMD dGPU"
 gpu-val-panel-intel = "Intel iGPU"
+
+# --- GPU reboot prompt ---
+gpu-reboot-now-title = "변경 적용됨 — 지금 재시작?"
+gpu-reboot-now-body = "dGPU 설정은 재시작 후에만 적용됩니다. 지금 재시작하면 모든 창이 닫힙니다 — 먼저 작업을 저장하세요."
+gpu-reboot-now-btn = "지금 재시작"
+gpu-reboot-later = "나중에"
+gpu-reboot-failed = "재시작 실패"
+gpu-pending-title = "재시작 대기 중"
+gpu-pending-caption = "저장된 dGPU 설정이 현재 상태와 다릅니다 — 재시작해야 적용됩니다."

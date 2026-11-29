@@ -373,3 +373,12 @@ gpu-val-mux-intel = "Intel 優先"
 gpu-val-notloaded = "未ロード"
 gpu-val-panel-amd = "AMD dGPU"
 gpu-val-panel-intel = "Intel iGPU"
+
+# --- GPU reboot prompt ---
+gpu-reboot-now-title = "変更を適用 — 今すぐ再起動？"
+gpu-reboot-now-body = "dGPU 設定は再起動後に有効になります。今すぐ再起動するとすべてのウィンドウが閉じます — 先に作業を保存してください。"
+gpu-reboot-now-btn = "今すぐ再起動"
+gpu-reboot-later = "あとで"
+gpu-reboot-failed = "再起動に失敗"
+gpu-pending-title = "再起動が必要です"
+gpu-pending-caption = "保存済みの dGPU 設定は実行中の状態と異なります — 再起動でのみ反映されます。"

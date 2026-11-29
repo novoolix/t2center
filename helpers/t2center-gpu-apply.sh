@@ -63,6 +63,20 @@ EOF
       cp -a "$BL" "$BL.t2center-bak"
       rm -f "$BL"
     fi
+    # Self-guard: any leftover switcheroo-off unit would switch the card OFF
+    # again at boot (external outputs dead despite the un-blacklist).
+    if systemctl is-enabled amdgpu-off.service 2>/dev/null | grep -qx enabled; then
+      systemctl disable --now amdgpu-off.service >/dev/null 2>&1 || true
+      rm -f /etc/systemd/system/amdgpu-off.service
+      systemctl mask amdgpu-off.service >/dev/null 2>&1 || true
+    fi
+    # Phantom connector guard: after the gmux routes eDP to Intel, amdgpu
+    # still reports a connected eDP-2 with no EDID (commit-fail spam).
+    if ! grep -q 'video=eDP-2:d' /etc/default/grub; then
+      cp -a /etc/default/grub /etc/default/grub.t2center-bak
+      sed -i '/^GRUB_CMDLINE_LINUX_DEFAULT=/ s/"$/ video=eDP-2:d"/' /etc/default/grub
+      update-grub
+    fi
     ;;
   *)
     echo "usage: $0 <on|off|status>" >&2

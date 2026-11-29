@@ -373,3 +373,12 @@ gpu-val-mux-intel = "Intel en premier"
 gpu-val-notloaded = "non chargé"
 gpu-val-panel-amd = "dGPU AMD"
 gpu-val-panel-intel = "iGPU Intel"
+
+# --- GPU reboot prompt ---
+gpu-reboot-now-title = "Modification appliquée — redémarrer ?"
+gpu-reboot-now-body = "Le réglage du dGPU n'est effectif qu'après redémarrage. Redémarrer maintenant ferme toutes les fenêtres — enregistrez d'abord."
+gpu-reboot-now-btn = "Redémarrer maintenant"
+gpu-reboot-later = "Plus tard"
+gpu-reboot-failed = "Échec du redémarrage"
+gpu-pending-title = "Redémarrage en attente"
+gpu-pending-caption = "Le réglage dGPU enregistré diffère de l'état courant — seul un redémarrage l'applique."

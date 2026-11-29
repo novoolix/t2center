@@ -373,3 +373,12 @@ gpu-val-mux-intel = "Intel eerst"
 gpu-val-notloaded = "niet geladen"
 gpu-val-panel-amd = "AMD dGPU"
 gpu-val-panel-intel = "Intel iGPU"
+
+# --- GPU reboot prompt ---
+gpu-reboot-now-title = "Wijziging toegepast — nu herstarten?"
+gpu-reboot-now-body = "De dGPU-instelling werkt pas na een herstart. Nu herstarten sluit alle vensters — bewaar eerst je werk."
+gpu-reboot-now-btn = "Nu herstarten"
+gpu-reboot-later = "Later"
+gpu-reboot-failed = "Herstart mislukt"
+gpu-pending-title = "Herstart in afwachting"
+gpu-pending-caption = "De opgeslagen dGPU-instelling wijkt af van de lopende status — alleen een herstart past hem toe."

@@ -373,3 +373,12 @@ gpu-val-mux-intel = "Intel पहले"
 gpu-val-notloaded = "लोडेड नहीं"
 gpu-val-panel-amd = "AMD dGPU"
 gpu-val-panel-intel = "Intel iGPU"
+
+# --- GPU reboot prompt ---
+gpu-reboot-now-title = "परिवर्तन लागू — अब रीबूट करें?"
+gpu-reboot-now-body = "dGPU सेटिंग रीबूट के बाद ही लागू होती है। अभी रीबूट से सभी विंडो बंद होंगी — पहले अपना कार्य सहेजें।"
+gpu-reboot-now-btn = "अभी रीबूट करें"
+gpu-reboot-later = "बाद में"
+gpu-reboot-failed = "रीबूट विफल"
+gpu-pending-title = "रीबूट लंबित"
+gpu-pending-caption = "सहेजी गई dGPU सेटिंग वर्तमान स्थिति से भिन्न है — केवल रीबूट उसे लागू करता है।"

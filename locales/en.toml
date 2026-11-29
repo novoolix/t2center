@@ -371,3 +371,12 @@ gpu-val-mux-intel = "Intel-first"
 gpu-val-notloaded = "not loaded"
 gpu-val-panel-amd = "AMD dGPU"
 gpu-val-panel-intel = "Intel iGPU"
+
+# --- GPU reboot prompt ---
+gpu-reboot-now-title = "Change applied — reboot now?"
+gpu-reboot-now-body = "The dGPU setting only takes effect after a reboot. Rebooting now closes all windows — save your work first."
+gpu-reboot-now-btn = "Reboot now"
+gpu-reboot-later = "Later"
+gpu-reboot-failed = "Reboot failed"
+gpu-pending-title = "Reboot pending"
+gpu-pending-caption = "The saved dGPU setting differs from the running state — only a reboot applies it."
