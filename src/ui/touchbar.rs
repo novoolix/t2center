@@ -292,13 +292,14 @@ fn action_options(current: &str) -> Vec<String> {
     opts
 }
 
-/// One editable layer: model + group widget + the rows currently shown.
-/// Structural changes (add/remove/move/kind) rebuild the rows in place.
+/// One editable layer: model + group widget + the widgets currently shown.
+/// Each row is a real GtkGrid (one fixed-width track per column) so GTK —
+/// not guesswork — guarantees column alignment across all rows.
 struct LayerCtl {
     model: Rc<RefCell<Vec<Btn>>>,
     group: adw::PreferencesGroup,
     title_key: &'static str,
-    rows: RefCell<Vec<adw::ActionRow>>,
+    rows: RefCell<Vec<gtk::Widget>>,
 }
 
 impl LayerCtl {
@@ -313,54 +314,6 @@ impl LayerCtl {
         ctl
     }
 
-    fn row_title(b: &Btn, idx: usize) -> String {
-        // number only: kind + value are already visible in the columns next
-        // to it, repeating them here wastes space and duplicates content
-        let _ = b;
-        format!("{}", idx + 1)
-    }
-
-    /// Column captions as the group's first row: disabled placeholder
-    /// widgets of the exact same classes/sizes as the suffixes in build_row(),
-    /// so every caption sits pixel-identical over its column.
-    fn build_header(&self) -> adw::ActionRow {
-        let row = adw::ActionRow::builder().title("#").build();
-        row.add_css_class("tb-head-row");
-        let ib = info::info_button("tb-help-text", false);
-        ib.add_css_class("tb-col-info");
-        ib.set_sensitive(false);
-        row.add_suffix(&ib);
-        let dd_cell = |key: &str, cls: &str, w: i32| {
-            let d = gtk::DropDown::from_strings(&[tr(key).as_str()]);
-            d.set_valign(gtk::Align::Center);
-            d.set_size_request(w, -1);
-            d.add_css_class(cls);
-            d.set_sensitive(false);
-            row.add_suffix(&d);
-        };
-        dd_cell("tb-col-type", "tb-col-kind", 86);
-        let e = gtk::Entry::builder()
-            .text(tr("tb-field-display"))
-            .valign(gtk::Align::Center)
-            .build();
-        e.set_size_request(110, -1);
-        e.add_css_class("tb-col-disp");
-        e.set_sensitive(false);
-        row.add_suffix(&e);
-        dd_cell("tb-field-action", "tb-col-act", 112);
-        dd_cell("tb-col-stretch", "tb-col-str", 92);
-        for icon in ["go-up-symbolic", "go-down-symbolic", "edit-copy-symbolic", "user-trash-symbolic"] {
-            let mv = gtk::Button::builder()
-                .icon_name(icon)
-                .css_classes(["flat", "circle", "tb-col-ico"])
-                .valign(gtk::Align::Center)
-                .sensitive(false)
-                .build();
-            row.add_suffix(&mv);
-        }
-        row
-    }
-
     fn redraw(self: &Rc<Self>) {
         for r in self.rows.borrow().iter() {
             self.group.remove(r);
@@ -369,18 +322,37 @@ impl LayerCtl {
         let model = self.model.borrow().clone();
         let used: i32 = model.iter().map(|b| b.stretch.borrow().max(1)).sum();
         self.group.set_title(&format!("{} — {used}/24", tr(self.title_key)));
-        // column header as the group's first row: scrolls with the rows, so
-        // every column keeps its caption in view while editing.
-        let hdr = self.build_header();
-        self.group.add(&hdr);
-        self.rows.borrow_mut().push(hdr);
-        for (i, b) in model.iter().enumerate() {
-            let row = self.build_row(b.clone(), i);
-            self.rows.borrow_mut().push(row.clone());
-            self.group.add(&row);
+
+        // ONE GtkGrid for header + all rows: GTK computes column widths from
+        // all cells, so every column is perfectly aligned by construction.
+        let grid = gtk::Grid::builder().column_homogeneous(false).column_spacing(6).row_spacing(6).build();
+        grid.add_css_class("tb-grid");
+
+        // ---- header (row 0) ----
+        let hcell = |txt: &str, w: i32, col: i32| {
+            let l = gtk::Label::builder().label(txt).xalign(0.0).build();
+            l.add_css_class("caption");
+            l.add_css_class("dim-label");
+            l.set_size_request(w, -1);
+            grid.attach(&l, col, 0, 1, 1);
+        };
+        hcell("#", 34, 0);
+        hcell("", 30, 1);
+        hcell(&tr("tb-col-type"), 86, 2);
+        hcell(&tr("tb-field-display"), 110, 3);
+        hcell(&tr("tb-col-act"), 112, 4);
+        hcell(&tr("tb-col-stretch"), 92, 5);
+        for c in 0..4 {
+            hcell("", 24, 6 + c);
         }
-        // trailing "+ add button" row
-        let arow = adw::ActionRow::builder().title(tr("tb-add-btn")).build();
+
+        // ---- data rows (row 1..) ----
+        for (i, b) in model.iter().enumerate() {
+            self.place_cells(&grid, b.clone(), i, (i + 1) as i32);
+        }
+
+        // ---- trailing "+ add button" row ----
+        let y = (model.len() + 1) as i32;
         let ab = gtk::Button::builder().label(tr("tb-add-btn")).valign(gtk::Align::Center).build();
         ab.add_css_class("suggested-action");
         {
@@ -391,17 +363,22 @@ impl LayerCtl {
                 }
             });
         }
-        arow.add_suffix(&ab);
-        self.group.add(&arow);
-        self.rows.borrow_mut().push(arow);
+        grid.attach(&ab, 2, y, 3, 1);
+
+        self.group.add(&grid);
+        self.rows.borrow_mut().push(grid.upcast());
     }
 
-    fn build_row(self: &Rc<Self>, b: Btn, idx: usize) -> adw::ActionRow {
-        let row = adw::ActionRow::builder().title(Self::row_title(&b, idx)).build();
+    /// Attach one button's cells to `grid` at row `y`. Column layout:
+    /// 0=# 1=ⓘ 2=kind 3=display 4=action 5=width 6..9=up/down/dup/delete.
+    fn place_cells(self: &Rc<Self>, grid: &gtk::Grid, b: Btn, idx: usize, y: i32) {
+        let num = gtk::Label::builder().label(format!("{}", idx + 1)).xalign(0.0).build();
+        num.add_css_class("dim-label");
+        grid.attach(&num, 0, y, 1, 1);
         // per-kind help popover (what this kind of button means / allows)
         let ib = info::info_button(kind_help_key(&b.kind.borrow()), false);
         ib.add_css_class("tb-col-info");
-        row.add_suffix(&ib);
+        grid.attach(&ib, 1, y, 1, 1);
         // kind dropdown
         let kl0 = tr("tb-kind-text");
         let kl1 = tr("tb-kind-icon");
@@ -409,7 +386,6 @@ impl LayerCtl {
         let kl3 = tr("tb-kind-battery");
         let dd = gtk::DropDown::from_strings(&[kl0.as_str(), kl1.as_str(), kl2.as_str(), kl3.as_str()]);
         dd.set_valign(gtk::Align::Center);
-        dd.set_size_request(86, -1);
         dd.add_css_class("tb-col-kind");
         if let Some(pos) = KINDS.iter().position(|k| *k == *b.kind.borrow()) {
             dd.set_selected(pos as u32);
@@ -427,7 +403,7 @@ impl LayerCtl {
                 }
             });
         }
-        row.add_suffix(&dd);
+        grid.attach(&dd, 2, y, 1, 1);
         // display widget: free label for Text buttons; fixed vocabulary for
         // Icon/Time/Battery (an entry there would invite invalid values)
         let kind_now = *b.kind.borrow();
@@ -437,56 +413,43 @@ impl LayerCtl {
                 .valign(gtk::Align::Center)
                 .placeholder_text(tr("tb-ph-text"))
                 .build();
-            lbl.set_size_request(110, -1);
             lbl.set_tooltip_text(Some(&tr("tb-field-display")));
             lbl.add_css_class("tb-col-disp");
             {
                 let store = b.label.clone();
-                let weak_row = row.downgrade();
-                let b2 = b.clone();
                 lbl.connect_changed(move |e| {
                     *store.borrow_mut() = e.text().to_string();
-                    if let Some(r) = weak_row.upgrade() {
-                        r.set_title(&Self::row_title(&b2, idx));
-                    }
                 });
             }
-            row.add_suffix(&lbl);
+            grid.attach(&lbl, 3, y, 1, 1);
         } else {
             let opts = display_options(kind_now, &b.label.borrow());
             let strs: Vec<&str> = opts.iter().map(|s| s.as_str()).collect();
             let dd_disp = gtk::DropDown::from_strings(&strs);
             dd_disp.set_valign(gtk::Align::Center);
-            dd_disp.set_size_request(110, -1);
             if let Some(pos) = opts.iter().position(|o| *o == *b.label.borrow()) {
                 dd_disp.set_selected(pos as u32);
             }
             {
                 let store = b.label.clone();
                 let dd2 = dd_disp.clone();
-                let weak_row = row.downgrade();
-                let b2 = b.clone();
                 dd_disp.connect_selected_notify(move |_| {
                     if let Some(sel) = dd2.selected_item() {
                         if let Some(s) = sel.downcast_ref::<gtk::StringObject>() {
                             *store.borrow_mut() = s.string().to_string();
                         }
                     }
-                    if let Some(r) = weak_row.upgrade() {
-                        r.set_title(&Self::row_title(&b2, idx));
-                    }
                 });
             }
             dd_disp.set_tooltip_text(Some(&tr("tb-field-display")));
             dd_disp.add_css_class("tb-col-disp");
-            row.add_suffix(&dd_disp);
+            grid.attach(&dd_disp, 3, y, 1, 1);
         }
         // action dropdown: every key code tiny-dfr accepts (searchable)
         let aopts = action_options(&b.action.borrow());
         let astrs: Vec<&str> = aopts.iter().map(|s| s.as_str()).collect();
         let dd_act = gtk::DropDown::from_strings(&astrs);
         dd_act.set_valign(gtk::Align::Center);
-        dd_act.set_size_request(112, -1);
         dd_act.set_enable_search(true);
         if let Some(pos) = aopts.iter().position(|o| *o == *b.action.borrow()) {
             dd_act.set_selected(pos as u32);
@@ -504,7 +467,7 @@ impl LayerCtl {
         }
         dd_act.set_tooltip_text(Some(&tr("tb-field-action")));
         dd_act.add_css_class("tb-col-act");
-        row.add_suffix(&dd_act);
+        grid.attach(&dd_act, 4, y, 1, 1);
         // stretch (button width): 1 = normal, 2 = wide, 3/4 = extra wide
         let s1 = tr("tb-stretch-1");
         let s2 = tr("tb-stretch-2");
@@ -512,7 +475,6 @@ impl LayerCtl {
         let s4 = tr("tb-stretch-4");
         let dd_st = gtk::DropDown::from_strings(&[s1.as_str(), s2.as_str(), s3.as_str(), s4.as_str()]);
         dd_st.set_valign(gtk::Align::Center);
-        dd_st.set_size_request(92, -1);
         let cur_st = b.stretch.borrow().clamp(1, 4);
         dd_st.set_selected((cur_st - 1) as u32);
         dd_st.set_tooltip_text(Some(&tr("tb-stretch-help")));
@@ -524,9 +486,12 @@ impl LayerCtl {
                 *store.borrow_mut() = dd2.selected() as i32 + 1;
             });
         }
-        row.add_suffix(&dd_st);
+        grid.attach(&dd_st, 5, y, 1, 1);
         // reorder + delete
-        for (icon, delta) in [("go-up-symbolic", -1isize), ("go-down-symbolic", 1isize)] {
+        for (i_col, (icon, delta)) in [("go-up-symbolic", -1isize), ("go-down-symbolic", 1isize)]
+            .into_iter()
+            .enumerate()
+        {
             let mv = gtk::Button::builder().icon_name(icon).css_classes(["flat", "circle", "tb-col-ico"]).valign(gtk::Align::Center).build();
             {
                 let weak = Rc::downgrade(self);
@@ -536,7 +501,7 @@ impl LayerCtl {
                     }
                 });
             }
-            row.add_suffix(&mv);
+            grid.attach(&mv, (6 + i_col) as i32, y, 1, 1);
         }
         let dup = gtk::Button::builder().icon_name("edit-copy-symbolic").css_classes(["flat", "circle", "tb-col-ico"]).valign(gtk::Align::Center).build();
         dup.set_tooltip_text(Some(&tr("tb-dup-btn")));
@@ -548,7 +513,7 @@ impl LayerCtl {
                 }
             });
         }
-        row.add_suffix(&dup);
+        grid.attach(&dup, 8, y, 1, 1);
         let del = gtk::Button::builder().icon_name("user-trash-symbolic").css_classes(["flat", "circle", "destructive", "tb-col-ico"]).valign(gtk::Align::Center).build();
         {
             let weak = Rc::downgrade(self);
@@ -558,8 +523,7 @@ impl LayerCtl {
                 }
             });
         }
-        row.add_suffix(&del);
-        row
+        grid.attach(&del, 9, y, 1, 1);
     }
 
     fn add_btn(self: &Rc<Self>) {
