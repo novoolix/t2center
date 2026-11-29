@@ -106,7 +106,8 @@ ad-band-mute = "バンドミュート"
 ad-band-mute-body = "このバンドをスキップ。"
 ad-apply = "DSP設定を適用"
 ad-apply-body = "PipeWire DSP設定を書き換え（バックアップ付き）、実行中に即時反映 — 再起動なし、再生は継続。"
-ad-applied = "DSP設定適用 — 音声サーバ再起動"
+ad-applied = "DSP設定を適用しました"
+ad-applied-restarted = "DSP設定適用 — 音声サーバ再起動"
 
 # reset+advisories
 adv-group = "チェック"

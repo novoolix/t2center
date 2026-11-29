@@ -236,7 +236,8 @@ ad-band-mute = "Mute band"
 ad-band-mute-body = "Skip processing for this band entirely."
 ad-apply = "Apply DSP settings"
 ad-apply-body = "Rewrites the PipeWire DSP conf (with backup) and applies instantly in the running session — no audio server restart, streams keep playing."
-ad-applied = "DSP settings applied — audio server restarted"
+ad-applied = "DSP settings applied"
+ad-applied-restarted = "DSP settings applied — audio server restarted"
 
 # reset+advisories
 adv-group = "Checkups"

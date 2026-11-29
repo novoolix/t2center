@@ -106,7 +106,8 @@ ad-band-mute = "Wycisz pasmo"
 ad-band-mute-body = "Pomiń całkowicie to pasmo."
 ad-apply = "Zastosuj ustawienia DSP"
 ad-apply-body = "Przepisuje conf DSP PipeWire (z kopią) i działa od razu — bez restartu, odtwarzanie trwa."
-ad-applied = "Zastosowano ustawienia DSP — serwer zrestartowany"
+ad-applied = "Zastosowano ustawienia DSP"
+ad-applied-restarted = "Zastosowano ustawienia DSP — serwer zrestartowany"
 
 # reset+advisories
 adv-group = "Kontrole"

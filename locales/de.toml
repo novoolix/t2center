@@ -236,7 +236,8 @@ ad-band-mute = "Band stummschalten"
 ad-band-mute-body = "Diese Band überspringen (keine Verarbeitung)."
 ad-apply = "DSP-Einstellungen anwenden"
 ad-apply-body = "Schreibt die PipeWire-DSP-Conf neu (mit Backup) und wirkt sofort im laufenden Betrieb — kein Audioserver-Neustart, Spotify läuft weiter."
-ad-applied = "DSP-Einstellungen angewendet — Audioserver neu gestartet"
+ad-applied = "DSP-Einstellungen angewendet"
+ad-applied-restarted = "DSP-Einstellungen angewendet — Audioserver neu gestartet"
 
 # reset+advisories
 adv-group = "Prüfungen"

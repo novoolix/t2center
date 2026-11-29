@@ -106,7 +106,8 @@ ad-band-mute = "밴드 음소거"
 ad-band-mute-body = "해당 밴드 완전 생략."
 ad-apply = "DSP 설정 적용"
 ad-apply-body = "PipeWire DSP 설정을 백업 후 재작성하고 즉시 적용 — 재시작 없음, 재생 계속됨."
-ad-applied = "DSP 설정 적용 — 오디오 서버 재시작"
+ad-applied = "DSP 설정 적용됨"
+ad-applied-restarted = "DSP 설정 적용 — 오디오 서버 재시작"
 
 # reset+advisories
 adv-group = "점검"

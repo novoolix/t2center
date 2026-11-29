@@ -137,13 +137,16 @@ fn wpctl_status() -> Option<String> {
     out.status.success().then(|| String::from_utf8_lossy(&out.stdout).into_owned())
 }
 
-fn find_sink_id(sinks: &[(u32, String)], needle: &str) -> Option<u32> {
-    // match by description keyword: DSP chain vs raw Apple device
+fn find_sink_id(sinks: &[(u32, String)], needle: &str) -> Option<(u32, String)> {
+    // match by description keyword: DSP chain vs raw Apple device.
+    // exact first: "Apple Audio Device" (the Speakers port) must win over
+    // "(Codec Output)" / "(Bridge Loopback)" variants that share the prefix.
     let l = needle.to_lowercase();
     sinks
         .iter()
-        .find(|(_, n)| n.to_lowercase().contains(&l))
-        .map(|(id, _)| *id)
+        .find(|(_, n)| n.to_lowercase() == l)
+        .or_else(|| sinks.iter().find(|(_, n)| n.to_lowercase().contains(&l)))
+        .cloned()
 }
 
 fn value_label(text: &str) -> gtk::Label {
@@ -159,6 +162,7 @@ fn value_label(text: &str) -> gtk::Label {
 /// the visible controls match the file on disk.
 type RegMap = Rc<RefCell<HashMap<String, Rc<dyn Fn(f64)>>>>;
 
+#[allow(clippy::too_many_arguments)]
 fn gain_row(
     title_key: &str,
     body_key: &str,
@@ -168,6 +172,7 @@ fn gain_row(
     store: &Rc<RefCell<HashMap<String, f64>>>,
     key: &'static str,
     regs: &RegMap,
+    dirty: &Dirty,
 ) -> adw::ActionRow {
     let row = adw::ActionRow::builder()
         .title(tr(title_key))
@@ -182,10 +187,12 @@ fn gain_row(
     let st = store.clone();
     {
         let v2 = val.clone();
+        let dirty = dirty.clone();
         scale.connect_value_changed(move |s| {
             let d = s.value();
             st.borrow_mut().insert(key.to_string(), db_to_gain(d));
             v2.set_text(&format!("{d:+.1} dB"));
+            dirty.touch();
         });
     }
     {
@@ -202,6 +209,7 @@ fn gain_row(
     row
 }
 
+#[allow(clippy::too_many_arguments)]
 fn pct_row(
     title_key: &str,
     body_key: &str,
@@ -209,6 +217,7 @@ fn pct_row(
     store: &Rc<RefCell<HashMap<String, f64>>>,
     key: &'static str,
     regs: &RegMap,
+    dirty: &Dirty,
 ) -> adw::ActionRow {
     let row = adw::ActionRow::builder()
         .title(tr(title_key))
@@ -222,9 +231,11 @@ fn pct_row(
     let st = store.clone();
     {
         let v2 = val.clone();
+        let dirty = dirty.clone();
         scale.connect_value_changed(move |s| {
             st.borrow_mut().insert(key.to_string(), s.value());
             v2.set_text(&format!("{:.0} %", s.value() * 100.0));
+            dirty.touch();
         });
     }
     {
@@ -243,6 +254,7 @@ fn pct_row(
     row
 }
 
+#[allow(clippy::too_many_arguments)]
 fn log_hz_row(
     title_key: &str,
     body_key: &str,
@@ -250,6 +262,7 @@ fn log_hz_row(
     store: &Rc<RefCell<HashMap<String, f64>>>,
     key: &'static str,
     regs: &RegMap,
+    dirty: &Dirty,
 ) -> adw::ActionRow {
     // linear slider 0..300 maps to 10 Hz .. 10^(0+3)*10 = 100 kHz; clamp 20k
     let row = adw::ActionRow::builder()
@@ -266,10 +279,12 @@ fn log_hz_row(
     let st = store.clone();
     {
         let v2 = val.clone();
+        let dirty = dirty.clone();
         scale.connect_value_changed(move |s| {
             let hz = (10f64.powf(s.value() / 100.0) * 10.0).min(20000.0);
             st.borrow_mut().insert(key.to_string(), hz);
             v2.set_text(&format!("{:.0} Hz", hz));
+            dirty.touch();
         });
     }
     {
@@ -296,6 +311,7 @@ struct Spec {
     unit: &'static str,
 }
 
+#[allow(clippy::too_many_arguments)]
 fn band_row(
     title_key: &str,
     body_key: &str,
@@ -304,6 +320,7 @@ fn band_row(
     store: &Rc<RefCell<HashMap<String, f64>>>,
     key: &'static str,
     regs: &RegMap,
+    dirty: &Dirty,
 ) -> adw::ActionRow {
     let Spec { lo, hi, unit } = spec;
     let row = adw::ActionRow::builder()
@@ -323,6 +340,7 @@ fn band_row(
     let st = store.clone();
     {
         let v2 = val.clone();
+        let dirty = dirty.clone();
         scale.connect_value_changed(move |s| {
             let x = s.value();
             st.borrow_mut().insert(key.to_string(), x);
@@ -331,6 +349,7 @@ fn band_row(
             } else {
                 format!("{x:.1} {unit}")
             });
+            dirty.touch();
         });
     }
     {
@@ -430,10 +449,9 @@ pub fn apply_live(store: &HashMap<String, f64>) -> Result<(), String> {
     Ok(())
 }
 
-/// Rewrite the conf (persisted shape), then apply the values live. Only if
-/// the live push fails (PipeWire down / node gone) do we restart the user's
-/// pipewire+wireplumber as fallback and re-assert the DSP default.
-fn write_conf_and_apply(store: &HashMap<String, f64>, content: &str) -> Result<(), String> {
+/// Persist the store into the conf text (returning the updated text) without
+/// touching the running server.
+fn persist_conf(store: &HashMap<String, f64>, content: &str) -> Result<String, String> {
     let path = conf_path().ok_or_else(|| "conf not found".to_string())?;
     let mut text = content.to_string();
     for (k, v) in store {
@@ -449,8 +467,23 @@ fn write_conf_and_apply(store: &HashMap<String, f64>, content: &str) -> Result<(
     if let Err(e) = std::fs::copy(&path, path.with_file_name(format!("{}.t2center-bak", path.file_name().map(|s| s.to_string_lossy().into_owned()).unwrap_or_default()))) {
         eprintln!("backup failed: {e}");
     }
-    std::fs::write(&path, text).map_err(|e| e.to_string())?;
-    if apply_live(store).is_ok() {
+    std::fs::write(&path, &text).map_err(|e| e.to_string())?;
+    Ok(text)
+}
+
+/// Persist + push into the running chain (no restart). Used by the automatic
+/// apply path — the conf rewrite keeps values surviving the next start.
+fn persist_and_push(store: &HashMap<String, f64>, content: &str) -> Result<String, String> {
+    let text = persist_conf(store, content)?;
+    apply_live(store)?;
+    Ok(text)
+}
+
+/// Explicit Apply: persist + live push; only if the live push fails (PipeWire
+/// down / node gone) restart pipewire+wireplumber as fallback and re-assert
+/// the DSP default.
+fn write_conf_and_apply(store: &HashMap<String, f64>, content: &str) -> Result<(), String> {
+    if persist_and_push(store, content).is_ok() {
         return Ok(());
     }
     // fallback: full restart (interrupts streams, only if live push failed)
@@ -463,6 +496,32 @@ fn write_conf_and_apply(store: &HashMap<String, f64>, content: &str) -> Result<(
     }
     ensure_dsp_default();
     Ok(())
+}
+
+/// Debouncer: editor changes apply themselves ~350 ms after the last one —
+/// persist to conf + push live, no button, no restart.
+#[derive(Clone)]
+struct Dirty {
+    pending: Rc<std::cell::Cell<Option<glib::SourceId>>>,
+    ping: Rc<dyn Fn()>,
+}
+impl Dirty {
+    fn new(ping: impl Fn() + 'static) -> Self {
+        Self { pending: Rc::new(std::cell::Cell::new(None)), ping: Rc::new(ping) }
+    }
+    fn touch(&self) {
+        if let Some(id) = self.pending.take() {
+            id.remove();
+        }
+        let f = self.ping.clone();
+        let slot = self.pending.clone();
+        let id = glib::timeout_add_local(std::time::Duration::from_millis(350), move || {
+            slot.set(None);
+            f();
+            glib::ControlFlow::Break
+        });
+        self.pending.set(Some(id));
+    }
 }
 
 /// On T2 the built-in speakers only play through the DSP filter chain (raw
@@ -539,9 +598,12 @@ pub fn build(state: &Rc<AppState>) -> gtk::Widget {
         .title(tr("ad-group-switch"))
         .description(tr("ad-group-switch-body"))
         .build();
-    for (label_key, body_key, needle, toast_key) in [
-        ("ad-sink-dsp", "ad-sink-dsp-body", "dsp", "ad-switched-dsp"),
-        ("ad-sink-raw", "ad-sink-raw-body", "apple audio device speakers", "ad-switched-raw"),
+    // (label, body, sink-name needle, is_dsp) — needle must match the sink
+    // description as wpctl reports it ("Apple Audio Device" is the Speakers
+    // port; the Codec Output/Bridge Loopback variants are not speakers).
+    for (label_key, body_key, needle, is_dsp) in [
+        ("ad-sink-dsp", "ad-sink-dsp-body", "dsp", true),
+        ("ad-sink-raw", "ad-sink-raw-body", "apple audio device", false),
     ] {
         let row = adw::ActionRow::builder()
             .title(tr(label_key))
@@ -552,14 +614,13 @@ pub fn build(state: &Rc<AppState>) -> gtk::Widget {
         let st = state.clone();
         let ls = l_sink.clone();
         let needle = needle.to_string();
-        let is_dsp = needle == "dsp";
         btn.connect_clicked(move |_| {
             let Some(status) = wpctl_status() else {
                 st.toast(&format!("{}: wpctl", tr("pw-apply-failed")));
                 return;
             };
             let (_, _, sinks) = parse_wpctl_sinks(&status);
-            let Some(id) = find_sink_id(&sinks, &needle) else {
+            let Some((id, name)) = find_sink_id(&sinks, &needle) else {
                 st.toast(&format!("{}: sink", tr("pw-apply-failed")));
                 return;
             };
@@ -569,12 +630,11 @@ pub fn build(state: &Rc<AppState>) -> gtk::Widget {
             match r {
                 Ok(o) if o.status.success() => {
                     st.toast(&tr(if is_dsp { "ad-switched-dsp" } else { "ad-switched-raw" }));
-                    ls.set_text(if is_dsp { "MacBook Pro T2 DSP Speakers" } else { "Apple Audio Device Speakers" });
+                    ls.set_text(&name);
                 }
                 Ok(o) => st.toast(&format!("{}: {}", tr("pw-apply-failed"), String::from_utf8_lossy(&o.stderr).trim())),
                 Err(e) => st.toast(&format!("{}: {}", tr("pw-apply-failed"), e)),
             }
-            let _ = toast_key;
         });
         row.add_suffix(&btn);
         g_sw.add(&row);
@@ -590,6 +650,21 @@ pub fn build(state: &Rc<AppState>) -> gtk::Widget {
     // ---- editor state ----
     let get = |k: &str, d: f64| parse_control(&content, k).unwrap_or(d);
     let store: Rc<RefCell<HashMap<String, f64>>> = Rc::new(RefCell::new(collect_store(&content)));
+    let content_cell: Rc<RefCell<String>> = Rc::new(RefCell::new(content.clone()));
+    // auto-apply: ~350 ms after the last editor change -> persist + live push
+    let dirty = Dirty::new({
+        let st = state.clone();
+        let store = store.clone();
+        let cc = content_cell.clone();
+        move || {
+            let snap = store.borrow().clone();
+            let cur = cc.borrow().clone();
+            match persist_and_push(&snap, &cur) {
+                Ok(text) => *cc.borrow_mut() = text,
+                Err(e) => st.toast(&format!("{}: {}", tr("pw-apply-failed"), e)),
+            }
+        }
+    });
     let _ = get; // used by row constructors below
 
     // ---- preamp / mix ----
@@ -598,10 +673,10 @@ pub fn build(state: &Rc<AppState>) -> gtk::Widget {
         .title(tr("ad-group-preamp"))
         .description(tr("ad-preamp-body"))
         .build();
-    g_pre.add(&gain_row("ad-gin", "ad-gin-body", get("g_in", 1.0), -20.0, 12.0, &store, "g_in", &regs));
-    g_pre.add(&gain_row("ad-gout", "ad-gout-body", get("g_out", 1.0), -20.0, 12.0, &store, "g_out", &regs));
-    g_pre.add(&pct_row("ad-gdry", "ad-gdry-body", get("g_dry", 0.0), &store, "g_dry", &regs));
-    g_pre.add(&pct_row("ad-gwet", "ad-gwet-body", get("g_wet", 1.0), &store, "g_wet", &regs));
+    g_pre.add(&gain_row("ad-gin", "ad-gin-body", get("g_in", 1.0), -20.0, 12.0, &store, "g_in", &regs, &dirty));
+    g_pre.add(&gain_row("ad-gout", "ad-gout-body", get("g_out", 1.0), -20.0, 12.0, &store, "g_out", &regs, &dirty));
+    g_pre.add(&pct_row("ad-gdry", "ad-gdry-body", get("g_dry", 0.0), &store, "g_dry", &regs, &dirty));
+    g_pre.add(&pct_row("ad-gwet", "ad-gwet-body", get("g_wet", 1.0), &store, "g_wet", &regs, &dirty));
     outer.append(&g_pre);
 
     // ---- bands ----
@@ -611,10 +686,10 @@ pub fn build(state: &Rc<AppState>) -> gtk::Widget {
             .title(format!("{} {}", tr("ad-band-title"), b))
             .build();
         if has_f {
-            g.add(&log_hz_row("ad-band-f", "ad-band-f-body", parse_control(&bands_snapshot, &format!("sf_{b}")).unwrap_or(100.0), &store, Box::leak(format!("sf_{b}").into_boxed_str()) as &'static str, &regs));
+            g.add(&log_hz_row("ad-band-f", "ad-band-f-body", parse_control(&bands_snapshot, &format!("sf_{b}")).unwrap_or(100.0), &store, Box::leak(format!("sf_{b}").into_boxed_str()) as &'static str, &regs, &dirty));
         }
-        g.add(&band_row("ad-band-th", "ad-band-th-body", parse_control(&bands_snapshot, &format!("al_{b}")).unwrap_or(0.25), Spec { lo: 0.001, hi: 1.0, unit: "dB" }, &store, Box::leak(format!("al_{b}").into_boxed_str()) as &'static str, &regs));
-        g.add(&band_row("ad-band-ratio", "ad-band-ratio-body", parse_control(&bands_snapshot, &format!("cr_{b}")).unwrap_or(2.0), Spec { lo: 1.0, hi: 20.0, unit: "1:n" }, &store, Box::leak(format!("cr_{b}").into_boxed_str()) as &'static str, &regs));
+        g.add(&band_row("ad-band-th", "ad-band-th-body", parse_control(&bands_snapshot, &format!("al_{b}")).unwrap_or(0.25), Spec { lo: 0.001, hi: 1.0, unit: "dB" }, &store, Box::leak(format!("al_{b}").into_boxed_str()) as &'static str, &regs, &dirty));
+        g.add(&band_row("ad-band-ratio", "ad-band-ratio-body", parse_control(&bands_snapshot, &format!("cr_{b}")).unwrap_or(2.0), Spec { lo: 1.0, hi: 20.0, unit: "1:n" }, &store, Box::leak(format!("cr_{b}").into_boxed_str()) as &'static str, &regs, &dirty));
         // mute switch
         let mrow = adw::ActionRow::builder()
             .title(tr("ad-band-mute"))
@@ -626,9 +701,11 @@ pub fn build(state: &Rc<AppState>) -> gtk::Widget {
             .build();
         {
             let st = store.clone();
+            let dirty = dirty.clone();
             let key: &'static str = Box::leak(format!("bm_{b}").into_boxed_str());
             sw.connect_state_set(move |_, on| {
                 st.borrow_mut().insert(key.to_string(), if on { 1.0 } else { 0.0 });
+                dirty.touch();
                 glib::Propagation::Proceed
             });
             let sw2 = sw.clone();
@@ -658,13 +735,20 @@ pub fn build(state: &Rc<AppState>) -> gtk::Widget {
         .build();
     apply_btn.add_css_class("suggested-action");
     let stc = state.clone();
-    let conf_text = content.clone();
     let store_c = store.clone();
+    let cc = content_cell.clone();
     apply_btn.connect_clicked(move |_| {
         let snap = store_c.borrow().clone();
-        match write_conf_and_apply(&snap, &conf_text) {
-            Ok(()) => stc.toast(&tr("ad-applied")),
-            Err(e) => stc.toast(&format!("{}: {}", tr("pw-apply-failed"), e)),
+        let cur = cc.borrow().clone();
+        match persist_and_push(&snap, &cur) {
+            Ok(text) => {
+                *cc.borrow_mut() = text;
+                stc.toast(&tr("ad-applied"));
+            }
+            Err(_) => match write_conf_and_apply(&snap, &cur) {
+                Ok(()) => stc.toast(&tr("ad-applied-restarted")),
+                Err(e2) => stc.toast(&format!("{}: {}", tr("pw-apply-failed"), e2)),
+            },
         }
     });
     arow.add_suffix(&info::info_button("ad-apply-body", false));
@@ -680,6 +764,7 @@ pub fn build(state: &Rc<AppState>) -> gtk::Widget {
     {
         let st2 = state.clone();
         let regs2 = regs.clone();
+        let cc3 = content_cell.clone();
         b_reset.connect_clicked(move |_| {
             // factory snapshot locations, in order: installed
             // (/usr/local/lib/t2center/factory, next to helpers/), dev CWD
@@ -721,6 +806,9 @@ pub fn build(state: &Rc<AppState>) -> gtk::Widget {
                 }
                 // push factory values into the running chain (no restart)
                 let _ = apply_live(&collect_store(&txt));
+                // re-base the editor text so later auto-applies build on
+                // factory values, not the pre-reset modified text
+                *cc3.borrow_mut() = txt.clone();
             }
             if dsp_node_id().is_some() {
                 st2.toast(&tr("pw-reset-applied"));
@@ -775,14 +863,27 @@ mod tests {
     }
 
     #[test]
+    fn find_sink_exact_beats_prefix_variants() {
+        let sinks = vec![
+            (181u32, "Apple Audio Device (Codec Output)".to_string()),
+            (185, "Apple Audio Device".to_string()),
+            (188, "Apple Audio Device (Bridge Loopback)".to_string()),
+            (37, "MacBook Pro T2 DSP Speakers".to_string()),
+        ];
+        assert_eq!(find_sink_id(&sinks, "apple audio device"), Some((185, "Apple Audio Device".into())));
+        assert_eq!(find_sink_id(&sinks, "dsp"), Some((37, "MacBook Pro T2 DSP Speakers".into())));
+        assert_eq!(find_sink_id(&sinks, "nonexistent"), None);
+    }
+
+    #[test]
     fn wpctl_parse_finds_default() {
         let s = " ├─ Sinks:\n │  *   39. MacBook Pro T2 DSP Speakers         [vol: 0.88]\n │      64. Apple Audio Device Speakers         [vol: 1.00]\n ├─ Sink endpoints:\n";
         let (id, name, sinks) = parse_wpctl_sinks(s);
         assert_eq!(id, Some(39));
         assert_eq!(name.as_deref(), Some("MacBook Pro T2 DSP Speakers"));
         assert_eq!(sinks.len(), 2);
-        assert_eq!(find_sink_id(&sinks, "dsp"), Some(39));
-        assert_eq!(find_sink_id(&sinks, "apple audio device speakers"), Some(64));
+        assert_eq!(find_sink_id(&sinks, "dsp"), Some((39, "MacBook Pro T2 DSP Speakers".into())));
+        assert_eq!(find_sink_id(&sinks, "apple audio device"), Some((64, "Apple Audio Device Speakers".into())));
     }
 
     #[test]

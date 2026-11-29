@@ -106,7 +106,8 @@ ad-band-mute = "كتم النطاق"
 ad-band-mute-body = "تخطي هذا النطاق بالكامل."
 ad-apply = "تطبيق إعدادات DSP"
 ad-apply-body = "يعيد كتابة إعداد DSP مع نسخة احتياطية ويطبّق فورًا — دون إعادة تشغيل، الصوت يستمر."
-ad-applied = "تم تطبيق إعدادات DSP — أُعيد تشغيل خادم الصوت"
+ad-applied = "تم تطبيق إعدادات DSP"
+ad-applied-restarted = "تم تطبيق إعدادات DSP — أُعيد تشغيل خادم الصوت"
 
 # reset+advisories
 adv-group = "فحوصات"

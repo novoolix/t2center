@@ -106,7 +106,8 @@ ad-band-mute = "Bandı sustur"
 ad-band-mute-body = "Bu bandı tamamen atla."
 ad-apply = "DSP ayarlarını uygula"
 ad-apply-body = "PipeWire DSP conf'ını yeniden yazar (yedekli) ve anında uygular — yeniden başlatma yok, çalma sürer."
-ad-applied = "DSP ayarları uygulandı — sunucu yeniden başlatıldı"
+ad-applied = "DSP ayarları uygulandı"
+ad-applied-restarted = "DSP ayarları uygulandı — sunucu yeniden başlatıldı"
 
 # reset+advisories
 adv-group = "Kontroller"

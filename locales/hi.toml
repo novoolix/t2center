@@ -106,7 +106,8 @@ ad-band-mute = "बैंड म्यूट"
 ad-band-mute-body = "इस बैंड को पूर्णतः छोड़ें।"
 ad-apply = "DSP सेटिंग्स लागू करें"
 ad-apply-body = "PipeWire DSP conf पुनःलिखता है (बैकअप सहित) व तुरंत लागू — कोई रीस्टार्ट नहीं, प्लेबैक जारी।"
-ad-applied = "DSP सेटिंग्स लागू — सर्वर पुनःआरंभ"
+ad-applied = "DSP सेटिंग्स लागू की गईं"
+ad-applied-restarted = "DSP सेटिंग्स लागू — सर्वर पुनःआरंभ"
 
 # reset+advisories
 adv-group = "जाँच"

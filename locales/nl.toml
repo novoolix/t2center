@@ -106,7 +106,8 @@ ad-band-mute = "Band dempen"
 ad-band-mute-body = "Deze band volledig overslaan."
 ad-apply = "DSP-instellingen toepassen"
 ad-apply-body = "Herschrijft de PipeWire DSP-conf (met back-up) en past onmiddellijk — geen herstart, afspelen gaat door."
-ad-applied = "DSP-instellingen toegepast — audioserver herstart"
+ad-applied = "DSP-instellingen toegepast"
+ad-applied-restarted = "DSP-instellingen toegepast — audioserver herstart"
 
 # reset+advisories
 adv-group = "Controles"
