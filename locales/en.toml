@@ -380,3 +380,8 @@ gpu-reboot-later = "Later"
 gpu-reboot-failed = "Reboot failed"
 gpu-pending-title = "Reboot pending"
 gpu-pending-caption = "The saved dGPU setting differs from the running state — only a reboot applies it."
+
+# --- GPU off-button visibility ---
+gpu-off-hidden-title = "Disabling not needed here"
+gpu-off-hidden-caption = "The display is on the Intel GPU — the enabled, idle dGPU parks in its low-power state (D3hot). No reason to disable it."
+gpu-off-hidden-body = "Disabling (driver blacklist) would leave the card stuck in D0 without runtime power management — measurably hotter on this machine. The disable button only appears while the display is actually driven by the AMD card (e.g. after macOS resets the mux) or when the card misbehaves."

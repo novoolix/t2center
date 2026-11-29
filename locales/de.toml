@@ -380,3 +380,8 @@ gpu-reboot-later = "Später"
 gpu-reboot-failed = "Neustart fehlgeschlagen"
 gpu-pending-title = "Ausstehender Neustart"
 gpu-pending-caption = "Die gespeicherte dGPU-Einstellung weicht vom laufenden Zustand ab — erst der Neustart aktiviert sie."
+
+# --- GPU off-button visibility ---
+gpu-off-hidden-title = "Deaktivieren hier nicht nötig"
+gpu-off-hidden-caption = "Das Display hängt an der Intel-GPU — die aktivierte, untätige dGPU parkt im Stromsparmodus (D3hot). Kein Grund zum Deaktivieren."
+gpu-off-hidden-body = "Deaktivieren (Treiberauszug) würde die Karte ohne Runtime-Power-Management in D0 altern lassen — messbar wärmer auf diesem Gerät. Der Deaktivieren-Knopf erscheint nur, solange das Display tatsächlich an der AMD-Karte hängt (z. B. nach einem macOS-Start, der den Mux zurücksetzt) oder die Karte Probleme macht."

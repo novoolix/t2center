@@ -382,3 +382,8 @@ gpu-reboot-later = "稍后"
 gpu-reboot-failed = "重启失败"
 gpu-pending-title = "等待重启"
 gpu-pending-caption = "已保存的 dGPU 设置与当前运行状态不一致 — 只有重启才会生效。"
+
+# --- GPU off-button visibility ---
+gpu-off-hidden-title = "此处无需禁用"
+gpu-off-hidden-caption = "屏幕在 Intel GPU 上 — 已启用的空闲 dGPU 停在 D3hot。没有理由禁用。"
+gpu-off-hidden-body = "禁用会使显卡在无运行时时电源管理下停留在 D0 — 实测更热。仅当屏幕确由 AMD 显卡驱动或显卡出问题时才显示禁用按钮。"

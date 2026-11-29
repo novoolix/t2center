@@ -382,3 +382,8 @@ gpu-reboot-later = "Later"
 gpu-reboot-failed = "Herstart mislukt"
 gpu-pending-title = "Herstart in afwachting"
 gpu-pending-caption = "De opgeslagen dGPU-instelling wijkt af van de lopende status — alleen een herstart past hem toe."
+
+# --- GPU off-button visibility ---
+gpu-off-hidden-title = "Uitschakelen hier niet nodig"
+gpu-off-hidden-caption = "Het scherm zit op de Intel-GPU — de ingeschakelde, inactieve dGPU parkeert in D3hot. Geen reden om uit te schakelen."
+gpu-off-hidden-body = "Uitschakelen zou de kaart in D0 zonder runtime-PM laten — meetbaar heter. De knop verschijnt alleen als het scherm daadwerkelijk door de AMD-kaart wordt aangestuurd of bij problemen."

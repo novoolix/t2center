@@ -382,3 +382,8 @@ gpu-reboot-later = "बाद में"
 gpu-reboot-failed = "रीबूट विफल"
 gpu-pending-title = "रीबूट लंबित"
 gpu-pending-caption = "सहेजी गई dGPU सेटिंग वर्तमान स्थिति से भिन्न है — केवल रीबूट उसे लागू करता है।"
+
+# --- GPU off-button visibility ---
+gpu-off-hidden-title = "यहाँ अक्षम करना ज़रूरी नहीं"
+gpu-off-hidden-caption = "डिस्प्ले Intel GPU पर है — सक्षम निष्क्रिय dGPU D3hot में रुकी है। अक्षम करने का कारण नहीं।"
+gpu-off-hidden-body = "अक्षम करने पर कार्ड बिना रनटाइम PM के D0 में रहेगा — मापने योग्य अधिक गर्म। बटन तभी दिखता है जब डिस्प्ले AMD कार्ड चला रहा हो या कार्ड में समस्या हो।"

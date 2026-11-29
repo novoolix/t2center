@@ -382,3 +382,8 @@ gpu-reboot-later = "Dopo"
 gpu-reboot-failed = "Riavvio fallito"
 gpu-pending-title = "Riavvio in sospeso"
 gpu-pending-caption = "L'impostazione dGPU salvata differisce dallo stato attuale — solo il riavvio la applica."
+
+# --- GPU off-button visibility ---
+gpu-off-hidden-title = "Disattivazione non necessaria"
+gpu-off-hidden-caption = "Il display è sulla GPU Intel — la dGPU attiva e inattiva è in D3hot. Nessun motivo per disattivarla."
+gpu-off-hidden-body = "Disattivare lascerebbe la scheda in D0 senza PM dinamico — misurabilmente più calda. Il pulsante appare solo quando il display è sulla scheda AMD o in caso di problemi."

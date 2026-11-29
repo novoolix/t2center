@@ -382,3 +382,8 @@ gpu-reboot-later = "나중에"
 gpu-reboot-failed = "재시작 실패"
 gpu-pending-title = "재시작 대기 중"
 gpu-pending-caption = "저장된 dGPU 설정이 현재 상태와 다릅니다 — 재시작해야 적용됩니다."
+
+# --- GPU off-button visibility ---
+gpu-off-hidden-title = "여기서 비활성화 불필요"
+gpu-off-hidden-caption = "디스플레이는 Intel GPU에 있음 — 활성화된 유휴 dGPU는 D3hot에 주차됩니다. 비활성화할 이유가 없습니다."
+gpu-off-hidden-body = "비활성화 시 런타임 전원 관리 없이 D0에 머물러 측정상 더 뜨거워집니다. 디스플레이를 AMD 카드가 구동하거나 카드에 문제가 있을 때만 버튼이 표시됩니다."

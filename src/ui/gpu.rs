@@ -309,9 +309,25 @@ pub fn build(state: &Rc<AppState>) -> gtk::Widget {
         .title(tr("gpu-actions-group"))
         .description(tr("gpu-actions-group-body"))
         .build();
-    let (r_off, _b1) = toggle_row(state, "off", "off", &live, true);
+    // On an Intel-muxed machine (panel on i915), disabling the dGPU saves
+    // nothing: driverless means no runtime PM, and the card idles in D0 on
+    // the shared heatsink (measured on MacBookPro16,1: disable -> hotter +
+    // fans on, enable/D3hot -> coolest). The off lever is real ONLY while
+    // the AMD card drives the panel (unmuxed state). So the button is shown
+    // only when it can actually help; helper still supports "off" for it.
+    let panel_amd = sensors::panel_driver().as_deref() == Some("amdgpu");
+    if panel_amd {
+        let (r_off, _b1) = toggle_row(state, "off", "off", &live, true);
+        actions.add(&r_off);
+    } else {
+        let note = adw::ActionRow::builder()
+            .title(tr("gpu-off-hidden-title"))
+            .subtitle(tr("gpu-off-hidden-caption"))
+            .build();
+        note.add_suffix(&info::info_button("gpu-off-hidden-body", false));
+        actions.add(&note);
+    }
     let (r_on, _b2) = toggle_row(state, "on", "on", &live, false);
-    actions.add(&r_off);
     actions.add(&r_on);
     outer.append(&actions);
 

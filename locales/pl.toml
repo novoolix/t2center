@@ -382,3 +382,8 @@ gpu-reboot-later = "Później"
 gpu-reboot-failed = "Restart nieudany"
 gpu-pending-title = "Oczekuje restart"
 gpu-pending-caption = "Zapisane ustawienie dGPU różni się od stanu bieżącego — tylko restart je zastosuje."
+
+# --- GPU off-button visibility ---
+gpu-off-hidden-title = "Wyłączanie tu niepotrzebne"
+gpu-off-hidden-caption = "Ekran jest na GPU Intel — włączona, bezczynna dGPU parkuje w D3hot. Brak powodu, by ją wyłączać."
+gpu-off-hidden-body = "Wyłączenie zostawiłoby kartę w D0 bez PM — mierzalnie goręcej. Przycisk pojawia się tylko, gdy ekran obsługuje karta AMD albo karta sprawia problemy."

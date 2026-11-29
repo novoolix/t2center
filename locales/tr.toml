@@ -382,3 +382,8 @@ gpu-reboot-later = "Sonra"
 gpu-reboot-failed = "Yeniden başlatma başarısız"
 gpu-pending-title = "Yeniden başlatma bekliyor"
 gpu-pending-caption = "Kaydedilen dGPU ayarı çalışan durumdan farklı — yalnızca yeniden başlatma uygular."
+
+# --- GPU off-button visibility ---
+gpu-off-hidden-title = "Devre dışı bırakmak burada gerekmiyor"
+gpu-off-hidden-caption = "Ekran Intel GPU'da — etkin ve boşta dGPU D3hot'ta park eder. Devre dışı bırakmak için neden yok."
+gpu-off-hidden-body = "Devre dışı bırakmak kartı çalışma zamanı PM olmadan D0'da bırakırdı — ölçülebilir şekilde daha sıcak. Düğme yalnızca ekranı AMD kartı sürdüğünde veya kart sorun çıkardığında görünür."
