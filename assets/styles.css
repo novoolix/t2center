@@ -176,11 +176,22 @@ dropdown.tb-col-str, label.tb-col-str {
     min-width: 96px;
     max-width: 96px;
 }
-button.tb-col-ico, label.tb-col-ico {
-    min-width: 32px;
-    max-width: 32px;
-    margin-left: 2px;
-    margin-right: 2px;
+/* the 4 tool buttons (up/down/duplicate/delete): pack tight — GTK circle
+   buttons carry generous padding + a theme min-width, both overridden here */
+button.tb-col-ico {
+    min-width: 24px;
+    max-width: 24px;
+    min-height: 24px;
+    margin: 0;
+    padding: 4px;
+}
+button.tb-col-ico + button.tb-col-ico {
+    margin-left: 1px;
+}
+label.tb-col-ico {
+    min-width: 25px;
+    max-width: 25px;
+    margin-left: 1px;
 }
 /* smaller font also for the popup list of these dropdowns */
 dropdown.tb-col-kind popover,
