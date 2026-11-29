@@ -21,19 +21,96 @@ pub struct Component {
     pub svc_static_ok: bool,
     /// i18n key for the row title.
     pub title_key: &'static str,
+    /// user-level fix that is neither an apt package nor a systemd unit
+    /// (e.g. "mmap" = WirePlumber disable-mmap rule for the t2bce driver).
+    pub fix: Option<&'static str>,
 }
 
 pub fn components() -> Vec<Component> {
     vec![
-        Component { pkg: None, svc: None, svc_static_ok: false, title_key: "setup-repo" },
-        Component { pkg: Some("KERNEL"), svc: None, svc_static_ok: false, title_key: "setup-kernel" },
-        Component { pkg: Some("t2fanrd"), svc: Some("t2fanrd"), svc_static_ok: false, title_key: "setup-fan" },
-        Component { pkg: Some("tlp"), svc: Some("tlp"), svc_static_ok: false, title_key: "setup-power" },
-        Component { pkg: Some("tiny-dfr"), svc: Some("tiny-dfr"), svc_static_ok: true, title_key: "setup-touchbar" },
-        Component { pkg: Some("t2-touchid"), svc: Some("kait2en-t2-touchid"), svc_static_ok: false, title_key: "setup-touchid" },
-        Component { pkg: Some("apple-t2-audio-config"), svc: None, svc_static_ok: false, title_key: "setup-audio" },
-        Component { pkg: Some("apfs-dkms"), svc: None, svc_static_ok: false, title_key: "setup-apfs" },
+        Component { pkg: None, svc: None, svc_static_ok: false, title_key: "setup-repo", fix: None },
+        Component { pkg: Some("KERNEL"), svc: None, svc_static_ok: false, title_key: "setup-kernel", fix: None },
+        Component { pkg: Some("t2fanrd"), svc: Some("t2fanrd"), svc_static_ok: false, title_key: "setup-fan", fix: None },
+        Component { pkg: Some("tlp"), svc: Some("tlp"), svc_static_ok: false, title_key: "setup-power", fix: None },
+        Component { pkg: Some("tiny-dfr"), svc: Some("tiny-dfr"), svc_static_ok: true, title_key: "setup-touchbar", fix: None },
+        Component { pkg: Some("t2-touchid"), svc: Some("kait2en-t2-touchid"), svc_static_ok: false, title_key: "setup-touchid", fix: None },
+        Component { pkg: Some("apple-t2-audio-config"), svc: None, svc_static_ok: false, title_key: "setup-audio", fix: None },
+        Component { pkg: None, svc: None, svc_static_ok: false, title_key: "setup-mmap", fix: Some("mmap") },
+        Component { pkg: Some("apfs-dkms"), svc: None, svc_static_ok: false, title_key: "setup-apfs", fix: None },
     ]
+}
+
+/// WirePlumber rule that fixes the t2bce_audio driver's MMAP silence bug:
+/// the staging T2 audio driver returns zeroes under MMAP_INTERLEAVED access,
+/// so PipeWire routes all playback into silence while ALSA reports RUNNING.
+/// RW_INTERLEAVED (what aplay uses) works; disable-mmap forces it.
+pub const MMAP_FIX_LUA: &str = r#"-- T2 Center: the t2bce_audio driver returns silence under MMAP access;
+-- force RW_INTERLEAVED on all Apple T2 sound cards (WirePlumber 0.4 syntax).
+alsa_monitor.rules = {
+  {
+    matches = {
+      { { "node.name", "matches", "alsa_output.pci-0000_04_00.3.*" } },
+      { { "node.name", "matches", "alsa_input.pci-0000_04_00.3.*" } },
+    },
+    apply_properties = {
+      ["api.alsa.disable-mmap"] = true,
+    },
+  },
+}
+"#;
+
+/// True when a T2 sound card exists (fix row is only meaningful then).
+pub fn t2_sound_card() -> bool {
+    std::fs::read_to_string("/proc/asound/cards")
+        .map(|s| s.contains("AppleT2"))
+        .unwrap_or(false)
+}
+
+/// True when some WirePlumber main.lua.d rule already disables MMAP for the
+/// T2 card nodes (covers fixes applied by hand or by an earlier run).
+pub fn mmap_fix_present() -> bool {
+    let dir = match dirs::config_dir() {
+        Some(d) => d.join("wireplumber/main.lua.d"),
+        None => return false,
+    };
+    let rd = match std::fs::read_dir(&dir) {
+        Ok(r) => r,
+        Err(_) => return false,
+    };
+    for e in rd.flatten() {
+        let p = e.path();
+        if p.extension().and_then(|x| x.to_str()) != Some("lua") {
+            continue;
+        }
+        if let Ok(s) = std::fs::read_to_string(&p) {
+            if s.contains("api.alsa.disable-mmap") && s.contains("pci-0000_04_00.3") {
+                return true;
+            }
+        }
+    }
+    false
+}
+
+/// Write the fix rule into ~/.config/wireplumber/main.lua.d/ and reload the
+/// session session manager so the ALSA nodes are recreated with the property.
+/// Entirely user-level: no pkexec, no confirm dialog needed.
+pub fn apply_mmap_fix() -> Result<(), String> {
+    let dir = match dirs::config_dir() {
+        Some(d) => d.join("wireplumber/main.lua.d"),
+        None => return Err("no XDG config dir".to_string()),
+    };
+    std::fs::create_dir_all(&dir).map_err(|e| e.to_string())?;
+    std::fs::write(dir.join("51-t2center-alsa.lua"), MMAP_FIX_LUA).map_err(|e| e.to_string())?;
+    // WirePlumber owns the ALSA nodes; a restart recreates them with
+    // RW_INTERLEAVED. PipeWire itself keeps running, streams relink.
+    let r = std::process::Command::new("systemctl")
+        .args(["--user", "restart", "wireplumber"])
+        .output();
+    match r {
+        Ok(o) if o.status.success() => Ok(()),
+        Ok(o) => Err(String::from_utf8_lossy(&o.stderr).trim().to_string()),
+        Err(e) => Err(e.to_string()),
+    }
 }
 
 fn cmd_ok(prog: &str, args: &[&str]) -> bool {
@@ -97,6 +174,18 @@ enum Verdict {
 }
 
 fn check(c: &Component) -> Verdict {
+    if let Some(f) = c.fix {
+        return match f {
+            "mmap" => {
+                if !t2_sound_card() || mmap_fix_present() {
+                    Verdict::Ok
+                } else {
+                    Verdict::Inactive
+                }
+            }
+            _ => Verdict::Ok,
+        };
+    }
     let pkg_ok = match c.pkg {
         None => repo_present(),
         Some(p) => pkg_installed(p),
@@ -262,8 +351,15 @@ pub fn build(state: &Rc<AppState>) -> gtk::Widget {
             svc: c.svc,
             svc_static_ok: c.svc_static_ok,
             title_key: c.title_key,
+            fix: c.fix,
         };
         btn.connect_clicked(move |_| {
+            if comp.fix.is_some() {
+                // User-level fix: no pkexec, no root — apply directly.
+                apply_component(&st, &comp);
+                rf();
+                return;
+            }
             let st2 = st.clone();
             let rf2 = rf.clone();
             let c2 = comp;
@@ -288,6 +384,7 @@ pub fn build(state: &Rc<AppState>) -> gtk::Widget {
                     svc: c.svc,
                     svc_static_ok: c.svc_static_ok,
                     title_key: c.title_key,
+                    fix: c.fix,
                 })
                 .collect();
             let st2 = st.clone();
@@ -334,6 +431,18 @@ pub fn build(state: &Rc<AppState>) -> gtk::Widget {
 /// Install (if missing) then enable (if inactive) one component. Privileged:
 /// every call goes through the pkexec allowlist helper behind a confirm.
 fn apply_component(st: &AppState, c: &Component) -> bool {
+    if let Some("mmap") = c.fix {
+        return match apply_mmap_fix() {
+            Ok(()) => {
+                st.toast(&tr("setup-applied"));
+                true
+            }
+            Err(e) => {
+                st.toast(&format!("{}: {}", tr("setup-failed"), e));
+                false
+            }
+        };
+    }
     let mut ok = true;
     let pkg_ok = match c.pkg {
         None => repo_present(),
@@ -423,5 +532,16 @@ mod tests {
     fn repo_component_has_no_pkg() {
         let c = &components()[0];
         assert!(c.pkg.is_none() && c.svc.is_none());
+    }
+
+    #[test]
+    fn mmap_fix_rule_uses_wp04_syntax() {
+        // wp 0.4 crashes on the 0.5 'applies_to' shape; keep 0.4 'matches'.
+        assert!(MMAP_FIX_LUA.contains("api.alsa.disable-mmap"));
+        assert!(MMAP_FIX_LUA.contains("alsa_monitor.rules"));
+        assert!(!MMAP_FIX_LUA.contains("applies_to"));
+        let all = components();
+        let mmap = all.iter().find(|c| c.fix == Some("mmap")).expect("mmap row");
+        assert!(mmap.pkg.is_none() && mmap.svc.is_none());
     }
 }
