@@ -28,4 +28,12 @@
     <annotate key="org.freedesktop.policykit.exec.allow_gui">true</annotate>
     <annotate key="org.freedesktop.policykit.exec.path">/usr/local/lib/t2center/helpers/t2center-touchbar-apply.sh</annotate>
   </action>
+  <action id="de.t2center.App.gpu-apply">
+    <description>Enable or disable the AMD dGPU (T2 Center)</description>
+    <description xml:lang="de">AMD-dGPU in T2 Center aktivieren oder deaktivieren</description>
+    <message>Authentication is required to change the discrete GPU setting</message>
+    <message xml:lang="de">Authentifizierung ist erforderlich, um die diskrete Grafikkarte umzuschalten</message>
+    <annotate key="org.freedesktop.policykit.exec.allow_gui">true</annotate>
+    <annotate key="org.freedesktop.policykit.exec.path">/usr/local/lib/t2center/helpers/t2center-gpu-apply.sh</annotate>
+  </action>
 </policyconfig>

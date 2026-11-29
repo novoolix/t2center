@@ -344,6 +344,44 @@ pub fn dgpu_state() -> (bool, String, bool) {
     (present, power, blacklisted)
 }
 
+/// Whether the amdgpu kernel module is currently loaded.
+pub fn amdgpu_loaded() -> bool {
+    std::path::Path::new("/sys/module/amdgpu").exists()
+}
+
+/// EFI gpu-power-prefs mux value (gmux boot order): byte after the 4-byte
+/// attribute header. Some(1) = Intel-first (safe to switch the dGPU off),
+/// Some(7) = AMD-first, None = variable not readable/absent.
+pub fn gpu_mux() -> Option<u8> {
+    let rd = fs::read_dir("/sys/firmware/efi/efivars").ok()?;
+    for e in rd.flatten() {
+        let name = e.file_name().to_string_lossy().to_string();
+        if name.starts_with("gpu-power-prefs-") {
+            let bytes = fs::read(e.path()).ok()?;
+            if bytes.len() >= 5 {
+                return Some(bytes[4]);
+            }
+        }
+    }
+    None
+}
+
+/// Driver that owns the internal eDP panel ("i915" | "amdgpu" | ...).
+pub fn panel_driver() -> Option<String> {
+    let rd = fs::read_dir("/sys/class/drm").ok()?;
+    for e in rd.flatten() {
+        let name = e.file_name().to_string_lossy().to_string();
+        // connector dirs look like card1-eDP-1; the driver lives on the card
+        let card = name.split('-').next()?;
+        if !name.contains("-eDP-") {
+            continue;
+        }
+        let link = fs::read_link(format!("/sys/class/drm/{card}/device/driver")).ok()?;
+        return link.file_name().map(|s| s.to_string_lossy().into_owned());
+    }
+    None
+}
+
 
 /// Current power-management state (all readable without root on this box).
 pub struct PowerState {

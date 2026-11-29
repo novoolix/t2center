@@ -2,6 +2,7 @@ pub mod advisory;
 pub mod dashboard;
 pub mod demo;
 pub mod info;
+pub mod gpu;
 pub mod audio;
 pub mod power;
 pub mod fan;

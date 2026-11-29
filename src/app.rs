@@ -1,6 +1,6 @@
 //! Application shell: AdwApplicationWindow + AdwToolbarView + AdwNavigationSplitView.
 use crate::config::AppConfig;
-use crate::ui::{audio, dashboard, fan, power, settings, specs, touchbar, touchid, touchpad};
+use crate::ui::{audio, dashboard, fan, gpu, power, settings, specs, touchbar, touchid, touchpad};
 use adw::prelude::*;
 use adw::{NavigationSplitView, ToolbarView, Window};
 use gtk::gdk;
@@ -187,6 +187,8 @@ fn build_content(state: &Rc<AppState>, win: &Window) {
             "touchid" => page_wrap(&touchid::build(state)).upcast(),
             // M13 (user wish): hardware specs detail page.
             "specs" => page_wrap(&specs::build(state)).upcast(),
+            // M9: dGPU status + on/off toggle (pkexec helper, reboot manual).
+            "gpu" => page_wrap(&gpu::build(state)).upcast(),
             _ => {
                 let sp = adw::StatusPage::builder()
                     .title(tr(key))
