@@ -170,6 +170,7 @@ tb-help-time = "Pulsante orologio: scegli un formato (24hr, 12hr o strftime come
 tb-help-battery = "Pulsante batteria: modalità percentage, icon o both. Verde in carica, rosso sotto il 10 %."
 tb-field-display = "Display"
 tb-field-action = "Azione (codice tasto)"
+tb-col-act = "Azione"
 tb-ph-display = "etichetta / formato"
 tb-ph-action = "es. F1, PlayPause"
 tb-kind-text = "Testo"

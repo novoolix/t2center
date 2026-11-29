@@ -170,6 +170,7 @@ tb-help-time = "Zaman düğmesi: bir biçim seçin (24hr, 12hr veya %H:%M gibi s
 tb-help-battery = "Pil düğmesi: mod percentage, icon veya both. Şarj olurken yeşil, %10 altında kırmızı."
 tb-field-display = "Görüntü"
 tb-field-action = "Eylem (tuş kodu)"
+tb-col-act = "Eylem"
 tb-ph-display = "etiket / biçim"
 tb-ph-action = "ör. F1, PlayPause"
 tb-kind-text = "Metin"

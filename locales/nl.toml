@@ -170,6 +170,7 @@ tb-help-time = "Tijdknop: kies een formaat (24hr, 12hr of strftime zoals %H:%M).
 tb-help-battery = "Accuknop: modus percentage, icon of both. Groen tijdens laden, rood onder 10 %."
 tb-field-display = "Weergave"
 tb-field-action = "Actie (toetscode)"
+tb-col-act = "Actie"
 tb-ph-display = "label / formaat"
 tb-ph-action = "bv. F1, PlayPause"
 tb-kind-text = "Tekst"

@@ -170,6 +170,7 @@ tb-help-time = "时间按钮：选择格式（24hr、12hr 或 %H:%M 等 strftime
 tb-help-battery = "电池按钮：模式 percentage、icon 或 both。充电时绿色，低于 10 % 红色。"
 tb-field-display = "显示"
 tb-field-action = "动作（按键码）"
+tb-col-act = "操作"
 tb-ph-display = "标签 / 格式"
 tb-ph-action = "例如 F1、PlayPause"
 tb-kind-text = "文本"

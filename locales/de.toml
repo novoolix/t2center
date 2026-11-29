@@ -300,6 +300,7 @@ tb-help-time = "Zeit-Button: Format aus der Liste (24hr, 12hr oder strftime wie 
 tb-help-battery = "Akku-Button: Modus percentage (Prozent), icon (Symbol) oder both. Füllt sich grün beim Laden, rot unter 10 %."
 tb-field-display = "Anzeige"
 tb-field-action = "Aktion (Tastencode)"
+tb-col-act = "Aktion"
 tb-ph-display = "Beschriftung / Format"
 tb-ph-action = "z. B. F1, PlayPause"
 tb-kind-text = "Text"

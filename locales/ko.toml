@@ -170,6 +170,7 @@ tb-help-time = "시간 버튼: 형식을 선택하세요(24hr, 12hr 또는 %H:%M
 tb-help-battery = "배터리 버튼: 모드 percentage, icon, both. 충전 중 초록, 10% 미만 빨강."
 tb-field-display = "표시"
 tb-field-action = "동작(키 코드)"
+tb-col-act = "동작"
 tb-ph-display = "레이블 / 형식"
 tb-ph-action = "예: F1, PlayPause"
 tb-kind-text = "텍스트"

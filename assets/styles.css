@@ -165,16 +165,27 @@ dropdown.tb-col-kind, label.tb-col-kind {
     max-width: 86px;
 }
 entry.tb-col-disp, dropdown.tb-col-disp, label.tb-col-disp {
-    min-width: 138px;
-    max-width: 138px;
+    min-width: 110px;
+    max-width: 110px;
 }
 dropdown.tb-col-act, label.tb-col-act {
-    min-width: 118px;
-    max-width: 118px;
+    min-width: 112px;
+    max-width: 112px;
 }
 dropdown.tb-col-str, label.tb-col-str {
-    min-width: 96px;
-    max-width: 96px;
+    min-width: 92px;
+    max-width: 92px;
+}
+/* column-header row: compact, captions centered over their fixed columns */
+row.tb-head-row {
+    min-height: 0;
+    padding-top: 2px;
+    padding-bottom: 2px;
+}
+row.tb-head-row > label {
+    padding-top: 0;
+    padding-bottom: 0;
+    xalign: 0.5;
 }
 /* the 4 tool buttons (up/down/duplicate/delete): pack tight — GTK circle
    buttons carry generous padding + a theme min-width, both overridden here */

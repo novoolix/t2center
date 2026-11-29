@@ -170,6 +170,7 @@ tb-help-time = "Przycisk czasu: wybierz format (24hr, 12hr lub strftime jak %H:%
 tb-help-battery = "Przycisk baterii: tryb percentage, icon lub both. Zielony podczas ładowania, czerwony poniżej 10 %."
 tb-field-display = "Wyświetlanie"
 tb-field-action = "Akcja (kod klawisza)"
+tb-col-act = "Akcja"
 tb-ph-display = "etykieta / format"
 tb-ph-action = "np. F1, PlayPause"
 tb-kind-text = "Tekst"

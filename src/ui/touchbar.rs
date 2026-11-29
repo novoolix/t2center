@@ -334,6 +334,32 @@ impl LayerCtl {
         format!("{n} · {} · {}", tr(kind_label_key(&b.kind.borrow())), v)
     }
 
+    /// Column captions as the group's first row: plain captions carrying the
+    /// same tb-col-* CSS classes as the widgets in build_row(), so each one
+    /// sits exactly over its column and widths cannot drift.
+    fn build_header(&self) -> adw::ActionRow {
+        let row = adw::ActionRow::builder().build();
+        row.add_css_class("tb-head-row");
+        let caption = |key: Option<&str>, cls: &str| {
+            let l = gtk::Label::builder()
+                .label(key.map(tr).unwrap_or_else(|| String::from(" ")))
+                .build();
+            l.add_css_class("caption");
+            l.add_css_class("dim-label");
+            l.add_css_class(cls);
+            row.add_suffix(&l);
+        };
+        caption(None, "tb-col-info");
+        caption(Some("tb-col-type"), "tb-col-kind");
+        caption(Some("tb-field-display"), "tb-col-disp");
+        caption(Some("tb-field-action"), "tb-col-act");
+        caption(Some("tb-col-stretch"), "tb-col-str");
+        for _ in 0..4 {
+            caption(None, "tb-col-ico");
+        }
+        row
+    }
+
     fn redraw(self: &Rc<Self>) {
         for r in self.rows.borrow().iter() {
             self.group.remove(r);
@@ -342,6 +368,11 @@ impl LayerCtl {
         let model = self.model.borrow().clone();
         let used: i32 = model.iter().map(|b| b.stretch.borrow().max(1)).sum();
         self.group.set_title(&format!("{} — {used}/24", tr(self.title_key)));
+        // column header as the group's first row: scrolls with the rows, so
+        // every column keeps its caption in view while editing.
+        let hdr = self.build_header();
+        self.group.add(&hdr);
+        self.rows.borrow_mut().push(hdr);
         for (i, b) in model.iter().enumerate() {
             let row = self.build_row(b.clone(), i);
             self.rows.borrow_mut().push(row.clone());
@@ -732,30 +763,8 @@ pub fn build(state: &Rc<AppState>) -> gtk::Widget {
     g_pr.add(&r_pr);
     outer.append(&g_pr);
 
-    // ---- button editor header: mirrors the row's suffix layout exactly
-    // (same CSS column classes + spacers for icon/tool buttons) so every
-    // caption sits over its own column and widths never drift per row.
-    let hdr = gtk::Box::builder().orientation(gtk::Orientation::Horizontal).spacing(0).build();
-    hdr.set_margin_top(6);
-    hdr.set_halign(gtk::Align::End);
-    let hcell = |cls: &str, key: Option<&str>| {
-        let l = gtk::Label::builder().label(key.map(tr).unwrap_or_else(|| String::from(" "))).build();
-        l.add_css_class("caption");
-        l.add_css_class("dim-label");
-        l.add_css_class(cls);
-        hdr.append(&l);
-    };
-    hcell("tb-col-info", None);
-    hcell("tb-col-kind", Some("tb-col-type"));
-    hcell("tb-col-disp", Some("tb-field-display"));
-    hcell("tb-col-act", Some("tb-field-action"));
-    hcell("tb-col-str", Some("tb-col-stretch"));
-    for _ in 0..4 {
-        hcell("tb-col-ico", None);
-    }
-    outer.append(&hdr);
-
-    // ---- button editors (full add/remove/reorder) ----
+    // ---- button editors (full add/remove/reorder); each group carries its
+    // own column-header row (LayerCtl::build_header) so captions stay visible
     let g_primary = adw::PreferencesGroup::builder().description(tr("tb-primary-body")).build();
     let g_media = adw::PreferencesGroup::builder().description(tr("tb-media-body")).build();
     let ctl_p = LayerCtl::new(primary, &g_primary, "tb-primary-group");

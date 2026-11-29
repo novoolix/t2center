@@ -170,6 +170,7 @@ tb-help-time = "Botão de hora: escolha um formato (24hr, 12hr ou strftime como 
 tb-help-battery = "Botão de bateria: modo percentage, icon ou both. Verde ao carregar, vermelho abaixo de 10 %."
 tb-field-display = "Exibição"
 tb-field-action = "Ação (código de tecla)"
+tb-col-act = "Ação"
 tb-ph-display = "rótulo / formato"
 tb-ph-action = "ex. F1, PlayPause"
 tb-kind-text = "Texto"

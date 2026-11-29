@@ -170,6 +170,7 @@ tb-help-time = "Кнопка часу: оберіть формат (24hr, 12hr �
 tb-help-battery = "Кнопка батареї: режим percentage, icon або both. Зелена під час заряджання, червона нижче 10 %."
 tb-field-display = "Відображення"
 tb-field-action = "Дія (код клавіші)"
+tb-col-act = "Дія"
 tb-ph-display = "мітка / формат"
 tb-ph-action = "напр. F1, PlayPause"
 tb-kind-text = "Текст"

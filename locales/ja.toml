@@ -170,6 +170,7 @@ tb-help-time = "アイコンボタン: 一覧には同梱の全アイコンを�
 tb-help-battery = "バッテリーボタン: モードは percentage、icon、both。充電中は緑、10%未満は赤。"
 tb-field-display = "表示"
 tb-field-action = "アクション(キーコード)"
+tb-col-act = "アクション"
 tb-ph-display = "ラベル / 形式"
 tb-ph-action = "例: F1、PlayPause"
 tb-kind-text = "テキスト"

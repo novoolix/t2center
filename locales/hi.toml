@@ -170,6 +170,7 @@ tb-help-time = "समय बटन: प्रारूप चुनें (24hr
 tb-help-battery = "बैटरी बटन: मोड percentage, icon या both। चार्ज होते हरे, 10 % से नीचे लाल।"
 tb-field-display = "प्रदर्शन"
 tb-field-action = "क्रिया (की कोड)"
+tb-col-act = "क्रिया"
 tb-ph-display = "लेबल / प्रारूप"
 tb-ph-action = "जैसे F1, PlayPause"
 tb-kind-text = "पाठ"

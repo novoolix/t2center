@@ -170,6 +170,7 @@ tb-help-time = "زر الوقت: اختر صيغة (24hr أو 12hr أو strftime
 tb-help-battery = "زر البطارية: الوضع percentage أو icon أو both. أخضر أثناء الشحن وأحمر تحت 10 %."
 tb-field-display = "العرض"
 tb-field-action = "الإجراء (رمز المفتاح)"
+tb-col-act = "إجراء"
 tb-ph-display = "تسمية / صيغة"
 tb-ph-action = "مثال F1، PlayPause"
 tb-kind-text = "نص"
