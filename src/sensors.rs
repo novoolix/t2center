@@ -18,7 +18,25 @@ fn read_i64(path: &str) -> Option<i64> {
 }
 
 /// Find the hwmon dir whose `name` file equals `name`.
+/// The sysfs hwmon index is stable for the machine's uptime, so the
+/// discovery scan (reads every hwmon*/name) is cached per process.
 pub fn hwmon_by_name(name: &str) -> Option<String> {
+    use std::cell::RefCell;
+    use std::collections::HashMap;
+    thread_local! {
+        static CACHE: RefCell<HashMap<String, Option<String>>> = RefCell::new(HashMap::new());
+    }
+    CACHE.with(|c| {
+        let mut c = c.borrow_mut();
+        if !c.contains_key(name) {
+            let found = hwmon_discover(name);
+            c.insert(name.to_string(), found);
+        }
+        c[name].clone()
+    })
+}
+
+fn hwmon_discover(name: &str) -> Option<String> {
     let mut entries: Vec<String> = Vec::new();
     if let Ok(rd) = fs::read_dir("/sys/class/hwmon") {
         for e in rd.flatten() {

@@ -65,8 +65,10 @@
     background-color: alpha(@yellow_2, 0.4);
 }
 .t2-pill-off {
-    color: alpha(@window_fg_color, 0.75);
-    background-color: alpha(@window_fg_color, 0.12);
+    /* visible grey: alpha over window_fg is a valid GTK color — @dim_label_color
+       is an Adwaita-internal name GTK silently drops (that was the bug) */
+    color: alpha(@window_fg_color, 0.45);
+    background-color: alpha(@window_fg_color, 0.10);
 }
 
 /* ---------- sidebar polish ---------- */
@@ -110,13 +112,16 @@ list.navigation-sidebar row:hover:not(:selected) {
     font-weight: 800;
 }
 
-/* disabled device: whole card grey (GPU/dGPU off etc.) */
-.t2-card-dim .t2-big,
+/* disabled device: whole card grey (GPU/dGPU off etc.).
+   selectors must match the classes the widgets ACTUALLY carry (t2-value/
+   t2-unit/caption) — the old .t2-big/.t2-card-title names existed nowhere,
+   so dimming silently never applied. */
+.t2-card-dim .t2-value,
 .t2-card-dim .t2-unit {
     color: alpha(@window_fg_color, 0.45);
 }
-.t2-card-dim .t2-card-title,
-.t2-card-dim .t2-card-sub {
+.t2-card-dim .caption,
+.t2-card-dim label.dim-label {
     color: alpha(@window_fg_color, 0.55);
 }
 /* chevron on cards: this card is a link to its module page */

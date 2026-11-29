@@ -35,6 +35,9 @@ struct LiveCard {
     fixed_scale: Rc<RefCell<Option<(f64, f64)>>>,
     /// grey out the whole card (incl. the curve) while the device is off
     dim: Rc<Cell<bool>>,
+    /// last rendered text/classes — unchanged values skip CSS/text churn
+    last_text: Rc<RefCell<String>>,
+    last_cls: Rc<RefCell<String>>,
 }
 
 impl LiveCard {
@@ -143,25 +146,36 @@ impl LiveCard {
             history,
             fixed_scale,
             dim,
+            last_text: Rc::new(RefCell::new(String::new())),
+            last_cls: Rc::new(RefCell::new(String::new())),
         }
     }
 
     fn set(&self, value_text: &str, unit: &str, status_key: &str, cls: &str, sample: Option<f64>) {
-        self.value.set_text(value_text);
-        self.unit.set_text(unit);
-        self.status.set_text(&tr(status_key));
-        for old in ["t2-pill-ok", "t2-pill-warn", "t2-pill-off", "t2-pill-accent"] {
-            self.status.remove_css_class(old);
+        // unchanged display (the common case: idle machine) => skip text/CSS
+        // churn entirely; the sparkline still scrolls with the new sample
+        let key = format!("{value_text}\u{1}{unit}\u{1}{status_key}");
+        if *self.last_text.borrow() != key {
+            *self.last_text.borrow_mut() = key;
+            self.value.set_text(value_text);
+            self.unit.set_text(unit);
+            self.status.set_text(&tr(status_key));
         }
-        self.status.add_css_class(cls);
-        // the status class drives whole-card dimming: a disabled device is
-        // grey EVERYWHERE (pill, big value, unit, curve) — colour says "off"
-        let off = cls == "t2-pill-off";
-        self.dim.set(off);
-        if off {
-            self.root.add_css_class("t2-card-dim");
-        } else {
-            self.root.remove_css_class("t2-card-dim");
+        if *self.last_cls.borrow() != cls {
+            *self.last_cls.borrow_mut() = cls.to_string();
+            for old in ["t2-pill-ok", "t2-pill-warn", "t2-pill-off", "t2-pill-accent"] {
+                self.status.remove_css_class(old);
+            }
+            self.status.add_css_class(cls);
+            // the status class drives whole-card dimming: a disabled device is
+            // grey EVERYWHERE (pill, big value, unit, curve) — colour says "off"
+            let off = cls == "t2-pill-off";
+            self.dim.set(off);
+            if off {
+                self.root.add_css_class("t2-card-dim");
+            } else {
+                self.root.remove_css_class("t2-card-dim");
+            }
         }
         if let Some(v) = sample {
             let mut h = self.history.borrow_mut();
@@ -193,6 +207,12 @@ pub fn build(nav: Box<dyn Fn(&str)>) -> gtk::Widget {
     outer.set_margin_end(18);
 
     outer.append(&crate::ui::page_head("nav-overview", "view-grid-symbolic"));
+    // one single "live" concept: green pill INLINE in front of the caption
+    // text on the SAME row (user: "(live) Sensorwerte ..."), no second badge
+    let head_row = gtk::Box::new(gtk::Orientation::Horizontal, 8);
+    head_row.set_halign(gtk::Align::Start);
+    head_row.set_valign(gtk::Align::Center);
+    head_row.append(&pill(&tr("dash-live"), "t2-pill-ok"));
     let sub = gtk::Label::builder()
         .label(tr("dash-subtitle"))
         .halign(gtk::Align::Start)
@@ -200,11 +220,8 @@ pub fn build(nav: Box<dyn Fn(&str)>) -> gtk::Widget {
         .xalign(0.0)
         .build();
     sub.add_css_class("dim-label");
-    outer.append(&sub);
-
-    let live = pill(&tr("dash-live"), "t2-pill-ok");
-    live.set_halign(gtk::Align::Start);
-    outer.append(&live);
+    head_row.append(&sub);
+    outer.append(&head_row);
 
     // ---------- card grid ----------
     let grid = gtk::FlowBox::new();

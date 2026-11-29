@@ -133,12 +133,10 @@ pub fn build(state: &Rc<AppState>) -> adw::PreferencesDialog {
         });
     }
     group.add(&theme_row);
-    group.add(&adw::ActionRow::builder()
-        .title(tr("language"))
-        .subtitle(tr("language-caption"))
-        .build());
 
     let lang_row = adw::ComboRow::new();
+    lang_row.set_title(&tr("language"));
+    lang_row.set_subtitle(&tr("language-caption"));
     let names: Vec<String> = LANGUAGES
         .iter()
         .map(|(_, n)| if n.starts_with("language-") { tr(n).to_string() } else { n.to_string() })
@@ -161,6 +159,7 @@ pub fn build(state: &Rc<AppState>) -> adw::PreferencesDialog {
             apply_and_save(&st, move |cfg| cfg.language = code.to_string());
         });
     }
+    group.add(&lang_row);
     page.add(&group);
 
     // ---------- Accent group ----------
