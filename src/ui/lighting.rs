@@ -22,7 +22,32 @@ const TIMES: [(u64, &str); 6] = [
 ];
 
 fn default_profile() -> Profile {
-    Profile { dim_after: 60, link_kbd: true, als: false, kbd_max: 100, tb_max: 128, screen_off_blanks: false }
+    Profile {
+        dim_after: 60,
+        link_kbd: true,
+        als: false,
+        kbd_max: 100,
+        tb_max: 128,
+        screen_off_blanks: false,
+        als_display: false,
+        disp_cap: 100,
+        disp_floor: 15,
+        night_cap: 0,
+        night_from: 22,
+        night_to: 7,
+    }
+}
+
+/// GNOME's own ambient brightness (user-level, no root needed)
+fn set_gnome_ambient(enable: bool) {
+    let _ = std::process::Command::new("gsettings")
+        .args([
+            "set",
+            "org.gnome.settings-daemon.plugins.power",
+            "ambient-enabled",
+            if enable { "true" } else { "false" },
+        ])
+        .status();
 }
 
 /// parse helper `status` output: kv lines + optional trailing config JSON
@@ -58,6 +83,12 @@ struct Cap {
     sw_als: gtk::Switch,
     sc_kbd: gtk::Scale,
     sc_tb: gtk::Scale,
+    sw_disp: gtk::Switch,
+    sc_cap: gtk::Scale,
+    sc_floor: gtk::Scale,
+    sc_night: gtk::Scale,
+    dd_nfrom: gtk::DropDown,
+    dd_nto: gtk::DropDown,
 }
 
 impl Cap {
@@ -69,8 +100,23 @@ impl Cap {
         p.als = self.sw_als.is_active();
         p.kbd_max = self.sc_kbd.value() as u32;
         p.tb_max = self.sc_tb.value() as u32;
+        p.als_display = self.sw_disp.is_active();
+        p.disp_cap = self.sc_cap.value() as u32;
+        p.disp_floor = self.sc_floor.value() as u32;
+        p.night_cap = self.sc_night.value() as u32;
+        p.night_from = self.dd_nfrom.selected();
+        p.night_to = self.dd_nto.selected();
         p
     }
+}
+
+fn hour_dd(sel: u32) -> gtk::DropDown {
+    let labels: Vec<String> = (0..24).map(|h| format!("{h:02}:00")).collect();
+    let refs: Vec<&str> = labels.iter().map(|s| s.as_str()).collect();
+    let dd = gtk::DropDown::from_strings(&refs);
+    dd.set_selected(sel.min(23));
+    dd.set_valign(gtk::Align::Center);
+    dd
 }
 
 /// one profile block: switches + dim time + level sliders
@@ -117,13 +163,59 @@ fn profile_group(title_key: &str, body_key: &str, p: Profile, base: Rc<RefCell<P
     sc7.set_hexpand(true);
     r7.add_suffix(&sc7);
 
-    for r in [&r1, &r2, &r3, &r4, &r5, &r6, &r7] {
+    // ---- display block (als_display) ----
+    let r8 = adw::ActionRow::builder().title(tr("lig-disp")).subtitle(tr("lig-disp-body")).build();
+    let sw8 = gtk::Switch::builder().active(p.als_display).valign(gtk::Align::Center).build();
+    r8.add_suffix(&sw8);
+
+    let r9 = adw::ActionRow::builder().title(tr("lig-disp-cap")).build();
+    let sc9 = gtk::Scale::builder().orientation(gtk::Orientation::Horizontal).digits(0).round_digits(0).build();
+    sc9.set_range(20.0, 100.0);
+    sc9.set_value(p.disp_cap as f64);
+    sc9.set_hexpand(true);
+    r9.add_suffix(&sc9);
+
+    let r10 = adw::ActionRow::builder().title(tr("lig-disp-floor")).build();
+    let sc10 = gtk::Scale::builder().orientation(gtk::Orientation::Horizontal).digits(0).round_digits(0).build();
+    sc10.set_range(0.0, 50.0);
+    sc10.set_value(p.disp_floor as f64);
+    sc10.set_hexpand(true);
+    r10.add_suffix(&sc10);
+
+    let r11 = adw::ActionRow::builder().title(tr("lig-night-cap")).subtitle(tr("lig-night-cap-body")).build();
+    let sc11 = gtk::Scale::builder().orientation(gtk::Orientation::Horizontal).digits(0).round_digits(0).build();
+    sc11.set_range(0.0, 100.0);
+    sc11.set_value(p.night_cap as f64);
+    sc11.set_hexpand(true);
+    r11.add_suffix(&sc11);
+
+    let r12 = adw::ActionRow::builder().title(tr("lig-night-window")).build();
+    let dnf = hour_dd(p.night_from);
+    let dnt = hour_dd(p.night_to);
+    r12.add_suffix(&dnf);
+    r12.add_suffix(&dnt);
+
+    for r in [&r1, &r2, &r3, &r4, &r5, &r6, &r7, &r8, &r9, &r10, &r11, &r12] {
         g.add(r);
     }
     let _ = &base; // base read at snapshot time
     (
         g,
-        Cap { sw_dim: sw1, dd, sw_kbd: sw3, sw_screen: sw4, sw_als: sw5, sc_kbd: sc6, sc_tb: sc7 },
+        Cap {
+            sw_dim: sw1,
+            dd,
+            sw_kbd: sw3,
+            sw_screen: sw4,
+            sw_als: sw5,
+            sc_kbd: sc6,
+            sc_tb: sc7,
+            sw_disp: sw8,
+            sc_cap: sc9,
+            sc_floor: sc10,
+            sc_night: sc11,
+            dd_nfrom: dnf,
+            dd_nto: dnt,
+        },
     )
 }
 
@@ -201,7 +293,11 @@ pub fn build(state: &Rc<AppState>) -> gtk::Widget {
     {
         let st2 = state.clone();
         b_ap.connect_clicked(move |_| {
-            let cfg = Config { ac: cap_ac.snapshot(&ac_cell), battery: cap_batt.snapshot(&batt_cell) };            let json = prof_json(&cfg);
+            let cfg = Config { ac: cap_ac.snapshot(&ac_cell), battery: cap_batt.snapshot(&batt_cell) };
+            // if T2 owns display ALS anywhere, GNOME's ambient must step aside;
+            // otherwise give it back to GNOME
+            set_gnome_ambient(!(cfg.ac.als_display || cfg.battery.als_display));
+            let json = prof_json(&cfg);
             let tmp = std::env::temp_dir().join(format!("t2center-backlight-{}.json", std::process::id()));
             if std::fs::write(&tmp, &json).is_err() {
                 st2.toast(&format!("{}: tmp write", tr("pw-apply-failed")));
@@ -229,6 +325,7 @@ pub fn build(state: &Rc<AppState>) -> gtk::Widget {
         b_off.connect_clicked(move |_| {
             let res = privexec::run_helper("t2center-backlight-apply.sh", &["stop"]);
             if res.ok {
+                set_gnome_ambient(true);
                 st2.toast(&tr("lig-disabled"));
                 st2.rebuild_ui();
             } else {

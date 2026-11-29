@@ -33,6 +33,30 @@ pub struct Profile {
     /// extra: when the built-in display is DPMS-off, blank bar+keyboard now
     #[serde(default)]
     pub screen_off_blanks: bool,
+    /// true = T2 owns the built-in display brightness via ALS (GNOME ambient off)
+    #[serde(default)]
+    pub als_display: bool,
+    /// display ceiling in % of hardware max (20..100)
+    #[serde(default = "default_disp_cap")]
+    pub disp_cap: u32,
+    /// display floor in % of hardware max (0..50)
+    #[serde(default = "default_disp_floor")]
+    pub disp_floor: u32,
+    /// optional night cap in % (0 = disabled)
+    #[serde(default)]
+    pub night_cap: u32,
+    /// night window, local hours [from, to), wraps over midnight
+    #[serde(default)]
+    pub night_from: u32,
+    #[serde(default)]
+    pub night_to: u32,
+}
+
+fn default_disp_cap() -> u32 {
+    100
+}
+fn default_disp_floor() -> u32 {
+    15
 }
 
 fn default_profile() -> Profile {
@@ -43,6 +67,12 @@ fn default_profile() -> Profile {
         kbd_max: 100,
         tb_max: 128,
         screen_off_blanks: false,
+        als_display: false,
+        disp_cap: 100,
+        disp_floor: 15,
+        night_cap: 0,
+        night_from: 22,
+        night_to: 7,
     }
 }
 
@@ -105,14 +135,15 @@ struct Ev {
 }
 
 fn open_evdev(p: &str) -> Option<OwnedFd> {
-    use std::fs::OpenOptions;
+    use std::fs::File;
+    use std::os::fd::IntoRawFd;
     use std::os::unix::fs::OpenOptionsExt;
-    OpenOptions::new()
+    std::fs::OpenOptions::new()
         .read(true)
         .custom_flags(libc::O_NONBLOCK)
         .open(p)
         .ok()
-        .map(|f| unsafe { OwnedFd::from_raw_fd(f.as_raw_fd()) })
+        .map(|f: File| unsafe { OwnedFd::from_raw_fd(f.into_raw_fd()) })
 }
 
 struct InputWatcher {
@@ -144,7 +175,6 @@ impl InputWatcher {
     fn poll(&mut self) -> bool {
         // (re)open missing fds
         self.paths = candidate_paths();
-        self.fds.retain(|(_, f)| f.try_clone().is_ok());
         for p in &self.paths {
             if !self.fds.iter().any(|(q, _)| q == p) {
                 if let Some(fd) = open_evdev(p.to_str().unwrap_or("")) {
@@ -230,18 +260,117 @@ fn screen_on() -> bool {
 }
 
 fn als_raw() -> Option<i64> {
-    // scan a few samples; the sensor occasionally returns 0 glitches
-    let mut best = None;
-    for _ in 0..3 {
+    // median of 5 samples: the sensor glitches (TV in view, hand in front)
+    let mut s: Vec<i64> = Vec::new();
+    for _ in 0..5 {
         if let Some(v) = read_sys("/sys/bus/iio/devices/iio:device0/in_illuminance_raw") {
             if v > 0 {
-                best = Some(v);
-                break;
+                s.push(v);
             }
         }
-        std::thread::sleep(std::time::Duration::from_millis(50));
+        std::thread::sleep(std::time::Duration::from_millis(60));
     }
-    best.or_else(|| read_sys("/sys/bus/iio/devices/iio:device0/in_illuminance_raw"))
+    if s.is_empty() {
+        return None;
+    }
+    s.sort();
+    Some(s[s.len() / 2])
+}
+
+// ---------- built-in display ALS (gmux_backlight) ----------
+pub const GMUX_PATH: &str = "/sys/class/backlight/gmux_backlight/brightness";
+
+fn gmux_max() -> i64 {
+    read_sys("/sys/class/backlight/gmux_backlight/max_brightness").unwrap_or(65535)
+}
+
+/// local wall-clock hour (0..23)
+fn local_hour() -> u32 {
+    unsafe {
+        let t = libc::time(std::ptr::null_mut());
+        let mut tm = std::mem::zeroed::<libc::tm>();
+        libc::localtime_r(&t, &mut tm);
+        tm.tm_hour as u32
+    }
+}
+
+/// night window test, wraps over midnight when from > to
+pub fn in_night(h: u32, from: u32, to: u32) -> bool {
+    if from == to {
+        false
+    } else if from < to {
+        h >= from && h < to
+    } else {
+        h >= from || h < to
+    }
+}
+
+/// desired display level in % (floor..cap, cap may drop to night_cap)
+pub fn display_target_pct(scale: f64, prof: &Profile, h: u32) -> f64 {
+    let floor = (prof.disp_floor as f64 / 100.0).clamp(0.0, 0.5);
+    let mut cap = (prof.disp_cap as f64 / 100.0).clamp(0.2, 1.0);
+    if prof.night_cap > 0 && in_night(h, prof.night_from, prof.night_to) {
+        cap = cap.min(prof.night_cap as f64 / 100.0);
+    }
+    if cap < floor {
+        cap = floor;
+    }
+    (floor + (cap - floor) * scale).clamp(0.0, cap)
+}
+
+struct DisplayCtl {
+    /// what we last wrote (for external-write/override detection)
+    last_written: i64,
+    /// paused until (manual F1/F2 detected): hand control back for a while
+    paused_until: Option<std::time::Instant>,
+    /// DPMS was off last tick
+    was_off: bool,
+}
+
+fn set_gmux(v: i64) {
+    let step = 2000i64;
+    let mut x = read_sys(GMUX_PATH).unwrap_or(v);
+    while x != v {
+        let d = if x < v { step.min(v - x) } else { step.min(x - v) };
+        x = if x < v { x + d } else { x - d };
+        write_sys(GMUX_PATH, &x.to_string());
+        std::thread::sleep(std::time::Duration::from_millis(25));
+    }
+}
+
+fn display_tick(prof: &Profile, scale: f64, dc: &mut DisplayCtl) {
+    if !prof.als_display {
+        return;
+    }
+    let off = !screen_on();
+    if off {
+        // never write while the panel is DPMS-off; remember to reapply on wake
+        dc.was_off = true;
+        return;
+    }
+    let woke = std::mem::replace(&mut dc.was_off, false);
+    let max = gmux_max();
+    let seen = read_sys(GMUX_PATH).unwrap_or(dc.last_written);
+    // someone else wrote brightness (F1/F2, slider): pause ALS takeover
+    if dc.last_written != i64::MIN && (seen - dc.last_written).abs() > 3000 {
+        dc.paused_until = Some(std::time::Instant::now() + std::time::Duration::from_secs(900));
+        dc.last_written = seen;
+        return;
+    }
+    if let Some(u) = dc.paused_until {
+        if std::time::Instant::now() < u && !woke {
+            return; // user override window still active
+        }
+        dc.paused_until = None;
+    }
+    let want_pct = display_target_pct(scale, prof, local_hour());
+    let want = (want_pct * max as f64) as i64;
+    // deadband: don't chase tiny differences (visible flicker / I2C churn)
+    if (want - seen).abs() < (max as f64 * 0.03) as i64 && !woke {
+        return;
+    }
+    set_gmux(want);
+    dc.last_written = want;
 }
 
 fn set_kbd_led(v: u32) {
@@ -356,6 +485,8 @@ pub fn run() {
     let mut last_tb_idle: (u64, bool) = (u64::MAX, false);
     let mut last_restart = std::time::Instant::now();
     let mut cur_scale = 1.0f64; // hysteresis state for the ALS level
+    let mut disp = DisplayCtl { last_written: i64::MIN, paused_until: None, was_off: false };
+    let mut last_als = std::time::Instant::now();
 
     loop {
         // hot-reload config on change
@@ -369,15 +500,29 @@ pub fn run() {
             }
         }
         let prof = if ac_online() { cfg.ac } else { cfg.battery };
-        watcher.poll();
+        let active = watcher.poll();
+        if active {
+            // key/touchpad press: restore keyboard instantly (no ramp wait)
+            if prof.link_kbd {
+                let lvl = kbd_level(prof.kbd_max, cur_scale, 0);
+                const P: &str = "/sys/class/leds/:white:kbd_backlight/brightness";
+                if read_sys(P).unwrap_or(0) as u32 != lvl {
+                    write_sys(P, &lvl.to_string());
+                }
+            }
+        }
         let idle = watcher.idle_secs();
 
-        // ALS level (smoothed; only commit changes > 5 %)
-        let scale = if prof.als {
-            let raw = als_raw().unwrap_or(15000);
-            let s = als_scale(raw);
-            if (s - cur_scale).abs() > 0.05 {
-                cur_scale = s;
+        // ALS level (median-filtered, sampled ~every 2 s; commit changes > 5 %)
+        let scale = if prof.als || prof.als_display {
+            if last_als.elapsed().as_secs() >= 2 {
+                last_als = std::time::Instant::now();
+                if let Some(raw) = als_raw() {
+                    let s = als_scale(raw);
+                    if (s - cur_scale).abs() > 0.05 {
+                        cur_scale = s;
+                    }
+                }
             }
             cur_scale
         } else {
@@ -403,8 +548,10 @@ pub fn run() {
         set_kbd_idle(&prof, scale, phase);
         set_tb_idle(prof.dim_after, &mut last_tb_idle);
         apply_tb_level(&prof, scale, &mut last_restart, &mut last_tb);
+        display_tick(&prof, scale, &mut disp);
 
-        std::thread::sleep(std::time::Duration::from_secs(1));
+        // event-driven: short tick keeps keyboard wake at <=~0.2 s
+        std::thread::sleep(std::time::Duration::from_millis(100));
     }
 }
 
@@ -455,5 +602,40 @@ mod tests {
         assert_eq!(c.ac, default_profile());
         assert_eq!(c.battery.dim_after, 60);
         assert!(!c.ac.screen_off_blanks);
+        assert!(!c.ac.als_display);
+        assert_eq!(c.ac.disp_cap, 100);
+        assert_eq!(c.ac.disp_floor, 15);
+    }
+
+    #[test]
+    fn display_target_floor_cap_night() {
+        let mut p = default_profile();
+        p.als_display = true;
+        // scale 1.0, cap 100 % -> full; scale 0 -> floor
+        assert!((display_target_pct(1.0, &p, 12) - 1.0).abs() < 1e-9);
+        assert!((display_target_pct(0.0, &p, 12) - 0.15).abs() < 1e-9);
+        // cap 60 %: scale 1 -> 0.6
+        p.disp_cap = 60;
+        assert!((display_target_pct(1.0, &p, 12) - 0.6).abs() < 1e-9);
+        // night cap 30 % only inside the window
+        p.night_cap = 30;
+        p.night_from = 22;
+        p.night_to = 7;
+        assert!((display_target_pct(1.0, &p, 23) - 0.3).abs() < 1e-9);
+        assert!((display_target_pct(1.0, &p, 12) - 0.6).abs() < 1e-9);
+        // floor always wins over night cap
+        assert!(display_target_pct(0.0, &p, 23) >= 0.15);
+    }
+
+    #[test]
+    fn night_window_wraps_midnight() {
+        assert!(in_night(23, 22, 7));
+        assert!(in_night(3, 22, 7));
+        assert!(!in_night(12, 22, 7));
+        // non-wrapping window
+        assert!(in_night(13, 12, 14));
+        assert!(!in_night(15, 12, 14));
+        // disabled
+        assert!(!in_night(12, 12, 12));
     }
 }
