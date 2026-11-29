@@ -1,8 +1,10 @@
-//! M7: Touch Bar module (tiny-dfr). GUI over /etc/tiny-dfr/config.toml:
-//! layer flags + per-button Text/Icon + Action + Stretch editor. Applying
+//! M7: Touch Bar module (tiny-dfr). Full editor over /etc/tiny-dfr/config.toml:
+//! per-button kind/label/action, add/remove/reorder rows, presets, guarded
+//! apply (no empty layers — an empty layer panics tiny-dfr). Applying
 //! regenerates the config, stages it in a world-readable temp file and lets
 //! the pkexec helper install it (with backup) and `systemctl restart tiny-dfr`
-//! (STATIC unit: restart, never enable).
+//! (STATIC unit: restart, never enable). Reset loads the FACTORY layout into
+//! /etc (copy, never delete).
 use crate::app::AppState;
 use crate::i18n::tr;
 use crate::privexec;
@@ -12,24 +14,67 @@ use gtk::glib;
 use std::cell::RefCell;
 use std::rc::Rc;
 
+const KINDS: [&str; 4] = ["Text", "Icon", "Time", "Battery"];
+
+/// Key codes tiny-dfr accepts (factory config vocabulary + modifier keys for
+/// combos). Anything outside this list would make the daemon reject the
+/// config — so the editor blocks it before applying.
+const ACTION_KEYS: &[&str] = &[
+    "F1", "F2", "F3", "F4", "F5", "F6", "F7", "F8", "F9", "F10", "F11", "F12",
+    "Print", "Sleep", "Time", "Battery", "Search",
+    "PlayPause", "NextSong", "PreviousSong", "VolumeUp", "VolumeDown", "Mute", "MicMute",
+    "BrightnessUp", "BrightnessDown", "IllumUp", "IllumDown",
+    "Escape", "Enter", "Tab", "Space", "Backspace", "Delete", "Home", "End",
+    "PageUp", "PageDown", "Up", "Down", "Left", "Right",
+    "LeftCtrl", "LeftShift", "LeftAlt", "LeftMeta",
+    "RightCtrl", "RightShift", "RightAlt", "RightMeta",
+];
+
 #[derive(Clone)]
 struct Btn {
-    kind: &'static str, // "Text" | "Icon" | "Time" | "Battery"
+    kind: Rc<RefCell<&'static str>>, // "Text" | "Icon" | "Time" | "Battery"
     label: Rc<RefCell<String>>,
     action: Rc<RefCell<String>>,
-    stretch: i32,
+    stretch: Rc<RefCell<i32>>,
+}
+
+fn mk_btn(kind: &'static str, label: &str, action: &str, stretch: i32) -> Btn {
+    Btn {
+        kind: Rc::new(RefCell::new(kind)),
+        label: Rc::new(RefCell::new(label.to_string())),
+        action: Rc::new(RefCell::new(action.to_string())),
+        stretch: Rc::new(RefCell::new(stretch)),
+    }
 }
 
 impl Btn {
+    /// Text button with no label and no action = spacer slot.
+    fn is_spacer(&self) -> bool {
+        *self.kind.borrow() == "Text" && self.label.borrow().is_empty() && self.action.borrow().is_empty()
+    }
+
     fn toml(&self) -> String {
-        let s = format!(
-            "{{ {} = \"{}\", Action = \"{}\"",
-            self.kind,
-            self.label.borrow().replace('\\', "\\\\").replace('"', "\\\""),
-            self.action.borrow()
-        );
-        if self.stretch > 1 {
-            format!("{s}, Stretch = {} }}", self.stretch)
+        let stretch = self.stretch.borrow().max(1);
+        if self.is_spacer() {
+            return format!("{{ Stretch = {stretch} }}");
+        }
+        let esc = |s: &str| s.replace('\\', "\\\\").replace('"', "\\\"");
+        let act = {
+            let a = self.action.borrow();
+            if a.contains('+') {
+                // combo -> array form, e.g. ["LeftCtrl", "LeftAlt", "F1"]
+                let parts: Vec<String> = a
+                    .split('+')
+                    .map(|p| format!("\"{}\"", esc(p.trim())))
+                    .collect();
+                format!("[{}]", parts.join(", "))
+            } else {
+                format!("\"{}\"", esc(&a))
+            }
+        };
+        let s = format!("{{ {} = \"{}\", Action = {}", *self.kind.borrow(), esc(&self.label.borrow()), act);
+        if stretch > 1 {
+            format!("{s}, Stretch = {stretch} }}")
         } else {
             format!("{s} }}")
         }
@@ -58,15 +103,22 @@ fn parse_layer(content: &str, key: &str) -> Vec<Btn> {
             let mut label = String::new();
             let mut action = String::new();
             let mut stretch = 1;
-            // split on commas that are not inside quotes
+            // split on commas that are neither inside quotes nor inside [..]
             let mut depth = 0i32;
+            let mut bracket = 0i32;
             let mut cur = String::new();
             let mut parts: Vec<String> = Vec::new();
             for c in inner.chars() {
                 if c == '"' {
                     depth = if depth == 0 { 1 } else { 0 };
                     cur.push(c);
-                } else if c == ',' && depth == 0 {
+                } else if c == '[' {
+                    bracket += 1;
+                    cur.push(c);
+                } else if c == ']' {
+                    bracket -= 1;
+                    cur.push(c);
+                } else if c == ',' && depth == 0 && bracket == 0 {
                     parts.push(std::mem::take(&mut cur));
                 } else {
                     cur.push(c);
@@ -74,37 +126,40 @@ fn parse_layer(content: &str, key: &str) -> Vec<Btn> {
             }
             parts.push(cur);
             for p in parts {
-                let p = p.trim();
+                let p = p.trim().to_string();
                 if let Some((k, v)) = p.split_once('=') {
                     let k = k.trim();
                     let v = v.trim();
                     match k {
                         "Text" | "Icon" | "Time" | "Battery" => {
-                            kind = if k == "Icon" {
-                                "Icon"
-                            } else if k == "Time" {
-                                "Time"
-                            } else if k == "Battery" {
-                                "Battery"
-                            } else {
-                                "Text"
-                            };
+                            kind = if k == "Text" { "Text" } else { if k == "Icon" { "Icon" } else { if k == "Time" { "Time" } else { "Battery" } } };
                             label = v
                                 .trim_matches('"')
                                 .replace("\\\"", "\"")
                                 .replace("\\\\", "\\");
                         }
-                        "Action" => action = v.trim_matches('"').to_string(),
+                        "Action" => {
+                            action = if v.starts_with('[') {
+                                v.trim_matches(|c| c == '[' || c == ']')
+                                    .split(',')
+                                    .map(|q| q.trim().trim_matches('"').to_string())
+                                    .filter(|q| !q.is_empty())
+                                    .collect::<Vec<_>>()
+                                    .join(" + ")
+                            } else {
+                                v.trim_matches('"').to_string()
+                            };
+                        }
                         "Stretch" => stretch = v.parse().unwrap_or(1),
                         _ => {}
                     }
                 }
             }
             out.push(Btn {
-                kind,
+                kind: Rc::new(RefCell::new(kind)),
                 label: Rc::new(RefCell::new(label)),
                 action: Rc::new(RefCell::new(action)),
-                stretch,
+                stretch: Rc::new(RefCell::new(stretch)),
             });
         }
     }
@@ -123,6 +178,28 @@ fn parse_flag(content: &str, key: &str) -> Option<String> {
     None
 }
 
+fn factory_content() -> String {
+    std::fs::read_to_string("/usr/share/tiny-dfr/config.toml").unwrap_or_default()
+}
+
+fn factory_layers() -> (Vec<Btn>, Vec<Btn>) {
+    let f = factory_content();
+    (parse_layer(&f, "PrimaryLayerKeys"), parse_layer(&f, "MediaLayerKeys"))
+}
+
+/// Ready-made layouts (0 = factory, 1 = only F-keys, 2 = media-first).
+fn preset_layers(which: usize) -> (Vec<Btn>, Vec<Btn>) {
+    let (fac_p, fac_m) = factory_layers();
+    match which {
+        1 => {
+            let fkeys: Vec<Btn> = (1..=12).map(|i| mk_btn("Text", &format!("F{i}"), &format!("F{i}"), 1)).collect();
+            (fkeys, fac_m)
+        }
+        2 => (fac_m, fac_p),
+        _ => (fac_p, fac_m),
+    }
+}
+
 fn helper_status() -> (String, Vec<(String, String)>) {
     let res = privexec::run_plain("t2center-touchbar-apply.sh", &["status"]);
     let mut pairs = Vec::new();
@@ -136,12 +213,7 @@ fn helper_status() -> (String, Vec<(String, String)>) {
     (res.stdout, pairs)
 }
 
-fn build_config(
-    mld: bool,
-    dp_ms: i32,
-    primary: &[Btn],
-    media: &[Btn],
-) -> String {
+fn build_config(mld: bool, dp_ms: i32, primary: &[Btn], media: &[Btn]) -> String {
     let mut s = String::new();
     s.push_str("# T2 Center — Touch-Bar-Belegung (merged ueber /usr/share/tiny-dfr/config.toml)\n\n");
     s.push_str(&format!("MediaLayerDefault = {}\n", if mld { "true" } else { "false" }));
@@ -159,32 +231,378 @@ fn build_config(
     s
 }
 
-fn btn_row(b: &Btn, idx: usize) -> adw::ActionRow {
-    let row = adw::ActionRow::builder()
-        .title(format!("{} · {}", idx + 1, b.kind))
-        .build();
-    let lbl = gtk::Entry::builder()
-        .text(b.label.borrow().as_str())
-        .width_chars(10)
-        .valign(gtk::Align::Center)
-        .build();
-    {
-        let store = b.label.clone();
-        lbl.connect_changed(move |e| *store.borrow_mut() = e.text().to_string());
+fn kind_label_key(kind: &str) -> &'static str {
+    match kind {
+        "Text" => "tb-kind-text",
+        "Icon" => "tb-kind-icon",
+        "Time" => "tb-kind-time",
+        "Battery" => "tb-kind-battery",
+        _ => "tb-kind-spacer",
     }
-    let act = gtk::Entry::builder()
-        .text(b.action.borrow().as_str())
-        .width_chars(14)
-        .valign(gtk::Align::Center)
-        .build();
-    {
-        let store = b.action.clone();
-        act.connect_changed(move |e| *store.borrow_mut() = e.text().to_string());
+}
+
+fn help_key_for(kind: &str) -> &'static str {
+    match kind {
+        "Text" => "tb-help-text",
+        "Icon" => "tb-help-icon",
+        "Time" => "tb-help-time",
+        "Battery" => "tb-help-battery",
+        _ => "tb-help-text",
     }
-    row.add_suffix(&info::info_button("tb-button-body", false));
-    row.add_suffix(&lbl);
-    row.add_suffix(&act);
-    row
+}
+
+/// Icon names tiny-dfr can render: bundled SVGs + user SVGs in /etc.
+fn icon_names() -> Vec<String> {
+    let mut out = Vec::new();
+    for dir in ["/etc/tiny-dfr", "/usr/share/tiny-dfr"] {
+        if let Ok(rd) = std::fs::read_dir(dir) {
+            for e in rd.flatten() {
+                if let Some(n) = e.path().file_name().and_then(|n| n.to_str()) {
+                    if let Some(stem) = n.strip_suffix(".svg") {
+                        let stem = stem.to_string();
+                        if !out.contains(&stem) {
+                            out.push(stem);
+                        }
+                    }
+                }
+            }
+        }
+    }
+    out.sort();
+    if out.is_empty() {
+        out = ["play_pause", "fast_forward", "fast_rewind", "volume_up", "volume_down", "volume_off", "mic_off", "search", "brightness_low", "brightness_high", "backlight_low", "backlight_high"]
+            .iter().map(|s| s.to_string()).collect();
+    }
+    out
+}
+
+/// Dropdown choices for the display field, kind-dependent; always contains
+/// the current value so parsed configs never "lose" their setting.
+fn display_options(kind: &str, current: &str) -> Vec<String> {
+    let mut opts: Vec<String> = match kind {
+        "Icon" => icon_names(),
+        "Time" => ["24hr", "12hr", "%H:%M", "%H:%M:%S", "%d.%m.%Y %H:%M"]
+            .iter().map(|s| s.to_string()).collect(),
+        "Battery" => ["percentage", "icon", "both"]
+            .iter().map(|s| s.to_string()).collect(),
+        _ => Vec::new(),
+    };
+    if !current.is_empty() && !opts.iter().any(|o| o == current) {
+        opts.push(current.to_string());
+    }
+    opts
+}
+
+/// Dropdown choices for the action field: the full key vocabulary plus the
+/// current value if it is a combo the editor cannot offer directly.
+fn action_options(current: &str) -> Vec<String> {
+    let mut opts: Vec<String> = ACTION_KEYS.iter().map(|s| s.to_string()).collect();
+    if !current.is_empty() && !opts.iter().any(|o| o == current) {
+        opts.push(current.to_string());
+    }
+    opts
+}
+
+/// One editable layer: model + group widget + the rows currently shown.
+/// Structural changes (add/remove/move/kind) rebuild the rows in place.
+struct LayerCtl {
+    model: Rc<RefCell<Vec<Btn>>>,
+    group: adw::PreferencesGroup,
+    title_key: &'static str,
+    rows: RefCell<Vec<adw::ActionRow>>,
+}
+
+impl LayerCtl {
+    fn new(model: Vec<Btn>, group: &adw::PreferencesGroup, title_key: &'static str) -> Rc<Self> {
+        let ctl = Rc::new(LayerCtl {
+            model: Rc::new(RefCell::new(model)),
+            group: group.clone(),
+            title_key,
+            rows: RefCell::new(Vec::new()),
+        });
+        ctl.redraw();
+        ctl
+    }
+
+    fn row_title(b: &Btn, idx: usize) -> String {
+        let n = idx + 1;
+        if b.is_spacer() {
+            return format!("{n} · {}", tr("tb-kind-spacer"));
+        }
+        let v: String = b.label.borrow().chars().take(18).collect();
+        let v = if v.is_empty() { "—".to_string() } else { v };
+        format!("{n} · {} · {}", tr(kind_label_key(&b.kind.borrow())), v)
+    }
+
+    fn redraw(self: &Rc<Self>) {
+        for r in self.rows.borrow().iter() {
+            self.group.remove(r);
+        }
+        self.rows.borrow_mut().clear();
+        let model = self.model.borrow().clone();
+        let used: i32 = model.iter().map(|b| b.stretch.borrow().max(1)).sum();
+        self.group.set_title(&format!("{} — {used}/24", tr(self.title_key)));
+        for (i, b) in model.iter().enumerate() {
+            let row = self.build_row(b.clone(), i);
+            self.rows.borrow_mut().push(row.clone());
+            self.group.add(&row);
+        }
+        // trailing "+ add button" row
+        let arow = adw::ActionRow::builder().title(tr("tb-add-btn")).build();
+        let ab = gtk::Button::builder().label(tr("tb-add-btn")).valign(gtk::Align::Center).build();
+        ab.add_css_class("suggested-action");
+        {
+            let weak = Rc::downgrade(self);
+            ab.connect_clicked(move |_| {
+                if let Some(c) = weak.upgrade() {
+                    c.add_btn();
+                }
+            });
+        }
+        arow.add_suffix(&ab);
+        self.group.add(&arow);
+        self.rows.borrow_mut().push(arow);
+    }
+
+    fn build_row(self: &Rc<Self>, b: Btn, idx: usize) -> adw::ActionRow {
+        let row = adw::ActionRow::builder().title(Self::row_title(&b, idx)).build();
+        row.add_suffix(&info::info_button(help_key_for(&b.kind.borrow()), false));
+        // kind dropdown
+        let kl0 = tr("tb-kind-text");
+        let kl1 = tr("tb-kind-icon");
+        let kl2 = tr("tb-kind-time");
+        let kl3 = tr("tb-kind-battery");
+        let dd = gtk::DropDown::from_strings(&[kl0.as_str(), kl1.as_str(), kl2.as_str(), kl3.as_str()]);
+        dd.set_valign(gtk::Align::Center);
+        if let Some(pos) = KINDS.iter().position(|k| *k == *b.kind.borrow()) {
+            dd.set_selected(pos as u32);
+        }
+        {
+            let kcell = b.kind.clone();
+            let weak = Rc::downgrade(self);
+            let dd2 = dd.clone();
+            dd.connect_selected_notify(move |_| {
+                let pos = dd2.selected() as usize % KINDS.len();
+                *kcell.borrow_mut() = KINDS[pos];
+                // defer so we never remove the widget that is emitting right now
+                if let Some(c) = weak.upgrade() {
+                    glib::timeout_add_local_once(std::time::Duration::from_millis(0), move || c.redraw());
+                }
+            });
+        }
+        row.add_suffix(&dd);
+        // display widget: free label for Text buttons; fixed vocabulary for
+        // Icon/Time/Battery (an entry there would invite invalid values)
+        let kind_now = *b.kind.borrow();
+        if kind_now == "Text" {
+            let lbl = gtk::Entry::builder()
+                .text(b.label.borrow().as_str())
+                .width_chars(10)
+                .valign(gtk::Align::Center)
+                .placeholder_text(tr("tb-ph-text"))
+                .build();
+            lbl.set_tooltip_text(Some(&tr("tb-field-display")));
+            {
+                let store = b.label.clone();
+                let weak_row = row.downgrade();
+                let b2 = b.clone();
+                lbl.connect_changed(move |e| {
+                    *store.borrow_mut() = e.text().to_string();
+                    if let Some(r) = weak_row.upgrade() {
+                        r.set_title(&Self::row_title(&b2, idx));
+                    }
+                });
+            }
+            row.add_suffix(&lbl);
+        } else {
+            let opts = display_options(kind_now, &b.label.borrow());
+            let strs: Vec<&str> = opts.iter().map(|s| s.as_str()).collect();
+            let dd_disp = gtk::DropDown::from_strings(&strs);
+            dd_disp.set_valign(gtk::Align::Center);
+            if let Some(pos) = opts.iter().position(|o| *o == *b.label.borrow()) {
+                dd_disp.set_selected(pos as u32);
+            }
+            {
+                let store = b.label.clone();
+                let dd2 = dd_disp.clone();
+                let weak_row = row.downgrade();
+                let b2 = b.clone();
+                dd_disp.connect_selected_notify(move |_| {
+                    if let Some(sel) = dd2.selected_item() {
+                        if let Some(s) = sel.downcast_ref::<gtk::StringObject>() {
+                            *store.borrow_mut() = s.string().to_string();
+                        }
+                    }
+                    if let Some(r) = weak_row.upgrade() {
+                        r.set_title(&Self::row_title(&b2, idx));
+                    }
+                });
+            }
+            dd_disp.set_tooltip_text(Some(&tr("tb-field-display")));
+            row.add_suffix(&dd_disp);
+        }
+        // action dropdown: every key code tiny-dfr accepts (searchable)
+        let aopts = action_options(&b.action.borrow());
+        let astrs: Vec<&str> = aopts.iter().map(|s| s.as_str()).collect();
+        let dd_act = gtk::DropDown::from_strings(&astrs);
+        dd_act.set_valign(gtk::Align::Center);
+        dd_act.set_enable_search(true);
+        if let Some(pos) = aopts.iter().position(|o| *o == *b.action.borrow()) {
+            dd_act.set_selected(pos as u32);
+        }
+        {
+            let store = b.action.clone();
+            let dd2 = dd_act.clone();
+            dd_act.connect_selected_notify(move |_| {
+                if let Some(sel) = dd2.selected_item() {
+                    if let Some(s) = sel.downcast_ref::<gtk::StringObject>() {
+                        *store.borrow_mut() = s.string().to_string();
+                    }
+                }
+            });
+        }
+        dd_act.set_tooltip_text(Some(&tr("tb-field-action")));
+        row.add_suffix(&dd_act);
+        // stretch (button width): 1 = normal, 2 = wide, 3/4 = extra wide
+        let s1 = tr("tb-stretch-1");
+        let s2 = tr("tb-stretch-2");
+        let s3 = tr("tb-stretch-3");
+        let s4 = tr("tb-stretch-4");
+        let dd_st = gtk::DropDown::from_strings(&[s1.as_str(), s2.as_str(), s3.as_str(), s4.as_str()]);
+        dd_st.set_valign(gtk::Align::Center);
+        let cur_st = b.stretch.borrow().clamp(1, 4);
+        dd_st.set_selected((cur_st - 1) as u32);
+        dd_st.set_tooltip_text(Some(&tr("tb-stretch-help")));
+        {
+            let store = b.stretch.clone();
+            let dd2 = dd_st.clone();
+            dd_st.connect_selected_notify(move |_| {
+                *store.borrow_mut() = dd2.selected() as i32 + 1;
+            });
+        }
+        row.add_suffix(&dd_st);
+        // reorder + delete
+        for (icon, delta) in [("go-up-symbolic", -1isize), ("go-down-symbolic", 1isize)] {
+            let mv = gtk::Button::builder().icon_name(icon).css_classes(["flat", "circle"]).valign(gtk::Align::Center).build();
+            {
+                let weak = Rc::downgrade(self);
+                mv.connect_clicked(move |_| {
+                    if let Some(c) = weak.upgrade() {
+                        c.move_btn(idx, delta);
+                    }
+                });
+            }
+            row.add_suffix(&mv);
+        }
+        let dup = gtk::Button::builder().icon_name("edit-copy-symbolic").css_classes(["flat", "circle"]).valign(gtk::Align::Center).build();
+        dup.set_tooltip_text(Some(&tr("tb-dup-btn")));
+        {
+            let weak = Rc::downgrade(self);
+            dup.connect_clicked(move |_| {
+                if let Some(c) = weak.upgrade() {
+                    c.dup_btn(idx);
+                }
+            });
+        }
+        row.add_suffix(&dup);
+        let del = gtk::Button::builder().icon_name("user-trash-symbolic").css_classes(["flat", "circle", "destructive"]).valign(gtk::Align::Center).build();
+        {
+            let weak = Rc::downgrade(self);
+            del.connect_clicked(move |_| {
+                if let Some(c) = weak.upgrade() {
+                    c.remove_btn(idx);
+                }
+            });
+        }
+        row.add_suffix(&del);
+        row
+    }
+
+    fn add_btn(self: &Rc<Self>) {
+        self.model.borrow_mut().push(mk_btn("Text", &crate::i18n::tr("tb-new-label"), "F1", 1));
+        self.redraw();
+    }
+
+    fn remove_btn(self: &Rc<Self>, idx: usize) {
+        let mut m = self.model.borrow_mut();
+        if idx < m.len() {
+            m.remove(idx);
+        }
+        drop(m);
+        self.redraw();
+    }
+
+    fn dup_btn(self: &Rc<Self>, idx: usize) {
+        let mut m = self.model.borrow_mut();
+        if idx < m.len() {
+            let src = m[idx].clone();
+            let copy = mk_btn(
+                *src.kind.borrow(),
+                &src.label.borrow(),
+                &src.action.borrow(),
+                *src.stretch.borrow(),
+            );
+            m.insert(idx + 1, copy);
+        }
+        drop(m);
+        self.redraw();
+    }
+
+    fn move_btn(self: &Rc<Self>, idx: usize, delta: isize) {
+        let mut m = self.model.borrow_mut();
+        let target = idx as isize + delta;
+        if target >= 0 && (target as usize) < m.len() {
+            m.swap(idx, target as usize);
+        }
+        drop(m);
+        self.redraw();
+    }
+
+    fn snapshot(&self) -> Vec<Btn> {
+        self.model.borrow().clone()
+    }
+
+    fn replace(self: &Rc<Self>, new: Vec<Btn>) {
+        *self.model.borrow_mut() = new;
+        self.redraw();
+    }
+}
+
+/// Guard the daemon against layouts that make it crash or render broken.
+/// Empty layers panic tiny-dfr ("layer has 0 buttons"); >24 fields break
+/// rendering; unknown actions make the config unloadable.
+fn validate_layers(primary: &[Btn], media: &[Btn]) -> Result<(), String> {
+    if primary.is_empty() || media.is_empty() {
+        return Err(tr("tb-err-empty-layer"));
+    }
+    let used = |l: &[Btn]| -> i32 { l.iter().map(|b| b.stretch.borrow().max(1)).sum() };
+    if used(primary) > 24 || used(media) > 24 {
+        return Err(tr("tb-err-too-many"));
+    }
+    for l in [primary, media] {
+        for (i, b) in l.iter().enumerate() {
+            if b.is_spacer() {
+                continue;
+            }
+            let kind = *b.kind.borrow();
+            let label = b.label.borrow().clone();
+            let action = b.action.borrow().trim().to_string();
+            if action.is_empty() {
+                return Err(format!("{} #{}", tr("tb-err-no-action"), i + 1));
+            }
+            let ok = action.split('+').map(|p| p.trim()).all(|p| !p.is_empty() && ACTION_KEYS.contains(&p));
+            if !ok {
+                return Err(format!("{}: \"{action}\"", tr("tb-err-bad-action")));
+            }
+            if kind == "Time" && label.is_empty() {
+                return Err(format!("{} #{}", tr("tb-err-time-label"), i + 1));
+            }
+            if kind == "Battery" && !matches!(label.as_str(), "percentage" | "icon" | "both") {
+                return Err(tr("tb-err-battery-mode"));
+            }
+        }
+    }
+    Ok(())
 }
 
 pub fn build(state: &Rc<AppState>) -> gtk::Widget {
@@ -200,10 +618,19 @@ pub fn build(state: &Rc<AppState>) -> gtk::Widget {
     let service = get("service");
     let conf_found = get("conf") == "found";
 
-    // read the config directly (world-readable) for the editor model
+    // Editor model. An empty/missing personal conf must NOT show as an empty
+    // editor: the daemon falls back to /usr/share, and so does the editor —
+    // otherwise a careless Apply writes empty layers and panics tiny-dfr.
+    let factory = factory_content();
     let content = std::fs::read_to_string("/etc/tiny-dfr/config.toml").unwrap_or_default();
-    let primary = parse_layer(&content, "PrimaryLayerKeys");
-    let media = parse_layer(&content, "MediaLayerKeys");
+    let mut primary = parse_layer(&content, "PrimaryLayerKeys");
+    let mut media = parse_layer(&content, "MediaLayerKeys");
+    if primary.is_empty() {
+        primary = parse_layer(&factory, "PrimaryLayerKeys");
+    }
+    if media.is_empty() {
+        media = parse_layer(&factory, "MediaLayerKeys");
+    }
     let mld = parse_flag(&content, "MediaLayerDefault").as_deref() == Some("true");
     let dp = parse_flag(&content, "DoublePressSwitchLayers")
         .and_then(|v| v.parse::<i32>().ok())
@@ -253,7 +680,6 @@ pub fn build(state: &Rc<AppState>) -> gtk::Widget {
             glib::Propagation::Proceed
         });
     }
-    r_mld.add_suffix(&info::info_button("tb-media-default-body", false));
     r_mld.add_suffix(&sw);
     g_lay.add(&r_mld);
 
@@ -277,26 +703,62 @@ pub fn build(state: &Rc<AppState>) -> gtk::Widget {
             v.set_text(&format!("{ms} ms"));
         });
     }
-    r_dp.add_suffix(&info::info_button("tb-double-press-body", false));
     r_dp.add_suffix(&dp_val);
     r_dp.add_suffix(&dp_scale);
     g_lay.add(&r_dp);
     outer.append(&g_lay);
 
-    // ---- button editors ----
-    for (title_key, list, body) in [("tb-primary-group", &primary, "tb-primary-body"), ("tb-media-group", &media, "tb-media-body")] {
-        let g = adw::PreferencesGroup::builder()
-            .title(tr(title_key))
-            .description(tr(body))
-            .build();
-        for (i, b) in list.iter().enumerate() {
-            g.add(&btn_row(b, i));
-        }
-        outer.append(&g);
+    // ---- presets ----
+    let g_pr = adw::PreferencesGroup::builder()
+        .title(tr("tb-preset-group"))
+        .description(tr("tb-preset-body"))
+        .build();
+    let r_pr = adw::ActionRow::builder().title(tr("tb-preset-load")).build();
+    let p1 = tr("tb-preset-factory");
+    let p2 = tr("tb-preset-fkeys");
+    let p3 = tr("tb-preset-media");
+    let pdd = gtk::DropDown::from_strings(&[p1.as_str(), p2.as_str(), p3.as_str()]);
+    pdd.set_valign(gtk::Align::Center);
+    let load = gtk::Button::builder().label(tr("tb-preset-load")).valign(gtk::Align::Center).build();
+    r_pr.add_suffix(&load);
+    r_pr.add_suffix(&pdd);
+    g_pr.add(&r_pr);
+    outer.append(&g_pr);
+
+    // ---- button editor header: name every column so nothing must be guessed
+    let hdr = gtk::Box::builder().orientation(gtk::Orientation::Horizontal).spacing(10).build();
+    hdr.set_margin_top(6);
+    hdr.set_halign(gtk::Align::End);
+    for key in ["tb-col-type", "tb-field-display", "tb-field-action", "tb-col-stretch"] {
+        let h = gtk::Label::builder().label(tr(key)).build();
+        h.add_css_class("caption");
+        h.add_css_class("dim-label");
+        hdr.append(&h);
+    }
+    outer.append(&hdr);
+
+    // ---- button editors (full add/remove/reorder) ----
+    let g_primary = adw::PreferencesGroup::builder().description(tr("tb-primary-body")).build();
+    let g_media = adw::PreferencesGroup::builder().description(tr("tb-media-body")).build();
+    let ctl_p = LayerCtl::new(primary, &g_primary, "tb-primary-group");
+    let ctl_m = LayerCtl::new(media, &g_media, "tb-media-group");
+    outer.append(&g_primary);
+    outer.append(&g_media);
+
+    // preset load applies to both editors
+    {
+        let (cp, cm) = (ctl_p.clone(), ctl_m.clone());
+        let stp = state.clone();
+        load.connect_clicked(move |_| {
+            let (p, m) = preset_layers(pdd.selected() as usize);
+            cp.replace(p);
+            cm.replace(m);
+            stp.toast(&tr("tb-preset-loaded"));
+        });
     }
 
     // ---- apply ----
-    let g_ap = adw::PreferencesGroup::builder().title(tr("pw-presets-group")).build();
+    let g_ap = adw::PreferencesGroup::builder().title(tr("tb-done-group")).build();
     let arow = adw::ActionRow::builder()
         .title(tr("tb-apply"))
         .subtitle(tr("tb-apply-body"))
@@ -304,10 +766,12 @@ pub fn build(state: &Rc<AppState>) -> gtk::Widget {
     let apply_btn = gtk::Button::builder().label(tr("pw-apply")).valign(gtk::Align::Center).build();
     apply_btn.add_css_class("suggested-action");
     let stc = state.clone();
-    let (primary_c, media_c) = (primary.clone(), media.clone());
+    let (cp2, cm2) = (ctl_p.clone(), ctl_m.clone());
     let (mld_c, dp_c) = (mld_cell.clone(), dp_cell.clone());
     apply_btn.connect_clicked(move |_| {
         let st2 = stc.clone();
+        let cp2 = cp2.clone();
+        let cm2 = cm2.clone();
         let alert = adw::AlertDialog::builder()
             .title(tr("pw-confirm-title"))
             .body(tr("tb-confirm-body"))
@@ -317,11 +781,16 @@ pub fn build(state: &Rc<AppState>) -> gtk::Widget {
         alert.set_response_appearance("apply", adw::ResponseAppearance::Suggested);
         alert.set_default_response(Some("apply"));
         alert.set_close_response("cancel");
-        let (p, m) = (primary_c.clone(), media_c.clone());
         // snapshot the switches now (Cell isn't Clone; values are Copy)
         let (mld_v, dp_v) = (mld_c.get(), dp_c.get());
         alert.connect_response(None, move |_, resp| {
             if resp != "apply" {
+                return;
+            }
+            let p = cp2.snapshot();
+            let m = cm2.snapshot();
+            if let Err(msg) = validate_layers(&p, &m) {
+                st2.toast(&msg);
                 return;
             }
             let cfg = build_config(mld_v, dp_v, &p, &m);
@@ -340,6 +809,7 @@ pub fn build(state: &Rc<AppState>) -> gtk::Widget {
             let _ = std::fs::remove_file(&tmp);
             if res.ok {
                 st2.toast(&tr("tb-applied"));
+                st2.rebuild_ui();
             } else {
                 let detail = res.error.unwrap_or_else(|| res.stderr.trim().to_string());
                 st2.toast(&format!("{}: {}", tr("pw-apply-failed"), detail));
@@ -361,10 +831,10 @@ pub fn build(state: &Rc<AppState>) -> gtk::Widget {
             }
         }
     });
-    arow.add_suffix(&info::info_button("tb-apply-body", false));
     arow.add_suffix(&apply_btn);
     g_ap.add(&arow);
-    // factory reset: drop the personal conf -> factory layout (/usr/share)
+    // factory reset: LOAD the factory layout into the editor (never a delete —
+    // the helper's reset also copies instead of removing since 0.4.9)
     let r_reset = adw::ActionRow::builder()
         .title(tr("pw-reset"))
         .subtitle(tr("tb-reset-caption"))
@@ -403,19 +873,24 @@ pub fn build(state: &Rc<AppState>) -> gtk::Widget {
 mod tests {
     use super::*;
 
-    const SAMPLE: &str = "MediaLayerDefault = false\nDoublePressSwitchLayers = 200\n\nPrimaryLayerKeys = [\n    { Text = \"F1\",  Action = \"F1\"  },\n    { Text = \"SCEEN\", Action = \"Print\" },\n    { Time = \"%H:%M\", Action = \"Time\", Stretch = 3 },\n]\n\nMediaLayerKeys = [\n    { Icon = \"play_pause\",      Action = \"PlayPause\"   },\n]\n";
+    const SAMPLE: &str = "MediaLayerDefault = false\nDoublePressSwitchLayers = 200\n\nPrimaryLayerKeys = [\n    { Text = \"F1\",  Action = \"F1\"  },\n    { Text = \"SCEEN\", Action = \"Print\" },\n    { Text = \"TTY1\", Action = [ \"LeftCtrl\", \"LeftAlt\", \"F1\" ] },\n    { Stretch = 3 },\n    { Time = \"%H:%M\", Action = \"Time\", Stretch = 3 },\n]\n\nMediaLayerKeys = [\n    { Icon = \"play_pause\",      Action = \"PlayPause\"   },\n]\n";
 
     #[test]
     fn parse_layers_and_flags() {
         let p = parse_layer(SAMPLE, "PrimaryLayerKeys");
-        assert_eq!(p.len(), 3);
+        assert_eq!(p.len(), 5);
         assert_eq!(*p[1].label.borrow(), "SCEEN");
-        assert_eq!(*p[2].action.borrow(), "Time");
-        assert_eq!(p[2].stretch, 3);
-        assert_eq!(p[2].kind, "Time");
+        // combo array joined with " + " for the editor
+        assert_eq!(*p[2].action.borrow(), "LeftCtrl + LeftAlt + F1");
+        // pure Stretch entry = spacer (Text kind, empty label+action)
+        assert!(p[3].is_spacer());
+        assert_eq!(*p[3].stretch.borrow(), 3);
+        assert_eq!(*p[4].action.borrow(), "Time");
+        assert_eq!(*p[4].stretch.borrow(), 3);
+        assert_eq!(*p[4].kind.borrow(), "Time");
         let m = parse_layer(SAMPLE, "MediaLayerKeys");
         assert_eq!(m.len(), 1);
-        assert_eq!(m[0].kind, "Icon");
+        assert_eq!(*m[0].kind.borrow(), "Icon");
         assert_eq!(parse_flag(SAMPLE, "DoublePressSwitchLayers").as_deref(), Some("200"));
         assert_eq!(parse_flag(SAMPLE, "MediaLayerDefault").as_deref(), Some("false"));
     }
@@ -424,9 +899,46 @@ mod tests {
     fn toml_roundtrip() {
         let cfg = build_config(true, 250, &parse_layer(SAMPLE, "PrimaryLayerKeys"), &parse_layer(SAMPLE, "MediaLayerKeys"));
         let p = parse_layer(&cfg, "PrimaryLayerKeys");
-        assert_eq!(p.len(), 3);
+        assert_eq!(p.len(), 5);
         assert_eq!(*p[1].action.borrow(), "Print");
+        assert_eq!(*p[2].action.borrow(), "LeftCtrl + LeftAlt + F1");
+        assert!(p[3].is_spacer());
         assert_eq!(parse_flag(&cfg, "DoublePressSwitchLayers").as_deref(), Some("250"));
         assert_eq!(parse_flag(&cfg, "MediaLayerDefault").as_deref(), Some("true"));
+    }
+
+    #[test]
+    fn validate_blocks_empty_oversized_unknown_actions() {
+        let ok_btn = || mk_btn("Text", "X", "F1", 1);
+        let one = vec![ok_btn()];
+        // empty layer panics tiny-dfr: must never leave the app
+        assert!(validate_layers(&[], &one).is_err());
+        assert!(validate_layers(&one, &[]).is_err());
+        // 25 stretch-units break rendering (>24)
+        let many = (0..25).map(|_| ok_btn()).collect::<Vec<_>>();
+        assert!(validate_layers(&many, &one).is_err());
+        let ok24 = (0..24).map(|_| ok_btn()).collect::<Vec<_>>();
+        assert!(validate_layers(&ok24, &one).is_ok());
+        // unknown action key rejected, valid combo accepted
+        let bad = vec![mk_btn("Text", "X", "Nonsense", 1)];
+        assert!(validate_layers(&bad, &one).is_err());
+        let combo = vec![mk_btn("Text", "TTY1", "LeftCtrl + LeftAlt + F1", 1)];
+        assert!(validate_layers(&combo, &one).is_ok());
+        // battery mode must be one of the three words
+        let bat = vec![mk_btn("Battery", "prozent", "Battery", 1)];
+        assert!(validate_layers(&bat, &one).is_err());
+        let bat2 = vec![mk_btn("Battery", "both", "Battery", 1)];
+        assert!(validate_layers(&bat2, &one).is_ok());
+        // spacer rows never need an action
+        let sp = vec![mk_btn("Text", "", "", 3), ok_btn()];
+        assert!(validate_layers(&sp, &one).is_ok());
+    }
+
+    #[test]
+    fn spacer_toml_has_no_empty_strings() {
+        // Text="" Action="" would render an empty button whose action is
+        // undefined; the daemon form is a bare { Stretch = n }.
+        let b = mk_btn("Text", "", "", 3);
+        assert_eq!(b.toml(), "{ Stretch = 3 }");
     }
 }

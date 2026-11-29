@@ -28,11 +28,16 @@ case "${1:-}" in
     echo "APPLIED service=$(systemctl is-active tiny-dfr 2>/dev/null)"
     ;;
   reset)
-    if [ -f "$CONF" ]; then
-      mv "$CONF" "$CONF.t2center-reset"
-    fi
+    # Reset = load the FACTORY layout into /etc (copy, never delete).
+    # Deleting the personal conf used to leave the daemon with whatever the
+    # app last wrote; an empty layer then panics tiny-dfr ("layer has 0
+    # buttons"). The old personal conf is kept as a backup.
+    FACTORY=/usr/share/tiny-dfr/config.toml
+    [ -f "$FACTORY" ] || { echo "factory config missing: $FACTORY" >&2; exit 4; }
+    [ -f "$CONF" ] && cp "$CONF" "$CONF.t2center-bak"
+    install -m 644 "$FACTORY" "$CONF"
     systemctl restart tiny-dfr 2>/dev/null || true
-    echo "RESET personal conf removed (fallback /usr/share)"
+    echo "RESET factory config loaded (backup: $CONF.t2center-bak)"
     ;;
   *)
     echo "usage: $0 status | set <src.toml> | reset" >&2
