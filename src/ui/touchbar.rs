@@ -231,19 +231,8 @@ fn build_config(mld: bool, dp_ms: i32, primary: &[Btn], media: &[Btn]) -> String
     s
 }
 
-fn kind_label_key(kind: &str) -> &'static str {
+fn kind_help_key(kind: &str) -> &'static str {
     match kind {
-        "Text" => "tb-kind-text",
-        "Icon" => "tb-kind-icon",
-        "Time" => "tb-kind-time",
-        "Battery" => "tb-kind-battery",
-        _ => "tb-kind-spacer",
-    }
-}
-
-fn help_key_for(kind: &str) -> &'static str {
-    match kind {
-        "Text" => "tb-help-text",
         "Icon" => "tb-help-icon",
         "Time" => "tb-help-time",
         "Battery" => "tb-help-battery",
@@ -325,37 +314,49 @@ impl LayerCtl {
     }
 
     fn row_title(b: &Btn, idx: usize) -> String {
-        let n = idx + 1;
-        if b.is_spacer() {
-            return format!("{n} · {}", tr("tb-kind-spacer"));
-        }
-        let v: String = b.label.borrow().chars().take(18).collect();
-        let v = if v.is_empty() { "—".to_string() } else { v };
-        format!("{n} · {} · {}", tr(kind_label_key(&b.kind.borrow())), v)
+        // number only: kind + value are already visible in the columns next
+        // to it, repeating them here wastes space and duplicates content
+        let _ = b;
+        format!("{}", idx + 1)
     }
 
-    /// Column captions as the group's first row: plain captions carrying the
-    /// same tb-col-* CSS classes as the widgets in build_row(), so each one
-    /// sits exactly over its column and widths cannot drift.
+    /// Column captions as the group's first row: disabled placeholder
+    /// widgets of the exact same classes/sizes as the suffixes in build_row(),
+    /// so every caption sits pixel-identical over its column.
     fn build_header(&self) -> adw::ActionRow {
-        let row = adw::ActionRow::builder().build();
+        let row = adw::ActionRow::builder().title("#").build();
         row.add_css_class("tb-head-row");
-        let caption = |key: Option<&str>, cls: &str| {
-            let l = gtk::Label::builder()
-                .label(key.map(tr).unwrap_or_else(|| String::from(" ")))
-                .build();
-            l.add_css_class("caption");
-            l.add_css_class("dim-label");
-            l.add_css_class(cls);
-            row.add_suffix(&l);
+        let ib = info::info_button("tb-help-text", false);
+        ib.add_css_class("tb-col-info");
+        ib.set_sensitive(false);
+        row.add_suffix(&ib);
+        let dd_cell = |key: &str, cls: &str, w: i32| {
+            let d = gtk::DropDown::from_strings(&[tr(key).as_str()]);
+            d.set_valign(gtk::Align::Center);
+            d.set_size_request(w, -1);
+            d.add_css_class(cls);
+            d.set_sensitive(false);
+            row.add_suffix(&d);
         };
-        caption(None, "tb-col-info");
-        caption(Some("tb-col-type"), "tb-col-kind");
-        caption(Some("tb-field-display"), "tb-col-disp");
-        caption(Some("tb-field-action"), "tb-col-act");
-        caption(Some("tb-col-stretch"), "tb-col-str");
-        for _ in 0..4 {
-            caption(None, "tb-col-ico");
+        dd_cell("tb-col-type", "tb-col-kind", 86);
+        let e = gtk::Entry::builder()
+            .text(tr("tb-field-display"))
+            .valign(gtk::Align::Center)
+            .build();
+        e.set_size_request(110, -1);
+        e.add_css_class("tb-col-disp");
+        e.set_sensitive(false);
+        row.add_suffix(&e);
+        dd_cell("tb-field-action", "tb-col-act", 112);
+        dd_cell("tb-col-stretch", "tb-col-str", 92);
+        for icon in ["go-up-symbolic", "go-down-symbolic", "edit-copy-symbolic", "user-trash-symbolic"] {
+            let mv = gtk::Button::builder()
+                .icon_name(icon)
+                .css_classes(["flat", "circle", "tb-col-ico"])
+                .valign(gtk::Align::Center)
+                .sensitive(false)
+                .build();
+            row.add_suffix(&mv);
         }
         row
     }
@@ -397,7 +398,8 @@ impl LayerCtl {
 
     fn build_row(self: &Rc<Self>, b: Btn, idx: usize) -> adw::ActionRow {
         let row = adw::ActionRow::builder().title(Self::row_title(&b, idx)).build();
-        let ib = info::info_button(help_key_for(&b.kind.borrow()), false);
+        // per-kind help popover (what this kind of button means / allows)
+        let ib = info::info_button(kind_help_key(&b.kind.borrow()), false);
         ib.add_css_class("tb-col-info");
         row.add_suffix(&ib);
         // kind dropdown
@@ -407,6 +409,7 @@ impl LayerCtl {
         let kl3 = tr("tb-kind-battery");
         let dd = gtk::DropDown::from_strings(&[kl0.as_str(), kl1.as_str(), kl2.as_str(), kl3.as_str()]);
         dd.set_valign(gtk::Align::Center);
+        dd.set_size_request(86, -1);
         dd.add_css_class("tb-col-kind");
         if let Some(pos) = KINDS.iter().position(|k| *k == *b.kind.borrow()) {
             dd.set_selected(pos as u32);
@@ -431,10 +434,10 @@ impl LayerCtl {
         if kind_now == "Text" {
             let lbl = gtk::Entry::builder()
                 .text(b.label.borrow().as_str())
-                .width_chars(10)
                 .valign(gtk::Align::Center)
                 .placeholder_text(tr("tb-ph-text"))
                 .build();
+            lbl.set_size_request(110, -1);
             lbl.set_tooltip_text(Some(&tr("tb-field-display")));
             lbl.add_css_class("tb-col-disp");
             {
@@ -454,6 +457,7 @@ impl LayerCtl {
             let strs: Vec<&str> = opts.iter().map(|s| s.as_str()).collect();
             let dd_disp = gtk::DropDown::from_strings(&strs);
             dd_disp.set_valign(gtk::Align::Center);
+            dd_disp.set_size_request(110, -1);
             if let Some(pos) = opts.iter().position(|o| *o == *b.label.borrow()) {
                 dd_disp.set_selected(pos as u32);
             }
@@ -482,6 +486,7 @@ impl LayerCtl {
         let astrs: Vec<&str> = aopts.iter().map(|s| s.as_str()).collect();
         let dd_act = gtk::DropDown::from_strings(&astrs);
         dd_act.set_valign(gtk::Align::Center);
+        dd_act.set_size_request(112, -1);
         dd_act.set_enable_search(true);
         if let Some(pos) = aopts.iter().position(|o| *o == *b.action.borrow()) {
             dd_act.set_selected(pos as u32);
@@ -507,6 +512,7 @@ impl LayerCtl {
         let s4 = tr("tb-stretch-4");
         let dd_st = gtk::DropDown::from_strings(&[s1.as_str(), s2.as_str(), s3.as_str(), s4.as_str()]);
         dd_st.set_valign(gtk::Align::Center);
+        dd_st.set_size_request(92, -1);
         let cur_st = b.stretch.borrow().clamp(1, 4);
         dd_st.set_selected((cur_st - 1) as u32);
         dd_st.set_tooltip_text(Some(&tr("tb-stretch-help")));
