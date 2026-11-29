@@ -10,6 +10,11 @@
     <message>Authentication is required to change CPU power limits</message>
     <message xml:lang="de">Authentifizierung ist erforderlich, um CPU-Leistungsgrenzen zu ändern</message>
     <annotate key="org.freedesktop.policykit.exec.path">/usr/local/lib/t2center/helpers/t2center-power-apply.sh</annotate>
+    <defaults>
+      <allow_any>auth_admin</allow_any>
+      <allow_inactive>auth_admin</allow_inactive>
+      <allow_active>auth_admin_keep</allow_active>
+    </defaults>
     <annotate key="org.freedesktop.policykit.exec.allow_gui">true</annotate>
   </action>
   <action id="de.t2center.App.fan-apply">
@@ -18,6 +23,11 @@
     <message>Authentication is required to change fan control settings</message>
     <message xml:lang="de">Authentifizierung ist erforderlich, um die Lüftersteuerung zu ändern</message>
     <annotate key="org.freedesktop.policykit.exec.path">/usr/local/lib/t2center/helpers/t2center-fan-apply.sh</annotate>
+    <defaults>
+      <allow_any>auth_admin</allow_any>
+      <allow_inactive>auth_admin</allow_inactive>
+      <allow_active>auth_admin_keep</allow_active>
+    </defaults>
     <annotate key="org.freedesktop.policykit.exec.allow_gui">true</annotate>
   </action>
   <action id="de.t2center.App.touchbar-apply">
@@ -25,6 +35,11 @@
     <description xml:lang="de">Touch-Bar-Belegung in T2 Center anwenden</description>
     <message>Authentication is required to change the Touch Bar configuration</message>
     <message xml:lang="de">Authentifizierung ist erforderlich, um die Touch-Bar-Konfiguration zu ändern</message>
+    <defaults>
+      <allow_any>auth_admin</allow_any>
+      <allow_inactive>auth_admin</allow_inactive>
+      <allow_active>auth_admin_keep</allow_active>
+    </defaults>
     <annotate key="org.freedesktop.policykit.exec.allow_gui">true</annotate>
     <annotate key="org.freedesktop.policykit.exec.path">/usr/local/lib/t2center/helpers/t2center-touchbar-apply.sh</annotate>
   </action>
@@ -33,6 +48,11 @@
     <description xml:lang="de">AMD-dGPU in T2 Center aktivieren oder deaktivieren</description>
     <message>Authentication is required to change the discrete GPU setting</message>
     <message xml:lang="de">Authentifizierung ist erforderlich, um die diskrete Grafikkarte umzuschalten</message>
+    <defaults>
+      <allow_any>auth_admin</allow_any>
+      <allow_inactive>auth_admin</allow_inactive>
+      <allow_active>auth_admin_keep</allow_active>
+    </defaults>
     <annotate key="org.freedesktop.policykit.exec.allow_gui">true</annotate>
     <annotate key="org.freedesktop.policykit.exec.path">/usr/local/lib/t2center/helpers/t2center-gpu-apply.sh</annotate>
   </action>
