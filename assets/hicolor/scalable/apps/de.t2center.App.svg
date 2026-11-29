@@ -1,24 +1,23 @@
 <svg xmlns="http://www.w3.org/2000/svg" width="128" height="128" viewBox="0 0 128 128">
-  <!-- T2 Center app icon: bitten pear (Apple-parody) with a "2" -->
-  <defs>
-    <mask id="bite">
-      <rect width="128" height="128" fill="#fff"/>
-      <circle cx="85" cy="68" r="12" fill="#000"/>
-    </mask>
-  </defs>
-  <rect x="6" y="6" width="116" height="116" rx="26" fill="#23272b"/>
-  <!-- stem -->
-  <path d="M 62 44 C 60 34 62 26 68 21" fill="none" stroke="#2f9e6e" stroke-width="6" stroke-linecap="round"/>
-  <!-- leaf -->
-  <path d="M 67 27 C 76 18 89 18 92 24 C 86 32 75 33 67 30 Z" fill="#2f9e6e"/>
-  <!-- pear body with one clean circular bite -->
-  <path d="M 64 42
-           C 54 50 45 64 45 80
-           C 45 99 53 113 64 113
-           C 76 113 85 100 85 80
-           C 85 64 76 50 64 42 Z"
-        fill="#37b57f" mask="url(#bite)"/>
-  <!-- inner "2" -->
-  <path d="M 50 80 C 50 70 56 65 63 65 C 70 65 75 70 75 76 C 75 82 68 89 57 101 L 76 101"
-        fill="none" stroke="#f2efe6" stroke-width="7.5" stroke-linecap="round" stroke-linejoin="round"/>
+ <path d="M 64 46 C 62 36 62 28 67 21" fill="none" stroke="#8a5a3b" stroke-width="6.5" stroke-linecap="round"/>
+ <path d="M 66 34 C 74 20 92 17 99 24 C 94 37 79 42 67 39 Z" fill="#3aa96d"/>
+ <path d="M 64 46
+ C 60 38 50 34 42 38
+ C 30 43 24 58 25 74
+ C 26 94 38 114 54 116
+ C 58 116.5 61 115 64 115
+ C 67 115 70 116.5 74 116
+ C 90 114 102 94 103 74
+ C 104 58 98 43 86 38
+ C 78 34 68 38 64 46 Z" fill="#2b2b2b"/>
+ <path d="M 50 68 C 41 78 40 96 47 107 C 53 114 60 115.5 64 115.5 C 68 115.5 75 114 81 107 C 88 96 87 78 78 68 C 71 61 57 61 50 68 Z" fill="#f4f4f4"/>
+ <circle cx="52" cy="60" r="6.5" fill="#f4f4f4"/>
+ <circle cx="76" cy="60" r="6.5" fill="#f4f4f4"/>
+ <circle cx="53" cy="61" r="3" fill="#2b2b2b"/>
+ <circle cx="75" cy="61" r="3" fill="#2b2b2b"/>
+ <path d="M 64 66 L 74 74 L 64 86 L 54 74 Z" fill="#f5c518"/>
+ <path d="M 54 74 L 74 74" stroke="#d9a510" stroke-width="2" stroke-linecap="round"/>
+ <!-- tux feet at the apple bottom -->
+ <path d="M 46 114 L 58 110 L 58 118 C 54 119.5 49 118 46 116 Z" fill="#f5c518"/>
+ <path d="M 82 114 L 70 110 L 70 118 C 74 119.5 79 118 82 116 Z" fill="#f5c518"/>
 </svg>

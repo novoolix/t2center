@@ -11,10 +11,13 @@ pub fn helper_path(name: &str) -> Option<String> {
     if p.exists() {
         return Some(p.to_string_lossy().into_owned());
     }
-    // dev: helpers/ next to the crate root (cwd during cargo run / tests)
+    // dev: helpers/ next to the crate root (cwd during cargo run / tests).
+    // MUST be absolute: pkexec refuses relative program paths.
     let dev = std::path::Path::new("helpers").join(name);
     if dev.exists() {
-        return Some(dev.to_string_lossy().into_owned());
+        if let Ok(abs) = std::fs::canonicalize(&dev) {
+            return Some(abs.to_string_lossy().into_owned());
+        }
     }
     // dev: relative to the executable (target/debug -> ../../helpers)
     if let Ok(exe) = std::env::current_exe() {
