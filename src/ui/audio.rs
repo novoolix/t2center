@@ -543,14 +543,26 @@ pub fn build(state: &Rc<AppState>) -> gtk::Widget {
     {
         let st2 = state.clone();
         b_reset.connect_clicked(move |_| {
-            let Some(dir) = crate::privexec::helper_path("t2center-power-apply.sh")
-                .and_then(|h| std::path::Path::new(&h).parent().map(|p| p.to_path_buf())) else {
+            // factory snapshot locations, in order: installed
+            // (/usr/local/lib/t2center/factory, next to helpers/), dev CWD
+            // (repo run from its root), dev relative to the binary
+            // (target/debug -> ../../factory).
+            let mut candidates: Vec<PathBuf> = Vec::new();
+            if let Some(dir) = crate::privexec::helper_path("t2center-power-apply.sh")
+                .and_then(|h| std::path::Path::new(&h).parent().map(|p| p.to_path_buf()))
+            {
+                candidates.push(dir.join("../factory/10-t2_161_speakers.conf"));
+            }
+            candidates.push(PathBuf::from("factory/10-t2_161_speakers.conf"));
+            if let Ok(exe) = std::env::current_exe() {
+                if let Some(dir) = exe.parent().and_then(|p| p.parent()).and_then(|p| p.parent()) {
+                    candidates.push(dir.join("factory/10-t2_161_speakers.conf"));
+                }
+            }
+            let Some(src) = candidates.iter().find(|p| p.exists()).cloned() else {
                 st2.toast(&format!("{}: factory", tr("pw-apply-failed")));
                 return;
             };
-            // installed layout: /usr/local/lib/t2center/helpers -> factory at ../factory
-            // dev layout:    helpers/ -> factory/ next to it
-            let src = dir.join("../factory/10-t2_161_speakers.conf");
             let dst = match conf_path() { Some(p) => p, None => { st2.toast(&format!("{}: conf", tr("pw-apply-failed"))); return; } };
             if let Err(e) = std::fs::copy(&src, &dst) {
                 st2.toast(&format!("{}: {e}", tr("pw-apply-failed")));
