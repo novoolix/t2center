@@ -318,10 +318,37 @@ fn write_conf_and_restart(store: &HashMap<String, f64>, content: &str) -> Result
         .args(["--user", "restart", "pipewire", "wireplumber"])
         .output()
         .map_err(|e| e.to_string())?;
-    if out.status.success() {
-        Ok(())
-    } else {
-        Err(String::from_utf8_lossy(&out.stderr).trim().to_string())
+    if !out.status.success() {
+        return Err(String::from_utf8_lossy(&out.stderr).trim().to_string());
+    }
+    ensure_dsp_default();
+    Ok(())
+}
+
+/// On T2 the built-in speakers only play through the DSP filter chain (raw
+/// ALSA sink is silent). After a PipeWire/WirePlumber restart the saved
+/// default may come back as the raw sink — re-assert the DSP sink then.
+/// Returns Some(true) if the DSP sink became/kept the default, Some(false)
+/// if no DSP sink appeared within the timeout, None if nothing changed.
+pub fn ensure_dsp_default() -> Option<bool> {
+    let deadline = std::time::Instant::now() + std::time::Duration::from_secs(5);
+    loop {
+        if let Some(status) = wpctl_status() {
+            let (_id, name, sinks) = parse_wpctl_sinks(&status);
+            if let Some((dsp_id, _)) = sinks.iter().find(|(_, n)| n.to_lowercase().contains("dsp")) {
+                if name.map(|n| n.to_lowercase().contains("dsp")).unwrap_or(false) {
+                    return Some(true);
+                }
+                let _ = std::process::Command::new("wpctl")
+                    .args(["set-default", &dsp_id.to_string()])
+                    .output();
+                return Some(true);
+            }
+        }
+        if std::time::Instant::now() >= deadline {
+            return Some(false);
+        }
+        std::thread::sleep(std::time::Duration::from_millis(400));
     }
 }
 
@@ -531,7 +558,10 @@ pub fn build(state: &Rc<AppState>) -> gtk::Widget {
             }
             let out = std::process::Command::new("systemctl").args(["--user", "restart", "pipewire", "wireplumber"]).output();
             match out {
-                Ok(o) if o.status.success() => st2.toast(&tr("pw-reset-applied")),
+                Ok(o) if o.status.success() => {
+                    ensure_dsp_default();
+                    st2.toast(&tr("pw-reset-applied"));
+                }
                 Ok(o) => st2.toast(&format!("{}: {}", tr("pw-apply-failed"), String::from_utf8_lossy(&o.stderr).trim())),
                 Err(e) => st2.toast(&format!("{}: {e}", tr("pw-apply-failed"))),
             }
