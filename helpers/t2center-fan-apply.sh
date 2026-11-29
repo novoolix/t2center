@@ -43,7 +43,7 @@ case "$CMD" in
     ;;
   preset)
     case "${2:-}" in
-      quiet)    write_conf 60 80 logarithmic false 60 80 logarithmic false ;;
+      quiet)    write_conf 70 95 logarithmic false 70 95 logarithmic false ;;
       standard) write_conf 65 85 logarithmic false 65 85 logarithmic false ;;
       full)     write_conf 50 70 linear true    50 70 linear true ;;
       *) echo "usage: $0 preset <quiet|standard|full>" >&2; exit 2 ;;

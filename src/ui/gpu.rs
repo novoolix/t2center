@@ -82,14 +82,18 @@ fn offer_reboot(state: &Rc<AppState>) {
     {
         let st = st.clone();
         alert.connect_response(None, move |_, resp| {
-            if resp != "reboot" {
-                return;
-            }
-            reboot_via_logind(&st);
-        });
+        eprintln!("[T2R] reboot-dialog response={resp}");
+        if resp != "reboot" {
+            return;
+        }
+        reboot_via_logind(&st);
+    });
     }
     if let Some(win) = state.window.borrow().as_ref() {
+        eprintln!("[T2R] reboot dialog presented");
         alert.present(Some(win));
+    } else {
+        eprintln!("[T2R] ERROR: no window ref for reboot dialog");
     }
 }
 
@@ -97,6 +101,7 @@ fn reboot_via_logind(st: &Rc<AppState>) {
     let conn = match gtk::gio::bus_get_sync(gtk::gio::BusType::System, gtk::gio::Cancellable::NONE) {
         Ok(c) => c,
         Err(e) => {
+            eprintln!("[T2R] system bus connect failed: {e}");
             st.toast(&format!("{}: {}", tr("gpu-reboot-failed"), e));
             return;
         }
