@@ -39,8 +39,13 @@ case "${1:-}" in
     systemctl restart tiny-dfr 2>/dev/null || true
     echo "RESET factory config loaded (backup: $CONF.t2center-bak)"
     ;;
+  restart)
+    # Emergency restart of the daemon (e.g. bar black/frozen). Config untouched.
+    systemctl restart tiny-dfr
+    echo "RESTARTED service=$(systemctl is-active tiny-dfr 2>/dev/null)"
+    ;;
   *)
-    echo "usage: $0 status | set <src.toml> | reset" >&2
+    echo "usage: $0 status | set <src.toml> | reset | restart" >&2
     exit 2
     ;;
 esac

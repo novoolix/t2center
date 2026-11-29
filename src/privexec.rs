@@ -7,6 +7,18 @@ use std::process::Command;
 /// Where helpers live (installed location; dev fallback to the repo copy).
 pub fn helper_path(name: &str) -> Option<String> {
     const INSTALLED: &str = "/usr/local/lib/t2center/helpers";
+    // dev builds (run from target/) MUST prefer the repo helper: the installed
+    // one may predate the feature being tested (e.g. the touchbar restart verb).
+    let from_exe = std::env::current_exe()
+        .ok()
+        .and_then(|exe| exe.parent().and_then(|p| p.parent()).and_then(|p| p.parent()).map(|d| d.join("helpers").join(name)));
+    if let Some(dev) = from_exe.as_ref().filter(|p| p.exists()) {
+        if let Some(devdir) = dev.parent() {
+            if devdir.to_string_lossy().contains("/target/") {
+                return Some(dev.to_string_lossy().into_owned());
+            }
+        }
+    }
     let p = std::path::Path::new(INSTALLED).join(name);
     if p.exists() {
         return Some(p.to_string_lossy().into_owned());
@@ -20,13 +32,8 @@ pub fn helper_path(name: &str) -> Option<String> {
         }
     }
     // dev: relative to the executable (target/debug -> ../../helpers)
-    if let Ok(exe) = std::env::current_exe() {
-        if let Some(dir) = exe.parent().and_then(|p| p.parent()).and_then(|p| p.parent()) {
-            let dev = dir.join("helpers").join(name);
-            if dev.exists() {
-                return Some(dev.to_string_lossy().into_owned());
-            }
-        }
+    if let Some(dev) = from_exe.as_ref().filter(|p| p.exists()) {
+        return Some(dev.to_string_lossy().into_owned());
     }
     None
 }

@@ -639,6 +639,25 @@ pub fn build(state: &Rc<AppState>) -> gtk::Widget {
     if media.is_empty() {
         media = parse_layer(&factory, "MediaLayerKeys");
     }
+    // QA hook (env-only): patch the model before display, e.g.
+    // T2CENTER_TB_PATCH="p:0:Text:HELLO:F1:2" (layer idx kind label action stretch)
+    if let Ok(spec) = std::env::var("T2CENTER_TB_PATCH") {
+        let parts: Vec<String> = spec.split(':').map(String::from).collect();
+        if parts.len() == 6 {
+            let idx: usize = parts[1].parse().unwrap_or(0);
+            let list = if parts[0] == "p" { &mut primary } else { &mut media };
+            if idx < list.len() {
+                let stretch: i32 = parts[5].parse().unwrap_or(1).clamp(1, 4);
+                let kind: &'static str = match parts[2].as_str() {
+                    "Icon" => "Icon",
+                    "Time" => "Time",
+                    "Battery" => "Battery",
+                    _ => "Text",
+                };
+                list[idx] = mk_btn(kind, &parts[3], &parts[4], stretch);
+            }
+        }
+    }
     let mld = parse_flag(&content, "MediaLayerDefault").as_deref() == Some("true");
     let dp = parse_flag(&content, "DoublePressSwitchLayers")
         .and_then(|v| v.parse::<i32>().ok())
@@ -791,6 +810,11 @@ pub fn build(state: &Rc<AppState>) -> gtk::Widget {
                 return;
             }
             let cfg = build_config(mld_v, dp_v, &p, &m);
+            // QA hook (env-only): dump the generated config before the helper
+            // so the model→config path is testable without root.
+            if let Ok(d) = std::env::var("T2CENTER_TB_DUMP") {
+                let _ = std::fs::write(d, &cfg);
+            }
             let tmp = match std::env::temp_dir().canonicalize() {
                 Ok(d) => d.join(format!("t2center-touchbar-{}.toml", std::process::id())),
                 Err(_) => std::env::temp_dir().join(format!("t2center-touchbar-{}.toml", std::process::id())),
@@ -854,6 +878,28 @@ pub fn build(state: &Rc<AppState>) -> gtk::Widget {
     r_reset.add_suffix(&info::info_button("pw-reset-body", true));
     r_reset.add_suffix(&b_reset);
     g_ap.add(&r_reset);
+    // emergency: restart the tiny-dfr daemon without touching the config
+    // (fixes a black/frozen bar after a bad layout or daemon hiccup)
+    let r_rs = adw::ActionRow::builder()
+        .title(tr("tb-restart-svc"))
+        .subtitle(tr("tb-restart-svc-body"))
+        .build();
+    let b_rs = gtk::Button::builder().label(tr("tb-restart-svc-btn")).valign(gtk::Align::Center).build();
+    {
+        let st2 = state.clone();
+        b_rs.connect_clicked(move |_| {
+            let res = privexec::run_helper("t2center-touchbar-apply.sh", &["restart"]);
+            if res.ok {
+                st2.toast(&tr("tb-restart-svc-done"));
+                st2.rebuild_ui();
+            } else {
+                let detail = res.error.unwrap_or_else(|| res.stderr.trim().to_string());
+                st2.toast(&format!("{}: {}", tr("pw-apply-failed"), detail));
+            }
+        });
+    }
+    r_rs.add_suffix(&b_rs);
+    g_ap.add(&r_rs);
     outer.append(&g_ap);
 
     if std::env::var("T2CENTER_TEST_APPLY").as_deref() == Ok("touchbar") {
