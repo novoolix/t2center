@@ -105,7 +105,7 @@ ad-band-ratio-body = "频段压缩强度（1:n；越高越强）。"
 ad-band-mute = "静音该频段"
 ad-band-mute-body = "完全跳过该频段。"
 ad-apply = "应用 DSP 设置"
-ad-apply-body = "重写 PipeWire DSP 配置（带备份）并重启音频服务器 — 音频可能短暂中断。"
+ad-apply-body = "重写 PipeWire DSP 配置（带备份）并即时生效 — 无需重启音频服务器，播放不中断。"
 ad-applied = "DSP 设置已应用 — 音频服务器已重启"
 
 # reset+advisories

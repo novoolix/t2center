@@ -105,7 +105,7 @@ ad-band-ratio-body = "बैंड कितना संपीड़ित (1:n
 ad-band-mute = "बैंड म्यूट"
 ad-band-mute-body = "इस बैंड को पूर्णतः छोड़ें।"
 ad-apply = "DSP सेटिंग्स लागू करें"
-ad-apply-body = "PipeWire DSP conf पुनःलिखता है (बैकअप सहित) व सर्वर रीस्टार्ट — क्षणिक बाधा।"
+ad-apply-body = "PipeWire DSP conf पुनःलिखता है (बैकअप सहित) व तुरंत लागू — कोई रीस्टार्ट नहीं, प्लेबैक जारी।"
 ad-applied = "DSP सेटिंग्स लागू — सर्वर पुनःआरंभ"
 
 # reset+advisories

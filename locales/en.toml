@@ -235,7 +235,7 @@ ad-band-ratio-body = "How hard the band is compressed (1:n; higher = stronger)."
 ad-band-mute = "Mute band"
 ad-band-mute-body = "Skip processing for this band entirely."
 ad-apply = "Apply DSP settings"
-ad-apply-body = "Rewrites the PipeWire DSP conf (with backup) and restarts the audio server — audio may glitch for a second."
+ad-apply-body = "Rewrites the PipeWire DSP conf (with backup) and applies instantly in the running session — no audio server restart, streams keep playing."
 ad-applied = "DSP settings applied — audio server restarted"
 
 # reset+advisories

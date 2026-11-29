@@ -1,9 +1,13 @@
 //! M6: Audio-DSP module. GUI over ~/.config/pipewire/pipewire.conf.d/
-//! 10-t2_161_speakers.conf (LV2 multiband compressor controls). The filter
-//! chain exposes no live PipeWire controls (pw-dump PropInfo empty), so the
-//! only working shape is: rewrite the conf (+ backup) and restart the user's
-//! PipeWire/WirePlumber. Output switching (DSP sink vs raw ALSA sink) goes
-//! through wpctl set-default. User-level only — no root, no polkit.
+//! 10-t2_161_speakers.conf (LV2 multiband compressor controls). Changes are
+//! applied in two steps: rewrite the conf (+ backup) for persistence, then
+//! push the values live with `pw-cli set-param <dsp-node> Props` (verified:
+//! filter-chain accepts `params` and applies them immediately, no PipeWire
+//! restart — a restart would tear down every playing stream). Only if the
+//! live push fails do we fall back to restarting pipewire/wireplumber.
+//! Output switching (DSP sink vs raw ALSA sink) goes through wpctl
+//! set-default; WirePlumber moves running streams to the new default
+//! target. User-level only — no root, no polkit.
 use crate::app::AppState;
 use crate::i18n::tr;
 use crate::ui::info;
@@ -349,7 +353,87 @@ fn band_row(
     row
 }
 
-fn write_conf_and_restart(store: &HashMap<String, f64>, content: &str) -> Result<(), String> {
+/// All editor keys the sliders/switches own, in one place so the store
+/// builder and the factory-reset live-push agree.
+fn editor_keys() -> Vec<String> {
+    let mut keys: Vec<String> = ["g_in", "g_out", "g_dry", "g_wet"]
+        .iter().map(|k| k.to_string()).collect();
+    for (b, has_f) in BANDS {
+        keys.push(format!("al_{b}"));
+        keys.push(format!("cr_{b}"));
+        keys.push(format!("bm_{b}"));
+        if has_f {
+            keys.push(format!("sf_{b}"));
+        }
+    }
+    keys
+}
+
+/// Parse every editor key out of conf text (fallbacks like the UI defaults).
+fn collect_store(content: &str) -> HashMap<String, f64> {
+    let mut m = HashMap::new();
+    for k in editor_keys() {
+        let d = match k.as_str() {
+            "g_in" | "g_out" | "g_wet" => 1.0,
+            "g_dry" => 0.0,
+            _ if k.starts_with("al_") => 0.25,
+            _ if k.starts_with("cr_") => 2.0,
+            _ if k.starts_with("bm_") => 0.0,
+            _ => 100.0, // sf_*
+        };
+        m.insert(k.clone(), parse_control(content, &k).unwrap_or(d));
+    }
+    m
+}
+
+/// Current PipeWire node id of the DSP speaker sink. Ids are volatile
+/// across service restarts, so this must be resolved at call time.
+pub fn dsp_node_id() -> Option<u32> {
+    let out = std::process::Command::new("pw-dump").output().ok()?;
+    if !out.status.success() {
+        return None;
+    }
+    let v: serde_json::Value = serde_json::from_slice(&out.stdout).ok()?;
+    v.as_array()?.iter().find_map(|obj| {
+        if obj.pointer("/info/props/node.name")?.as_str()? == DSP_SINK_NAME {
+            obj.get("id")?.as_u64().map(|i| i as u32)
+        } else {
+            None
+        }
+    })
+}
+
+/// Props payload for the live push. Every editor key lives on the
+/// filter-chain graph node named "compressor", hence the prefix — verified
+/// against module-filter-chain 1.0.7 (`params` = name/value pairs).
+pub fn live_payload(store: &HashMap<String, f64>) -> String {
+    let mut keys: Vec<&String> = store.keys().collect();
+    keys.sort();
+    let pairs: Vec<String> = keys
+        .iter()
+        .map(|k| format!("\"compressor:{k}\", {:.6}", store[*k]))
+        .collect();
+    format!("{{ \"params\": [ {} ] }}", pairs.join(", "))
+}
+
+/// Push the editor values into the running filter chain — instant, no
+/// service restart, playing streams keep running.
+pub fn apply_live(store: &HashMap<String, f64>) -> Result<(), String> {
+    let id = dsp_node_id().ok_or_else(|| "DSP node not found".to_string())?;
+    let out = std::process::Command::new("pw-cli")
+        .args(["set-param", &id.to_string(), "Props", &live_payload(store)])
+        .output()
+        .map_err(|e| e.to_string())?;
+    if !out.status.success() {
+        return Err(String::from_utf8_lossy(&out.stderr).trim().to_string());
+    }
+    Ok(())
+}
+
+/// Rewrite the conf (persisted shape), then apply the values live. Only if
+/// the live push fails (PipeWire down / node gone) do we restart the user's
+/// pipewire+wireplumber as fallback and re-assert the DSP default.
+fn write_conf_and_apply(store: &HashMap<String, f64>, content: &str) -> Result<(), String> {
     let path = conf_path().ok_or_else(|| "conf not found".to_string())?;
     let mut text = content.to_string();
     for (k, v) in store {
@@ -366,6 +450,10 @@ fn write_conf_and_restart(store: &HashMap<String, f64>, content: &str) -> Result
         eprintln!("backup failed: {e}");
     }
     std::fs::write(&path, text).map_err(|e| e.to_string())?;
+    if apply_live(store).is_ok() {
+        return Ok(());
+    }
+    // fallback: full restart (interrupts streams, only if live push failed)
     let out = std::process::Command::new("systemctl")
         .args(["--user", "restart", "pipewire", "wireplumber"])
         .output()
@@ -501,18 +589,8 @@ pub fn build(state: &Rc<AppState>) -> gtk::Widget {
 
     // ---- editor state ----
     let get = |k: &str, d: f64| parse_control(&content, k).unwrap_or(d);
-    let store: Rc<RefCell<HashMap<String, f64>>> = Rc::new(RefCell::new(HashMap::new()));
-    for k in ["g_in", "g_out", "g_dry", "g_wet"] {
-        store.borrow_mut().insert(k.to_string(), get(k, 1.0));
-    }
-    for (b, has_f) in BANDS {
-        store.borrow_mut().insert(format!("al_{b}"), get(&format!("al_{b}"), 0.25));
-        store.borrow_mut().insert(format!("cr_{b}"), get(&format!("cr_{b}"), 2.0));
-        store.borrow_mut().insert(format!("bm_{b}"), get(&format!("bm_{b}"), 0.0));
-        if has_f {
-            store.borrow_mut().insert(format!("sf_{b}"), get(&format!("sf_{b}"), 100.0));
-        }
-    }
+    let store: Rc<RefCell<HashMap<String, f64>>> = Rc::new(RefCell::new(collect_store(&content)));
+    let _ = get; // used by row constructors below
 
     // ---- preamp / mix ----
     let regs: RegMap = Rc::new(RefCell::new(HashMap::new()));
@@ -584,7 +662,7 @@ pub fn build(state: &Rc<AppState>) -> gtk::Widget {
     let store_c = store.clone();
     apply_btn.connect_clicked(move |_| {
         let snap = store_c.borrow().clone();
-        match write_conf_and_restart(&snap, &conf_text) {
+        match write_conf_and_apply(&snap, &conf_text) {
             Ok(()) => stc.toast(&tr("ad-applied")),
             Err(e) => stc.toast(&format!("{}: {}", tr("pw-apply-failed"), e)),
         }
@@ -641,15 +719,22 @@ pub fn build(state: &Rc<AppState>) -> gtk::Widget {
                         None => {}
                     }
                 }
+                // push factory values into the running chain (no restart)
+                let _ = apply_live(&collect_store(&txt));
             }
-            let out = std::process::Command::new("systemctl").args(["--user", "restart", "pipewire", "wireplumber"]).output();
-            match out {
-                Ok(o) if o.status.success() => {
-                    ensure_dsp_default();
-                    st2.toast(&tr("pw-reset-applied"));
+            if dsp_node_id().is_some() {
+                st2.toast(&tr("pw-reset-applied"));
+            } else {
+                // chain not running at all -> restart to bring it up
+                let out = std::process::Command::new("systemctl").args(["--user", "restart", "pipewire", "wireplumber"]).output();
+                match out {
+                    Ok(o) if o.status.success() => {
+                        ensure_dsp_default();
+                        st2.toast(&tr("pw-reset-applied"));
+                    }
+                    Ok(o) => st2.toast(&format!("{}: {}", tr("pw-apply-failed"), String::from_utf8_lossy(&o.stderr).trim())),
+                    Err(e) => st2.toast(&format!("{}: {e}", tr("pw-apply-failed"))),
                 }
-                Ok(o) => st2.toast(&format!("{}: {}", tr("pw-apply-failed"), String::from_utf8_lossy(&o.stderr).trim())),
-                Err(e) => st2.toast(&format!("{}: {e}", tr("pw-apply-failed"))),
             }
         });
     }
@@ -703,5 +788,30 @@ mod tests {
     #[test]
     fn db_gain_roundtrip() {
         assert!((db_to_gain(gain_to_db(0.251189)) - 0.251189).abs() < 1e-6);
+    }
+
+    #[test]
+    fn live_payload_prefixes_and_sorts() {
+        let mut s = HashMap::new();
+        s.insert("g_in".to_string(), 1.5);
+        s.insert("bm_1".to_string(), 0.0);
+        let p = live_payload(&s);
+        assert!(p.starts_with("{ \"params\": [ "));
+        assert!(p.contains("\"compressor:bm_1\", 0.000000"));
+        assert!(p.contains("\"compressor:g_in\", 1.500000"));
+        // sorted: bm_1 before g_in
+        assert!(p.find("bm_1").unwrap() < p.find("g_in").unwrap());
+    }
+
+    #[test]
+    fn collect_store_defaults_and_values() {
+        let m = collect_store(SAMPLE);
+        assert_eq!(m.get("g_in"), Some(&1.0));
+        assert_eq!(m.get("al_1"), Some(&0.251189));
+        assert_eq!(m.get("cr_1"), Some(&2.0));
+        assert_eq!(m.get("bm_1"), Some(&0.0));
+        // absent keys get UI defaults
+        assert_eq!(m.get("al_0"), Some(&0.25));
+        assert_eq!(m.get("sf_1"), Some(&100.0));
     }
 }

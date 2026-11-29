@@ -105,7 +105,7 @@ ad-band-ratio-body = "Quanto a banda é comprimida (1:n; maior = mais forte)."
 ad-band-mute = "Silenciar banda"
 ad-band-mute-body = "Pula completamente esta banda."
 ad-apply = "Aplicar configurações DSP"
-ad-apply-body = "Regrava a conf DSP do PipeWire (com backup) e reinicia o servidor — pode falhar por um segundo."
+ad-apply-body = "Regrava a conf DSP do PipeWire (com backup) e aplica na hora — sem reiniciar, a reprodução continua."
 ad-applied = "Configurações DSP aplicadas — servidor reiniciado"
 
 # reset+advisories

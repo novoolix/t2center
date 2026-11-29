@@ -105,7 +105,7 @@ ad-band-ratio-body = "Hoe sterk de band gecomprimeerd wordt (1:n; hoger = sterke
 ad-band-mute = "Band dempen"
 ad-band-mute-body = "Deze band volledig overslaan."
 ad-apply = "DSP-instellingen toepassen"
-ad-apply-body = "Herschrijft de PipeWire DSP-conf (met back-up) en start de audioserver opnieuw — geluid kan kort wegvallen."
+ad-apply-body = "Herschrijft de PipeWire DSP-conf (met back-up) en past onmiddellijk — geen herstart, afspelen gaat door."
 ad-applied = "DSP-instellingen toegepast — audioserver herstart"
 
 # reset+advisories
