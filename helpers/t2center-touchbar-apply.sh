@@ -67,7 +67,11 @@ case "${1:-}" in
     python3 -I - "$TTMP" /proc/self/fd/9 <<'TOMCHK' || { rm -f "$TTMP"; echo "invalid toml" >&2; exit 2; }
 import os, sys
 tmp, src = sys.argv[1], sys.argv[2]
-data = open(src, "rb").read()
+# same class as the JSONCHK fix: cap the read to the shell's
+# 262144 ceiling so a grown-after-stat file can never be read/installed.
+data = open(src, "rb").read(262145)
+if len(data) > 262144:
+    sys.exit(2)
 try:
     import tomllib
 except ImportError:

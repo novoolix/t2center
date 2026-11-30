@@ -164,6 +164,30 @@ pub fn raw_profile_complete(v: &serde_json::Value) -> bool {
     })
 }
 
+/// files written before link_kbd/als became serde-required
+/// fail ALL three strict gates, so an upgrade silently parked the daemon in
+/// the boot wait-loop. Migrate exactly that one legacy shape: both sides
+/// with valid ints but the two bools simply absent -> inject the historical
+/// behavior (both true). Any other defect still faces the strict gates.
+pub fn migrate_legacy_profile(mut v: serde_json::Value) -> serde_json::Value {
+    for side in ["ac", "battery"] {
+        let o = v.get_mut(side).and_then(|x| x.as_object_mut());
+        let Some(o) = o else { continue };
+        let ints_ok = ["dim_after", "kbd_max", "tb_max"]
+            .iter()
+            .all(|k| o.get(*k).and_then(|n| n.as_u64()).is_some());
+        let bools_clean = ["link_kbd", "als"].iter().all(|k| {
+            matches!(o.get(*k), None | Some(serde_json::Value::Bool(_)))
+        });
+        if ints_ok && bools_clean {
+            for k in ["link_kbd", "als"] {
+                o.entry(k.to_string()).or_insert(serde_json::Value::Bool(true));
+            }
+        }
+    }
+    v
+}
+
 pub fn reload_config(path: &str, cur: &Config) -> Config {
     // boot wait-loop demands BOTH profile objects
     // raw JSON; hot reload used to accept {} / {"ac":{...}} and serde filled
@@ -196,6 +220,12 @@ pub fn clamp(mut c: Config) -> Config {
         p.night_cap = p.night_cap.min(100);
         p.night_from = p.night_from.min(23);
         p.night_to = p.night_to.min(23);
+        // als_* were the last unbounded ints in the trust
+        // boundary — 1e6 is ~30x the brightest reading this IIO channel has
+        // ever produced (~34k on this box).
+        p.als_dark = p.als_dark.clamp(0, 1_000_000);
+        p.als_mid = p.als_mid.clamp(0, 1_000_000);
+        p.als_full = p.als_full.clamp(0, 1_000_000);
     }
     c
 }
@@ -440,7 +470,14 @@ fn ac_source_fresh() -> Option<String> {
         for e in rd.flatten() {
             let name = e.file_name().to_string_lossy().to_lowercase();
             let p = e.path().join("online");
-            if (name.contains("ac") || name.contains("adapter")) && p.exists() {
+            // bare "ac" substring also matches names
+            // acpi-battery, pinning the bright AC profile on battery power.
+            // Word-boundary match + explicit battery exclusion.
+            let words: Vec<&str> = name.split(|c: char| !c.is_ascii_alphanumeric()).collect();
+            let acish = (words.iter().any(|w| *w == "ac" || *w == "adapter" || *w == "charger")
+                || name.ends_with("-ac"))
+                && !name.contains("battery");
+            if acish && p.exists() {
                 return Some(p.to_string_lossy().into_owned());
             }
         }
@@ -1151,6 +1188,9 @@ pub fn run() {
             .map(|s| serde_json::from_str::<serde_json::Value>(&s))
         {
             if let Ok(v) = v {
+                // migrate the single legacy shape first so
+                // upgraded install keeps auto-dim instead of wait-looping.
+                let v = migrate_legacy_profile(v);
                 if raw_profile_complete(&v) {
                     if let Ok(c) = serde_json::from_value::<Config>(v) {
                         break clamp(c);
@@ -1305,7 +1345,11 @@ pub fn run() {
             }
             cur_scale
         } else {
-            cur_scale = 1.0;
+            // resetting the hysteresis state here made
+            // next ALS side (e.g. AC plug-in) start at scale 1.0 = full
+            // brightness and converge down — a visible flash for the user.
+            // Keep the last ALS scale; the sampler re-converges within ~2 s
+            // and non-ALS profiles use their fixed level regardless.
             1.0
         };
 
@@ -1489,6 +1533,20 @@ mod tests {
         )
         .unwrap();
         assert!(raw_profile_complete(&full));
+    }
+
+    #[test]
+    fn legacy_profile_without_bools_migrates() {
+        // pre-link_kbd/als files self-heal at boot...
+        let legacy = r#"{"ac":{"dim_after":300,"kbd_max":100,"tb_max":255},"battery":{"dim_after":30,"kbd_max":80,"tb_max":100}}"#;
+        let v: serde_json::Value = serde_json::from_str(legacy).unwrap();
+        assert!(!raw_profile_complete(&v), "legacy unexpectedly complete");
+        let m = migrate_legacy_profile(v);
+        assert!(raw_profile_complete(&m), "legacy file not migrated");
+        // ...but wrong TYPES are never migrated, only absent keys are.
+        let badt = r#"{"ac":{"dim_after":300,"kbd_max":100,"tb_max":255,"link_kbd":"yes"},"battery":{"dim_after":30,"kbd_max":80,"tb_max":100,"als":false}}"#;
+        let v: serde_json::Value = serde_json::from_str(badt).unwrap();
+        assert!(!raw_profile_complete(&migrate_legacy_profile(v)), "bad type migrated");
     }
 
     #[test]

@@ -51,8 +51,25 @@ pub fn fetch_latest() -> Option<String> {
         return None;
     }
     let s = String::from_utf8_lossy(&out.stdout).trim().to_string();
-    parse(&s)?;
-    Some(s)
+    let (a, b, c) = parse(&s)?;
+    // parse validated only the core but Some(s) returned
+    // RAW fetched string — a mirror could smuggle 4 KiB of junk into the
+    // toast behind a valid "0.9.0" prefix. Rebuild canonically; a
+    // pre-release tag is kept only sanitized and short.
+    let pre = s
+        .split_once('-')
+        .map(|(_, t)| {
+            t.chars()
+                .filter(|c| c.is_ascii_alphanumeric() || *c == '.')
+                .take(16)
+                .collect::<String>()
+        })
+        .unwrap_or_default();
+    Some(if pre.is_empty() {
+        format!("{a}.{b}.{c}")
+    } else {
+        format!("{a}.{b}.{c}-{pre}")
+    })
 }
 
 #[cfg(test)]

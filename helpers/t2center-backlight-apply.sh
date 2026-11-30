@@ -68,7 +68,9 @@ import json,sys,os
 node=sys.argv[1]
 try:
     mx=int(open(node+"/max_brightness").read().strip())
-    cfg=json.load(open("/etc/t2center/backlight.json"))
+    raw=open("/etc/t2center/backlight.json").read(65537)
+    if len(raw)>65536: sys.exit(1)
+    cfg=json.loads(raw)
     # pick the profile that was ACTUALLY live
     # source lookup as the daemon (macsmc-ac first, then any online node).
     side="ac"
@@ -96,10 +98,13 @@ try:
     if det is not True:
         side="battery"
     p=cfg[side]
+    # missing keys used to default to 100 % raw mx
+    # a truncated config blasted raw hardware max on hand-back. Safe
+    # defaults and the same ceilings daemon clamp() enforces.
     if "kbd_backlight" in node:
-        lv=int(p.get("kbd_max",100))*mx//100
+        lv=min(int(p.get("kbd_max",50)),100)*mx//100
     else:
-        lv=min(int(p.get("tb_max",mx)),mx)
+        lv=min(int(p.get("tb_max",128)),255,mx)
     sys.stdout.write(str(max(lv,0)))
 except Exception:
     sys.exit(1)
@@ -195,7 +200,12 @@ case "${1:-}" in
     python3 -I - "$BTMP" /proc/self/fd/9 <<'JSONCHK' || { rm -f "$BTMP"; echo "invalid json" >&2; exit 2; }
 import json, os, sys
 tmp, src = sys.argv[1], sys.argv[2]
-data = open(src, "rb").read()
+# shell size check ran on the fd earlier; the file owner
+# may grow it between check and read. Read capped to the SAME ceiling here,
+# so validated bytes == installed bytes — size included.
+data = open(src, "rb").read(65537)
+if len(data) > 65536:
+    sys.exit(2)
 cfg = json.loads(data)
 # syntax alone is not a gate — a valid-JSON but semantically
 # broken profile becomes the live fallback config the root daemon hot-reloads
@@ -253,12 +263,17 @@ JSONCHK
     [ -f "$CONF" ] || { echo "reject: no saved profile ($CONF missing) — use the Beleuchtung page first" >&2; exit 2; }
     config_schema_ok "$CONF" || { echo "reject: saved profile fails schema check ($CONF edited by hand?) — apply a valid profile in the Beleuchtung page" >&2; exit 2; }
     systemctl enable "$SVC" >/dev/null 2>&1 || true
+    # StartLimitBurst flap (10/300 s) start/restart
+    # from the GUI stay dead for 5 minutes ("start request repeated too
+    # quickly") with no self-heal. The verb IS user intent — clear first.
+    systemctl reset-failed "$SVC" >/dev/null 2>&1 || true
     systemctl start "$SVC"
     echo "STARTED service=$(systemctl is-active $SVC 2>/dev/null)"
     ;;
   restart)
     [ -f "$CONF" ] || { echo "reject: no saved profile ($CONF missing) — use the Beleuchtung page first" >&2; exit 2; }
     config_schema_ok "$CONF" || { echo "reject: saved profile fails schema check ($CONF edited by hand?) — apply a valid profile in the Beleuchtung page" >&2; exit 2; }
+    systemctl reset-failed "$SVC" >/dev/null 2>&1 || true
     systemctl restart "$SVC"
     echo "RESTARTED service=$(systemctl is-active $SVC 2>/dev/null)"
     ;;

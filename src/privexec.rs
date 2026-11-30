@@ -30,7 +30,14 @@ pub fn helper_path(name: &str) -> Option<String> {
     // executable itself demonstrably lives under a /target/ dev build.
     let dev_build = std::env::current_exe()
         .ok()
-        .map(|e| e.to_string_lossy().contains("/target/"))
+        .map(|e| {
+            // bare "/target/" substring could match
+            // production path (/opt/target/bin/t2center) and silently
+            // re-enable the CWD fallback — require the actual Cargo
+            // debug/release dirs a dev build lives in.
+            let p = e.to_string_lossy();
+            p.contains("/target/debug/") || p.contains("/target/release/")
+        })
         .unwrap_or(false);
     if dev_build {
         let dev = std::path::Path::new("helpers").join(name);
