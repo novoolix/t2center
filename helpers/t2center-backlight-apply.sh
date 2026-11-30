@@ -303,7 +303,11 @@ sys.stdout.write(raw.decode("utf-8","replace"))
     # "validated bytes == installed bytes" claim was false. One python
     # process now reads the fd once, validates the bytes and writes EXACTLY
     # those (O_NOFOLLOW on a fresh 0600 tmp the attacker cannot pre-plant).
-    install -d /etc/t2center
+    # plain install -d inherits the pkexec umask
+    # permissive umask made the fresh dir group/world-writable, the exact
+    # invariant dirs_root_owned guards (it had already run, and its
+    # [ -e ] skip never verified a not-yet-existing dir). Explicit mode.
+    install -d -m 755 /etc/t2center
     BTMP="$CONF.$$.t2center.tmp"
     python3 -I - "$BTMP" "$SRC" "$UID_OK" <<'JSONCHK' || { rm -f "$BTMP"; echo "invalid json" >&2; exit 2; }
 import json, os, stat, sys
@@ -592,7 +596,13 @@ JSONCHK
       fi
     done
     KBAK=/etc/t2center/tb-kernel.bak
-    if [ -f "$KBAK" ]; then
+    # one root read in stop that re-resolved the path
+    # plain < follows a planted symlink. dirs_root_owned covers the dir,
+    # but the file-level guard keeps the invariant uniform.
+    if [ -L "$KBAK" ]; then
+      echo "warning: $KBAK is a symlink — kernel-param restore skipped (kept)" >&2
+      RESTORE_ERR=1
+    elif [ -f "$KBAK" ]; then
       read -r ka kd ki < "$KBAK"
       # validate before writing sysfs as root (Y/N digits only)
       # sysfs bool params READ as Y/N but

@@ -12,6 +12,29 @@ PATH=/usr/sbin:/usr/bin:/sbin:/bin
 CONF=/etc/t2fand.conf
 CMD="${1:-}"
 
+# consistency: fan was the last writer without the project
+# dir-integrity gate — if /etc or the conf itself got a foreign owner or a
+# group/world-writable mode, every ownership assumption below collapses.
+dirs_root_owned() {
+  local d u m
+  for d in /etc; do
+    [ -e "$d" ] || continue
+    u=$(stat -c '%u' "$d" 2>/dev/null)
+    if [ "$u" != "0" ]; then
+      echo "reject: $d is not root-owned (uid=$u) — fix ownership before applying" >&2
+      return 1
+    fi
+    m=$(stat -c '%a' "$d" 2>/dev/null)
+    gw="${m: -2}"
+    case "$gw" in
+      *[2367]*)
+        echo "reject: $d mode $m is group/world-writable — chmod go-w $d before applying" >&2
+        return 1;;
+    esac
+  done
+  return 0
+}
+
 valid_curve() {
   case "$1" in linear|exponential|logarithmic) return 0 ;; *) return 1 ;; esac
 }
@@ -28,7 +51,11 @@ write_conf() {
   if [ -f "$CONF" ] && [ ! -e "$CONF.t2center-bak" ]; then
     cp -a "$CONF" "$CONF.t2center-bak"
   fi
-  cat > "$CONF" <<EOF
+  # L "$CONF" ] cat > in place still leaves a plant
+  # window between guard and write. Write to a random-name mktemp (atomic
+  # O_EXCL) and rename — same discipline as every other writer here.
+  FTMP=$(mktemp "$CONF.t2c.XXXXXX") || { echo "temp create failed" >&2; return 4; }
+  cat > "$FTMP" <<EOF
 [Fan1]
 low_temp=$1
 high_temp=$2
@@ -41,16 +68,26 @@ high_temp=$6
 speed_curve=$7
 always_full_speed=$8
 EOF
+  chmod 644 "$FTMP" && mv -f "$FTMP" "$CONF" || { rm -f "$FTMP"; echo "write failed" >&2; return 4; }
   # under set -e a failed restart used to abort AFTER
   # new config was already written — the caller saw a bare exit and the
   # fan ran with an unverified profile. Restore the previous file on
   # restart failure so the reported failure matches the actual state.
   if ! systemctl restart t2fanrd.service; then
-    if [ -f "$CONF.t2center-bak" ]; then
+    if [ -f "$CONF.t2center-bak" ] && [ ! -L "$CONF.t2center-bak" ]; then
+      # restore source got the same no-symlink guard
       cp -a "$CONF.t2center-bak" "$CONF"
       systemctl restart t2fanrd.service || true
+      echo "error: t2fanrd restart failed — previous config restored" >&2
+    elif [ ! -f "$CONF.t2center-bak" ]; then
+      # first-ever apply has no backup — then the honest
+      # rollback is removing OUR config entirely (t2fand defaults return).
+      rm -f "$CONF"
+      systemctl restart t2fanrd.service || true
+      echo "error: t2fanrd restart failed — config removed, defaults active" >&2
+    else
+      echo "error: t2fanrd restart failed AND backup unusable — config left as-is, investigate" >&2
     fi
-    echo "error: t2fanrd restart failed — previous config restored" >&2
     return 1
   fi
   echo "APPLIED"
@@ -63,6 +100,7 @@ case "$CMD" in
     exit 0
     ;;
   preset)
+    dirs_root_owned || exit 3
     case "${2:-}" in
       quiet)    write_conf 70 95 logarithmic false 70 95 logarithmic false ;;
       standard) write_conf 65 85 logarithmic false 65 85 logarithmic false ;;
@@ -78,6 +116,7 @@ case "$CMD" in
     exit 0
     ;;
   set)
+    dirs_root_owned || exit 3
     [ $# -eq 9 ] || { echo "usage: $0 set low1 high1 curve1 full1 low2 high2 curve2 full2" >&2; exit 2; }
     for n in "$4" "$8"; do valid_curve "$n" || { echo "bad curve: $n" >&2; exit 2; }; done
     for n in "$5" "$9"; do [ "$n" = true ] || [ "$n" = false ] || { echo "bad bool: $n" >&2; exit 2; }; done

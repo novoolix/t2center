@@ -11,6 +11,28 @@ PATH=/usr/sbin:/usr/bin:/sbin:/bin
 BL="/etc/modprobe.d/blacklist-amdgpu.conf"
 ACT="${1:-}"
 
+# consistency: gpu writes /etc/modprobe.d and /etc/default/grub
+# without the dir-integrity gate the other helpers got.
+dirs_root_owned() {
+  local d u m
+  for d in /etc/modprobe.d /etc/default; do
+    [ -e "$d" ] || continue
+    u=$(stat -c '%u' "$d" 2>/dev/null)
+    if [ "$u" != "0" ]; then
+      echo "reject: $d is not root-owned (uid=$u) — fix ownership before applying" >&2
+      return 1
+    fi
+    m=$(stat -c '%a' "$d" 2>/dev/null)
+    gw="${m: -2}"
+    case "$gw" in
+      *[2367]*)
+        echo "reject: $d mode $m is group/world-writable — chmod go-w $d before applying" >&2
+        return 1;;
+    esac
+  done
+  return 0
+}
+
 # EFI gpu-power-prefs: 4-byte attribute header + value; 1 = Intel-first.
 mux_intel() {
   for f in /sys/firmware/efi/efivars/gpu-power-prefs-*; do
@@ -43,6 +65,7 @@ case "$ACT" in
     exit 0
     ;;
   off)
+    dirs_root_owned || exit 3
     # Safety: if the panel currently hangs on the AMD card, blacklisting the
     # driver would black the screen on next boot. Refuse unless mux is
     # confirmed Intel-first AND the panel is not driven by amdgpu.
@@ -56,16 +79,17 @@ case "$ACT" in
     # a planted symlink at $BL would have been copied as-is into the undo
     # backup (restore would recreate the link instead of the real file).
     [ ! -L "$BL" ] || { echo "REFUSED: $BL is a symlink" >&2; exit 4; }
-    if [ -f "$BL" ]; then
+    # first-touch backup — the gpu helper was the last writer
+    # replacing its undo copy unconditionally on every toggle.
+    if [ -f "$BL" ] && [ ! -e "$BL.t2center-bak" ]; then
       cp -a "$BL" "$BL.t2center-bak"
     fi
     # cat > follows a planted symlink and truncates
     # place; write a temp and rename (atomic, no symlink target write).
-    BLTMP="$BL.t2c.$$.tmp"
-    # sibling verbs guard temps — cat > still follows
-    # planted symlink at the predictable PID name. Guard + clear stale.
-    [ -L "$BLTMP" ] && { echo "REFUSED: $BLTMP is a symlink" >&2; exit 4; }
-    rm -f "$BLTMP"
+    # L ] rm -f cat > at a PREDICTABLE name still had
+    # re-plant window. mktemp creates atomically (O_EXCL) at a random name
+    # in the target dir — predictability and the window are gone together.
+    BLTMP=$(mktemp "$BL.t2c.XXXXXX") || { echo "temp create failed" >&2; exit 4; }
     cat > "$BLTMP" <<'EOF'
 # amd dGPU deaktiviert (Display laeuft an Intel; dgpu-intel4 muss gesetzt sein!)
 blacklist amdgpu
@@ -74,8 +98,13 @@ EOF
     chmod 644 "$BLTMP" && mv -f "$BLTMP" "$BL" || { rm -f "$BLTMP"; echo "write failed" >&2; exit 4; }
     ;;
   on)
+    dirs_root_owned || exit 3
     if [ -f "$BL" ]; then
-      cp -a "$BL" "$BL.t2center-bak"
+      # first-touch the off-verb stores the ORIGINAL blacklist
+      # 'on' must not clobber it with the already-blacklisted-turned state)
+      if [ ! -e "$BL.t2center-bak" ]; then
+        cp -a "$BL" "$BL.t2center-bak"
+      fi
       rm -f "$BL"
     fi
     # Self-guard: any leftover switcheroo-off unit would switch the card OFF
@@ -94,11 +123,15 @@ EOF
       # sed - re-resolves the path (TOCTOU after the -L test)
       # writes in place. Edit a temp copy, atomic rename — same discipline
       # as the blacklist write in the `off` verb.
-      GRTMP="/etc/default/grub.t2c.$$.tmp"
-      if [ -L "$GRTMP" ]; then echo "REFUSED: grub temp is a symlink" >&2; exit 4; fi
-      rm -f "$GRTMP"
-      cp -a /etc/default/grub /etc/default/grub.t2center-bak
-      cp -p /etc/default/grub "$GRTMP" || { echo "grub temp copy failed" >&2; exit 4; }
+      # same mktemp rule for the grub temp check-then-rm-then-cp
+      # at a predictable name; sed -i then re-resolved the path). First-
+      # touch backup: toggling gpu on/off must not replace the pristine
+      # grub backup with the already-tuned file (TLP/fan class).
+      GRTMP=$(mktemp /etc/default/grub.t2c.XXXXXX) || { echo "grub temp create failed" >&2; exit 4; }
+      if [ ! -e /etc/default/grub.t2center-bak ]; then
+        cp -a /etc/default/grub /etc/default/grub.t2center-bak
+      fi
+      cp -p /etc/default/grub "$GRTMP" || { rm -f "$GRTMP"; echo "grub temp copy failed" >&2; exit 4; }
       sed -i '/^GRUB_CMDLINE_LINUX_DEFAULT=/ s/"$/ video=eDP-2:d"/' "$GRTMP"
       chmod 644 "$GRTMP" && mv -f "$GRTMP" /etc/default/grub || { rm -f "$GRTMP"; echo "grub write failed" >&2; exit 4; }
       update-grub

@@ -116,31 +116,50 @@ impl AppConfig {
             i += 1;
             if i >= 5 {
                 // all slots full -> park under a timestamp.
+                // as_secs let two parks in the same second
+                // collide and rename() silently replaced the OLDER forensic
+                // copy. Nanosecond stamp: collisions effectively impossible.
                 let stamp = std::time::SystemTime::now()
                     .duration_since(std::time::UNIX_EPOCH)
-                    .map(|d| d.as_secs())
+                    .map(|d| d.as_nanos())
                     .unwrap_or(0);
                 let park = p.with_file_name(format!("config.json.corrupt.{stamp}"));
                 if let Err(e) = std::fs::rename(&p, &park) {
                     // same copy-fallback rule as the primary slot.
-                    // primary-slot symlink guard was NOT
-                    // repeated here — copy() follows a planted symlink at
-                    // the timestamped park name. Same invariant now: only
-                    // copy when the destination is absent or a regular file.
-                    let l = std::fs::symlink_metadata(&park);
-                    let safe = match l {
-                        Err(_) => true, // absent
-                        Ok(md) => md.file_type().is_file(),
-                    };
-                    if !safe {
-                        eprintln!("t2center: refusing copy into non-regular {}", park.display());
-                    } else {
-                        match std::fs::copy(&p, &park) {
-                            Ok(_) => {
-                                kept = true;
-                                eprintln!("t2center: {reason} config COPIED to {} after rename failed", park.display())
+                    // primary slot got the atomic
+                    // create_new(O_EXCL)+O_NOFOLLOW fix in this branch
+                    // was still symlink_metadata + separate copy() — the
+                    // exact check-then-act the comment calls a bug.
+                    // failed SRC open must not
+                    // leave an empty park that wedges the name forever.
+                    let dst = std::fs::OpenOptions::new()
+                        .write(true)
+                        .create_new(true)
+                        .custom_flags(libc::O_NOFOLLOW)
+                        .open(&park);
+                    match dst {
+                        Err(e2) if e2.kind() == std::io::ErrorKind::AlreadyExists => {
+                            eprintln!("t2center: refusing copy into existing/non-regular {}", park.display());
+                        }
+                        Err(e2) => eprintln!("t2center: forensic park open failed: {e2}"),
+                        Ok(mut dst) => {
+                            let src = match std::fs::File::open(&p) {
+                                Ok(f) => f,
+                                Err(es) => {
+                                    // no bytes landed: remove the empty park
+                                    drop(dst);
+                                    let _ = std::fs::remove_file(&park);
+                                    eprintln!("t2center: forensic park src open failed: {es}");
+                                    break;
+                                }
+                            };
+                            match std::io::copy(&mut &src, &mut dst) {
+                                Ok(_) => {
+                                    kept = true;
+                                    eprintln!("t2center: {reason} config COPIED to {} after rename failed", park.display())
+                                }
+                                Err(e2) => eprintln!("t2center: {reason} config, no free backup slot and park failed: {e} / copy: {e2}"),
                             }
-                            Err(e2) => eprintln!("t2center: {reason} config, no free backup slot and park failed: {e} / copy: {e2}"),
                         }
                     }
                 } else {

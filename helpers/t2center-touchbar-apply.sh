@@ -41,7 +41,13 @@ dirs_root_owned() {
 case "${1:-}" in
   status)
     echo "service=$(systemctl is-active tiny-dfr 2>/dev/null)"
-    if [ -f "$CONF" ]; then
+    # status was the one verb reading $CONF through plain
+    # grep/awk — a symlinked config would dump an arbitrary root-readable
+    # file into the GUI. set/reset already refuse symlinks; status now does
+    # too (dumps nothing, keeps the GUI side safe rather than pretty).
+    if [ -L "$CONF" ]; then
+      echo "conf=symlink_rejected"
+    elif [ -f "$CONF" ]; then
       echo "conf=found"
       grep -E '^(MediaLayerDefault|DoublePressSwitchLayers)' "$CONF" || true
       awk '/^PrimaryLayerKeys/,/^\]/' "$CONF" | grep -c '{' | sed 's/^/primary_buttons=/'

@@ -337,9 +337,17 @@ pub fn build(nav: Box<dyn Fn(&str)>) -> gtk::Widget {
         let img = gtk::Image::builder().icon_name("dialog-warning-symbolic").build();
         img.add_css_class("error");
         warn.append(&img);
-        let key = if !hw.os_supported { "hw-os-unsupported" } else { "hw-kernel-unsupported" };
-        let lbl = gtk::Label::builder().label(tr(key)).wrap(true).xalign(0.0).build();
-        warn.append(&lbl);
+        // bug, an unsupported OS AND a non-t2 kernel showed
+        // only the OS message — the actionable kernel hint (install
+        // linux-t2) was silently dropped exactly on the machines that need
+        // it most. Both hints now render.
+        for key in [
+            if !hw.os_supported { Some("hw-os-unsupported") } else { None },
+            if !hw.kernel_t2 { Some("hw-kernel-unsupported") } else { None },
+        ].into_iter().flatten() {
+            let lbl = gtk::Label::builder().label(tr(key)).wrap(true).xalign(0.0).build();
+            warn.append(&lbl);
+        }
         let dev = gtk::Label::builder().label(tr("hw-dev-hint")).wrap(true).xalign(0.0).build();
         dev.add_css_class("caption");
         dev.add_css_class("dim-label");
