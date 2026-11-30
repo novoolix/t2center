@@ -100,10 +100,23 @@ impl AppConfig {
                     .unwrap_or(0);
                 let park = p.with_file_name(format!("config.json.corrupt.{stamp}"));
                 if let Err(e) = std::fs::rename(&p, &park) {
-                    // same copy-fallback rule as the primary slot
-                    match std::fs::copy(&p, &park) {
-                        Ok(_) => eprintln!("t2center: {reason} config COPIED to {} after rename failed", park.display()),
-                        Err(e2) => eprintln!("t2center: {reason} config, no free backup slot and park failed: {e} / copy: {e2}"),
+                    // same copy-fallback rule as the primary slot.
+                    // primary-slot symlink guard was NOT
+                    // repeated here — copy() follows a planted symlink at
+                    // the timestamped park name. Same invariant now: only
+                    // copy when the destination is absent or a regular file.
+                    let l = std::fs::symlink_metadata(&park);
+                    let safe = match l {
+                        Err(_) => true, // absent
+                        Ok(md) => md.file_type().is_file(),
+                    };
+                    if !safe {
+                        eprintln!("t2center: refusing copy into non-regular {}", park.display());
+                    } else {
+                        match std::fs::copy(&p, &park) {
+                            Ok(_) => eprintln!("t2center: {reason} config COPIED to {} after rename failed", park.display()),
+                            Err(e2) => eprintln!("t2center: {reason} config, no free backup slot and park failed: {e} / copy: {e2}"),
+                        }
                     }
                 } else {
                     eprintln!("t2center: {reason} config parked at {}", park.display());

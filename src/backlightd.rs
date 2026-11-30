@@ -587,25 +587,48 @@ fn ac_online(last: &mut Option<bool>) -> Option<bool> {
 }
 
 /// built-in panel DPMS state: any eDP connector "On" counts as screen on
-/// (both muxed GPUs expose an eDP connector; only the active one is On)
+/// (both muxed GPUs expose an eDP connector; only the active one is On).
+/// runs on every 100 ms tick twice: main loop
+/// display_tick) and read_dir(/sys/class/drm) churned a real syscall storm
+/// for zero benefit — DPMS flips at most every few seconds. Value cached
+/// for 1 s; the daemon loop is single-threaded so a plain Cell fits.
 fn screen_on() -> bool {
-    let mut seen = false;
-    if let Ok(rd) = std::fs::read_dir("/sys/class/drm") {
-        for e in rd.flatten() {
-            let name = e.file_name().to_string_lossy().to_string();
-            if !name.contains("eDP") {
-                continue;
-            }
-            if let Ok(s) = std::fs::read_to_string(format!("/sys/class/drm/{name}/dpms")) {
-                seen = true;
-                if s.trim() == "On" {
-                    return true;
+    use std::cell::RefCell;
+    use std::time::Instant;
+    thread_local! {
+        static CACHE: RefCell<(Instant, bool)> = RefCell::new((
+            // far in the past: first call always computes
+            Instant::now().checked_sub(std::time::Duration::from_secs(60)).unwrap_or_else(Instant::now),
+            true,
+        ));
+    }
+    CACHE.with(|c| {
+        let (t, v) = c.borrow().clone();
+        if t.elapsed() < std::time::Duration::from_secs(1) {
+            return v;
+        }
+        let mut seen = false;
+        let mut on = false;
+        if let Ok(rd) = std::fs::read_dir("/sys/class/drm") {
+            for e in rd.flatten() {
+                let name = e.file_name().to_string_lossy().to_string();
+                if !name.contains("eDP") {
+                    continue;
+                }
+                if let Ok(s) = std::fs::read_to_string(format!("/sys/class/drm/{name}/dpms")) {
+                    seen = true;
+                    if s.trim() == "On" {
+                        on = true;
+                        break;
+                    }
                 }
             }
         }
-    }
-    // no connector found: assume on (never blank blindly)
-    !seen
+        // no connector found: assume on (never blank blindly)
+        let v = if seen { on } else { true };
+        *c.borrow_mut() = (Instant::now(), v);
+        v
+    })
 }
 
 pub const ALS_PATH: &str = "/sys/bus/iio/devices/iio:device0/in_illuminance_raw";
@@ -1253,6 +1276,9 @@ fn apply_tb_level(
             }
             for l in t.lines() {
                 let l = l.trim();
+                if l.starts_with("#") {
+                    continue;
+                }
                 if l.starts_with("[[") {
                     if !l.ends_with("]]") {
                         return Err(std::io::Error::new(std::io::ErrorKind::InvalidData, "unbalanced table header"));
@@ -1261,6 +1287,21 @@ fn apply_tb_level(
                     if !l.ends_with(']') {
                         return Err(std::io::Error::new(std::io::ErrorKind::InvalidData, "unbalanced section header"));
                     }
+                }
+                // bracket balance alone let string/key
+                // fragments through — a rewrite that cut a line mid-string
+                // must fail HERE, not in tiny-dfr's parser on next start.
+                // Same shape rules as the helper stop-revert validator
+                // lineage: odd quotes, dangling inline tables
+                // bare non-key lines are rejected.
+                if l.chars().filter(|c| *c == '"').count() % 2 == 1 {
+                    return Err(std::io::Error::new(std::io::ErrorKind::InvalidData, "unbalanced quotes"));
+                }
+                if l.starts_with('{') && !(l.ends_with('}') || l.ends_with("},")) {
+                    return Err(std::io::Error::new(std::io::ErrorKind::InvalidData, "unbalanced inline table"));
+                }
+                if !l.starts_with(['}', ']', '"', '{', '[']) && !l.contains('=') {
+                    return Err(std::io::Error::new(std::io::ErrorKind::InvalidData, "not a key line"));
                 }
             }
             if !out.lines().any(|l| l.trim() == "AdaptiveBrightness = false") {

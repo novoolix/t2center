@@ -11,6 +11,23 @@ PATH=/usr/sbin:/usr/bin:/sbin:/bin
 CONF=/etc/t2center/backlight.json
 SVC=t2center-backlightd
 
+# every owner/symlink guard in this file assumes the config
+# dirs are root-owned 0755. install.sh and the helpers set that, but
+# nothing ever VERIFIED it — a package mishap or hand chmod would silently
+# collapse the whole chain at once. Refuse loudly instead.
+dirs_root_owned() {
+  local d u
+  for d in /etc/t2center /etc/tiny-dfr; do
+    [ -e "$d" ] || continue
+    u=$(stat -c '%u' "$d" 2>/dev/null)
+    if [ "$u" != "0" ]; then
+      echo "reject: $d is not root-owned (uid=$u) — fix ownership (chown root:root $d) before applying" >&2
+      return 1
+    fi
+  done
+  return 0
+}
+
 # config_schema_ok must
 # accept EXACTLY the profile set that `set`'s JSONCHK accepts and the daemon's
 # serde can parse. The old 3-field gate let start/restart/repair report
@@ -187,22 +204,41 @@ case "${1:-}" in
     if [ -f "$CONF" ]; then
       # bound the dump — sysfs nodes cap themselves, $CONF
       # the only unbounded file in this verb; never stream an oversized
-      # root-owned file into the GUI (16 KB = way above any real profile)
-      CSZ=$(stat -c%s "$CONF" 2>/dev/null || echo 999999)
+      # root-owned file into the GUI (16 KB = way above any real profile).
+      # stat-then-cat was the last
+      # TOCTOU pair in this file (size validated on one inode, bytes streamed
+      # from another) and plain cat followed a planted symlink. One python
+      # open(O_NOFOLLOW)+S_ISREG+size-cap read is now the single source —
+      # same fd discipline as config_schema_ok and the set verb, and the
+      # size check happens on the bytes we actually emit.
       echo "config_present=1"
-      # `set` accepts up to 65536 but status only streamed up
-      # to 16384 — a legitimately installed config between the bounds
-      # became invisible to the UI and the next apply clobbered it blind.
-      if [ "$CSZ" -le 65536 ]; then
-        echo "---config---"; cat "$CONF"
-      else
-        echo "config_too_large=$CSZ"
-      fi
+      python3 -I -c '
+import json,os,stat,sys
+try:
+    fd=os.open("/etc/t2center/backlight.json",os.O_RDONLY|os.O_NOFOLLOW|os.O_NONBLOCK)
+    if not stat.S_ISREG(os.fstat(fd).st_mode): sys.exit(1)
+    with os.fdopen(fd,"rb") as f: raw=f.read(65537)
+except OSError:
+    # absent/unreadable stays distinguishable from parse failure
+    # emit the marker and an empty body, never a bogus size verdict
+    print("config_unreadable=1"); sys.exit(0)
+if len(raw)>65536:
+    print("config_too_large=%d"%len(raw)); sys.exit(0)
+try:
+    json.loads(raw)
+except Exception:
+    # the GUI parses the body; an invalid dump must not be streamed as if it
+    # were a profile (matches the config_ok=0 marker above)
+    print("config_invalid=1"); sys.exit(0)
+print("---config---")
+sys.stdout.write(raw.decode("utf-8","replace"))
+'
     else
       echo "config_absent=1"
     fi
     ;;
   set)
+    dirs_root_owned || exit 3
     SRC=${2:-}
     # defence in depth: the app streams its config through a world-writable
     # dir, so root must distrust the path: fixed shape, no symlink, owned by
@@ -362,6 +398,7 @@ JSONCHK
     echo "APPLIED service=$(systemctl is-active $SVC 2>/dev/null)"
     ;;
   start)
+    dirs_root_owned || exit 3
     # saved profile the daemon falls back
     # Config::default() and silently rewrites tiny-dfr + kernel dim params —
     # an unattended "Start" must not do that; use the Beleuchtung page
@@ -381,6 +418,7 @@ JSONCHK
     echo "STARTED service=$(systemctl is-active $SVC 2>/dev/null)"
     ;;
   restart)
+    dirs_root_owned || exit 3
     [ -f "$CONF" ] || { echo "reject: no saved profile ($CONF missing) — use the Beleuchtung page first" >&2; exit 2; }
     config_schema_ok "$CONF" || { echo "reject: saved profile fails schema check ($CONF edited by hand?) — apply a valid profile in the Beleuchtung page" >&2; exit 2; }
     systemctl reset-failed "$SVC" >/dev/null 2>&1 || true
@@ -390,6 +428,7 @@ JSONCHK
     echo "RESTARTED service=$(systemctl is-active $SVC 2>/dev/null)"
     ;;
   repair)
+    dirs_root_owned || exit 3
     # self-heal: fix unit state, restart daemon (the daemon itself re-asserts
     # the hid_appletb_kbd params on start), and make sure the config parses;
     # prints what it checked.
@@ -431,13 +470,19 @@ JSONCHK
     [ $ERR -eq 0 ] && echo "REPAIRED ok" || { echo "REPAIRED with warnings" >&2; exit 1; }
     ;;
   stop)
+    dirs_root_owned || exit 3
     # daemon permanently flips tiny-dfr's config while
     # stopping restores the pre-daemon backup it made (opt-out has a way back).
     # stop the writer FIRST: reverting while the daemon still runs lets it
     # re-clobber the reverted keys
-    # hand brightness back if the daemon actually owned
-    # LEDs; a user who dimmed to 10% via F-keys must not be blasted to 100%
-    WAS_RUNNING=$(systemctl is-active "$SVC" 2>/dev/null)
+    # WAS_RUNNING was read by the old outer gate that cdfe0ed
+    # removed — the value became dead. Removed the assignment. The 0-node
+    # handback rule below stays: while the daemon is RUNNING an F-key 0
+    # cannot survive (the wake leg re-lights on the very next 100 ms tick),
+    # node sitting at 0 is either daemon-parked crash class
+    # keyboard stayed dark forever or a deliberate 0 set
+    # AFTER a stop — the double-stop edge case is the accepted cost of
+    # never leaving a crash-parked keyboard dark.
     LED_ERR=0
     RESTORE_ERR=0
     # tiny-dfr lock used to be acquired only at
@@ -528,8 +573,14 @@ JSONCHK
       # 1/0/y backup wrote raw then failed the readback compare — clean
       # restores reported "restore incomplete". Canonise BEFORE writing.
       case "$ka" in Y|y|1) ka="Y" ;; N|n|0) ka="N" ;; esac
+      # digit-whitelist alone would write ANY integer into
+      # the kernel module param as root (a corrupt/hand-edited 0644 backup
+      # could pump 4 billion). Same ceilings the set-verb and the daemon
+      # clamp every other dim value to.
       case "$kd" in ""|*[!0-9]*) kd="" ;; esac
       case "$ki" in ""|*[!0-9]*) ki="" ;; esac
+      [ -n "$kd" ] && [ "$kd" -gt 3600 ] && kd=""
+      [ -n "$ki" ] && [ "$ki" -gt 3600 ] && ki=""
       if [ -z "$ka" ] || [ -z "$kd" ] || [ -z "$ki" ]; then
         # invalid backup used to skip the restore SILENTLY
         # skipping the restore silently while the verb reports

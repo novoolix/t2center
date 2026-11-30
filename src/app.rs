@@ -526,6 +526,9 @@ static AUTO_CHECKS: std::sync::atomic::AtomicBool = std::sync::atomic::AtomicBoo
 // only when a worker ACTUALLY landed, not when the 30 s gate un-armed.
 static RETRY_ARMED: std::sync::atomic::AtomicBool =
     std::sync::atomic::AtomicBool::new(false);
+// generation stamp so a retry chain can tell when the global
+// gate was re-armed by ANOTHER chain after an orphan released it.
+static RETRY_GEN: std::sync::atomic::AtomicU64 = std::sync::atomic::AtomicU64::new(0);
 
 pub fn spawn_setup_check(state: Rc<AppState>) -> bool {
     // rapid Apply/confirm/fix-all clicks used to stack
@@ -636,9 +639,18 @@ pub fn spawn_setup_check_retry(state: Rc<AppState>) {
         return; // one retry chain per process at a time
     }
     let attempts = std::cell::Cell::new(0u8);
+    // orphan thread (or a landing worker) releases
+    // RETRY_ARMED while THIS closure may still be ticking; the next tick
+    // would then let a second chain arm in parallel. Every chain carries
+    // its own token: the moment the global gate is held by a different
+    // arm, this chain retires WITHOUT touching the gate.
+    let token = RETRY_GEN.fetch_add(1, std::sync::atomic::Ordering::SeqCst);
     gtk::glib::timeout_add_local(std::time::Duration::from_secs(45), move || {
         // 45 s > the 30 s worker timeout: the wedged holder has un-armed.
         // Bounded: 4 tries (~3 min), then the next explicit action re-arms.
+        if RETRY_GEN.load(std::sync::atomic::Ordering::SeqCst) != token {
+            return gtk::glib::ControlFlow::Break; // superseded: another chain owns the gate
+        }
         if spawn_setup_check(state.clone()) {
             RETRY_ARMED.store(false, std::sync::atomic::Ordering::SeqCst);
             return gtk::glib::ControlFlow::Break;

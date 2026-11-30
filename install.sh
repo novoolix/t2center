@@ -60,15 +60,23 @@ systemctl daemon-reload || echo "warning: systemctl daemon-reload failed — uni
 systemctl reset-failed t2center-backlightd 2>/dev/null || true
 # RUNNING daemon would keep the old binary until reboot
 if systemctl is-active --quiet t2center-backlightd 2>/dev/null; then
-    # silent failure kept the OLD binary loaded until reboot
-    systemctl restart t2center-backlightd 2>/dev/null \
+    # silent failure kept the OLD binary loaded until reboot.
+    # no 2>/dev/null here — a systemd error must be visible.
+    systemctl restart t2center-backlightd \
         || echo "warning: t2center-backlightd restart failed — old binary stays loaded until reboot" >&2
 elif systemctl is-enabled --quiet t2center-backlightd 2>/dev/null; then
     # ENABLED unit that was failed/inactive got its counter
     # cleared above but stayed down — reinstall with a fixed binary must
     # bring an enabled service back up, not leave it off until manual start.
-    systemctl start t2center-backlightd 2>/dev/null \
+    systemctl start t2center-backlightd \
         || echo "warning: t2center-backlightd start failed after reinstall" >&2
+else
+    # first install had NO enable branch at all
+    # freshly installed unit stayed disabled+stopped until the user opened
+    # the Beleuchtung page. The unit file was just installed above, so a
+    # failed enable here is a hard fact the operator must see.
+    systemctl enable t2center-backlightd \
+        || echo "warning: t2center-backlightd enable failed — enable it manually or apply a profile in the Beleuchtung page" >&2
 fi
 install -Dm 644 factory/10-t2_161_speakers.conf /usr/local/lib/t2center/factory/10-t2_161_speakers.conf
 install -Dm 644 factory/11-t2_161_mic.conf /usr/local/lib/t2center/factory/11-t2_161_mic.conf

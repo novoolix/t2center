@@ -42,11 +42,27 @@ pub fn helper_path(name: &str) -> Option<String> {
         })
         .unwrap_or(false);
     if dev_build {
-        let dev = std::path::Path::new("helpers").join(name);
-        if dev.exists() {
-            // MUST be absolute: pkexec refuses relative program paths.
-            if let Ok(abs) = std::fs::canonicalize(&dev) {
-                return Some(abs.to_string_lossy().into_owned());
+        // resolve the dev helpers from the EXECUTABLE path
+        // (repo root = ancestor before /target/<profile>/), never from the
+        // CWD. The dev_build gate makes CWD exploitation hard, but the
+        // CWD dependence itself is the smell — the intended directory was
+        // always the repo one next to target/ anyway.
+        let repo = std::env::current_exe().ok().and_then(|exe| {
+            let s = exe.to_string_lossy().into_owned();
+            for m in ["/target/debug/", "/target/release/"] {
+                if let Some(i) = s.find(m) {
+                    return Some(std::path::PathBuf::from(&s[..i]));
+                }
+            }
+            None
+        });
+        if let Some(repo) = repo {
+            let dev = repo.join("helpers").join(name);
+            if dev.exists() {
+                // MUST be absolute: pkexec refuses relative program paths.
+                if let Ok(abs) = std::fs::canonicalize(&dev) {
+                    return Some(abs.to_string_lossy().into_owned());
+                }
             }
         }
     }
