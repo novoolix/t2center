@@ -259,7 +259,10 @@ fn profile_group(title_key: &str, body_key: &str, p: Profile, has_tb: bool) -> (
     // off-TIMES values get one extra row labelled with the raw seconds.
     let mut labels: Vec<String> = TIMES.iter().map(|(_, k)| tr(k)).collect();
     if !TIMES.iter().any(|(v, _)| *v == p.dim_after) {
-        labels.push(format!("{} s", p.dim_after));
+        // raw_dim is clamped to the helper
+        // gate (3600 s); a hand-edited 4000 showed "4000 s" but applied
+        // 3600. The row shows EXACTLY what snapshot/gate will write.
+        labels.push(format!("{} s", p.dim_after.min(3600)));
     }
     let refs: Vec<&str> = labels.iter().map(|s| s.as_str()).collect();
     let dd = gtk::DropDown::from_strings(&refs);

@@ -49,9 +49,14 @@ for side in ("ac","battery"):
     # the two bools simply ABSENT) via migrate_legacy_profile; this gate used
     # to reject exactly that shape, so Start/Restart refused a self-healing
     # install and Repair STOPPED a working daemon. Same one-shot migration.
-    for k in ("link_kbd","als"):
+    # parity: heal with the FACTORY values link_kbd true
+    # als false), exactly like migrate_legacy_profile in the daemon. The
+    # values only feed validation here, but a drifting copy is how the
+    # three gates diverged before . NO apostrophes in here
+    # this whole block lives inside a single-quoted shell string.
+    for k, heal in (("link_kbd", True), ("als", False)):
         if k not in p and all(isinstance(p.get(x), int) and not isinstance(p.get(x), bool) and p.get(x) >= 0 for x in ("dim_after","kbd_max","tb_max")):
-            p[k] = True
+            p[k] = heal
     for k in ("link_kbd","als"):
         if not isinstance(p.get(k),bool):
             sys.exit(1)
@@ -475,7 +480,14 @@ JSONCHK
     # blasted max_brightness over a real configured/user level. Unified rule:
     # hand back ONLY a node sitting at 0 (daemon-parked dark), and then to
     # the configured profile level, never the raw hardware max.
-    if [ "$WAS_RUNNING" = active ] || [ -f /etc/t2center/tb-kernel.bak ]; then
+    # used to be gated on WAS_RUNNING=active OR
+    # existing tb-kernel.bak. On models WITHOUT a touch bar the bak never
+    # exists (kernel params absent), so after a daemon crash that parked
+    # the keyboard LED at 0, NOTHING ever handed it back. The loop below
+    # is already safe on its own: it only touches a node that verifiably
+    # sits at 0 (daemon-park signature) and only restores the CONFIGURED
+    # profile level (read-verified), never a blast. The outer gate added
+    # risk without protection -> removed.
     for NODE in /sys/class/backlight/appletb_backlight /sys/class/leds/:white:kbd_backlight; do
       if [ -f "$NODE/brightness" ] && [ -f "$NODE/max_brightness" ]; then
         CURB=$(cat "$NODE/brightness" 2>/dev/null)
@@ -504,7 +516,6 @@ JSONCHK
         fi
       fi
     done
-    fi
     KBAK=/etc/t2center/tb-kernel.bak
     if [ -f "$KBAK" ]; then
       read -r ka kd ki < "$KBAK"
@@ -553,8 +564,17 @@ JSONCHK
         # LEDs handed back and kernel params restored — exit 5 ("nothing
         # changed") lied. Report as partial restore (exit 1 + warning, backup
         # kept, daemon_stopped=1 already in the state) and let the UI re-arm.
-        flock -w 10 8 || { RESTORE_ERR=1; echo "warning: touchbar revert skipped, tiny-dfr writer lock busy (backup kept; run stop again)" >&2; }
+        flock -w 10 8 || { RESTORE_ERR=1; SKIP_REVERT=1; echo "warning: touchbar revert skipped, tiny-dfr writer lock busy (backup kept; run stop again)" >&2; }
       fi
+      # lock acquisition failure used to fall through
+      # run the PYREV read-modify-rename UNLOCKED — exactly the race the
+      # lock exists to prevent — and a successful revert+restart then rm'd
+      # the backup the warning had just promised to keep. With the lock
+      # unheld: never touch the config, keep the backup; RESTORE_ERR (set
+      # at the flock failure) makes the tail report a partial restore.
+      if [ "${SKIP_REVERT:-0}" = 1 ]; then
+        echo "warning: touchbar config left daemon-tuned (writer lock busy); backup kept — run stop again" >&2
+      else
       # revert ONLY the two keys the daemon owns; user layout edits made after
       # backup stay intact whole-file mv
       # silently destroyed newer touchbar layouts)
@@ -670,6 +690,7 @@ PYREV
         # GNOME ambient on that marker even though this verb exits 1)
         echo "reject: touchbar revert failed, backup kept (service=$(systemctl is-active $SVC 2>/dev/null))" >&2
         exit 1
+      fi
       fi
     fi
     # partial restore must not look like a clean disable — the app

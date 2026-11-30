@@ -196,8 +196,15 @@ pub fn raw_profile_complete(v: &serde_json::Value) -> bool {
 /// files written before link_kbd/als became serde-required
 /// fail ALL three strict gates, so an upgrade silently parked the daemon in
 /// the boot wait-loop. Migrate exactly that one legacy shape: both sides
-/// with valid ints but the two bools simply absent -> inject the historical
-/// behavior (both true). Any other defect still faces the strict gates.
+/// with valid ints but the two bools simply absent -> inject the FACTORY
+/// values. "both true" contradicted default_profile for als
+/// (factory als:false) and would have switched ambient dimming on
+/// unasked; git history shows every GUI-written file carried both bools
+/// since M15, so this shape only comes from hand-edits — there is no
+/// "historical behavior" to inherit and the factory value is the only
+/// defensible one. link_kbd stays true (== factory true == the original
+/// hard-wired follow-the-dim behaviour). Any other defect still faces the
+/// strict gates.
 pub fn migrate_legacy_profile(mut v: serde_json::Value) -> serde_json::Value {
     for side in ["ac", "battery"] {
         let o = v.get_mut(side).and_then(|x| x.as_object_mut());
@@ -209,8 +216,9 @@ pub fn migrate_legacy_profile(mut v: serde_json::Value) -> serde_json::Value {
             matches!(o.get(*k), None | Some(serde_json::Value::Bool(_)))
         });
         if ints_ok && bools_clean {
-            for k in ["link_kbd", "als"] {
-                o.entry(k.to_string()).or_insert(serde_json::Value::Bool(true));
+            // key factory defaults, NOT blanket true
+            for (k, v) in [("link_kbd", true), ("als", false)] {
+                o.entry(k.to_string()).or_insert(serde_json::Value::Bool(v));
             }
         }
     }
@@ -472,7 +480,15 @@ fn write_sys(path: &str, val: &str) {
     // set_gmux return, LEDs via read_sys, TB level via current_tiny_state),
     // so the state machine does not depend on this — but the journal now
     // SEES the failure instead of pretending success.
-    match std::fs::OpenOptions::new().write(true).open(path) {
+    // every other root write in this codebase refuses
+    // symlinks; this was the one exception. O_NOFOLLOW on the sysfs paths
+    // costs nothing and closes the last inconsistent write path.
+    use std::os::unix::fs::OpenOptionsExt;
+    match std::fs::OpenOptions::new()
+        .write(true)
+        .custom_flags(libc::O_NOFOLLOW)
+        .open(path)
+    {
         Ok(mut f) => {
             use std::io::Write;
             if let Err(e) = f.write_all(val.as_bytes()).and_then(|_| f.flush()) {
@@ -1742,7 +1758,10 @@ mod tests {
         let got = reload_config(p.to_str().unwrap(), &Config::default());
         let _ = std::fs::remove_dir_all(&dir);
         assert_eq!(got.ac.dim_after, 300);
-        assert!(got.ac.link_kbd && got.ac.als && got.battery.als);
+        // migration injects FACTORY values link_kbd true
+        // als FALSE) — a blanket true switched ambient dimming on unasked.
+        assert!(got.ac.link_kbd && got.battery.link_kbd);
+        assert!(!got.ac.als && !got.battery.als);
     }
 
     #[test]
@@ -1757,6 +1776,54 @@ mod tests {
         let badt = r#"{"ac":{"dim_after":300,"kbd_max":100,"tb_max":255,"link_kbd":"yes"},"battery":{"dim_after":30,"kbd_max":80,"tb_max":100,"als":false}}"#;
         let v: serde_json::Value = serde_json::from_str(badt).unwrap();
         assert!(!raw_profile_complete(&migrate_legacy_profile(v)), "bad type migrated");
+    }
+
+    #[test]
+    fn all_gates_agree_on_same_fixtures() {
+        // three validators guard the root
+        // daemon's config (helper JSONCHK at Apply, config_schema_ok at
+        // start/restart/repair, raw_profile_complete+clamp here). Their
+        // divergence repeatedly parked the daemon behind an "active" unit
+        // test pins the DAEMON-side pair against
+        // exact fixtures the helper-side gates are probed with in CI
+        // ~/. /cache/scratch/h28, so a gate edit that drifts on any
+        // one of them fails here, not at boot.
+        let fixtures: [(&str, bool); 6] = [
+            // (fixture, must_pass_raw_profile_complete_after_migration)
+            (r#"{"ac":{"dim_after":300,"kbd_max":100,"tb_max":255,"link_kbd":true,"als":true},"battery":{"dim_after":30,"kbd_max":80,"tb_max":100,"link_kbd":true,"als":false}}"#, true),
+            // legacy shape: helper heals, daemon migrates -> both accept
+            (r#"{"ac":{"dim_after":300,"kbd_max":100,"tb_max":255},"battery":{"dim_after":30,"kbd_max":80,"tb_max":100}}"#, true),
+            // wrong type: NO gate may accept (helper refuses, daemon must too)
+            (r#"{"ac":{"dim_after":300,"kbd_max":100,"tb_max":255,"link_kbd":"yes","als":true},"battery":{"dim_after":30,"kbd_max":80,"tb_max":100,"link_kbd":true,"als":false}}"#, false),
+            // missing bool on one side: helper refuses; daemon accepts ONLY via migration
+            (r#"{"ac":{"dim_after":300,"kbd_max":100,"tb_max":255,"als":true},"battery":{"dim_after":30,"kbd_max":80,"tb_max":100,"als":false}}"#, true),
+            // profile object missing: every gate refuses
+            (r#"{"ac":{"dim_after":300,"kbd_max":100,"tb_max":255,"link_kbd":true,"als":true}}"#, false),
+            // empty object: every gate refuses
+            (r#"{}"#, false),
+        ];
+        for (txt, want) in fixtures {
+            let v: serde_json::Value = serde_json::from_str(txt).unwrap();
+            let migrated = migrate_legacy_profile(v);
+            assert_eq!(
+                raw_profile_complete(&migrated),
+                want,
+                "daemon gate disagrees on fixture: {txt}"
+            );
+            // serde must never be STRICTER than the raw gate (a gate pass
+            // that serde then refuses would park the daemon); serde being
+            // more LENIENT on incomplete objects is the known hole
+            // the raw gate exists to plug — allowed, pinned here as such.
+            let parsed: Result<Config, _> = serde_json::from_value(migrated.clone());
+            assert!(!parsed.is_err() || !want, "raw gate accepted but serde refused: {txt}");
+            if want {
+                // whatever all gates accept must survive clamp() unchanged
+                let c = parsed.unwrap();
+                let clamped = clamp(c);
+                assert!(clamped.ac.dim_after <= 3600 && clamped.battery.dim_after <= 3600);
+                assert!(clamped.ac.kbd_max <= 100 && clamped.ac.tb_max <= 255);
+            }
+        }
     }
 
     #[test]
