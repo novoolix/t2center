@@ -546,7 +546,7 @@ fn set_tb_idle(dim_after: u64, last: &mut (u64, bool)) {
     // remember the state once the kernel actually accepted
     // it; a rejected write must not pin `last` and hide the failure forever
     let ok_ad = std::fs::read_to_string("/sys/module/hid_appletb_kbd/parameters/autodim")
-        .map(|s| s.trim() == if want.1 { "Y" } else { "N" })
+        .map(|s| s.trim().eq_ignore_ascii_case(if want.1 { "Y" } else { "N" }))
         .unwrap_or(false);
     let ok_t = dim_after == 0
         || (read_sys("/sys/module/hid_appletb_kbd/parameters/dim_timeout") == Some(dim_after as i64)
@@ -621,6 +621,19 @@ fn capture_tb_baseline() {
 
 /// set tiny-dfr ActiveBrightness (+ AdaptiveBrightness=false) and restart it,
 /// rate-limited so the bar never flickers from ALS jitter
+/// Advisory lock both writers of /etc/tiny-dfr/config.toml must hold
+/// (helper uses flock(1) on the same file). Dropped on return.
+fn tb_lock() -> Option<std::fs::File> {
+    use std::os::unix::io::AsRawFd;
+    let l = std::fs::OpenOptions::new()
+        .create(true)
+        .write(true)
+        .open("/run/lock/t2center-tinydfr.lock")
+        .ok()?;
+    unsafe { libc::flock(l.as_raw_fd(), libc::LOCK_EX) };
+    Some(l)
+}
+
 fn apply_tb_level(prof: &Profile, scale: f64, last_restart: &mut std::time::Instant, last_tb: &mut u32) {
     let want = if prof.als { (255.0 * scale.max(0.2) * (prof.tb_max as f64 / 255.0)) as u32 } else { prof.tb_max };
     if want == *last_tb {
@@ -656,6 +669,9 @@ fn apply_tb_level(prof: &Profile, scale: f64, last_restart: &mut std::time::Inst
         *last_tb = want;
         return;
     }
+    // exclusive lock SHARED with the touchbar helper around
+    // read-modify-rename-restart; the mtime CAS alone leaves a micro-window
+    let _tb_lock = tb_lock();
     let conf_mtime = std::fs::metadata(conf).ok().and_then(|m| m.modified().ok());
     if let Ok(s) = std::fs::read_to_string(conf) {
         let mut out = String::new();
@@ -714,8 +730,11 @@ fn apply_tb_level(prof: &Profile, scale: f64, last_restart: &mut std::time::Inst
                 .unwrap_or(false);
             if ok {
                 *last_tb = want;
-                *last_restart = std::time::Instant::now();
             }
+            // throttle per ATTEMPT, not per success
+            // permanently failing restart must retry no sooner than the 60 s
+            // flicker throttle, not every 100 ms tick
+            *last_restart = std::time::Instant::now();
         }
     }
 }

@@ -75,6 +75,9 @@ else:
             sys.exit("line %d: not a toml key line: %s" % (ln, s[:40]))
 TOMCHK
     [ -f "$CONF" ] && cp "$CONF" "$CONF.t2center-bak"
+    # same advisory lock the daemon takes around its rewrite
+    exec 8>/run/lock/t2center-tinydfr.lock
+    flock -w 10 8 || { echo "reject: tiny-dfr writer lock busy" >&2; exit 5; }
     install -m 600 /proc/self/fd/9 "$CONF.t2center.tmp" && chmod 644 "$CONF.t2center.tmp" && mv -f "$CONF.t2center.tmp" "$CONF" || { echo "install failed" >&2; exit 1; }
     # never report success when the restart failed — the config
     # would sit applied but inert
@@ -90,6 +93,8 @@ TOMCHK
     [ -f "$FACTORY" ] || FACTORY=/usr/share/tiny-dfr/config.toml
     [ -f "$FACTORY" ] || { echo "factory config missing" >&2; exit 4; }
     [ -f "$CONF" ] && cp "$CONF" "$CONF.t2center-bak"
+    exec 8>/run/lock/t2center-tinydfr.lock
+    flock -w 10 8 || { echo "reject: tiny-dfr writer lock busy" >&2; exit 5; }
     install -m 644 "$FACTORY" "$CONF.t2center.tmp" && mv -f "$CONF.t2center.tmp" "$CONF" || { echo "reject: factory install failed" >&2; exit 1; }
     # reset was the last success-lying path under pkexec
     systemctl restart tiny-dfr || { echo "factory config installed, but tiny-dfr restart failed (service=$(systemctl is-active tiny-dfr 2>/dev/null))" >&2; exit 1; }

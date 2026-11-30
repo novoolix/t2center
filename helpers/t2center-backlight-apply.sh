@@ -108,11 +108,19 @@ case "${1:-}" in
         echo "$ka" > /sys/module/hid_appletb_kbd/parameters/autodim 2>/dev/null || true
         echo "$kd" > /sys/module/hid_appletb_kbd/parameters/dim_timeout 2>/dev/null || true
         echo "$ki" > /sys/module/hid_appletb_kbd/parameters/idle_timeout 2>/dev/null || true
-        rm -f "$KBAK"
+        # keep the backup unless the restore actually stuck
+        got=$(cat /sys/module/hid_appletb_kbd/parameters/autodim /sys/module/hid_appletb_kbd/parameters/dim_timeout /sys/module/hid_appletb_kbd/parameters/idle_timeout 2>/dev/null | tr '\n' ' ')
+        if [ "$got" = "$ka $kd $ki " ]; then
+          rm -f "$KBAK"
+        else
+          echo "warning: kernel param restore incomplete (backup kept: $KBAK)" >&2
+        fi
       }
     fi
     TBCONF=/etc/tiny-dfr/config.toml
     if [ -f "$TBCONF.t2center-daemon-bak" ]; then
+      exec 8>/run/lock/t2center-tinydfr.lock
+      flock -w 10 8 || { echo "reject: tiny-dfr writer lock busy" >&2; exit 5; }
       # revert ONLY the two keys the daemon owns; user layout edits made after
       # backup stay intact whole-file mv
       # silently destroyed newer touchbar layouts)
