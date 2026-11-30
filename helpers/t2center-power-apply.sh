@@ -72,12 +72,17 @@ if [ -f "$TLP_CONF" ]; then
   # through a planted target); writes go to a temp + atomic rename below.
   [ ! -L "$TLP_CONF" ] || { echo "REFUSED: $TLP_CONF is a symlink" >&2; exit 4; }
   cp -a "$TLP_CONF" "$TLP_CONF.t2center-bak"
+  # guard comment promised temp+rename but set_key still wrote
+  # in place (sed -i / >>) with a check-vs-use gap. Operate on a temp copy,
+  # atomic rename at the end — same pattern as gpu/backlight/touchbar.
+  TLPTMP="$TLP_CONF.t2c.$$.tmp"
+  cp -p "$TLP_CONF" "$TLPTMP" || { echo "temp copy failed" >&2; exit 4; }
   set_key() {
     k="$1"; v="$2"
-    if grep -q "^${k}=" "$TLP_CONF"; then
-      sed -i "s|^${k}=.*|${k}=${v}|" "$TLP_CONF"
+    if grep -q "^${k}=" "$TLPTMP"; then
+      sed -i "s|^${k}=.*|${k}=${v}|" "$TLPTMP"
     else
-      printf '%s=%s\n' "$k" "$v" >>"$TLP_CONF"
+      printf '%s=%s\n' "$k" "$v" >>"$TLPTMP"
     fi
   }
   set_key CPU_BOOST_ON_AC "$BOOST"
@@ -86,6 +91,7 @@ if [ -f "$TLP_CONF" ]; then
   set_key CPU_SCALING_GOVERNOR_ON_BAT "$GOV_BAT"
   set_key CPU_ENERGY_PERF_POLICY_ON_AC "$EPP_AC"
   set_key CPU_ENERGY_PERF_POLICY_ON_BAT "$EPP_BAT"
+  chmod 644 "$TLPTMP" && mv -f "$TLPTMP" "$TLP_CONF" || { rm -f "$TLPTMP"; echo "drop-in install failed" >&2; exit 4; }
 fi
 
 # --- intel_pstate (turbo + perf cap) ---

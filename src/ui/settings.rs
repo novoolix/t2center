@@ -370,11 +370,21 @@ pub fn build(state: &Rc<AppState>) -> adw::PreferencesDialog {
             // fails; a slow handler must never freeze the page.
             match std::process::Command::new("/usr/bin/xdg-open").arg(url).spawn() {
                 Ok(child) => {
-                    let rx = std::rc::Rc::new(std::cell::Cell::new(Some(child)))
-                        ;
+                    let rx = std::rc::Rc::new(std::cell::Cell::new(Some(child)));
+                    // handlers that never exit terminal/browser
+                    // keep xdg-open alive) leaked one timer per click. Bound
+                    // the poll: reap if it exits early, stop after ~2 min.
+                    let polls = std::rc::Rc::new(std::cell::Cell::new(0u32));
                     let to = gtk::glib::timeout_add_local(
                         std::time::Duration::from_millis(500),
                         move || {
+                            if polls.get() >= 240 {
+                                if let Some(mut c) = rx.take() {
+                                    let _ = c.kill();
+                                }
+                                return gtk::glib::ControlFlow::Break;
+                            }
+                            polls.set(polls.get() + 1);
                             if let Some(mut c) = rx.take() {
                                 match c.try_wait() {
                                     Ok(Some(_st)) => gtk::glib::ControlFlow::Break,

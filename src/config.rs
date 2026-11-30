@@ -64,8 +64,16 @@ impl AppConfig {
                 p.with_file_name(format!("config.json.bak{i}"))
             };
             if !bak.exists() {
+                // failed rename left the broken file in place
+                // the NEXT save() silently clobbered the forensic original.
+                // Degrade to copy: if we cannot move it out of the way, at
+                // least keep a byte copy before any future save overwrites.
                 if let Err(e) = std::fs::rename(&p, &bak) {
                     eprintln!("t2center: {reason}-config backup failed: {e}");
+                    match std::fs::copy(&p, &bak) {
+                        Ok(_) => eprintln!("t2center: {reason} config COPIED to {} before overwrite", bak.display()),
+                        Err(e2) => eprintln!("t2center: {reason}-config copy fallback also failed: {e2}"),
+                    }
                 }
                 break;
             }
@@ -78,7 +86,11 @@ impl AppConfig {
                     .unwrap_or(0);
                 let park = p.with_file_name(format!("config.json.corrupt.{stamp}"));
                 if let Err(e) = std::fs::rename(&p, &park) {
-                    eprintln!("t2center: {reason} config, no free backup slot and park failed: {e}");
+                    // same copy-fallback rule as the primary slot
+                    match std::fs::copy(&p, &park) {
+                        Ok(_) => eprintln!("t2center: {reason} config COPIED to {} after rename failed", park.display()),
+                        Err(e2) => eprintln!("t2center: {reason} config, no free backup slot and park failed: {e} / copy: {e2}"),
+                    }
                 } else {
                     eprintln!("t2center: {reason} config parked at {}", park.display());
                 }

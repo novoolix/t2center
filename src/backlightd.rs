@@ -821,6 +821,24 @@ fn display_tick(prof: &Profile, scale: f64, dc: &mut DisplayCtl) {
     }
 }
 
+// unreadable max_brightness wedged I2C — the exact
+// scenario the rest of this file handles with keep-last-known) used to
+// clamp the bar restore to a hardcoded 2 (~off). Cache like DisplayCtl.
+static TB_MAX_CACHE: std::sync::atomic::AtomicI64 = std::sync::atomic::AtomicI64::new(0);
+fn tb_max_cached() -> i64 {
+    use std::sync::atomic::Ordering;
+    match read_sys("/sys/class/backlight/appletb_backlight/max_brightness") {
+        Some(m) if m > 0 => {
+            TB_MAX_CACHE.store(m, Ordering::Relaxed);
+            m
+        }
+        _ => {
+            let c = TB_MAX_CACHE.load(Ordering::Relaxed);
+            if c > 0 { c } else { 2 }
+        }
+    }
+}
+
 fn set_kbd_led(v: u32) {
     const P: &str = "/sys/class/leds/:white:kbd_backlight/brightness";
     // missing LED node used to hit the blind write below
@@ -828,10 +846,21 @@ fn set_kbd_led(v: u32) {
     // Back off 10 s per failure; the boot-race class still recovers.
     static KBD_NODE_BACKOFF: std::sync::Mutex<Option<std::time::Instant>> =
         std::sync::Mutex::new(None);
+    // consult the armed backoff BEFORE branching. A node
+    // READABLE but write-gated cleared the backoff at the top of the
+    // readable branch on every tick, only to re-arm at the wedge break —
+    // the exact ~30-writes-per-second spin this backoff exists to stop.
+    // Armed = no writes on ANY path for 10 s.
+    if let Some(t) = *KBD_NODE_BACKOFF.lock().unwrap() {
+        if t.elapsed() < std::time::Duration::from_secs(10) {
+            return;
+        }
+    }
     if let Some(cur) = read_sys(P) {
-        *KBD_NODE_BACKOFF.lock().unwrap() = None;
         let cur = cur as u32;
         if cur == v {
+            // healthy node already at target: an expired backoff is done
+            *KBD_NODE_BACKOFF.lock().unwrap() = None;
             return;
         }
         // ramp gently (max ~0.3 s) so changes are not a hard flicker;
@@ -1510,8 +1539,7 @@ pub fn run() {
                     // return to the CONFIGURED bar level
                     // max_brightness flashed 100 % until the next throttled
                     // apply_tb_level tick (up to 60 s)
-                    let mx = read_sys("/sys/class/backlight/appletb_backlight/max_brightness")
-                        .unwrap_or(2);
+                    let mx = tb_max_cached();
                     let lvl = if prof.als {
                         (255.0 * scale.max(0.2) * (prof.tb_max as f64 / 255.0)) as i64
                     } else {
@@ -1528,8 +1556,7 @@ pub fn run() {
             // path used max_brightness — the same 100 %
             // flash the blanked=false path fixed in . Return
             // CONFIGURED bar level instead.
-            let mx = read_sys("/sys/class/backlight/appletb_backlight/max_brightness")
-                .unwrap_or(2);
+            let mx = tb_max_cached();
             let lvl = if prof.als {
                 (255.0 * scale.max(0.2) * (prof.tb_max as f64 / 255.0)) as i64
             } else {

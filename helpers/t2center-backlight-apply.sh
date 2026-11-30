@@ -291,7 +291,15 @@ for side in ("ac", "battery"):
             bad(side + "." + k + "=" + str(p.get(k)) + " above " + str(hi))
     if p.get("disp_cap", 100) < 20:
         bad("disp_cap below 20")
-fd = os.open(tmp, os.O_WRONLY | os.O_CREAT | os.O_TRUNC | os.O_NOFOLLOW, 0o600)
+# project invariant is predictable-name -> O_EXCL
+# leftover from a crashed run must be refused-and-replaced, not silently
+# truncated under a reused PID.
+flags = os.O_WRONLY | os.O_CREAT | os.O_EXCL | os.O_NOFOLLOW
+try:
+    fd = os.open(tmp, flags, 0o600)
+except FileExistsError:
+    os.unlink(tmp)
+    fd = os.open(tmp, flags, 0o600)
 with os.fdopen(fd, "wb") as f:
     f.write(data)
 JSONCHK
@@ -387,6 +395,19 @@ JSONCHK
     WAS_RUNNING=$(systemctl is-active "$SVC" 2>/dev/null)
     LED_ERR=0
     RESTORE_ERR=0
+    # tiny-dfr lock used to be acquired only at
+    # LAST leg — a busy lock then exited 5 AFTER disable+stop, leaving the
+    # unit disabled but the touchbar config still daemon-tuned (half
+    # opt-out). Probe lock availability BEFORE any state change.
+    LOCK_HELD=0
+    if [ -f /etc/tiny-dfr/config.toml.t2center-daemon-bak ]; then
+      install -d -m 700 /var/lib/t2center
+      [ -e /var/lib/t2center/tinydfr.lock ] || install -m 600 /dev/null /var/lib/t2center/tinydfr.lock
+      chmod 600 /var/lib/t2center/tinydfr.lock 2>/dev/null || true
+      exec 8>/var/lib/t2center/tinydfr.lock
+      flock -w 10 8 || { echo "reject: touchbar writer lock busy — refusing to stop, nothing changed" >&2; exit 5; }
+      LOCK_HELD=1
+    fi
     systemctl disable "$SVC" >/dev/null 2>&1 || true
     systemctl stop "$SVC" 2>/dev/null || true
     # "|| true" also ate a stop failure JobTimedOut
@@ -452,6 +473,10 @@ JSONCHK
       # kernel parser also accepts 1/0/y/n — a hand-edited or future-format
       # backup must not lose the restore over spelling.
       case "$ka" in Y|N|y|n|1|0) ;; *) ka="" ;; esac
+      # param READS back as Y/N, so
+      # 1/0/y backup wrote raw then failed the readback compare — clean
+      # restores reported "restore incomplete". Canonise BEFORE writing.
+      case "$ka" in Y|y|1) ka="Y" ;; N|n|0) ka="N" ;; esac
       case "$kd" in ""|*[!0-9]*) kd="" ;; esac
       case "$ki" in ""|*[!0-9]*) ki="" ;; esac
       if [ -z "$ka" ] || [ -z "$kd" ] || [ -z "$ki" ]; then
@@ -477,14 +502,15 @@ JSONCHK
     fi
     TBCONF=/etc/tiny-dfr/config.toml
     if [ -f "$TBCONF.t2center-daemon-bak" ]; then
-      # lock outside RuntimeDirectory (inode churn on restart)
-      install -d -m 700 /var/lib/t2center
-      [ -e /var/lib/t2center/tinydfr.lock ] || install -m 600 /dev/null /var/lib/t2center/tinydfr.lock
-      # stale 0644 lock from an old install stays world-open
-      # while the daemon (which tightens on start) is down -> tighten here too
-      chmod 600 /var/lib/t2center/tinydfr.lock 2>/dev/null || true
-      exec 8>/var/lib/t2center/tinydfr.lock
-      flock -w 10 8 || { echo "reject: tiny-dfr writer lock busy" >&2; exit 5; }
+      # normally already held from the pre-stop probe; re-acquire
+      # only in the rare race where the daemon created the bak mid-stop.
+      if [ "$LOCK_HELD" != 1 ]; then
+        install -d -m 700 /var/lib/t2center
+        [ -e /var/lib/t2center/tinydfr.lock ] || install -m 600 /dev/null /var/lib/t2center/tinydfr.lock
+        chmod 600 /var/lib/t2center/tinydfr.lock 2>/dev/null || true
+        exec 8>/var/lib/t2center/tinydfr.lock
+        flock -w 10 8 || { echo "reject: tiny-dfr writer lock busy" >&2; exit 5; }
+      fi
       # revert ONLY the two keys the daemon owns; user layout edits made after
       # backup stay intact whole-file mv
       # silently destroyed newer touchbar layouts)
@@ -541,10 +567,32 @@ if add:
 # erhalten wenn bak sie nicht enthaelt' trifft auf unsere Fassung NICHT zu —
 # das continue im Hauptloop laesst jeden Top-Level-Key ohne orig-Eintrag
 # fallen. Einziger realer Punkt hier: fester tmp-Name bei parallelen stops.
+# daemon validates ITS rewrite output; this path
+# must not be the one unvalidated writer that bricks tiny-dfr. Same
+# structural rules as the touchbar helper fallback (sections balanced,
+# every non-comment line a key line or bracket continuation).
+for ln, line in enumerate("\n".join(out).splitlines(), 1):
+    st = line.strip()
+    if not st or st[0] == "#":
+        continue
+    if st[0] == "[":
+        if not st.endswith("]"):
+            sys.exit("line %d: unbalanced section header" % ln)
+        continue
+    if "=" not in st and st not in ("]", "}"):
+        sys.exit("line %d: not a toml key line: %s" % (ln, st[:40]))
 tmp = f"{conf}.t2center.{os.getpid()}.stop.tmp" # PID-unique, concurrent stops cannot clobber each other
 # same O_NOFOLLOW|O_EXCL-class flags as the set path
 # predictable name opened with plain open() would follow a planted symlink.
-fd = os.open(tmp, os.O_WRONLY | os.O_CREAT | os.O_TRUNC | os.O_NOFOLLOW, 0o600)
+# project invariant is predictable-name -> O_EXCL
+# leftover from a crashed run must be refused-and-replaced, not silently
+# truncated under a reused PID.
+flags = os.O_WRONLY | os.O_CREAT | os.O_EXCL | os.O_NOFOLLOW
+try:
+    fd = os.open(tmp, flags, 0o600)
+except FileExistsError:
+    os.unlink(tmp)
+    fd = os.open(tmp, flags, 0o600)
 with os.fdopen(fd, "w", encoding="utf-8") as f:
     f.write("\n".join(out) + "\n")
 # os.replace inherits the TMP mode — 0600 here silently made

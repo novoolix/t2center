@@ -378,7 +378,11 @@ fn profile_group(title_key: &str, body_key: &str, p: Profile, has_tb: bool) -> (
             sc_night: sc11,
             dd_nfrom: dnf,
             dd_nto: dnt,
-            raw_dim: p.dim_after,
+            // hand-edited dim_after above the helper gate
+            // (3600 s) showed "4200 s" and Apply failed forever with an
+            // opaque "invalid json". raw_dim is clamped to the gate bound:
+            // what the row shows is exactly what the gate accepts.
+            raw_dim: p.dim_after.min(3600),
             dd_touched,
             // last non-normalized roundtrip path
             // status-JSON scalars go through the same bounds the sliders

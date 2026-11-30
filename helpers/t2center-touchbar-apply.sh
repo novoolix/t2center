@@ -120,7 +120,13 @@ else:
         # lines; the bare closing "]" has no "=" and is a valid continuation.
         if "=" not in s and s not in ("]", "}"):
             sys.exit("line %d: not a toml key line: %s" % (ln, s[:40]))
-fd = os.open(tmp, os.O_WRONLY | os.O_CREAT | os.O_TRUNC | os.O_NOFOLLOW, 0o600)
+# predictable name -> O_EXCL per the project invariant
+flags = os.O_WRONLY | os.O_CREAT | os.O_EXCL | os.O_NOFOLLOW
+try:
+    fd = os.open(tmp, flags, 0o600)
+except FileExistsError:
+    os.unlink(tmp)
+    fd = os.open(tmp, flags, 0o600)
 with os.fdopen(fd, "wb") as f:
     f.write(data)
 TOMCHK
@@ -132,7 +138,7 @@ TOMCHK
     [ -e /var/lib/t2center/tinydfr.lock ] || install -m 600 /dev/null /var/lib/t2center/tinydfr.lock
     chmod 600 /var/lib/t2center/tinydfr.lock 2>/dev/null || true
     exec 8>/var/lib/t2center/tinydfr.lock
-    flock -w 10 8 || { echo "reject: tiny-dfr writer lock busy" >&2; exit 5; }
+    flock -w 10 8 || { rm -f "$CONF.$$.t2center.tmp" 2>/dev/null || true; echo "reject: tiny-dfr writer lock busy" >&2; exit 5; }
     # cp used to run on EVERY apply — once a bad
     # layout was installed, the only undo copy held exactly that bad state.
     # Keep the first-touch backup (same rule as the daemon's tb-kernel.bak):
@@ -171,7 +177,7 @@ TOMCHK
     [ -e /var/lib/t2center/tinydfr.lock ] || install -m 600 /dev/null /var/lib/t2center/tinydfr.lock
     chmod 600 /var/lib/t2center/tinydfr.lock 2>/dev/null || true
     exec 8>/var/lib/t2center/tinydfr.lock
-    flock -w 10 8 || { echo "reject: tiny-dfr writer lock busy" >&2; exit 5; }
+    flock -w 10 8 || { rm -f "$CONF.$$.t2center.tmp" 2>/dev/null || true; echo "reject: tiny-dfr writer lock busy" >&2; exit 5; }
     # cp used to run on EVERY apply — once a bad
     # layout was installed, the only undo copy held exactly that bad state.
     # Keep the first-touch backup (same rule as the daemon's tb-kernel.bak):
@@ -243,7 +249,13 @@ else:
         if "=" not in s and s not in ("]", "}"):
             sys.exit("line %d: not a toml key line" % ln)
 # validated bytes go out exactly as read (DESIGNED 0644 like `set`)
-fd = os.open(tmp, os.O_WRONLY | os.O_CREAT | os.O_TRUNC | os.O_NOFOLLOW, 0o644)
+# predictable name -> O_EXCL per the project invariant
+flags = os.O_WRONLY | os.O_CREAT | os.O_EXCL | os.O_NOFOLLOW
+try:
+    fd = os.open(tmp, flags, 0o600)
+except FileExistsError:
+    os.unlink(tmp)
+    fd = os.open(tmp, flags, 0o600)
 with os.fdopen(fd, "wb") as f:
     f.write(data)
 FACTCHK

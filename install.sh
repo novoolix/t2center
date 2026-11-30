@@ -13,7 +13,7 @@ BIN=target/release/t2center
 [ -x "$BIN" ] || { echo "build first: cargo build --release" >&2; exit 1; }
 BLD="$(dirname "$BIN")/backlightd"
 # validate before ANY filesystem write: no unit without its binary
-[ -f "$BLD" ] || { echo "FATAL: $BLD not built — refusing to install the daemon unit without its binary" >&2; exit 1; }
+[ -x "$BLD" ] || { echo "FATAL: $BLD not built or not executable — refusing to install the daemon unit" >&2; exit 1; }
 # leftover release binary older than the sources would be
 # installed and started as root. Refuse when any input is newer than either.
 # helpers/ factory/ ship verbatim (never compiled)
@@ -21,6 +21,11 @@ BLD="$(dirname "$BIN")/backlightd"
 # build.rs AND assets/styles.css are genuine build inputs too
 # (include_str! embeds the CSS; build.rs rerun-if-changed on locales) —
 # omitting them let a stale CSS-embedded binary pass the guard.
+# VERSION stays in this list DELIBERATELY to drop
+# it was checked and rejected): the app binary embeds CARGO_PKG_VERSION. A
+# post-build version bump that skipped this gate would install a binary
+# reporting the OLD version next to a NEW VERSION file — the gate forcing a
+# rebuild is the correct behaviour, not a false veto.
 STALE=$(find src build.rs assets/styles.css VERSION Cargo.toml Cargo.lock -type f \( -newer "$BIN" -o -newer "$BLD" \) -print 2>/dev/null | head -1)
 [ -z "$STALE" ] || { echo "FATAL: release binaries older than $STALE — run cargo build --release first" >&2; exit 1; }
 # guard above compares sources vs BOTH binaries but not
