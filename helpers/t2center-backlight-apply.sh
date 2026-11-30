@@ -8,6 +8,20 @@ set -u
 CONF=/etc/t2center/backlight.json
 SVC=t2center-backlightd
 
+# capture kernel touch-bar params BEFORE the daemon first rewrites them;
+# stop restores them hard-coded 60/15 are mainline defaults
+# this t2 kernel ships 300/330 — "Deaktivieren" made the bar switch off MORE
+# aggressively than the state the user had before enabling us)
+save_tb_params() {
+    local B=/etc/t2center/tb-kernel.bak a d i
+    [ -f "$B" ] && return 0
+    a=$(cat /sys/module/hid_appletb_kbd/parameters/autodim 2>/dev/null) || return 0
+    d=$(cat /sys/module/hid_appletb_kbd/parameters/dim_timeout 2>/dev/null) || return 0
+    i=$(cat /sys/module/hid_appletb_kbd/parameters/idle_timeout 2>/dev/null) || return 0
+    install -d /etc/t2center
+    printf '%s %s %s\n' "$a" "$d" "$i" > "$B"
+}
+
 case "${1:-}" in
   status)
     echo "service=$(systemctl is-active $SVC 2>/dev/null)"
@@ -56,11 +70,15 @@ case "${1:-}" in
     python3 -c 'import json,sys; json.load(open(sys.argv[1]))' /proc/self/fd/9 || { echo "invalid json" >&2; exit 2; }
     install -d /etc/t2center
     install -m 600 /proc/self/fd/9 "$CONF.t2center.tmp" && chmod 644 "$CONF.t2center.tmp" && mv -f "$CONF.t2center.tmp" "$CONF" || { echo "reject: config install failed" >&2; exit 1; }
+    save_tb_params
     systemctl enable "$SVC" >/dev/null 2>&1 || true
-    systemctl restart "$SVC" || { echo "service restart failed" >&2; exit 1; }
+    # state-truthful failure: the config IS installed
+    # running daemon hot-reloads it; only the service restart failed
+    systemctl restart "$SVC" || { echo "config installed, but service restart failed (service=$(systemctl is-active $SVC 2>/dev/null))" >&2; exit 1; }
     echo "APPLIED service=$(systemctl is-active $SVC 2>/dev/null)"
     ;;
   start)
+    save_tb_params
     systemctl enable "$SVC" >/dev/null 2>&1 || true
     systemctl start "$SVC"
     echo "STARTED service=$(systemctl is-active $SVC 2>/dev/null)"
@@ -138,10 +156,19 @@ PYREV
         exit 1
       fi
     fi
-    # leave kernel touchbar autodim in its stock state
-    echo Y > /sys/module/hid_appletb_kbd/parameters/autodim 2>/dev/null || true
-    echo 60 > /sys/module/hid_appletb_kbd/parameters/dim_timeout 2>/dev/null || true
-    echo 15 > /sys/module/hid_appletb_kbd/parameters/idle_timeout 2>/dev/null || true
+    # restore kernel touch-bar params to the values captured before the daemon
+    # first touched them without a capture, leave them alone
+    # mainline 60/15 is measurably wrong on the t2 fork (300/330 live here)
+    KBAK=/etc/t2center/tb-kernel.bak
+    if [ -f "$KBAK" ]; then
+      read -r ka kd ki < "$KBAK"
+      [ -n "$ka" ] && [ -n "$kd" ] && [ -n "$ki" ] && {
+        echo "$ka" > /sys/module/hid_appletb_kbd/parameters/autodim 2>/dev/null || true
+        echo "$kd" > /sys/module/hid_appletb_kbd/parameters/dim_timeout 2>/dev/null || true
+        echo "$ki" > /sys/module/hid_appletb_kbd/parameters/idle_timeout 2>/dev/null || true
+        rm -f "$KBAK"
+      }
+    fi
     echo STOPPED
     ;;
   *)

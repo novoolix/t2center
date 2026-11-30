@@ -47,11 +47,14 @@ case "${1:-}" in
     [ "$(stat -c %u /proc/self/fd/9)" = "$UID_OK" ] || { echo "reject: fd owner changed" >&2; exit 2; }
     [ "$(stat -c %F /proc/self/fd/9)" = "regular file" ] || { echo "reject: fd not a regular file" >&2; exit 2; }
     [ "$(stat -c %s /proc/self/fd/9)" -le 262144 ] || { echo "reject: source too large" >&2; exit 2; }
+    # content validation is the boundary here
+    # malformed TOML bricks tiny-dfr for every later start
+    python3 -c 'import tomllib,sys; tomllib.load(open(sys.argv[1],"rb"))' /proc/self/fd/9 || { echo "invalid toml" >&2; exit 2; }
     [ -f "$CONF" ] && cp "$CONF" "$CONF.t2center-bak"
     install -m 600 /proc/self/fd/9 "$CONF.t2center.tmp" && chmod 644 "$CONF.t2center.tmp" && mv -f "$CONF.t2center.tmp" "$CONF" || { echo "install failed" >&2; exit 1; }
     # never report success when the restart failed — the config
     # would sit applied but inert
-    systemctl restart tiny-dfr || { echo "reject: tiny-dfr restart failed" >&2; exit 1; }
+    systemctl restart tiny-dfr || { echo "config installed, but tiny-dfr restart failed (service=$(systemctl is-active tiny-dfr 2>/dev/null))" >&2; exit 1; }
     echo "APPLIED service=$(systemctl is-active tiny-dfr 2>/dev/null)"
     ;;
   reset)
