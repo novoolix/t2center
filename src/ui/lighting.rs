@@ -247,7 +247,7 @@ fn tmp_path() -> std::path::PathBuf {
 /// Write the staged JSON exclusive (O_EXCL) and owner-only (0600): a
 /// pre-planted symlink at the predictable name is refused instead of
 /// followed, and neighbours in /tmp cannot read the payload.
-fn write_private_json(json: &str) -> std::io::Result<()> {
+fn write_private_json(json: &str) -> std::io::Result<std::path::PathBuf> {
     use std::fs::OpenOptions;
     use std::os::unix::fs::OpenOptionsExt;
     let p = tmp_path();
@@ -259,7 +259,8 @@ fn write_private_json(json: &str) -> std::io::Result<()> {
         .custom_flags(libc::O_NOFOLLOW)
         .open(&p)?;
     use std::io::Write;
-    f.write_all(json.as_bytes())
+    f.write_all(json.as_bytes())?;
+    Ok(p)
 }
 
 fn prof_json(c: &Config) -> String {
@@ -339,11 +340,13 @@ pub fn build(state: &Rc<AppState>) -> gtk::Widget {
             let json = prof_json(&cfg);
             // create exclusive+private (O_EXCL|O_NOFOLLOW, 0600) so a local
             // attacker cannot pre-plant a symlink at the predictable name
-            if write_private_json(&json).is_err() {
-                st2.toast(&format!("{}: tmp write", tr("pw-apply-failed")));
-                return;
-            }
-            let tmp = tmp_path();
+            let tmp = match write_private_json(&json) {
+                Ok(p) => p,
+                Err(_) => {
+                    st2.toast(&format!("{}: tmp write", tr("pw-apply-failed")));
+                    return;
+                }
+            };
             let res = privexec::run_helper("t2center-backlight-apply.sh", &["set", tmp.to_str().unwrap_or("")]);
             let _ = std::fs::remove_file(&tmp);
             if res.ok {

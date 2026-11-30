@@ -41,17 +41,17 @@ case "${1:-}" in
     UID_OK=${PKEXEC_UID:-${SUDO_UID:-}}
     [ -n "$UID_OK" ] || { echo "reject: no invoking uid available" >&2; exit 2; }
     [ "$(stat -c %u "$SRC")" = "$UID_OK" ] || { echo "reject: wrong owner" >&2; exit 2; }
-    # path goes through argv, NEVER interpolated into the program string
-    python3 -c 'import json,sys; json.load(open(sys.argv[1]))' "$SRC" || { echo "invalid json" >&2; exit 2; }
-    # fd-based install open validate the inode ONCE
-    # then copy through /proc/self/fd — install never re-resolves the path,
-    # so a swap between check and read cannot point root at another file
+    # fd-based install open the inode ONCE, then run
+    # every check (path, owner, JSON) and the copy against /proc/self/fd —
+    # nothing re-resolves the path after the open (no check-vs-copy gap, and
+    # the validated bytes are exactly the installed bytes). JSON via argv.
     exec 9<"$SRC" || { echo "reject: cannot open source" >&2; exit 2; }
     case "$(readlink /proc/self/fd/9)" in
       "$SRC") ;;
       *) echo "reject: source moved between checks" >&2; exit 2 ;;
     esac
     [ "$(stat -c %u /proc/self/fd/9)" = "$UID_OK" ] || { echo "reject: fd owner changed" >&2; exit 2; }
+    python3 -c 'import json,sys; json.load(open(sys.argv[1]))' /proc/self/fd/9 || { echo "invalid json" >&2; exit 2; }
     install -d /etc/t2center
     install -m 600 /proc/self/fd/9 "$CONF.t2center.tmp" && chmod 644 "$CONF.t2center.tmp" && mv -f "$CONF.t2center.tmp" "$CONF" || { echo "reject: config install failed" >&2; exit 1; }
     systemctl enable "$SVC" >/dev/null 2>&1 || true

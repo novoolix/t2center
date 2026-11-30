@@ -121,6 +121,10 @@ list.navigation-sidebar row:selected image.t2-nav-icon {
 image.t2-nav-ok, label.t2-nav-ok {
     opacity: 0.55;
 }
+/* higher-specificity + later than the row:selected nav-icon rule (line 85)
+   SELECTED setup row still shows red when something is missing */
+list.navigation-sidebar row image.t2-nav-icon.t2-nav-missing,
+list.navigation-sidebar row:selected image.t2-nav-icon.t2-nav-missing,
 image.t2-nav-missing {
     color: @error_color;
 }
