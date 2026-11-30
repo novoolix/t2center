@@ -104,10 +104,12 @@ with os.fdopen(fd, "wb") as f:
 TOMCHK
     # lock FIRST, backup INSIDE it — before the lock the daemon can
     # rewrite the file and the backup would not match what mv replaces
-    install -d /run/t2center
-    [ -e /run/t2center/tinydfr.lock ] || install -m 600 /dev/null /run/t2center/tinydfr.lock
-    chmod 600 /run/t2center/tinydfr.lock 2>/dev/null || true
-    exec 8>/run/t2center/tinydfr.lock
+    # lock moved out of RuntimeDirectory /run/t2center
+    # deleted on every daemon stop/restart -> fresh inode -> broken mutex).
+    install -d -m 700 /var/lib/t2center
+    [ -e /var/lib/t2center/tinydfr.lock ] || install -m 600 /dev/null /var/lib/t2center/tinydfr.lock
+    chmod 600 /var/lib/t2center/tinydfr.lock 2>/dev/null || true
+    exec 8>/var/lib/t2center/tinydfr.lock
     flock -w 10 8 || { echo "reject: tiny-dfr writer lock busy" >&2; exit 5; }
     # cp used to run on EVERY apply — once a bad
     # layout was installed, the only undo copy held exactly that bad state.
@@ -138,10 +140,12 @@ TOMCHK
     FACTORY=/usr/local/lib/t2center/factory/touchbar.toml
     [ -f "$FACTORY" ] || FACTORY=/usr/share/tiny-dfr/config.toml
     [ -f "$FACTORY" ] || { echo "factory config missing" >&2; exit 4; }
-    install -d /run/t2center
-    [ -e /run/t2center/tinydfr.lock ] || install -m 600 /dev/null /run/t2center/tinydfr.lock
-    chmod 600 /run/t2center/tinydfr.lock 2>/dev/null || true
-    exec 8>/run/t2center/tinydfr.lock
+    # lock moved out of RuntimeDirectory /run/t2center
+    # deleted on every daemon stop/restart -> fresh inode -> broken mutex).
+    install -d -m 700 /var/lib/t2center
+    [ -e /var/lib/t2center/tinydfr.lock ] || install -m 600 /dev/null /var/lib/t2center/tinydfr.lock
+    chmod 600 /var/lib/t2center/tinydfr.lock 2>/dev/null || true
+    exec 8>/var/lib/t2center/tinydfr.lock
     flock -w 10 8 || { echo "reject: tiny-dfr writer lock busy" >&2; exit 5; }
     # cp used to run on EVERY apply — once a bad
     # layout was installed, the only undo copy held exactly that bad state.

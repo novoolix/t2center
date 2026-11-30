@@ -29,7 +29,15 @@ ProtectSystem=strict
 # makes systemd create it before ExecStart, so the path always exists.
 RuntimeDirectory=t2center
 RuntimeDirectoryMode=0700
-ReadWritePaths=/etc/tiny-dfr /etc/t2center /run/t2center
+# tiny-dfr flock MUST NOT live in a RuntimeDirectory
+# systemd REMOVES /run/t2center on every stop/restart, so a helper holding
+# the lock during a daemon restart ends up locking a FRESH inode while the
+# daemon locks the new file: mutual exclusion silently breaks and both
+# writers read-modify-rename /etc/tiny-dfr/config.toml concurrently.
+# StateDirectory=/var/lib/t2center persists across restarts (same inode)
+# and is created before ExecStart, keeping the 226/NAMESPACE class closed.
+StateDirectory=t2center
+ReadWritePaths=/etc/tiny-dfr /etc/t2center /var/lib/t2center
 # bound capabilities to what the loop actually does sysfs/class
 # writes + config files as root; no exec, no signals, no net). IPAddress
 # deny/allow: the daemon has no network path at all (update check lives in

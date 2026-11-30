@@ -26,6 +26,9 @@ install -m 755 helpers/t2center-backlight-apply.sh /usr/local/lib/t2center/helpe
 install -Dm 644 helpers/t2center-backlightd.service /etc/systemd/system/t2center-backlightd.service
 install -Dm 755 "$BLD" /usr/local/bin/t2center-backlightd
 systemctl daemon-reload 2>/dev/null || true
+# new StartLimitBurst cap a flapped unit stays
+# failed across reinstalls — clear the counter so restart below works.
+systemctl reset-failed t2center-backlightd 2>/dev/null || true
 # RUNNING daemon would keep the old binary until reboot
 if systemctl is-active --quiet t2center-backlightd 2>/dev/null; then
     # silent failure kept the OLD binary loaded until reboot

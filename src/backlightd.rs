@@ -952,8 +952,11 @@ fn capture_tb_baseline() {
 fn tb_lock() -> Option<std::fs::File> {
     use std::os::unix::io::AsRawFd;
     // root-owned dir — /run/lock is world-writable, so any
-    // local user could hold an advisory lock there forever (helper DoS)
-    let _ = std::fs::create_dir_all("/run/t2center");
+    // local user could hold an advisory lock there forever (helper DoS).
+    // NOT under /run/t2center either — systemd deletes
+    // dir on every daemon stop/restart (RuntimeDirectory), which would hand
+    // daemon and helper different lock inodes. /var/lib persists.
+    let _ = std::fs::create_dir_all("/var/lib/t2center");
     // lock FILE was still world-openable 0644 via shell
     // redirect), so any user could hold LOCK_EX and DoS both writers. Create
     // it root-only; tighten an existing one on every daemon start.
@@ -962,7 +965,7 @@ fn tb_lock() -> Option<std::fs::File> {
         .create(true)
         .write(true)
         .mode(0o600)
-        .open("/run/t2center/tinydfr.lock")
+        .open("/var/lib/t2center/tinydfr.lock")
         .ok()?;
     // mode(0o600) only applies at CREATION; a pre-existing 0644 lock from an
     // older install must be tightened too
@@ -1098,13 +1101,25 @@ fn apply_tb_level(
         if wrote {
             // failed restart must not record the level as applied
             // otherwise the value short-circuits forever and the bar stays stale
+            // no-block this waited for the WHOLE
+            // restart job (seconds) inside the 100 ms control loop — the
+            // very keyboard-wake latency worked to remove.
+            // --no-block returns once the job is queued; tiny-dfr's own
+            // restart policy covers a failing start.
             let ok = std::process::Command::new("/usr/bin/systemctl")
-                .args(["restart", "tiny-dfr"])
+                .args(["restart", "--no-block", "tiny-dfr"])
                 .status()
                 .map(|s| s.success())
                 .unwrap_or(false);
             if ok {
                 *last_tb = want;
+            } else {
+                // on failure the OLD last_tb let
+                // current_tiny_state() short-circuit claim the level was
+                // applied (the file already holds it) although tiny-dfr was
+                // never restarted. Invalidate: after the 60 s throttle the
+                // level runs through write+restart again.
+                *last_tb = u32::MAX;
             }
             // throttle per ATTEMPT, not per success
             // permanently failing restart must retry no sooner than the 60 s

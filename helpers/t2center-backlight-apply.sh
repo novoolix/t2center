@@ -90,7 +90,10 @@ try:
                     break
         except OSError:
             pass
-    if det is False:
+    # det=None (no power node enumerable) must NOT fall
+    # back to the AC profile — daemon treats unknown as not-AC too. The
+    # battery profile is the darker, safer hand-back either way.
+    if det is not True:
         side="battery"
     p=cfg[side]
     if "kbd_backlight" in node:
@@ -127,7 +130,10 @@ case "${1:-}" in
       # root-owned file into the GUI (16 KB = way above any real profile)
       CSZ=$(stat -c%s "$CONF" 2>/dev/null || echo 999999)
       echo "config_present=1"
-      if [ "$CSZ" -le 16384 ]; then
+      # `set` accepts up to 65536 but status only streamed up
+      # to 16384 — a legitimately installed config between the bounds
+      # became invisible to the UI and the next apply clobbered it blind.
+      if [ "$CSZ" -le 65536 ]; then
         echo "---config---"; cat "$CONF"
       else
         echo "config_too_large=$CSZ"
@@ -371,12 +377,13 @@ JSONCHK
     fi
     TBCONF=/etc/tiny-dfr/config.toml
     if [ -f "$TBCONF.t2center-daemon-bak" ]; then
-      install -d /run/t2center
-      [ -e /run/t2center/tinydfr.lock ] || install -m 600 /dev/null /run/t2center/tinydfr.lock
+      # lock outside RuntimeDirectory (inode churn on restart)
+      install -d -m 700 /var/lib/t2center
+      [ -e /var/lib/t2center/tinydfr.lock ] || install -m 600 /dev/null /var/lib/t2center/tinydfr.lock
       # stale 0644 lock from an old install stays world-open
       # while the daemon (which tightens on start) is down -> tighten here too
-      chmod 600 /run/t2center/tinydfr.lock 2>/dev/null || true
-      exec 8>/run/t2center/tinydfr.lock
+      chmod 600 /var/lib/t2center/tinydfr.lock 2>/dev/null || true
+      exec 8>/var/lib/t2center/tinydfr.lock
       flock -w 10 8 || { echo "reject: tiny-dfr writer lock busy" >&2; exit 5; }
       # revert ONLY the two keys the daemon owns; user layout edits made after
       # backup stay intact whole-file mv

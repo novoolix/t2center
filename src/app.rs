@@ -192,7 +192,11 @@ fn build_content(state: &Rc<AppState>, win: &Window) {
     let mut stack_pages: Vec<(String, String, String)> = Vec::new(); // (name,title,icon)
     let p0 = stack.add_titled(
         &page_wrap(&dashboard::build(Box::new(move |page: &str| {
-            nav_ref.set_visible_child_name(page);
+            // M17: cards may target a page the hw gate hid
+            // (gpu/fan on 13" models) — only switch to real pages.
+            if nav_ref.child_by_name(page).is_some() {
+                nav_ref.set_visible_child_name(page);
+            }
         }))),
         Some("overview"),
         tr("nav-overview").as_str(),
@@ -528,11 +532,17 @@ pub fn spawn_setup_check(state: Rc<AppState>) -> bool {
                 AUTO_CHECKS.store(false, std::sync::atomic::Ordering::SeqCst);
                 if let Some(rx) = rx_opt.take() {
                     std::thread::spawn(move || {
+                        // bare recv never returns
+                        // for a fully wedged worker, so the deadline was
+                        // never re-evaluated and the orphan became permanent.
+                        // Poll with recv_timeout so the 5 min cap actually
+                        // terminates this thread.
                         let deadline = std::time::Instant::now() + std::time::Duration::from_secs(300);
-                        while rx.recv().is_ok() && std::time::Instant::now() < deadline {
-                            // first value (or disconnect) ends us; the
-                            // condition only keeps the deadline check
-                            break;
+                        while std::time::Instant::now() < deadline {
+                            match rx.recv_timeout(std::time::Duration::from_secs(5)) {
+                                Ok(_) | Err(std::sync::mpsc::RecvTimeoutError::Disconnected) => break,
+                                Err(std::sync::mpsc::RecvTimeoutError::Timeout) => {}
+                            }
                         }
                     });
                 }
@@ -699,7 +709,9 @@ pub fn run() {
                                 if let Some(tv) = content_page.child().and_then(|c| c.downcast::<ToolbarView>().ok()) {
                                     if let Some(ov) = tv.content().and_then(|c| c.downcast::<adw::ToastOverlay>().ok()) {
                                         if let Some(st) = ov.child().and_then(|c| c.downcast::<gtk::Stack>().ok()) {
-                                            st.set_visible_child_name(&page);
+                                            if st.child_by_name(&page).is_some() {
+                                                st.set_visible_child_name(&page);
+                                            }
                                         }
                                     }
                                 }

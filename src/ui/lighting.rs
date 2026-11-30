@@ -260,6 +260,12 @@ fn profile_group(title_key: &str, body_key: &str, p: Profile) -> (adw::Preferenc
     let r12 = adw::ActionRow::builder().title(tr("lig-night-window")).build();
     let dnf = hour_dd(p.night_from);
     let dnt = hour_dd(p.night_to);
+    // ==to means "no window at all" — a user who
+    // turned the night cap on and picked equal hours used to get silence.
+    // Semantics stay (test-baked), but say so instead of nothing.
+    if p.night_cap > 0 && p.night_from == p.night_to {
+        r12.set_subtitle(tr("lig-night-equal-warn").as_str());
+    }
     r12.add_suffix(&dnf);
     r12.add_suffix(&dnt);
 
