@@ -323,13 +323,21 @@ fn build_content(state: &Rc<AppState>, win: &Window) {
     sidebar_body.append(&scroller);
     sidebar_body.append(&logo_box);
     let sidebar_toolbar = ToolbarView::new();
-    // sidebar header = the orange wordmark (user ask); collapses to "T2C"
-    // in icon-rail mode via the width breakpoint
+    // sidebar header = the orange wordmark (user ask): full size when the
+    // menu is open; in icon-rail mode a separate compact "T2C" label takes
+    // over (breakpoint setters swap visibility, sizes stay independent)
     let sidebar_header = adw::HeaderBar::new();
     let brand_lbl = gtk::Label::builder().label(tr("app-title")).build();
-    brand_lbl.add_css_class("title-4");
+    brand_lbl.add_css_class("title-3");
     brand_lbl.add_css_class("t2-app-title");
-    sidebar_header.set_title_widget(Some(&brand_lbl));
+    let t2c_lbl = gtk::Label::builder().label("T2C").build();
+    t2c_lbl.add_css_class("title-4");
+    t2c_lbl.add_css_class("t2-app-title");
+    t2c_lbl.set_visible(false);
+    let brand_box = gtk::Box::new(gtk::Orientation::Horizontal, 0);
+    brand_box.append(&brand_lbl);
+    brand_box.append(&t2c_lbl);
+    sidebar_header.set_title_widget(Some(&brand_box));
     sidebar_toolbar.add_top_bar(&sidebar_header);
     sidebar_toolbar.set_content(Some(&sidebar_body));
 
@@ -394,8 +402,10 @@ fn build_content(state: &Rc<AppState>, win: &Window) {
         bp_rail.add_setter(lbl, "visible", Some(&false.to_value()));
         bp_rail.add_setter(box_, "halign", Some(&gtk::Align::Center.to_value()));
     }
-    // narrow rail: wordmark shortens to "T2C" (user ask)
-    bp_rail.add_setter(&brand_lbl, "label", Some(&"T2C".to_value()));
+    // narrow rail: swap the big wordmark for the compact "T2C" (user:
+    // T2C size is right, only the full wordmark grows)
+    bp_rail.add_setter(&brand_lbl, "visible", Some(&false.to_value()));
+    bp_rail.add_setter(&t2c_lbl, "visible", Some(&true.to_value()));
     bpbin.add_breakpoint(bp_rail);
 
     // low window height: drop the logo image, keep logo box (version line)
