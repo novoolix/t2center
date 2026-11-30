@@ -47,6 +47,7 @@ case "${1:-}" in
       "$SRC") ;;
       *) echo "reject: source moved between checks" >&2; exit 2 ;;
     esac
+    [ -p /proc/self/fd/9 ] && { echo "reject: source is a FIFO" >&2; exit 2; }
     [ "$(stat -L -c %u /proc/self/fd/9)" = "$UID_OK" ] || { echo "reject: fd owner changed" >&2; exit 2; }
     [ -f /proc/self/fd/9 ] || { echo "reject: fd not a regular file" >&2; exit 2; }
     [ "$(stat -L -c %s /proc/self/fd/9)" -le 262144 ] || { echo "reject: source too large" >&2; exit 2; }

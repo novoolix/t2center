@@ -53,6 +53,7 @@ case "${1:-}" in
       "$SRC") ;;
       *) echo "reject: source moved between checks" >&2; exit 2 ;;
     esac
+    [ -p /proc/self/fd/9 ] && { echo "reject: source is a FIFO" >&2; exit 2; }
     [ "$(stat -L -c %u /proc/self/fd/9)" = "$UID_OK" ] || { echo "reject: fd owner changed" >&2; exit 2; }
     [ -f /proc/self/fd/9 ] || { echo "reject: fd not a regular file" >&2; exit 2; }
     [ "$(stat -L -c %s /proc/self/fd/9)" -le 65536 ] || { echo "reject: source too large" >&2; exit 2; }
@@ -66,11 +67,16 @@ case "${1:-}" in
     echo "APPLIED service=$(systemctl is-active $SVC 2>/dev/null)"
     ;;
   start)
+    # saved profile the daemon falls back
+    # Config::default() and silently rewrites tiny-dfr + kernel dim params —
+    # an unattended "Start" must not do that; use the Beleuchtung page
+    [ -f "$CONF" ] || { echo "reject: no saved profile ($CONF missing) — use the Beleuchtung page first" >&2; exit 2; }
     systemctl enable "$SVC" >/dev/null 2>&1 || true
     systemctl start "$SVC"
     echo "STARTED service=$(systemctl is-active $SVC 2>/dev/null)"
     ;;
   restart)
+    [ -f "$CONF" ] || { echo "reject: no saved profile ($CONF missing) — use the Beleuchtung page first" >&2; exit 2; }
     systemctl restart "$SVC"
     echo "RESTARTED service=$(systemctl is-active $SVC 2>/dev/null)"
     ;;
@@ -79,9 +85,17 @@ case "${1:-}" in
     # the hid_appletb_kbd params on start), and make sure the config parses;
     # prints what it checked.
     ERR=0
-    python3 -c 'import json,sys; json.load(open(sys.argv[1]))' "$CONF" 2>/dev/null || { echo "repair: config unreadable/invalid (leaving defaults in effect)" >&2; ERR=1; }
+    CFG_OK=0
+    python3 -c 'import json,sys; json.load(open(sys.argv[1]))' "$CONF" 2>/dev/null && CFG_OK=1 || { echo "repair: config unreadable/invalid" >&2; ERR=1; }
     systemctl reset-failed "$SVC" >/dev/null 2>&1 || true
-    systemctl restart "$SVC" && echo "service=$(systemctl is-active $SVC 2>/dev/null)" || { echo "repair: service failed to start" >&2; ERR=1; }
+    if [ "$CFG_OK" = 1 ]; then
+      systemctl restart "$SVC" && echo "service=$(systemctl is-active $SVC 2>/dev/null)" || { echo "repair: service failed to start" >&2; ERR=1; }
+    else
+      # restarting WITHOUT a valid profile activates
+      # Config::default() = silent aggressive dimming — leave it stopped
+      systemctl stop "$SVC" 2>/dev/null || true
+      echo "repair: daemon left stopped (no valid profile; apply one in the app)" >&2
+    fi
     # touch bar display stack: if tiny-dfr is wedged, restart it too
     systemctl is-active tiny-dfr >/dev/null 2>&1 || systemctl restart tiny-dfr 2>/dev/null || true
     # sanity: input devices the daemon needs (model-independent by-id probe)
@@ -135,11 +149,13 @@ try:
         if m and m.group(1) in keys:
             orig[m.group(1)] = m.group(2)
 except OSError:
-    sys.exit(0)
+    # exit 0 here made the caller rm -f the ONLY backup after
+    # restoring nothing — unlesable backup must keep it (backup-kept path)
+    sys.exit(1)
 try:
     text = open(conf, encoding="utf-8").read()
 except OSError:
-    sys.exit(0)
+    sys.exit(1)
 out, seen = [], set()
 for line in text.splitlines():
     m = re.match(r"\s*(\w+)\s*=", line)

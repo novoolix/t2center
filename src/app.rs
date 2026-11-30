@@ -491,10 +491,16 @@ pub fn spawn_setup_check(state: Rc<AppState>) {
 /// Fetch the repo VERSION off the UI thread; toast result. manual=true always
 /// toasts, automatic mode only announces when an update exists.
 pub fn spawn_update_check(state: Rc<AppState>, manual: bool) {
+    // single-flight — stacked checks pile up curl timers
+    static INFLIGHT: std::sync::atomic::AtomicBool = std::sync::atomic::AtomicBool::new(false);
+    if INFLIGHT.swap(true, std::sync::atomic::Ordering::SeqCst) {
+        return;
+    }
     let (tx, rx) = std::sync::mpsc::channel::<Option<String>>();
     let started = std::time::Instant::now();
     std::thread::spawn(move || {
         let res = crate::update::fetch_latest();
+        INFLIGHT.store(false, std::sync::atomic::Ordering::SeqCst);
         let _ = tx.send(res);
     });
     gtk::glib::timeout_add_local(std::time::Duration::from_millis(300), {

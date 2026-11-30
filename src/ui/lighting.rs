@@ -269,7 +269,10 @@ fn write_private_json(json: &str) -> std::io::Result<std::path::PathBuf> {
                 use std::io::Write;
                 match f.write_all(json.as_bytes()) {
                     Ok(()) => return Ok(p),
-                    Err(e) => last_err = e,
+                    Err(e) => {
+                        let _ = std::fs::remove_file(&p);
+                        last_err = e;
+                    }
                 }
             }
             Err(e) => last_err = e,

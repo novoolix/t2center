@@ -421,6 +421,7 @@ fn set_gmux(v: i64) -> i64 {
     // bounded ramp: if the write never sticks (locked brightness, wedged
     // I2C give up after ~40 steps instead of spinning forever
     let mut steps = 0u32;
+    let start_x = x;
     while x != v && steps < 40 {
         steps += 1;
         let d = if x < v { step.min(v - x) } else { step.min(x - v) };
@@ -429,6 +430,13 @@ fn set_gmux(v: i64) -> i64 {
         // pi/ this runs in the control loop — 25 ms x 40 stalled
         // key-wake ~1 s; 10 ms keeps the fade smooth and the stall bounded
         std::thread::sleep(std::time::Duration::from_millis(10));
+        // few steps check whether ANYTHING moved
+        // a write-gated or wedged gmux otherwise burns all 40 steps + sleeps
+        if steps == 3 {
+            if read_sys(GMUX_PATH).unwrap_or(start_x) == start_x {
+                break;
+            }
+        }
     }
     // report what sysfs actually holds now caller must not treat
     // ineffective write as a user override)
@@ -785,13 +793,15 @@ pub fn run() {
         if active && !screen_off {
             // key/touchpad press: restore keyboard instantly (no ramp wait).
             // suppressed while screen_off_blanks has the panel off
-            // a keystroke must not re-light the kbd into a dark room)
-            if prof.link_kbd {
-                let lvl = kbd_level(prof.kbd_max, if prof.als { cur_scale } else { 1.0 }, 0);
-                const P: &str = "/sys/class/leds/:white:kbd_backlight/brightness";
-                if read_sys(P).unwrap_or(0) as u32 != lvl {
-                    write_sys(P, &lvl.to_string());
-                }
+            // a keystroke must not re-light the kbd into a dark room).
+            // wake must NOT be link_kbd-gated
+            // unlinked profile goes 0 on idle phase 2 and stayed dark until
+            // the next level tick (and never wakes from screen-off blank
+            // because the ramp only fires once per phase change)
+            const P: &str = "/sys/class/leds/:white:kbd_backlight/brightness";
+            let lvl = kbd_level(prof.kbd_max, if prof.als { cur_scale } else { 1.0 }, 0);
+            if read_sys(P).unwrap_or(0) == 0 && lvl > 0 {
+                write_sys(P, &lvl.to_string());
             }
         }
         let idle = watcher.idle_secs();
