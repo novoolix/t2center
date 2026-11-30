@@ -54,8 +54,9 @@ impl AppConfig {
     /// anything: 5 rotation slots, then a timestamp park (save() never
     /// touches the parked name. the oversized path
     /// used to skip ALL of this and the next save() clobbered the file.
-    fn park_broken_config(reason: &str) {
+    fn park_broken_config(reason: &str) -> bool {
         let p = Self::config_path();
+        let mut kept = false;
         let mut i = 0;
         loop {
             let bak = if i == 0 {
@@ -84,10 +85,15 @@ impl AppConfig {
                         eprintln!("t2center: refusing copy into non-regular {}", bak.display());
                     } else {
                         match std::fs::copy(&p, &bak) {
-                            Ok(_) => eprintln!("t2center: {reason} config COPIED to {} before overwrite", bak.display()),
+                            Ok(_) => {
+                                kept = true;
+                                eprintln!("t2center: {reason} config COPIED to {} before overwrite", bak.display())
+                            }
                             Err(e2) => eprintln!("t2center: {reason}-config copy fallback also failed: {e2}"),
                         }
                     }
+                } else {
+                    kept = true;
                 }
                 break;
             }
@@ -114,16 +120,23 @@ impl AppConfig {
                         eprintln!("t2center: refusing copy into non-regular {}", park.display());
                     } else {
                         match std::fs::copy(&p, &park) {
-                            Ok(_) => eprintln!("t2center: {reason} config COPIED to {} after rename failed", park.display()),
+                            Ok(_) => {
+                                kept = true;
+                                eprintln!("t2center: {reason} config COPIED to {} after rename failed", park.display())
+                            }
                             Err(e2) => eprintln!("t2center: {reason} config, no free backup slot and park failed: {e} / copy: {e2}"),
                         }
                     }
                 } else {
+                    kept = true;
                     eprintln!("t2center: {reason} config parked at {}", park.display());
                 }
                 break;
             }
         }
+        // load cannot keep forensic bytes it never kept.
+        // The bool lets the caller shout BEFORE save() clobbers in place.
+        kept
     }
 
     pub fn load() -> Self {
@@ -131,14 +144,20 @@ impl AppConfig {
         // Treat it exactly like a parse failure: PARK it (forensics kept,
         // next save() cannot clobber it), then use the single Default.
         if std::fs::metadata(Self::config_path()).map(|m| m.len() > 2_000_000).unwrap_or(false) {
-            Self::park_broken_config("oversized");
+            // if NOTHING was kept, the next save clobbers
+            // the original in place — that must not pass silently.
+            if !Self::park_broken_config("oversized") {
+                eprintln!("t2center: WARNING: oversized config could NOT be backed up; the next save will overwrite it in place");
+            }
             return Self::default();
         }
         match std::fs::read_to_string(Self::config_path()) {
             Ok(s) => serde_json::from_str(&s).unwrap_or_else(|_| {
                 // corrupt config: keep a forensic copy instead of silently
                 // clobbering it on the next save (finding)
-                Self::park_broken_config("corrupt");
+                if !Self::park_broken_config("corrupt") {
+                    eprintln!("t2center: WARNING: corrupt config could NOT be backed up; the next save will overwrite it in place");
+                }
                 Self::default()
             }),
             Err(_) => Self::default(),

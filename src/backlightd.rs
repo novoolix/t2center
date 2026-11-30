@@ -1014,9 +1014,16 @@ fn set_tb_idle(dim_after: u64, last: &mut (u64, bool), skip_until: &mut Option<s
             // aggressive timeouts in the module params; restore the captured
             // baseline so a later re-enable cannot inherit them
             if let Ok(s) = std::fs::read_to_string("/etc/t2center/tb-kernel.bak") {
-                // validate before root sysfs writes (digits only)
+                // validate before root sysfs writes (digits only).
+                // same 3600 ceiling the helper stop-verb applies
+                // SAME backup file — trust-boundary
+                // parity: both writers of these params clamp identically.
                 fn num(v: Option<&str>) -> Option<&str> {
-                    v.filter(|v| !v.is_empty() && v.bytes().all(|b| b.is_ascii_digit()))
+                    v.filter(|v| {
+                        !v.is_empty()
+                            && v.bytes().all(|b| b.is_ascii_digit())
+                            && v.parse::<u64>().map(|x| x <= 3600).unwrap_or(false)
+                    })
                 }
                 let mut it = s.split_whitespace();
                 if let (Some(_a), Some(d), Some(i)) = (it.next(), num(it.next()), num(it.next())) {
@@ -1113,8 +1120,28 @@ fn capture_tb_baseline() {
     let d = rd("/sys/module/hid_appletb_kbd/parameters/dim_timeout");
     let i = rd("/sys/module/hid_appletb_kbd/parameters/idle_timeout");
     if let (Some(a), Some(d), Some(i)) = (a, d, i) {
-        let _ = std::fs::create_dir_all("/etc/t2center");
-        let _ = std::fs::write(BAK, format!("{a} {d} {i}\n"));
+        // last production root write
+        // via plain std::fs::write (follows a planted symlink; errors eaten
+        // by `let _ =`). Same O_EXCL|O_NOFOLLOW discipline as everywhere
+        // else, and a failure gets logged — losing the pristine baseline is
+        // exactly what made un-lovable.
+        use std::io::Write;
+        use std::os::unix::fs::OpenOptionsExt;
+        let r = (|| -> std::io::Result<()> {
+            std::fs::create_dir_all("/etc/t2center")?;
+            let mut f = std::fs::OpenOptions::new()
+                .write(true)
+                .create(true)
+                .truncate(true)
+                .mode(0o600)
+                .custom_flags(libc::O_NOFOLLOW | libc::O_EXCL)
+                .open(BAK)?;
+            f.write_all(format!("{a} {d} {i}\n").as_bytes())?;
+            Ok(())
+        })();
+        if let Err(e) = r {
+            eprintln!("t2center-backlightd: tb-kernel baseline capture FAILED: {e} — stop/restore will lack pristine values");
+        }
     }
 }
 
@@ -1199,7 +1226,13 @@ fn apply_tb_level(
     // never rewrite tiny-dfr's config when nothing changed (install-safe);
     // require AdaptiveBrightness=false, otherwise a stock
     // config with the same level short-circuits and leaves adaptive mode on
-    if current_tiny_state() == Some((want, false)) {
+    // failed tiny-dfr restart set last_tb=u32,MAX
+    // short-circuit re-claimed "file already
+    // holds the level" and returned WITHOUT restarting — the bar kept
+    // running the old brightness forever while the daemon believed it
+    // applied. u32::MAX = restart pending: bypass the file-only shortcut.
+    let restart_pending = *last_tb == u32::MAX;
+    if !restart_pending && current_tiny_state() == Some((want, false)) {
         // file already holds the level (covers als mode too): no I/O, no restart
         *last_tb = want;
         return;

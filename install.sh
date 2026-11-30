@@ -27,7 +27,20 @@ BLD="$(dirname "$BIN")/backlightd"
 # reporting the OLD version next to a NEW VERSION file — the gate forcing a
 # rebuild is the correct behaviour, not a false veto.
 STALE=$(find src build.rs assets/styles.css VERSION Cargo.toml Cargo.lock -type f \( -newer "$BIN" -o -newer "$BLD" \) -print 2>/dev/null | head -1)
-[ -z "$STALE" ] || { echo "FATAL: release binaries older than $STALE — run cargo build --release first" >&2; exit 1; }
+[ -z "$STALE" ] || {
+  # partially accepted): the gate is CORRECT (installing
+  # binary older than its sources is the bug class it screens) and stays
+  # FATAL by default. But a shipped/prebuilt binary that is current despite
+  # fresh mtimes (git checkout, copied artifacts) had no way through on an
+  # offline machine. Documented escape hatch for the human who KNOWS the
+  # binary is current — default behaviour unchanged.
+  if [ -n "${T2CENTER_ALLOW_STALE:-}" ]; then
+    echo "warning: release binaries older than $STALE — proceeding via T2CENTER_ALLOW_STALE (operator override)" >&2
+  else
+    echo "FATAL: release binaries older than $STALE — run cargo build --release first (or set T2CENTER_ALLOW_STALE=1 to override deliberately)" >&2
+    exit 1
+  fi
+}
 # guard above compares sources vs BOTH binaries but not
 # binaries against each other — a partial rebuild (app refreshed, daemon a
 # month old) passes it. A full cargo release build of BOTH targets can write
@@ -77,6 +90,12 @@ else
     # failed enable here is a hard fact the operator must see.
     systemctl enable t2center-backlightd \
         || echo "warning: t2center-backlightd enable failed — enable it manually or apply a profile in the Beleuchtung page" >&2
+    # enable alone only creates the symlinks
+    # restart/start branches above exist precisely to bring the daemon up
+    # NOW, so first install must start it too (no config yet = the daemon
+    # sits in its documented boot wait-loop, harmless).
+    systemctl start t2center-backlightd \
+        || echo "warning: t2center-backlightd start after first-install enable failed" >&2
 fi
 install -Dm 644 factory/10-t2_161_speakers.conf /usr/local/lib/t2center/factory/10-t2_161_speakers.conf
 install -Dm 644 factory/11-t2_161_mic.conf /usr/local/lib/t2center/factory/11-t2_161_mic.conf

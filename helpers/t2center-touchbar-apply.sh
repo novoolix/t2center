@@ -125,6 +125,12 @@ else:
         # lines; the bare closing "]" has no "=" and is a valid continuation.
         if "=" not in s and s not in ("]", "}"):
             sys.exit("line %d: not a toml key line: %s" % (ln, s[:40]))
+        # unterminated string still contains =
+        # slipped the gross-corruption gate; tiny-dfr then failed on
+        # restart with the validated bytes already installed. Odd double-
+        # quote count means a broken string: reject BEFORE installing.
+        if s.count('"') % 2:
+            sys.exit("line %d: unbalanced quotes: %s" % (ln, s[:40]))
 # predictable name -> O_EXCL per the project invariant
 flags = os.O_WRONLY | os.O_CREAT | os.O_EXCL | os.O_NOFOLLOW
 try:
@@ -199,6 +205,10 @@ TOMCHK
     [ -L "$FACTORY" ] && { echo "reject: factory is a symlink" >&2; exit 2; }
     [ "$(stat -L -c %U "$FACTORY" 2>/dev/null)" = "root" ] || { echo "reject: factory not root-owned" >&2; exit 2; }
     [ "$(stat -L -c %s "$FACTORY" 2>/dev/null)" -le 262144 ] || { echo "reject: factory too large" >&2; exit 2; }
+    # unlike set, reset never bootstrapped the dir -
+    # machine without /etc/tiny-dfr the tmp open raised an uncaught
+    # FileNotFoundError masked as factory-TOML-invalid.
+    install -d -m 755 /etc/tiny-dfr
     python3 -I - "$CONF.$$.t2center.tmp" "$FACTORY" <<'FACTCHK' || { rm -f "$CONF.$$.t2center.tmp"; echo "reject: factory TOML invalid" >&2; exit 2; }
 import os, stat, sys
 tmp, src = sys.argv[1], sys.argv[2]
@@ -242,7 +252,12 @@ except ImportError:
 if tomllib is not None:
     tomllib.loads(data.decode("utf-8"))
 else:
-    text = data.decode("utf-8")
+    # set has this guard since reset was the unsynced
+    # twin - keep both fallback blocks identical.
+    try:
+        text = data.decode("utf-8")
+    except UnicodeDecodeError as e:
+        sys.exit("invalid utf-8: %s" % e)
     for ln, line in enumerate(text.splitlines(), 1):
         s = line.strip()
         if not s or s[0] == "#":
@@ -253,6 +268,12 @@ else:
             continue
         if "=" not in s and s not in ("]", "}"):
             sys.exit("line %d: not a toml key line" % ln)
+        # unterminated string still contains =
+        # slipped the gross-corruption gate; tiny-dfr then failed on
+        # restart with the validated bytes already installed. Odd double-
+        # quote count means a broken string: reject BEFORE installing.
+        if s.count('"') % 2:
+            sys.exit("line %d: unbalanced quotes: %s" % (ln, s[:40]))
 # validated bytes go out exactly as read (DESIGNED 0644 like `set`)
 # predictable name -> O_EXCL per the project invariant
 flags = os.O_WRONLY | os.O_CREAT | os.O_EXCL | os.O_NOFOLLOW

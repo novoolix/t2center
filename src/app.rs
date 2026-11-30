@@ -737,8 +737,14 @@ pub fn spawn_update_check(state: Rc<AppState>, manual: bool) {
         let _guard = DoneGuard {
             rel: Some(Box::new(release)),
         };
+        // claimed: the closure captures
+        // only Copy data (my_gen: u64 + a static), so it is Copy itself —
+        // Box::new(release) COPIES it, the later release() call is legal
+        // (proven: the tree builds, 67/67). It is nevertheless redundant:
+        // the guard's Drop releases on every path immediately after send,
+        // and the generation rule makes a double release a no-op anyway.
+        // Removed for clarity.
         let res = crate::update::fetch_latest();
-        release();
         let _ = tx.send(res);
     });
     gtk::glib::timeout_add_local(std::time::Duration::from_millis(300), {
