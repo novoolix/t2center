@@ -55,7 +55,7 @@ impl AppConfig {
                         break;
                     }
                     i += 1;
-                    // cap was off by one (6 slots, comment said 5)
+                    // the comment once claimed 6 — corrected, code unchanged
                     if i >= 5 {
                         eprintln!(
                             "t2center: corrupt config, no free backup slot; kept at {}",

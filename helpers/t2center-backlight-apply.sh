@@ -84,7 +84,38 @@ case "${1:-}" in
 import json, os, sys
 tmp, src = sys.argv[1], sys.argv[2]
 data = open(src, "rb").read()
-json.loads(data)
+cfg = json.loads(data)
+# syntax alone is not a gate — a valid-JSON but semantically
+# broken profile becomes the live fallback config the root daemon hot-reloads
+# under Restart=always. Mirror the daemon's serde shape (required fields,
+# bools are bools) and clamp() ceilings BEFORE install, not after damage.
+def bad(msg):
+    sys.stderr.write("schema: " + msg + "\n")
+    sys.exit(2)
+if not isinstance(cfg, dict):
+    bad("top level must be an object")
+for side in ("ac", "battery"):
+    p = cfg.get(side)
+    if not isinstance(p, dict):
+        bad(side + " profile object missing")
+    for k in ("dim_after", "kbd_max", "tb_max"):
+        if k not in p:
+            bad(side + "." + k + " required (daemon has no default)")
+    for k in ("dim_after", "kbd_max", "tb_max", "disp_cap", "disp_floor",
+              "night_cap", "night_from", "night_to", "als_dark", "als_mid", "als_full"):
+        v = p.get(k, 0)
+        if isinstance(v, bool) or not isinstance(v, int) or v < 0:
+            bad(side + "." + k + " must be a non-negative integer")
+    for k in ("link_kbd", "als", "screen_off_blanks", "als_display"):
+        if not isinstance(p.get(k, False), bool):
+            bad(side + "." + k + " must be a boolean")
+    for k, hi in (("kbd_max", 100), ("tb_max", 255), ("dim_after", 3600),
+                  ("disp_cap", 100), ("disp_floor", 50), ("night_cap", 100),
+                  ("night_from", 23), ("night_to", 23)):
+        if p.get(k, 0) > hi:
+            bad(side + "." + k + "=" + str(p.get(k)) + " above " + str(hi))
+    if p.get("disp_cap", 100) < 20:
+        bad("disp_cap below 20")
 fd = os.open(tmp, os.O_WRONLY | os.O_CREAT | os.O_TRUNC | os.O_NOFOLLOW, 0o600)
 with os.fdopen(fd, "wb") as f:
     f.write(data)
@@ -209,7 +240,17 @@ conf, bak = sys.argv[1], sys.argv[2]
 keys = ("AdaptiveBrightness", "ActiveBrightness")
 orig = {}
 try:
+    # BACKUP gets the same top-level-only rule as the live
+    # config reader/writer: an AdaptiveBrightness inside [PrimaryLayerKeys]
+    # must never masquerade as the original top-level value (phantom adaptive
+    # mode after Disable — the exact lesson applied to the bak reader.
+    in_sec = False
     for line in open(bak, encoding="utf-8"):
+        if line.strip().startswith("["):
+            in_sec = True
+            continue
+        if in_sec:
+            continue
         m = re.match(r"\s*(\w+)\s*=\s*(.+?)\s*$", line)
         if m and m.group(1) in keys:
             orig[m.group(1)] = m.group(2)

@@ -50,6 +50,16 @@ pub struct Profile {
     pub night_from: u32,
     #[serde(default)]
     pub night_to: u32,
+    /// ALS response curve calibration . 0 in any
+    /// of the three = use the MBP16,1 built-ins (500/6000/15000). Other T2
+    /// models or window-offset sensors can be tuned per profile without a
+    /// rebuild; values must satisfy dark < mid < full to take effect.
+    #[serde(default)]
+    pub als_dark: i64,
+    #[serde(default)]
+    pub als_mid: i64,
+    #[serde(default)]
+    pub als_full: i64,
 }
 
 fn default_disp_cap() -> u32 {
@@ -73,6 +83,9 @@ fn default_profile() -> Profile {
         night_cap: 0,
         night_from: 22,
         night_to: 7,
+        als_dark: 0,
+        als_mid: 0,
+        als_full: 0,
     }
 }
 
@@ -102,6 +115,20 @@ pub fn load_config(path: &str) -> Config {
 /// running profile to factory defaults — keep the last good config until a
 /// complete one lands the mtime poll can read
 /// helper's non-atomic write window).
+/// "ac":{},"battery":{}} is an OBJECT and passed the old
+/// gate — serde then filled BOTH profiles with factory defaults (dim_after
+/// 60, link_kbd true): the very regression the gate exists to prevent.
+/// Presence alone is not enough: demand the fields serde has no default for
+/// (mirrors the helper JSONCHK schema gate at install time).
+pub fn raw_profile_complete(v: &serde_json::Value) -> bool {
+    ["ac", "battery"].iter().all(|side| {
+        v.get(*side)
+            .and_then(|p| p.as_object())
+            .map(|o| ["dim_after", "kbd_max", "tb_max"].iter().all(|k| o.contains_key(*k)))
+            .unwrap_or(false)
+    })
+}
+
 pub fn reload_config(path: &str, cur: &Config) -> Config {
     // boot wait-loop demands BOTH profile objects
     // raw JSON; hot reload used to accept {} / {"ac":{...}} and serde filled
@@ -110,10 +137,7 @@ pub fn reload_config(path: &str, cur: &Config) -> Config {
     match std::fs::read_to_string(path) {
         Ok(s) => serde_json::from_str::<serde_json::Value>(&s)
             .ok()
-            .filter(|v| {
-                v.get("ac").and_then(|a| a.as_object()).is_some()
-                    && v.get("battery").and_then(|a| a.as_object()).is_some()
-            })
+            .filter(|v| raw_profile_complete(v))
             .and_then(|v| serde_json::from_value::<Config>(v).ok())
             .map(clamp)
             .unwrap_or_else(|| cur.clone()),
@@ -131,6 +155,9 @@ pub fn clamp(mut c: Config) -> Config {
         p.dim_after = p.dim_after.min(3600);
         p.disp_cap = p.disp_cap.clamp(20, 100);
         p.disp_floor = p.disp_floor.min(50);
+        // floor above the cap silently made
+        // floor the effective cap — keep the ordering the UI assumes.
+        p.disp_floor = p.disp_floor.min(p.disp_cap);
         p.night_cap = p.night_cap.min(100);
         p.night_from = p.night_from.min(23);
         p.night_to = p.night_to.min(23);
@@ -140,19 +167,31 @@ pub fn clamp(mut c: Config) -> Config {
 
 /// ambient-light scale 0.2..1.0 (calibrated on this MacBookPro16,1:
 /// dark ≈0-300, screen-only ≈5k, lit room ≈12k, bright ≈34k)
-pub fn als_scale(raw: i64) -> f64 {
-    const DARK: i64 = 500;
-    const MID: i64 = 6000;
-    const FULL: i64 = 15000;
-    if raw <= DARK {
-        0.2
-    } else if raw >= FULL {
-        1.0
-    } else if raw <= MID {
-        0.2 + 0.3 * (raw - DARK) as f64 / (MID - DARK) as f64
+/// `als_scale` response curve: (dark, mid, full) in raw iio units; a 0 or
+/// unordered triple falls back to the MBP16,1 built-ins .
+pub fn als_curve(prof: &Profile) -> (i64, i64, i64) {
+    let (d, m, f) = (prof.als_dark, prof.als_mid, prof.als_full);
+    if d > 0 && m > d && f > m {
+        (d, m, f)
     } else {
-        0.5 + 0.5 * (raw - MID) as f64 / (FULL - MID) as f64
+        (500, 6000, 15000)
     }
+}
+
+pub fn als_scale_curve(raw: i64, dark: i64, mid: i64, full: i64) -> f64 {
+    if raw <= dark {
+        0.2
+    } else if raw >= full {
+        1.0
+    } else if raw <= mid {
+        0.2 + 0.3 * (raw - dark) as f64 / (mid - dark) as f64
+    } else {
+        0.5 + 0.5 * (raw - mid) as f64 / (full - mid) as f64
+    }
+}
+
+pub fn als_scale(raw: i64) -> f64 {
+    als_scale_curve(raw, 500, 6000, 15000)
 }
 
 /// keyboard level given state: idle phase (0 active, 1 dimmed, 2 off) and scale
@@ -187,8 +226,12 @@ pub fn kbd_level(max_pct: u32, scale: f64, phase: u8) -> u32 {
     match phase {
         0 => (max as f64 * scale) as u32,
         // announcement floor must never be BRIGHTER than the active level
+        // 300 "announcement minimum" was tuned
+        // MBP16,1 ceiling of 14660 (~2 %). On a panel with a small real
+        // max_brightness it was a huge fraction — scale it with the true
+        // hardware ceiling instead (still >=3 so it never dies fully).
         1 => (max as f64 * scale * 0.2)
-            .max(300.0)
+            .max((kbd_hw_max() as f64 * 0.02).max(3.0))
             .min(max as f64 * scale) as u32,
         _ => 0,
     }
@@ -324,10 +367,20 @@ impl InputWatcher {
 
 // ---------- sysfs helpers ----------
 fn write_sys(path: &str, val: &str) {
-    if let Ok(mut f) = std::fs::OpenOptions::new().write(true).open(path) {
-        use std::io::Write;
-        let _ = f.write_all(val.as_bytes());
-        let _ = f.flush();
+    // errors used to vanish entirely, so "applied/active"
+    // the UI could not be distinguished from a wedged I2C write when
+    // debugging. Every stateful write path already read-verifies (gmux via
+    // set_gmux return, LEDs via read_sys, TB level via current_tiny_state),
+    // so the state machine does not depend on this — but the journal now
+    // SEES the failure instead of pretending success.
+    match std::fs::OpenOptions::new().write(true).open(path) {
+        Ok(mut f) => {
+            use std::io::Write;
+            if let Err(e) = f.write_all(val.as_bytes()).and_then(|_| f.flush()) {
+                eprintln!("t2center-backlightd: sysfs write failed {path}={val}: {e}");
+            }
+        }
+        Err(e) => eprintln!("t2center-backlightd: sysfs open failed {path}: {e}"),
     }
 }
 
@@ -339,35 +392,61 @@ fn read_sys(path: &str) -> Option<i64> {
 /// "on AC" on any read error -> the battery profile could be silently
 /// ignored forever. Discover the supply like the ALS node does, and on a
 /// transient read failure keep the LAST known state instead of guessing.
-fn ac_source() -> &'static str {
-    static SRC: std::sync::OnceLock<String> = std::sync::OnceLock::new();
-    SRC.get_or_init(|| {
-        if std::path::Path::new("/sys/class/power_supply/macsmc-ac/online").exists() {
-            return "/sys/class/power_supply/macsmc-ac/online".to_string();
-        }
-        if let Ok(rd) = std::fs::read_dir("/sys/class/power_supply") {
-            for e in rd.flatten() {
-                let name = e.file_name().to_string_lossy().to_lowercase();
-                let p = e.path().join("online");
-                if (name.contains("ac") || name.contains("adapter")) && p.exists() {
-                    return p.to_string_lossy().into_owned();
-                }
+/// old OnceLock pinned the FALLBACK path for the whole
+/// session whenever the T2 power node had not enumerated at first tick —
+/// same boot-race class already fixed for kbd_hw_max
+/// TB baseline . Pin ONLY on a successful discovery; until then
+/// caller retries every tick.
+fn ac_source_fresh() -> Option<String> {
+    if std::path::Path::new("/sys/class/power_supply/macsmc-ac/online").exists() {
+        return Some("/sys/class/power_supply/macsmc-ac/online".to_string());
+    }
+    if let Ok(rd) = std::fs::read_dir("/sys/class/power_supply") {
+        for e in rd.flatten() {
+            let name = e.file_name().to_string_lossy().to_lowercase();
+            let p = e.path().join("online");
+            if (name.contains("ac") || name.contains("adapter")) && p.exists() {
+                return Some(p.to_string_lossy().into_owned());
             }
         }
-        "/sys/class/power_supply/macsmc-ac/online".to_string()
-    })
+    }
+    None
 }
 
-fn ac_online(last: &mut Option<bool>) -> bool {
-    match std::fs::read_to_string(ac_source()).ok().and_then(|s| s.trim().parse::<i64>().ok()) {
-        Some(v) => {
-            *last = Some(v == 1);
-            v == 1
-        }
-        // I2C transient must not flip the active profile.
-        // unknown state falls back to AC but STAYS unknown, so
-        // next tick retries instead of pinning the guess for the session.
-        None => last.unwrap_or(true),
+static AC_SRC: std::sync::OnceLock<String> = std::sync::OnceLock::new();
+
+fn ac_source() -> Option<&'static str> {
+    if let Some(s) = AC_SRC.get() {
+        return Some(s.as_str());
+    }
+    if let Some(found) = ac_source_fresh() {
+        let _ = AC_SRC.set(found);
+        return AC_SRC.get().map(|s| s.as_str());
+    }
+    None
+}
+
+/// Some = proven state (or last known after a transient); None = UNPROVEN
+/// attempts. unwrap_or(true) made "unknown"
+/// mean AC -> a battery user ran the bright AC profile until the first
+/// successful read, potentially forever if the node never enumerated.
+fn ac_online(last: &mut Option<bool>) -> Option<bool> {
+    match ac_source() {
+        Some(src) => match std::fs::read_to_string(src)
+            .ok()
+            .and_then(|s| s.trim().parse::<i64>().ok())
+        {
+            Some(v) => {
+                *last = Some(v == 1);
+                Some(v == 1)
+            }
+            // I2C transient must not flip the active profile.
+            // unknown state falls back to last known but STAYS
+            // unknown, so the next tick retries.
+            None => *last,
+        },
+        // no power node at all yet: retry discovery (bounded by the caller).
+        None => *last,
     }
 }
 
@@ -398,19 +477,26 @@ pub const ALS_PATH: &str = "/sys/bus/iio/devices/iio:device0/in_illuminance_raw"
 /// discover the illuminance attribute like hwprobe does
 // hardcoding iio:device0 silently pins ALS to full brightness on models
 // where the sensor sits on another device index.
-fn als_source() -> &'static str {
+fn als_source() -> Option<&'static str> {
+    // same boot-race class as ac_source — the IIO node can
+    // enumerate late; pinning the ALS_PATH fallback in a OnceLock then lasted
+    // the whole session (ALS dead forever). Pin only on real discovery.
     static ALS: std::sync::OnceLock<String> = std::sync::OnceLock::new();
-    ALS.get_or_init(|| {
-        if let Ok(rd) = std::fs::read_dir("/sys/bus/iio/devices") {
-            for e in rd.flatten() {
-                let p = e.path().join("in_illuminance_raw");
-                if p.exists() {
-                    return p.to_string_lossy().into_owned();
-                }
+    if let Some(s) = ALS.get() {
+        return Some(s.as_str());
+    }
+    if let Ok(rd) = std::fs::read_dir("/sys/bus/iio/devices") {
+        for e in rd.flatten() {
+            let p = e.path().join("in_illuminance_raw");
+            if p.exists() {
+                let _ = ALS.set(p.to_string_lossy().into_owned());
+                return ALS.get().map(|s| s.as_str());
             }
         }
-        ALS_PATH.to_string()
-    })
+    }
+    // nothing found yet: retry on the next tick; the caller skips the sample
+    // while None (read_sys on a missing path yields nothing anyway)
+    None
 }
 
 /// median of the last <=5 samples: the sensor glitches (TV in view, hand in
@@ -476,7 +562,16 @@ struct DisplayCtl {
     was_off: bool,
 }
 
-fn set_gmux(v: i64) -> i64 {
+/// Time-sliced ramp the control loop must never park longer
+/// than its own tick. One call spends at most 8 steps (~80 ms); a target
+/// still far away is picked up by the NEXT tick (display_tick re-enters with
+/// `seen` = what we just wrote, so the ramp simply continues). The old 40
+/// steps x 10 ms = 400 ms block delayed keyboard-wake detection 4x past the
+/// documented <=0.2 s promise.
+/// Returns (what sysfs holds now, stalled): stalled=true means the value is
+/// NOT moving toward the target (wedged I2C / write-gated driver) and the
+/// caller must back off, not keep trying.
+fn set_gmux(v: i64) -> (i64, bool) {
     let step = 2000i64;
     let mut x = match read_sys(GMUX_PATH) {
         Some(x) => x,
@@ -487,14 +582,15 @@ fn set_gmux(v: i64) -> i64 {
         // that faked success and hid a wedged gmux forever
         None => {
             write_sys(GMUX_PATH, &v.to_string());
-            return read_sys(GMUX_PATH).unwrap_or(i64::MIN);
+            return (read_sys(GMUX_PATH).unwrap_or(i64::MIN), true);
         }
     };
-    // bounded ramp: if the write never sticks (locked brightness, wedged
-    // I2C give up after ~40 steps instead of spinning forever
+    // bounded per-tick ramp: if the write never sticks (locked brightness,
+    // wedged I2C give up after ~8 steps instead of spinning
+    // resume next tick when the value IS moving
     let mut steps = 0u32;
     let start_x = x;
-    while x != v && steps < 40 {
+    while x != v && steps < 8 {
         steps += 1;
         let d = if x < v { step.min(v - x) } else { step.min(x - v) };
         x = if x < v { x + d } else { x - d };
@@ -503,16 +599,18 @@ fn set_gmux(v: i64) -> i64 {
         // key-wake ~1 s; 10 ms keeps the fade smooth and the stall bounded
         std::thread::sleep(std::time::Duration::from_millis(10));
         // few steps check whether ANYTHING moved
-        // a write-gated or wedged gmux otherwise burns all 40 steps + sleeps
+        // a write-gated or wedged gmux otherwise burns all its steps + sleeps
         if steps == 3 {
             if read_sys(GMUX_PATH).unwrap_or(start_x) == start_x {
-                break;
+                // stalled: report the real value and let the caller back off
+                return (read_sys(GMUX_PATH).unwrap_or(x), true);
             }
         }
     }
     // report what sysfs actually holds now caller must not treat
-    // ineffective write as a user override)
-    read_sys(GMUX_PATH).unwrap_or(x)
+    // ineffective write as a user override); stalled=false also covers "budget
+    // exhausted while moving" — next tick finishes the ramp
+    (read_sys(GMUX_PATH).unwrap_or(x), false)
 }
 
 fn display_tick(prof: &Profile, scale: f64, dc: &mut DisplayCtl) {
@@ -569,15 +667,16 @@ fn display_tick(prof: &Profile, scale: f64, dc: &mut DisplayCtl) {
     if (want as i128 - seen as i128).unsigned_abs() < (max as f64 * 0.03) as u128 && !woke {
         return;
     }
-    let after = set_gmux(want);
-    if (after as i128 - want as i128).unsigned_abs() >= (max as f64 * 0.03) as u128 {
+    let (after, stalled) = set_gmux(want);
+    dc.last_written = after;
+    if stalled || (after as i128 - want as i128).unsigned_abs() >= (max as f64 * 0.30) as u128 {
         // our write never took effect (locked driver, wedged I2C): track the
         // real value and back off 30 s — never claim a user override that
-        // never happened, never hot-loop the retry
-        dc.last_written = after;
+        // never happened, never hot-loop the retry .
+        // time-sliced ramp a mid-ramp return is NORMAL
+        // only far from the target; the old 3 % gate would have mistaken a
+        // ramp still in flight for a wedge. 30 % = genuinely not moving.
         dc.paused_until = Some(std::time::Instant::now() + std::time::Duration::from_secs(30));
-    } else {
-        dc.last_written = after;
     }
 }
 
@@ -942,9 +1041,7 @@ pub fn run() {
             .map(|s| serde_json::from_str::<serde_json::Value>(&s))
         {
             if let Ok(v) = v {
-                if v.get("ac").and_then(|a| a.as_object()).is_some()
-                    && v.get("battery").and_then(|a| a.as_object()).is_some()
-                {
+                if raw_profile_complete(&v) {
                     if let Ok(c) = serde_json::from_value::<Config>(v) {
                         break clamp(c);
                     }
@@ -979,6 +1076,7 @@ pub fn run() {
     // AC + fail-open on a transient read meant battery users ran the AC
     // profile for the whole session when I2C was not ready at first read.
     let mut ac_last: Option<bool> = None;
+    let mut first_profile_at: Option<std::time::Instant> = None;
     let mut last_als = std::time::Instant::now();
     let mut als_samples: Vec<i64> = Vec::new();
 
@@ -1012,7 +1110,27 @@ pub fn run() {
                 tb_bak = std::path::Path::new("/etc/t2center/tb-kernel.bak").exists();
             }
         }
-        let mut prof = if ac_online(&mut ac_last) { cfg.ac } else { cfg.battery };
+        let ac = ac_online(&mut ac_last);
+        if ac.is_none() && first_profile_at.is_none() {
+            first_profile_at = Some(std::time::Instant::now());
+        }
+        // UNPROVEN hold the last applied profile
+        // instead of assuming AC; no prior profile -> apply nothing this tick.
+        let decided = ac.or(ac_last).or_else(|| {
+            first_profile_at
+                .filter(|t| t.elapsed().as_secs() > 60)
+                .map(|_| {
+                    // guard: a box whose power nodes never
+                    // enumerate must not sit dark forever — log, default AC.
+                    eprintln!("t2center-backlightd: no power_supply node after 60 s, assuming AC");
+                    true
+                })
+        });
+        let Some(ac_flag) = decided else {
+            std::thread::sleep(std::time::Duration::from_millis(100));
+            continue;
+        };
+        let mut prof = if ac_flag { cfg.ac } else { cfg.battery };
         // mixed als_display left GNOME ambient AND the daemon
         // writing gmux at once (UI only toasts about it). Mirror the UI rule:
         // the daemon takes the panel ONLY when both profiles want ALS, so
@@ -1041,7 +1159,7 @@ pub fn run() {
         let scale = if prof.als || prof.als_display {
             if last_als.elapsed().as_secs() >= 2 {
                 last_als = std::time::Instant::now();
-                if let Some(v) = read_sys(als_source()) {
+                if let Some(v) = als_source().and_then(read_sys) {
                     if v > 0 {
                         als_samples.push(v);
                         if als_samples.len() > 5 {
@@ -1050,7 +1168,10 @@ pub fn run() {
                     }
                 }
                 if let Some(raw) = als_median(&als_samples) {
-                    let s = als_scale(raw);
+                    // profile curve built-in MBP16,1
+                    // defaults unless als_dark/mid/full are configured)
+                    let (d, m, f) = als_curve(&prof);
+                    let s = als_scale_curve(raw, d, m, f);
                     if (s - cur_scale).abs() > 0.05 {
                         cur_scale = s;
                     }
@@ -1205,6 +1326,23 @@ mod tests {
         assert_eq!(kept.ac.dim_after, 0);
         assert_eq!(kept.ac.kbd_max, 5);
         let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    #[test]
+    fn empty_profile_objects_rejected() {
+        // "ac":{},"battery":{}} is an OBJECT and slipped
+        // old is_some() gate; serde then filled BOTH profiles with the
+        // factory defaults. Field presence, not object presence, is the gate.
+        let v: serde_json::Value = serde_json::from_str(r#"{"ac":{},"battery":{}}"#).unwrap();
+        assert!(!raw_profile_complete(&v));
+        let v2: serde_json::Value =
+            serde_json::from_str(r#"{"ac":{"kbd_max":5},"battery":{}}"#).unwrap();
+        assert!(!raw_profile_complete(&v2));
+        let full: serde_json::Value = serde_json::from_str(
+            r#"{"ac":{"dim_after":0,"kbd_max":5,"tb_max":90},"battery":{"dim_after":60,"kbd_max":7,"tb_max":60}}"#,
+        )
+        .unwrap();
+        assert!(raw_profile_complete(&full));
     }
 
     #[test]

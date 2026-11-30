@@ -34,6 +34,9 @@ fn default_profile() -> Profile {
         night_cap: 0,
         night_from: 22,
         night_to: 7,
+        als_dark: 0,
+        als_mid: 0,
+        als_full: 0,
     }
 }
 
@@ -335,7 +338,6 @@ pub fn build(state: &Rc<AppState>) -> gtk::Widget {
     // user overwrite it, but SAY so (subtitle swap below).
     let corrupt_config = kv.iter().any(|(k, _)| k == "config_present") && profs.is_none();
     let status_readable = profs.is_some() || config_absent || corrupt_config;
-    let svc_was_enabled = kv.iter().any(|(k, v)| k == "enabled" && v == "enabled");
     let (ac, batt) = profs.unwrap_or((default_profile(), default_profile()));
 
     // service status row
@@ -422,12 +424,16 @@ pub fn build(state: &Rc<AppState>) -> gtk::Widget {
             if res.ok {
                 // T2 owns display ALS -> GNOME ambient must step aside; only
                 // flip AFTER the privileged apply succeeded (cancel-safe)
-                // remember the USER's ambient state exactly once
-                // at the first takeover (feature was off before this Apply).
-                // Disable later restores THAT, never a forced ON.
-                if !svc_was_enabled {
-                    if let Some(cur) = gnome_ambient_get() {
-                        let mut ac = st2.config.borrow_mut();
+                // remember the USER's ambient state so
+                // Disable later restores THAT, never a forced ON. The old
+                // !svc_was_enabled gate missed every restart (the unit is
+                // enabled across reboots -> pref stayed at its default).
+                // Capture on EVERY successful Apply: the current gsettings
+                // value is what the user lived with before this takeover,
+                // including deliberate manual toggles between Applies.
+                if let Some(cur) = gnome_ambient_get() {
+                    let mut ac = st2.config.borrow_mut();
+                    if ac.ambient_user_pref != cur {
                         ac.ambient_user_pref = cur;
                         let _ = ac.save();
                     }
