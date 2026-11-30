@@ -354,8 +354,16 @@ pub fn build(state: &Rc<AppState>) -> adw::PreferencesDialog {
 
     let agroup = adw::PreferencesGroup::new();
     agroup.set_title(&tr("about-group"));
+    // one in-flight xdg-open per About page — a new click destroys
+    // the old poll timer and reaps the old launcher instead of stacking
+    // children+timers until each 2-min cap expires.
+    let xdg_slot: std::rc::Rc<std::cell::RefCell<
+        Option<(gtk::glib::SourceId,
+                std::rc::Rc<std::cell::Cell<Option<std::process::Child>>>)>,
+    >> = std::rc::Rc::new(std::cell::RefCell::new(None));
     let open_url = |url: &'static str| -> gtk::Button {
         let st_open = state.clone();
+        let slot = xdg_slot.clone();
         let b = gtk::Button::builder().label(tr("about-open")).valign(gtk::Align::Center).build();
         b.connect_clicked(move |_| {
             // absolute path a failed spawn must not be silent
@@ -368,37 +376,67 @@ pub fn build(state: &Rc<AppState>) -> adw::PreferencesDialog {
             // terminal handlers keep xdg-open alive and froze the whole UI.
             // spawn() + a non-blocking reap: failure only if the SPAWN itself
             // fails; a slow handler must never freeze the page.
+            // teardown of the PREVIOUS in-flight launch. SourceId::destroy
+            // is not available in this glib version, so the old timer is
+            // superseded cooperatively: every poll checks whether the slot
+            // still points at ITS run and Breaks if not (see closure).
+            // The launcher child is only a starter — killing it never closes
+            // the browser/terminal window it opened.
+            if let Some((_prev_id, prev_rx)) = slot.borrow_mut().take() {
+                if let Some(mut c) = prev_rx.take() {
+                    let _ = c.kill();
+                    let _ = c.wait();
+                }
+            }
             match std::process::Command::new("/usr/bin/xdg-open").arg(url).spawn() {
                 Ok(child) => {
                     let rx = std::rc::Rc::new(std::cell::Cell::new(Some(child)));
-                    // handlers that never exit terminal/browser
-                    // keep xdg-open alive) leaked one timer per click. Bound
-                    // the poll: reap if it exits early, stop after ~2 min.
+                    // bound the poll at ~2 min. std leaves SIGCHLD
+                    // ignored, so an unreaped exited child cannot zombie —
+                    // NO kill is needed any more (a handler the user still
+                    // uses must not be executed away).
                     let polls = std::rc::Rc::new(std::cell::Cell::new(0u32));
+                    let slot2 = slot.clone();
+                    let rx2 = rx.clone();
                     let to = gtk::glib::timeout_add_local(
                         std::time::Duration::from_millis(500),
                         move || {
-                            if polls.get() >= 240 {
-                                if let Some(mut c) = rx.take() {
-                                    let _ = c.kill();
-                                }
+                            // superseded by a newer click? stop quietly.
+                            let mine = slot2
+                                .borrow()
+                                .as_ref()
+                                .map(|(_, r)| std::rc::Rc::ptr_eq(r, &rx2))
+                                .unwrap_or(false);
+                            if !mine {
                                 return gtk::glib::ControlFlow::Break;
                             }
+                            let done = polls.get() >= 240;
                             polls.set(polls.get() + 1);
-                            if let Some(mut c) = rx.take() {
+                            let mut keep = gtk::glib::ControlFlow::Continue;
+                            if done {
+                                keep = gtk::glib::ControlFlow::Break;
+                                rx2.take();
+                            } else if let Some(mut c) = rx2.take() {
                                 match c.try_wait() {
-                                    Ok(Some(_st)) => gtk::glib::ControlFlow::Break,
-                                    _ => {
-                                        rx.set(Some(c));
-                                        gtk::glib::ControlFlow::Continue
-                                    }
+                                    Ok(Some(_st)) => keep = gtk::glib::ControlFlow::Break,
+                                    _ => rx2.set(Some(c)),
                                 }
                             } else {
-                                gtk::glib::ControlFlow::Break
+                                keep = gtk::glib::ControlFlow::Break;
                             }
+                            if keep == gtk::glib::ControlFlow::Break {
+                                // clear the slot when it still points at US
+                                let cur = slot2.borrow_mut().take();
+                                if let Some((id, r)) = cur {
+                                    if !std::rc::Rc::ptr_eq(&r, &rx2) {
+                                        *slot2.borrow_mut() = Some((id, r));
+                                    }
+                                }
+                            }
+                            keep
                         },
                     );
-                    let _ = to; // leaks at worst one idle timer per click
+                    *slot.borrow_mut() = Some((to, rx));
                 }
                 Err(_) => st_open.toast(&tr("about-open-failed")),
             }

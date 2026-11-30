@@ -256,14 +256,22 @@ fn detect() -> Hw {
         // LED class is driver STATE; a session starting before
         // enumeration hid the lighting page for good (OnceLock cache). Every
         // T2 MacBook has a keyboard backlight: OR the hardware fact.
-        (Feature::KbdBacklight, kbd_backlight_present()
+        // gate on the DMI MODEL, not runtime USB/LED enumeration
+        // an autostart racing USB probe used to hide the lighting page for
+        // the whole session (OnceLock never re-probes). Every MacBook
+        // shipped a keyboard backlight - the model alone is the fact.
+        (Feature::KbdBacklight, product.starts_with("MacBook")
+            || kbd_backlight_present()
             || (product.starts_with("MacBook") && usb.contains(&"0340".to_string()))),
         (Feature::AlsSensor, als_present()),
         (Feature::Dgpu, dgpu_present()),
         (Feature::Fans, fan_count() > 0),
         (Feature::TouchId, usb.contains(&"8104".to_string())),
         (Feature::BridgeAudio, bridge_audio_present()),
-        (Feature::Trackpad, trackpad_present()
+        // same model gate — every MacBook (Pro/Air) has a trackpad
+        // runtime USB/LED state must not decide feature presence permanently.
+        (Feature::Trackpad, product.starts_with("MacBook")
+            || trackpad_present()
             || (product.starts_with("MacBook") && usb.contains(&"0340".to_string()))),
     ];
 

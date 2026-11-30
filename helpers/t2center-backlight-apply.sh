@@ -96,8 +96,18 @@ try:
     if os.path.exists(ps+"/macsmc-ac/online"):
         det=online(ps+"/macsmc-ac/online")
     else:
+        # mirror the daemon ac_source_fresh exactly word-boundary
+        # ac/adapter/charger or -ac suffix, battery nodes EXCLUDED). The old
+        # first-online-in-sorted-order fallback could read a macsmc-battery
+        # online=0 as "AC" on machines without macsmc-ac and hand back the
+        # brighter profile at stop.
         try:
             for d in sorted(os.listdir(ps)):
+                low=d.lower()
+                words=[w for w in low.replace("-"," ").replace("_"," ").split() if w]
+                acish=(any(w in ("ac","adapter","charger") for w in words) or low.endswith("-ac")) and "battery" not in low
+                if not acish:
+                    continue
                 v=online(os.path.join(ps,d,"online"))
                 if v is not None:
                     det=v

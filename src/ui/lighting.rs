@@ -113,7 +113,55 @@ fn read_status() -> (Vec<(String, String)>, Option<(Profile, Profile)>) {
     (kv, profs)
 }
 
+/// live value readout next to a slider user rule: every value exactly
+/// once, integer where the control is integer — no float noise, no dupes)
+fn scale_readout(sc: &gtk::Scale, unit: &'static str) -> gtk::Label {
+    let lbl = gtk::Label::builder().label("").build();
+    lbl.add_css_class("dim-label");
+    lbl.set_valign(gtk::Align::Center);
+    lbl.set_halign(gtk::Align::End);
+    lbl.set_width_chars(4);
+    let upd: Rc<dyn Fn()> = {
+        let (sc, lbl) = (sc.clone(), lbl.clone());
+        Rc::new(move || {
+            lbl.set_text(&format!("{}{}", sc.value() as i64, unit));
+        })
+    };
+    upd();
+    {
+        let u = upd.clone();
+        sc.connect_value_changed(move |_| u());
+    }
+    lbl
+}
+
+/// reset one profile block's widgets to the factory default_profile().
+/// The ALS calibration (als_dark/mid/full) is deliberately NOT touched:
+/// it has no widget here and wiping invisible state is its own bug class.
+fn reset_cap(c: &Cap) {
+    let d = default_profile();
+    // dropdown first (BY VALUE): its selected_notify syncs the switch,
+    // the switch's state_set must not then fight the dd back off Never.
+    if let Some(i) = TIMES.iter().position(|(v, _)| *v == d.dim_after) {
+        c.dd.set_selected(i as u32);
+    }
+    c.dd_touched.set(true);
+    c.sw_dim.set_active(d.dim_after > 0);
+    c.sw_kbd.set_active(d.link_kbd);
+    c.sw_screen.set_active(d.screen_off_blanks);
+    c.sw_als.set_active(d.als);
+    c.sc_kbd.set_value(d.kbd_max as f64);
+    c.sc_tb.set_value(d.tb_max as f64);
+    c.sw_disp.set_active(d.als_display);
+    c.sc_cap.set_value(d.disp_cap as f64);
+    c.sc_floor.set_value(d.disp_floor as f64);
+    c.sc_night.set_value(d.night_cap as f64);
+    c.dd_nfrom.set_selected(d.night_from.min(23));
+    c.dd_nto.set_selected(d.night_to.min(23));
+}
+
 /// live capture of the widgets of one profile (applied on Apply click)
+#[derive(Clone)]
 struct Cap {
     sw_dim: gtk::Switch,
     dd: gtk::DropDown,
@@ -240,7 +288,11 @@ fn profile_group(title_key: &str, body_key: &str, p: Profile, has_tb: bool) -> (
             // off Never; no interactive state can contradict the 60-s
             // fallback anymore.
             if on && TIMES.get(dd2.selected() as usize).map(|(v, _)| *v) == Some(0) {
-                dd2.set_selected(2);
+                // resolve the 60 s fallback BY VALUE — a hard-wired
+                // index silently follows any future TIMES edit.
+                if let Some(i) = TIMES.iter().position(|(v, _)| *v == 60) {
+                    dd2.set_selected(i as u32);
+                }
             }
             gtk::glib::Propagation::Proceed
         });
@@ -283,6 +335,7 @@ fn profile_group(title_key: &str, body_key: &str, p: Profile, has_tb: bool) -> (
     sc6.set_range(0.0, 100.0);
     sc6.set_value(p.kbd_max as f64);
     sc6.set_hexpand(true);
+    r6.add_suffix(&scale_readout(&sc6, "%"));
     r6.add_suffix(&sc6);
 
     let r7 = adw::ActionRow::builder().title(tr("lig-tb-level")).build();
@@ -290,6 +343,7 @@ fn profile_group(title_key: &str, body_key: &str, p: Profile, has_tb: bool) -> (
     sc7.set_range(0.0, 255.0);
     sc7.set_value(p.tb_max as f64);
     sc7.set_hexpand(true);
+    r7.add_suffix(&scale_readout(&sc7, ""));
     r7.add_suffix(&sc7);
 
     // ---- display block (als_display) ----
@@ -302,6 +356,7 @@ fn profile_group(title_key: &str, body_key: &str, p: Profile, has_tb: bool) -> (
     sc9.set_range(20.0, 100.0);
     sc9.set_value(p.disp_cap as f64);
     sc9.set_hexpand(true);
+    r9.add_suffix(&scale_readout(&sc9, "%"));
     r9.add_suffix(&sc9);
 
     let r10 = adw::ActionRow::builder().title(tr("lig-disp-floor")).build();
@@ -309,6 +364,7 @@ fn profile_group(title_key: &str, body_key: &str, p: Profile, has_tb: bool) -> (
     sc10.set_range(0.0, 50.0);
     sc10.set_value(p.disp_floor as f64);
     sc10.set_hexpand(true);
+    r10.add_suffix(&scale_readout(&sc10, "%"));
     r10.add_suffix(&sc10);
 
     let r11 = adw::ActionRow::builder().title(tr("lig-night-cap")).subtitle(tr("lig-night-cap-body")).build();
@@ -316,6 +372,7 @@ fn profile_group(title_key: &str, body_key: &str, p: Profile, has_tb: bool) -> (
     sc11.set_range(0.0, 100.0);
     sc11.set_value(p.night_cap as f64);
     sc11.set_hexpand(true);
+    r11.add_suffix(&scale_readout(&sc11, "%"));
     r11.add_suffix(&sc11);
 
     let r12 = adw::ActionRow::builder().title(tr("lig-night-window")).build();
@@ -452,6 +509,12 @@ fn prof_json(c: &Config) -> String {
 
 pub fn build(state: &Rc<AppState>) -> gtk::Widget {
     let outer = gtk::Box::new(gtk::Orientation::Vertical, 18);
+    // user report lighting was the ONLY page without
+    // 18px frame — content glued to the sidebar and window edges.
+    outer.set_margin_top(18);
+    outer.set_margin_bottom(18);
+    outer.set_margin_start(18);
+    outer.set_margin_end(18);
 
     let (kv, profs) = read_status();
     // showing defaults after a failed read and letting Apply write
@@ -545,6 +608,10 @@ pub fn build(state: &Rc<AppState>) -> gtk::Widget {
     let has_tb = crate::hwprobe::probe().has(crate::hwprobe::Feature::TouchBar);
     let (g_ac, cap_ac) = profile_group("lig-profile-ac", "lig-profile-ac-body", ac, has_tb);
     let (g_batt, cap_batt) = profile_group("lig-profile-batt", "lig-profile-batt-body", batt, has_tb);
+    // Cap is Clone (widgets + Rc cells are handles): snapshot clones BEFORE
+    // the Apply closure consumes the originals, for the default-reset row.
+    let cap_ac_r = cap_ac.clone();
+    let cap_batt_r = cap_batt.clone();
     outer.append(&g_ac);
     outer.append(&g_batt);
 
@@ -659,6 +726,26 @@ pub fn build(state: &Rc<AppState>) -> gtk::Widget {
     }
     r_ap.add_suffix(&b_ap);
     g_ap.add(&r_ap);
+
+    // user request one button that puts BOTH profile blocks
+    // back to our factory default_profile() — widget state only; saving
+    // stays an explicit "Anwenden" (no hidden root write behind a label).
+    let r_def = adw::ActionRow::builder()
+        .title(tr("lig-reset-default"))
+        .subtitle(tr("lig-reset-default-body"))
+        .build();
+    let b_def = gtk::Button::builder().label(tr("lig-reset-btn")).valign(gtk::Align::Center).build();
+    {
+        let (a, bat) = (cap_ac_r, cap_batt_r);
+        let st2 = state.clone();
+        b_def.connect_clicked(move |_| {
+            reset_cap(&a);
+            reset_cap(&bat);
+            st2.toast(&tr("lig-reset-toast"));
+        });
+    }
+    r_def.add_suffix(&b_def);
+    g_ap.add(&r_def);
 
     let r_off = adw::ActionRow::builder().title(tr("lig-disable")).subtitle(tr("lig-disable-body")).build();
     let b_off = gtk::Button::builder().label(tr("lig-disable-btn")).valign(gtk::Align::Center).build();

@@ -76,6 +76,13 @@ if [ -f "$TLP_CONF" ]; then
   # in place (sed -i / >>) with a check-vs-use gap. Operate on a temp copy,
   # atomic rename at the end — same pattern as gpu/backlight/touchbar.
   TLPTMP="$TLP_CONF.t2c.$$.tmp"
+  # pre-planted symlink at the predictable temp name would be
+  # cp'd into and mv'd onto the target. Refuse any leftover at that name
+  # (a stale regular temp from our own crashed run is safe to replace).
+  if [ -L "$TLPTMP" ]; then
+    echo "REFUSED: $TLPTMP is a symlink" >&2; exit 4
+  fi
+  rm -f "$TLPTMP"
   cp -p "$TLP_CONF" "$TLPTMP" || { echo "temp copy failed" >&2; exit 4; }
   set_key() {
     k="$1"; v="$2"

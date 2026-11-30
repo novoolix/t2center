@@ -70,9 +70,23 @@ impl AppConfig {
                 // least keep a byte copy before any future save overwrites.
                 if let Err(e) = std::fs::rename(&p, &bak) {
                     eprintln!("t2center: {reason}-config backup failed: {e}");
-                    match std::fs::copy(&p, &bak) {
-                        Ok(_) => eprintln!("t2center: {reason} config COPIED to {} before overwrite", bak.display()),
-                        Err(e2) => eprintln!("t2center: {reason}-config copy fallback also failed: {e2}"),
+                    // copy FOLLOWS a planted symlink at
+                    // predictable backup name — rename would atomically
+                    // replace the link itself, copy writes THROUGH it. Only
+                    // fall back to copy when the target is absent or a
+                    // regular file we own (same invariant as everywhere).
+                    let l = std::fs::symlink_metadata(&bak);
+                    let safe = match l {
+                        Err(_) => true, // absent
+                        Ok(md) => md.file_type().is_file(),
+                    };
+                    if !safe {
+                        eprintln!("t2center: refusing copy into non-regular {}", bak.display());
+                    } else {
+                        match std::fs::copy(&p, &bak) {
+                            Ok(_) => eprintln!("t2center: {reason} config COPIED to {} before overwrite", bak.display()),
+                            Err(e2) => eprintln!("t2center: {reason}-config copy fallback also failed: {e2}"),
+                        }
                     }
                 }
                 break;

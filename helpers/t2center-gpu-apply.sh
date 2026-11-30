@@ -52,12 +52,15 @@ case "$ACT" in
         exit 3
       fi
     fi
+    # symlink guard BEFORE the backup — cp -a preserves links, so
+    # a planted symlink at $BL would have been copied as-is into the undo
+    # backup (restore would recreate the link instead of the real file).
+    [ ! -L "$BL" ] || { echo "REFUSED: $BL is a symlink" >&2; exit 4; }
     if [ -f "$BL" ]; then
       cp -a "$BL" "$BL.t2center-bak"
     fi
     # cat > follows a planted symlink and truncates
     # place; write a temp and rename (atomic, no symlink target write).
-    [ ! -L "$BL" ] || { echo "REFUSED: $BL is a symlink" >&2; exit 4; }
     BLTMP="$BL.t2c.$$.tmp"
     cat > "$BLTMP" <<'EOF'
 # amd dGPU deaktiviert (Display laeuft an Intel; dgpu-intel4 muss gesetzt sein!)
@@ -84,8 +87,16 @@ EOF
       # same rule — sed - without a symlink guard replaces
       # a planted link with a regular file.
       [ ! -L /etc/default/grub ] || { echo "REFUSED: /etc/default/grub is a symlink" >&2; exit 4; }
+      # sed - re-resolves the path (TOCTOU after the -L test)
+      # writes in place. Edit a temp copy, atomic rename — same discipline
+      # as the blacklist write in the `off` verb.
+      GRTMP="/etc/default/grub.t2c.$$.tmp"
+      if [ -L "$GRTMP" ]; then echo "REFUSED: grub temp is a symlink" >&2; exit 4; fi
+      rm -f "$GRTMP"
       cp -a /etc/default/grub /etc/default/grub.t2center-bak
-      sed -i '/^GRUB_CMDLINE_LINUX_DEFAULT=/ s/"$/ video=eDP-2:d"/' /etc/default/grub
+      cp -p /etc/default/grub "$GRTMP" || { echo "grub temp copy failed" >&2; exit 4; }
+      sed -i '/^GRUB_CMDLINE_LINUX_DEFAULT=/ s/"$/ video=eDP-2:d"/' "$GRTMP"
+      chmod 644 "$GRTMP" && mv -f "$GRTMP" /etc/default/grub || { rm -f "$GRTMP"; echo "grub write failed" >&2; exit 4; }
       update-grub
     fi
     ;;

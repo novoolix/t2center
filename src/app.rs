@@ -498,6 +498,12 @@ fn build_content(state: &Rc<AppState>, win: &Window) {
 // unset for the entire session (AUTO_CHECKS stayed true, retries impossible).
 static AUTO_CHECKS: std::sync::atomic::AtomicBool = std::sync::atomic::AtomicBool::new(false);
 
+// module-level so BOTH the poll arms in spawn_setup_check
+// retry chain in spawn_setup_check_retry can coordinate: the chain re-arms
+// only when a worker ACTUALLY landed, not when the 30 s gate un-armed.
+static RETRY_ARMED: std::sync::atomic::AtomicBool =
+    std::sync::atomic::AtomicBool::new(false);
+
 pub fn spawn_setup_check(state: Rc<AppState>) -> bool {
     // rapid Apply/confirm/fix-all clicks used to stack
     // function's callers (each ~10 dpkg/apt/gsettings subprocesses) and two
@@ -529,6 +535,9 @@ pub fn spawn_setup_check(state: Rc<AppState>) -> bool {
                 // inside spawn_setup_check, leaving it armed blocked every
                 // later re-check from setup.rs (apply/confirm/fix-all).
                 AUTO_CHECKS.store(false, std::sync::atomic::Ordering::SeqCst);
+                // waiting retry chain re-arms exactly when
+                // worker lands — not merely when the 30 s gate un-arms.
+                RETRY_ARMED.store(false, std::sync::atomic::Ordering::SeqCst);
                 gtk::glib::ControlFlow::Break
             }
             // panicking worker used to leave AUTO_CHECKS true
@@ -536,6 +545,8 @@ pub fn spawn_setup_check(state: Rc<AppState>) -> bool {
             // like the timeout branch below so the next rebuild_ui() retries.
             Some(Err(std::sync::mpsc::TryRecvError::Disconnected)) => {
                 AUTO_CHECKS.store(false, std::sync::atomic::Ordering::SeqCst);
+                // worker dead = landed; release any retry chain.
+                RETRY_ARMED.store(false, std::sync::atomic::Ordering::SeqCst);
                 gtk::glib::ControlFlow::Break
             }
             // a wedged dpkg/apt lock must not keep this timer alive forever
@@ -547,6 +558,10 @@ pub fn spawn_setup_check(state: Rc<AppState>) -> bool {
                 // and the worker ends instead of leaking per rebuild. The
                 // orphan self-caps at 5 min so it can never leak either.
                 AUTO_CHECKS.store(false, std::sync::atomic::Ordering::SeqCst);
+                // wedged worker is STILL running orphan holds
+                // its result): keep the retry chain armed so no fresh batch
+                // stacks onto the locked dpkg. The orphan clears the flag
+                // when the result finally lands.
                 if let Some(rx) = rx_opt.take() {
                     std::thread::spawn(move || {
                         // bare recv never returns
@@ -561,6 +576,10 @@ pub fn spawn_setup_check(state: Rc<AppState>) -> bool {
                                 Err(std::sync::mpsc::RecvTimeoutError::Timeout) => {}
                             }
                         }
+                        // worker finally ended or the 5-min cap
+                        // hit): release the retry chain either way — leaving
+                        // it armed forever would kill every future re-check.
+                        RETRY_ARMED.store(false, std::sync::atomic::Ordering::SeqCst);
                     });
                 }
                 gtk::glib::ControlFlow::Break
@@ -582,8 +601,6 @@ pub fn spawn_setup_check_retry(state: Rc<AppState>) {
     if spawn_setup_check(state.clone()) {
         return;
     }
-    static RETRY_ARMED: std::sync::atomic::AtomicBool =
-        std::sync::atomic::AtomicBool::new(false);
     if RETRY_ARMED.swap(true, std::sync::atomic::Ordering::SeqCst) {
         return; // one retry chain per process at a time
     }

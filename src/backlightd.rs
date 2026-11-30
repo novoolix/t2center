@@ -930,6 +930,10 @@ fn set_tb_idle(dim_after: u64, last: &mut (u64, bool), skip_until: &mut Option<s
     }
     // touch-bar dim/off are kernel-owned; mirror our dim schedule onto them.
     // dim_after=0 -> disable kernel autodim entirely (bar stays on).
+    // cap AT THE WRITE PATH (helper UX bound 3600), so no
+    // future un-clamped load path can pump a huge idle_timeout into a root
+    // sysfs param even if clamp() discipline slips elsewhere.
+    let dim_after = dim_after.min(3600);
     let want = (dim_after, dim_after != 0);
     if *last == want {
         return;
