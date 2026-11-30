@@ -22,7 +22,10 @@ config_schema_ok() {
   python3 -I -c '
 import json,sys
 try:
-    cfg=json.load(open(sys.argv[1]))
+    raw=open(sys.argv[1],"rb").read(65537)
+    if len(raw)>65536:
+        sys.exit(1)
+    cfg=json.loads(raw)
 except Exception:
     sys.exit(1)
 if not isinstance(cfg,dict):
@@ -35,8 +38,13 @@ for side in ("ac","battery"):
         v=p.get(k)
         if isinstance(v,bool) or not isinstance(v,int) or v<0:
             sys.exit(1)
-    # link_kbd/als are serde-REQUIRED in the daemon — a profile
-    # missing them must fail here, not sit in the boot wait-loop.
+    # daemon migrates pre-0.7.4 files valid ints
+    # the two bools simply ABSENT) via migrate_legacy_profile; this gate used
+    # to reject exactly that shape, so Start/Restart refused a self-healing
+    # install and Repair STOPPED a working daemon. Same one-shot migration.
+    for k in ("link_kbd","als"):
+        if k not in p and all(isinstance(p.get(x), int) and not isinstance(p.get(x), bool) and p.get(x) >= 0 for x in ("dim_after","kbd_max","tb_max")):
+            p[k] = True
     for k in ("link_kbd","als"):
         if not isinstance(p.get(k),bool):
             sys.exit(1)
@@ -253,6 +261,7 @@ JSONCHK
     systemctl enable "$SVC" >/dev/null 2>&1 || true
     # state-truthful failure: the config IS installed
     # running daemon hot-reloads it; only the service restart failed
+    systemctl reset-failed "$SVC" >/dev/null 2>&1 || true
     systemctl restart "$SVC" || { echo "config installed, but service restart failed (service=$(systemctl is-active $SVC 2>/dev/null))" >&2; exit 1; }
     echo "APPLIED service=$(systemctl is-active $SVC 2>/dev/null)"
     ;;
@@ -457,7 +466,11 @@ if add:
 # das continue im Hauptloop laesst jeden Top-Level-Key ohne orig-Eintrag
 # fallen. Einziger realer Punkt hier: fester tmp-Name bei parallelen stops.
 tmp = f"{conf}.t2center.{os.getpid()}.stop.tmp" # PID-unique, concurrent stops cannot clobber each other
-open(tmp, "w", encoding="utf-8").write("\n".join(out) + "\n")
+# same O_NOFOLLOW|O_EXCL-class flags as the set path
+# predictable name opened with plain open() would follow a planted symlink.
+fd = os.open(tmp, os.O_WRONLY | os.O_CREAT | os.O_TRUNC | os.O_NOFOLLOW, 0o600)
+with os.fdopen(fd, "w", encoding="utf-8") as f:
+    f.write("\n".join(out) + "\n")
 os.replace(tmp, conf)
 PYREV
       if [ $? -eq 0 ]; then

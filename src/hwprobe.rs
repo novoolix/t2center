@@ -158,6 +158,25 @@ fn fan_count() -> usize {
     n
 }
 
+// Trackpad was a hard true. The 16,1 exposes the combined
+// Apple input device; OR the model fact so a pre-enumeration session never
+// hides the page (race class).
+fn trackpad_present() -> bool {
+    if let Ok(rd) = std::fs::read_dir("/sys/class/input") {
+        for e in rd.flatten() {
+            match std::fs::read_to_string(e.path().join("device/name")) {
+                Ok(s) => {
+                    if s.contains("Trackpad") {
+                        return true;
+                    }
+                }
+                Err(_) => continue,
+            }
+        }
+    }
+    false
+}
+
 fn als_present() -> bool {
     if let Ok(rd) = fs::read_dir("/sys/bus/iio/devices") {
         for e in rd.flatten() {
@@ -242,7 +261,8 @@ fn detect() -> Hw {
         (Feature::Fans, fan_count() > 0),
         (Feature::TouchId, usb.contains(&"8104".to_string())),
         (Feature::BridgeAudio, bridge_audio_present()),
-        (Feature::Trackpad, true),
+        (Feature::Trackpad, trackpad_present()
+            || (product.starts_with("MacBook") && usb.contains(&"0340".to_string()))),
     ];
 
     Hw {

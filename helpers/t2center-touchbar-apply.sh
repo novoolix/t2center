@@ -100,7 +100,9 @@ else:
             if not s.endswith("]"):
                 sys.exit("line %d: unbalanced section header: %s" % (ln, s[:40]))
             continue
-        if "=" not in s:
+        # factory/touchbar.toml spreads its key arrays over many
+        # lines; the bare closing "]" has no "=" and is a valid continuation.
+        if "=" not in s and s not in ("]", "}"):
             sys.exit("line %d: not a toml key line: %s" % (ln, s[:40]))
 fd = os.open(tmp, os.O_WRONLY | os.O_CREAT | os.O_TRUNC | os.O_NOFOLLOW, 0o600)
 with os.fdopen(fd, "wb") as f:
@@ -162,6 +164,41 @@ TOMCHK
             cp "$CONF" "$CONF.t2center-bak"
         fi
     fi
+    # factory file is a distro-owned root input we mv onto
+    # live config — run the same owner/size/TOML gate `set` applies.
+    [ -L "$FACTORY" ] && { echo "reject: factory is a symlink" >&2; exit 2; }
+    [ "$(stat -L -c %U "$FACTORY" 2>/dev/null)" = "root" ] || { echo "reject: factory not root-owned" >&2; exit 2; }
+    [ "$(stat -L -c %s "$FACTORY" 2>/dev/null)" -le 262144 ] || { echo "reject: factory too large" >&2; exit 2; }
+    python3 -I -c '
+import sys
+try:
+    import tomllib
+except ImportError:
+    try:
+        import tomli as tomllib
+    except ImportError:
+        tomllib = None
+try:
+    data = open(sys.argv[1], "rb").read(262145)
+except OSError:
+    sys.exit(1)
+if len(data) > 262144:
+    sys.exit(1)
+if tomllib is not None:
+    tomllib.loads(data.decode("utf-8"))
+else:
+    text = data.decode("utf-8")
+    for ln, line in enumerate(text.splitlines(), 1):
+        s = line.strip()
+        if not s or s[0] == "#":
+            continue
+        if s[0] == "[":
+            if not s.endswith("]"):
+                sys.exit("line %d: unbalanced section header" % ln)
+            continue
+        if "=" not in s and s not in ("]", "}"):
+            sys.exit("line %d: not a toml key line" % ln)
+' "$FACTORY" || { echo "reject: factory TOML invalid" >&2; exit 2; }
     install -m 644 "$FACTORY" "$CONF.$$.t2center.tmp" && mv -f "$CONF.$$.t2center.tmp" "$CONF" || { rm -f "$CONF.$$.t2center.tmp"; echo "reject: factory install failed" >&2; exit 1; }
     # reset was the last success-lying path under pkexec
     systemctl restart tiny-dfr || { echo "factory config installed, but tiny-dfr restart failed (service=$(systemctl is-active tiny-dfr 2>/dev/null))" >&2; exit 1; }

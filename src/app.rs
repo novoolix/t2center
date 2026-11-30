@@ -607,6 +607,10 @@ pub fn spawn_update_check(state: Rc<AppState>, manual: bool) {
             }
             Err(std::sync::mpsc::TryRecvError::Disconnected) => gtk::glib::ControlFlow::Break,
             Err(std::sync::mpsc::TryRecvError::Empty) if started.elapsed().as_secs() > 15 => {
+                // mirror spawn_setup_check — un-arm on EVERY exit
+                // path so a wedged worker (curl ignoring --max-time) cannot
+                // strand INFLIGHT=true and kill all later checks.
+                INFLIGHT.store(false, std::sync::atomic::Ordering::SeqCst);
                 gtk::glib::ControlFlow::Break
             }
             Err(std::sync::mpsc::TryRecvError::Empty) => gtk::glib::ControlFlow::Continue,

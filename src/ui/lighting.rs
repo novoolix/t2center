@@ -182,7 +182,7 @@ fn hour_dd(sel: u32) -> gtk::DropDown {
 }
 
 /// one profile block: switches + dim time + level sliders
-fn profile_group(title_key: &str, body_key: &str, p: Profile) -> (adw::PreferencesGroup, Cap) {
+fn profile_group(title_key: &str, body_key: &str, p: Profile, has_tb: bool) -> (adw::PreferencesGroup, Cap) {
     let g = adw::PreferencesGroup::builder().title(tr(title_key)).description(tr(body_key)).build();
 
     let r1 = adw::ActionRow::builder().title(tr("lig-autodim")).build();
@@ -202,6 +202,40 @@ fn profile_group(title_key: &str, body_key: &str, p: Profile) -> (adw::Preferenc
     {
         let t = dd_touched.clone();
         dd.connect_selected_notify(move |_| t.set(true));
+    }
+    // toggling the switch off/on used to re-apply the stale
+    // page-load raw_dim instead of the value the dropdown shows. Any switch
+    // toggle counts as interaction; afterwards the dropdown rules.
+    {
+        let t = dd_touched.clone();
+        let dd2 = dd.clone();
+        sw1.connect_state_set(move |_, on| {
+            t.set(true);
+            // switch ON while the dd shows "Never" used to apply
+            // 60 s behind the page's own label. Switching on moves the dd
+            // off Never; no interactive state can contradict the 60-s
+            // fallback anymore.
+            if on {
+                if TIMES.get(dd2.selected() as usize).map(|(v, _)| *v) == Some(0) {
+                    dd2.set_selected(2);
+                }
+            }
+            gtk::glib::Propagation::Proceed
+        });
+    }
+    // explicit "Never" selection now turns the auto-dim
+    // switch OFF in the UI — what the page shows is what gets applied
+    // (dim_after=0), instead of the page showing Never while dimming at 60.
+    {
+        let sw = sw1.clone();
+        dd.connect_selected_notify(move |d| {
+            let v = TIMES.get(d.selected() as usize).map(|(v, _)| *v).unwrap_or(0);
+            if v == 0 {
+                sw.set_active(false);
+            } else if !sw.is_active() {
+                sw.set_active(true);
+            }
+        });
     }
     r2.add_suffix(&dd);
 
@@ -269,8 +303,14 @@ fn profile_group(title_key: &str, body_key: &str, p: Profile) -> (adw::Preferenc
     r12.add_suffix(&dnf);
     r12.add_suffix(&dnt);
 
-    for r in [&r1, &r2, &r3, &r4, &r5, &r6, &r7, &r8, &r9, &r10, &r11, &r12] {
+    for r in [&r1, &r2, &r3, &r4, &r5, &r6, &r8, &r9, &r10, &r11, &r12] {
         g.add(r);
+    }
+    // models without a Touch Bar MacBookPro15,x, kbd LED
+    // present) must not get a slider that writes a non-existent appletb
+    // node — same dead-widget class M17 was built to prevent.
+    if has_tb {
+        g.add(&r7);
     }
     (
         g,
@@ -421,8 +461,9 @@ pub fn build(state: &Rc<AppState>) -> gtk::Widget {
     g_info.add(&r_info);
     outer.append(&g_info);
 
-    let (g_ac, cap_ac) = profile_group("lig-profile-ac", "lig-profile-ac-body", ac);
-    let (g_batt, cap_batt) = profile_group("lig-profile-batt", "lig-profile-batt-body", batt);
+    let has_tb = crate::hwprobe::probe().has(crate::hwprobe::Feature::TouchBar);
+    let (g_ac, cap_ac) = profile_group("lig-profile-ac", "lig-profile-ac-body", ac, has_tb);
+    let (g_batt, cap_batt) = profile_group("lig-profile-batt", "lig-profile-batt-body", batt, has_tb);
     outer.append(&g_ac);
     outer.append(&g_batt);
 

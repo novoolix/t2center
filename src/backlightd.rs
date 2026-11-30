@@ -911,7 +911,10 @@ fn set_kbd_idle(prof: &Profile, scale: f64, phase: u8, screen_off: bool) {
         let lvl = if phase == 2 && screen_off {
             0
         } else {
-            (prof.kbd_max.min(100) as f64 / 100.0 * kbd_hw_max() as f64 * scale) as u32
+            // link_kbd=OFF promises the keyboard NEVER follows
+            // ambient light ("only the Touch Bar dims") — multiplying by the
+            // ALS scale dimmed it anyway whenever als=true. Fixed level now.
+            (prof.kbd_max.min(100) as f64 / 100.0 * kbd_hw_max() as f64) as u32
         };
         set_kbd_led(lvl);
     }
@@ -1315,8 +1318,16 @@ pub fn run() {
             // because the ramp only fires once per phase change)
             const P: &str = "/sys/class/leds/:white:kbd_backlight/brightness";
             let lvl = kbd_level(prof.kbd_max, if prof.als { cur_scale } else { 1.0 }, 0);
-            if read_sys(P).unwrap_or(0) == 0 && lvl > 0 {
-                write_sys(P, &lvl.to_string());
+            // failed sysfs read used to look like "0=dark"
+            // and wrote lvl blind (up to full) over an UNKNOWN level — the
+            // exact blast this file's failed-read rule forbids. Write only
+            // on a confirmed 0.
+            if lvl > 0 {
+                if let Some(cur) = read_sys(P) {
+                    if cur == 0 {
+                        write_sys(P, &lvl.to_string());
+                    }
+                }
             }
         }
         let idle = watcher.idle_secs();
@@ -1350,7 +1361,10 @@ pub fn run() {
             // brightness and converge down — a visible flash for the user.
             // Keep the last ALS scale; the sampler re-converges within ~2 s
             // and non-ALS profiles use their fixed level regardless.
-            1.0
+            // return cur_scale to match the stated
+            // contract — every current consumer gates on prof.als itself,
+            // so this is behavior-neutral but closes the latent trap.
+            cur_scale
         };
 
         // idle phase: 0 active, 1 dimmed (announcement), 2 off

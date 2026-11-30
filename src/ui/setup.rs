@@ -445,7 +445,6 @@ fn apply_component(st: &Rc<AppState>, c: &Component) -> bool {
     // re-check spawn moved to the CALLERS — Fix-all used
     // launch one ~10-probe storm per component right after the heavy
     // installs, all guaranteed to return the same result.
-    let _ = st;
     done
 }
 
