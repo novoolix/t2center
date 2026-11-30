@@ -726,12 +726,10 @@ fn apply_tb_level(prof: &Profile, scale: f64, last_restart: &mut std::time::Inst
         return; // small change within 5 min: skip (bar restart flickers)
     }
     let conf = "/etc/tiny-dfr/config.toml";
-    // one-time backup so Deaktivieren/factory paths can restore
-    // the user's original tiny-dfr config (we permanently set Adaptive=false)
-    let bak = format!("{conf}.t2center-daemon-bak");
-    if !std::path::Path::new(&bak).exists() {
-        let _ = std::fs::copy(conf, &bak);
-    }
+    // backup USED to run before tb_lock
+    // window the touchbar helper could be mid-replace and the "original"
+    // backup would capture a tampered state forever. Copy happens inside
+    // the lock below instead.
     // never rewrite tiny-dfr's config when nothing changed (install-safe);
     // require AdaptiveBrightness=false, otherwise a stock
     // config with the same level short-circuits and leaves adaptive mode on
@@ -746,6 +744,12 @@ fn apply_tb_level(prof: &Profile, scale: f64, last_restart: &mut std::time::Inst
         // lock busy (helper installing) — retry next tick
         return;
     };
+    // one-time backup so Deaktivieren/factory paths can restore
+    // user's original tiny-dfr config; INSIDE the lock
+    let bak = format!("{conf}.t2center-daemon-bak");
+    if !std::path::Path::new(&bak).exists() {
+        let _ = std::fs::copy(conf, &bak);
+    }
     let conf_mtime = std::fs::metadata(conf).ok().and_then(|m| m.modified().ok());
     if let Ok(s) = std::fs::read_to_string(conf) {
         let mut out = String::new();

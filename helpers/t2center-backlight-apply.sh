@@ -56,7 +56,10 @@ case "${1:-}" in
     # every check (path, owner, JSON) and the copy against /proc/self/fd —
     # nothing re-resolves the path after the open (no check-vs-copy gap, and
     # the validated bytes are exactly the installed bytes). JSON via argv.
-    exec 9<"$SRC" || { echo "reject: cannot open source" >&2; exit 2; }
+    # open on an attacker-held FIFO BLOCKS forever
+    # pkexec (the -p check ran after the open). '<>' never blocks on FIFOs,
+    # and the -p rejection below still refuses them.
+    exec 9<>"$SRC" || { echo "reject: cannot open source" >&2; exit 2; }
     case "$(readlink /proc/self/fd/9)" in
       "$SRC") ;;
       *) echo "reject: source moved between checks" >&2; exit 2 ;;
@@ -140,6 +143,13 @@ JSONCHK
     # restore kernel touch-bar params to the values captured before the daemon
     # first touched them without a capture, leave them alone
     # mainline 60/15 is measurably wrong on the t2 fork (300/330 live here)
+    # screen_off_blanks may have parked the touch BAR at 0 too
+    # the daemon restores max_brightness when the feature is turned off at
+    # runtime — stop must do the same or the bar stays dark forever
+    TBB=/sys/class/backlight/appletb_backlight
+    if [ -f "$TBB/brightness" ] && [ -f "$TBB/max_brightness" ]; then
+      cat "$TBB/max_brightness" > "$TBB/brightness" 2>/dev/null || true
+    fi
     # daemon may have parked the keyboard LED at 0
     # daemon gone nothing relights it — hand full brightness back on stop
     KBL=/sys/class/leds/:white:kbd_backlight

@@ -393,6 +393,11 @@ pub fn build(state: &Rc<AppState>) -> gtk::Widget {
                 // GUI has no stderr — show the failed ambient flip
                 if ambient_ok {
                     st2.toast(&tr("lig-applied"));
+                } else if cfg.ac.als_display && cfg.battery.als_display {
+                    // apply succeeded but GNOME ambient stayed
+                    // -> TWO controllers fight over the panel; a bare
+                    // "⚠ gsettings" hides that the daemon is now live
+                    st2.toast(&tr("lig-ambient-conflict"));
                 } else {
                     st2.toast(&format!("{} ⚠ gsettings", tr("lig-applied")));
                 }

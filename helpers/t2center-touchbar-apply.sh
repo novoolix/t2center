@@ -42,7 +42,9 @@ case "${1:-}" in
     UID_OK=${PKEXEC_UID:-${SUDO_UID:-}}
     [ -n "$UID_OK" ] || { echo "reject: no invoking uid available" >&2; exit 2; }
     [ "$(stat -c %u "$SRC")" = "$UID_OK" ] || { echo "reject: wrong owner" >&2; exit 2; }
-    exec 9<"$SRC" || { echo "reject: cannot open source" >&2; exit 2; }
+    # '<>' never blocks on an attacker-held FIFO the -p
+    # check only ran AFTER the open, which hangs pkexec forever)
+    exec 9<>"$SRC" || { echo "reject: cannot open source" >&2; exit 2; }
     case "$(readlink /proc/self/fd/9)" in
       "$SRC") ;;
       *) echo "reject: source moved between checks" >&2; exit 2 ;;

@@ -578,6 +578,7 @@ update-unreachable = "Источник обновлений недоступен
 update-inflight = "Проверка обновлений уже выполняется"
 about-open-failed = "Не удалось открыть ссылку"
 lig-ambient-mixed = "Автояркость GNOME остаётся включённой: включите переключатель ALS в ОБОИХ профилях, чтобы T2 Center управлял экраном"
+lig-ambient-conflict = "Применено, но автояркость GNOME не удалось отключить — T2 Center и GNOME будут спорить за экран. Отключите автояркость GNOME или переключатель ALS."
 about-group = "Приложение"
 about-version = "Версия"
 about-author = "Автор"
