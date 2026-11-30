@@ -137,6 +137,13 @@ fn build_content(state: &Rc<AppState>, win: &Window) {
     let header = adw::HeaderBar::new();
     // content header shows the CURRENT PAGE title icon (user ask); the app
     // name moved to the sidebar title (orange, collapses to "T2C")
+    // user regression 30.11 adw,HeaderBar AUTO-BINDS the title
+    // the nearest AdwNavigationPage ancestor — giving the content page
+    // app-title (to silence the empty-title warning,) made a white
+    // centered "T2 Center" reappear in the content header. An explicit empty
+    // title widget kills the auto title for good; nothing else consumes the
+    // content page title (no sub-navigation under it).
+    header.set_title_widget(Some(&gtk::Box::new(gtk::Orientation::Horizontal, 0)));
     let head_box = gtk::Box::new(gtk::Orientation::Horizontal, 8);
     let head_icon = gtk::Image::from_icon_name("view-grid-symbolic");
     head_icon.add_css_class("t2-head-icon");
@@ -296,6 +303,20 @@ fn build_content(state: &Rc<AppState>, win: &Window) {
         sidebar_list.append(&row);
     }
     let stack_names: Vec<String> = stack_pages.iter().map(|(n, _, _)| n.clone()).collect();
+    // dev/QA hook T2CENTER_PAGE=<stack-id> opens that page directly
+    // so single pages can be screenshot-verified without GUI clicking.
+    // Env-gated; zero effect on normal launches.
+    if let Ok(pg) = std::env::var("T2CENTER_PAGE") {
+        if let Some(i) = stack_names.iter().position(|n| n == &pg) {
+            // select the NAV ROW, not just the stack child: the initial
+            // row-selected event fires after build and would flip a bare
+            // stack switch back to overview (verified 30.11 screenshot test).
+            if let Some(row) = sidebar_list.row_at_index(i as i32) {
+                sidebar_list.select_row(Some(&row));
+            }
+            stack.set_visible_child_name(&pg);
+        }
+    }
     {
         let st = stack.clone();
         let stack_names = stack_names.clone();
