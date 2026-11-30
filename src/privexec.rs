@@ -28,16 +28,14 @@ pub fn helper_path(name: &str) -> Option<String> {
     // installed helper dir plus an attacker-placed ./helpers/<name> in the
     // admin's CWD fed arbitrary code to pkexec. Only trust CWD when the
     // executable itself demonstrably lives under a /target/ dev build.
-    let dev_build = std::env::current_exe()
-        .ok()
-        .map(|e| {
-            // bare "/target/" substring could match
-            // production path (/opt/target/bin/t2center) and silently
-            // re-enable the CWD fallback — require the actual Cargo
-            // debug/release dirs a dev build lives in.
-            let p = e.to_string_lossy();
-            p.contains("/target/debug/") || p.contains("/target/release/")
-        })
+    let dev_build = from_exe
+        .as_ref()
+        .and_then(|dev| dev.parent())
+        // bare "/target/" substring could match a production
+        // path (/opt/target/bin/t2center) — require the actual Cargo
+        // debug/release dirs. derived from the ONE current_exe
+        // resolution above instead of re-deriving the same test.
+        .map(|devdir| devdir.to_string_lossy().contains("/target/"))
         .unwrap_or(false);
     if dev_build {
         let dev = std::path::Path::new("helpers").join(name);

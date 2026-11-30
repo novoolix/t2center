@@ -56,9 +56,13 @@ for side in ("ac","battery"):
     for k in ("link_kbd","als","screen_off_blanks","als_display"):
         if not isinstance(p.get(k,False),bool):
             sys.exit(1)
+    # backlight-apply:51-52: als_* were the only ints without
+    # daemon clamp() 1_000_000 ceiling — a gate-passing curve silently
+    # diverged from what the daemon applies. Gate == clamp, both directions.
     for k,hi in (("kbd_max",100),("tb_max",255),("dim_after",3600),
                  ("disp_cap",100),("disp_floor",50),("night_cap",100),
-                 ("night_from",23),("night_to",23)):
+                 ("night_from",23),("night_to",23),
+                 ("als_dark",1000000),("als_mid",1000000),("als_full",1000000)):
         if p.get(k,0)>hi:
             sys.exit(1)
     if p.get("disp_cap",100)<20:
@@ -123,6 +127,15 @@ case "${1:-}" in
   status)
     echo "service=$(systemctl is-active $SVC 2>/dev/null)"
     echo "enabled=$(systemctl is-enabled $SVC 2>/dev/null)"
+    # schema-rejected profile parks the daemon
+    # boot wait-loop while the unit stays "active" — the GUI showed a healthy
+    # switch for a daemon doing NOTHING. Surface the schema verdict; the
+    # lighting page turns it into a visible warning + Repair hint.
+    if [ -f "$CONF" ] && config_schema_ok "$CONF" >/dev/null 2>&1; then
+      echo "config_ok=1"
+    else
+      echo "config_ok=0"
+    fi
     # do not hardcode iio:device0 — hwprobe finds the ALS by
     # attribute; mirror that here so non-device0 models show real values
     ALSV=""
@@ -186,18 +199,19 @@ case "${1:-}" in
     # switched this to 9< and REINTRODUCED the FIFO
     # hang — a read-only open blocks forever when the (authorising user's own)
     # staged file is a FIFO. '9<>' (O_RDWR) never blocks on FIFOs; keep it and
-    # reject FIFOs up front instead. 's O_CREAT worry is covered
-    # by the owner/regular-file checks on /proc/self/fd/9 right below.
+    # reject FIFOs up front instead. the fd/9 dance below
+    # replaced by an O_CREAT-free python open — see the note there.)
     [ -p "$SRC" ] && { echo "reject: source is a FIFO" >&2; exit 2; }
-    exec 9<>"$SRC" || { echo "reject: cannot open source" >&2; exit 2; }
-    case "$(readlink /proc/self/fd/9)" in
-      "$SRC") ;;
-      *) echo "reject: source moved between checks" >&2; exit 2 ;;
-    esac
-    [ -p /proc/self/fd/9 ] && { echo "reject: source is a FIFO" >&2; exit 2; }
-    [ "$(stat -L -c %u /proc/self/fd/9)" = "$UID_OK" ] || { echo "reject: fd owner changed" >&2; exit 2; }
-    [ -f /proc/self/fd/9 ] || { echo "reject: fd not a regular file" >&2; exit 2; }
-    [ "$(stat -L -c %s /proc/self/fd/9)" -le 65536 ] || { echo "reject: source too large" >&2; exit 2; }
+    # 2026-11-30, user console: the bash redirect
+    # `exec 9<>"$SRC"` opens with O_RDWR|O_CREAT, and Ubuntu 24.04 ships
+    # fs.protected_regular=2: O_CREAT on a FOREIGN-owned file in sticky,
+    # world-writable /tmp is denied even for root (no capability bypass).
+    # Every GUI `set` died right there with "Permission denied". The open
+    # moved into the validator below: os.open() WITHOUT O_CREAT and with
+    # O_NONBLOCK (an attacker-swapped FIFO still cannot hang pkexec), then
+    # regular/owner/size checks on the opened fd itself — the identical
+    # "check the opened inode, never re-resolve" chain, minus the open
+    # flag the shell redirection forced on us since .
     # proven live: `install` RE-RESOLVES the path, so
     # owner could rewrite the inode between validation and copy — the
     # "validated bytes == installed bytes" claim was false. One python
@@ -205,15 +219,37 @@ case "${1:-}" in
     # those (O_NOFOLLOW on a fresh 0600 tmp the attacker cannot pre-plant).
     install -d /etc/t2center
     BTMP="$CONF.$$.t2center.tmp"
-    python3 -I - "$BTMP" /proc/self/fd/9 <<'JSONCHK' || { rm -f "$BTMP"; echo "invalid json" >&2; exit 2; }
-import json, os, sys
-tmp, src = sys.argv[1], sys.argv[2]
-# shell size check ran on the fd earlier; the file owner
-# may grow it between check and read. Read capped to the SAME ceiling here,
-# so validated bytes == installed bytes — size included.
-data = open(src, "rb").read(65537)
-if len(data) > 65536:
+    python3 -I - "$BTMP" "$SRC" "$UID_OK" <<'JSONCHK' || { rm -f "$BTMP"; echo "invalid json" >&2; exit 2; }
+import json, os, stat, sys
+tmp, src, uid = sys.argv[1], sys.argv[2], int(sys.argv[3])
+# single open of the source
+# every security check runs on the fd we actually read from.
+try:
+    fd = os.open(src, os.O_RDONLY | os.O_NOFOLLOW | os.O_NONBLOCK)
+except OSError as e:
+    sys.stderr.write("open: %s\n" % e)
     sys.exit(2)
+try:
+    st = os.fstat(fd)
+    if not stat.S_ISREG(st.st_mode):
+        sys.stderr.write("open: not a regular file\n")
+        sys.exit(2)
+    if st.st_uid != uid:
+        sys.stderr.write("open: wrong owner\n")
+        sys.exit(2)
+    # size capped HERE on the fd, so validated bytes ==
+    # installed bytes — a grown-after-stat file can never be installed.
+    data = b""
+    while True:
+        chunk = os.read(fd, 65537 - len(data))
+        if not chunk:
+            break
+        data += chunk
+        if len(data) > 65536:
+            sys.stderr.write("open: source too large\n")
+            sys.exit(2)
+finally:
+    os.close(fd)
 cfg = json.loads(data)
 # syntax alone is not a gate — a valid-JSON but semantically
 # broken profile becomes the live fallback config the root daemon hot-reloads
@@ -246,9 +282,11 @@ for side in ("ac", "battery"):
     for k in ("link_kbd", "als", "screen_off_blanks", "als_display"):
         if not isinstance(p.get(k, False), bool):
             bad(side + "." + k + " must be a boolean")
+    # same 1M als ceilings as config_schema_ok and daemon clamp
     for k, hi in (("kbd_max", 100), ("tb_max", 255), ("dim_after", 3600),
                   ("disp_cap", 100), ("disp_floor", 50), ("night_cap", 100),
-                  ("night_from", 23), ("night_to", 23)):
+                  ("night_from", 23), ("night_to", 23),
+                  ("als_dark", 1000000), ("als_mid", 1000000), ("als_full", 1000000)):
         if p.get(k, 0) > hi:
             bad(side + "." + k + "=" + str(p.get(k)) + " above " + str(hi))
     if p.get("disp_cap", 100) < 20:
@@ -280,14 +318,21 @@ JSONCHK
     # from the GUI stay dead for 5 minutes ("start request repeated too
     # quickly") with no self-heal. The verb IS user intent — clear first.
     systemctl reset-failed "$SVC" >/dev/null 2>&1 || true
-    systemctl start "$SVC"
+    # naked start in a set -u-only script exits 0 even when
+    # the systemd job fails (burst-capped unit, ExecStart ENOENT) — the GUI
+    # toasted "STARTED service=failed" as success. Job exit code + the
+    # is-active readback are the authority now.
+    systemctl start "$SVC" || { echo "error: service failed to start (service=$(systemctl is-active $SVC 2>/dev/null))" >&2; exit 7; }
+    systemctl is-active --quiet "$SVC" || { echo "error: unit not active after start (service=$(systemctl is-active $SVC 2>/dev/null))" >&2; exit 7; }
     echo "STARTED service=$(systemctl is-active $SVC 2>/dev/null)"
     ;;
   restart)
     [ -f "$CONF" ] || { echo "reject: no saved profile ($CONF missing) — use the Beleuchtung page first" >&2; exit 2; }
     config_schema_ok "$CONF" || { echo "reject: saved profile fails schema check ($CONF edited by hand?) — apply a valid profile in the Beleuchtung page" >&2; exit 2; }
     systemctl reset-failed "$SVC" >/dev/null 2>&1 || true
-    systemctl restart "$SVC"
+    # same class as start — verify, never toast success on a dead unit.
+    systemctl restart "$SVC" || { echo "error: service failed to restart (service=$(systemctl is-active $SVC 2>/dev/null))" >&2; exit 7; }
+    systemctl is-active --quiet "$SVC" || { echo "error: unit not active after restart (service=$(systemctl is-active $SVC 2>/dev/null))" >&2; exit 7; }
     echo "RESTARTED service=$(systemctl is-active $SVC 2>/dev/null)"
     ;;
   repair)
@@ -392,7 +437,10 @@ JSONCHK
     if [ -f "$KBAK" ]; then
       read -r ka kd ki < "$KBAK"
       # validate before writing sysfs as root (Y/N digits only)
-      case "$ka" in Y|N) ;; *) ka="" ;; esac
+      # sysfs bool params READ as Y/N but
+      # kernel parser also accepts 1/0/y/n — a hand-edited or future-format
+      # backup must not lose the restore over spelling.
+      case "$ka" in Y|N|y|n|1|0) ;; *) ka="" ;; esac
       case "$kd" in ""|*[!0-9]*) kd="" ;; esac
       case "$ki" in ""|*[!0-9]*) ki="" ;; esac
       if [ -z "$ka" ] || [ -z "$kd" ] || [ -z "$ki" ]; then
@@ -488,6 +536,10 @@ tmp = f"{conf}.t2center.{os.getpid()}.stop.tmp" # PID-unique, concurrent stops c
 fd = os.open(tmp, os.O_WRONLY | os.O_CREAT | os.O_TRUNC | os.O_NOFOLLOW, 0o600)
 with os.fdopen(fd, "w", encoding="utf-8") as f:
     f.write("\n".join(out) + "\n")
+# os.replace inherits the TMP mode — 0600 here silently made
+# /etc/tiny-dfr/config.toml unreadable by the unprivileged GUI (same class
+# daemon-side fix that was missed on this stop path.
+os.chmod(tmp, 0o644)
 os.replace(tmp, conf)
 PYREV
       if [ $? -eq 0 ]; then

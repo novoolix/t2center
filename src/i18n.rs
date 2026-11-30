@@ -40,7 +40,9 @@ mod tests {
         let read = |l: &str| -> Vec<String> {
             unwrap_or_default made a DELETED locale file look
             // like an empty-but-complete one in some failure modes.
-            std::fs::read_to_string(format!("locales/{l}.toml"))
+            CWD is not guaranteed cargo test --manifest-path
+            // CI wrappers) — resolve exactly like the rust-i18n macro does.
+            std::fs::read_to_string(format!("{}/locales/{l}.toml", env!("CARGO_MANIFEST_DIR")))
                 .unwrap_or_else(|e| panic!("locale file locales/{l}.toml unreadable: {e}"))
                 .lines()
                 .map(str::trim)

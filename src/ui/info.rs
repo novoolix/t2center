@@ -44,6 +44,17 @@ pub fn info_button_ex(text_key: &str, warning: bool) -> (gtk::Button, gtk::Popov
             pop2.popup();
         });
     }
+    {
+        // GtkPopover is parented to the button, so it IS a child widget in
+        // the tree. Page rebuilds (rebuild_ui after Apply) finalize the old
+        // button first and GTK warns: "Finalizing GtkButton ... still has
+        // children left: GtkPopover". Unparent on destroy (runs before
+        // finalize) so the teardown is clean.
+        let pop3 = pop.clone();
+        btn.connect_destroy(move |_| {
+            pop3.unparent();
+        });
+    }
     (btn, pop)
 }
 

@@ -96,9 +96,11 @@ fn apple_usb_ids() -> Vec<String> {
     out
 }
 
-/// dGPU presence: any PCI *display controller* (class 0x03) that is NOT the
-/// Intel iGPU. Covers NVIDIA (0x10de, 2018), AMD (0x1002, 2019 16" — the T2
-/// remap keeps the real AMD ids) and anything else Apple-remapped (0x106b).
+/// dGPU presence: a PCI *display controller* (class 0x03) from a discrete
+/// GPU vendor: NVIDIA (0x10de, 2018) or AMD (0x1002, 2019 16" — the T2 remap
+/// keeps the real AMD ids). 0x106b (Apple) is deliberately EXCLUDED: the T2
+/// chip's own display function matches class 0x03 and would light up the
+/// GPU page on 13" non-dGPU models.
 fn dgpu_present() -> bool {
     if let Ok(rd) = fs::read_dir("/sys/bus/pci/devices") {
         for e in rd.flatten() {

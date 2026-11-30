@@ -386,7 +386,15 @@ fn build_content(state: &Rc<AppState>, win: &Window) {
         .build();
     // empty page titles: "Sidebar"/"Content" showed as header title in
     // narrow mode — user wants them gone
-    split.set_sidebar(Some(&adw::NavigationPage::new(&sidebar_toolbar, "")));
+    // user journal: an EMPTY NavigationPage title warns on every
+    // start ("AdwNavigationPage ... is missing a title"). The page title can
+    // never leak into the header here: sidebar_header carries the brand
+    // label as its title widget, and the narrow-mode back button is the
+    // only other consumer — "T2 Center" beats an empty back label.
+    split.set_sidebar(Some(&adw::NavigationPage::new(
+        &sidebar_toolbar,
+        tr("app-title").as_str(),
+    )));
     // journal fix: an empty NavigationPage title warns on every start
     split.set_content(Some(&adw::NavigationPage::new(&content_toolbar, "T2 Center")));
     // Sidebar hugs its content: widest nav label + icon + chrome. No fixed
@@ -458,7 +466,8 @@ fn build_content(state: &Rc<AppState>, win: &Window) {
     // Apply, and re-spawning worker+timer each time leaks
     // single-flight gate moved INTO spawn_setup_check so
     // every caller (setup.rs apply/confirm/fix-all) is covered, not just
-    // this startup path. Returns true when THIS call owns the check.
+    // this startup path. Returns true when THIS call owns the check; setup.rs
+    // callers use spawn_setup_check_retry so a busy gate re-queues .
     // rebuild_ui re-enters build_content after EVERY Apply
     // so this startup probe fired ~10 dpkg/apt/gsettings subprocesses per
     // lighting apply. Once per process; setup.rs keeps its EXPLICIT
@@ -562,6 +571,37 @@ pub fn spawn_setup_check(state: Rc<AppState>) -> bool {
         }
     });
     true
+}
+
+/// app.rs:492: every caller of spawn_setup_check ignored
+/// single-flight return — when a check started BEFORE the user fixed
+/// something held the gate, the re-check after "Repair"/confirm silently
+/// no-oped and the nav colour kept the stale pre-fix verdict. Requeue a
+/// bounded number of retries until this call owns a fresh check.
+pub fn spawn_setup_check_retry(state: Rc<AppState>) {
+    if spawn_setup_check(state.clone()) {
+        return;
+    }
+    static RETRY_ARMED: std::sync::atomic::AtomicBool =
+        std::sync::atomic::AtomicBool::new(false);
+    if RETRY_ARMED.swap(true, std::sync::atomic::Ordering::SeqCst) {
+        return; // one retry chain per process at a time
+    }
+    let attempts = std::cell::Cell::new(0u8);
+    gtk::glib::timeout_add_local(std::time::Duration::from_secs(45), move || {
+        // 45 s > the 30 s worker timeout: the wedged holder has un-armed.
+        // Bounded: 4 tries (~3 min), then the next explicit action re-arms.
+        if spawn_setup_check(state.clone()) {
+            RETRY_ARMED.store(false, std::sync::atomic::Ordering::SeqCst);
+            return gtk::glib::ControlFlow::Break;
+        }
+        if attempts.get() >= 4 {
+            RETRY_ARMED.store(false, std::sync::atomic::Ordering::SeqCst);
+            return gtk::glib::ControlFlow::Break;
+        }
+        attempts.set(attempts.get() + 1);
+        gtk::glib::ControlFlow::Continue
+    });
 }
 
 /// Fetch the repo VERSION off the UI thread; toast result. manual=true always

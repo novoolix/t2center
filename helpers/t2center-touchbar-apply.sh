@@ -47,31 +47,47 @@ case "${1:-}" in
     # switched this to 9< and REINTRODUCED the FIFO
     # hang — a read-only open blocks forever when the (authorising user's own)
     # staged file is a FIFO. '9<>' (O_RDWR) never blocks on FIFOs; keep it and
-    # reject FIFOs up front instead. 's O_CREAT worry is covered
-    # by the owner/regular-file checks on /proc/self/fd/9 right below.
+    # reject FIFOs up front instead. the fd/9 dance below
+    # replaced by an O_CREAT-free python open — see the note there.)
     [ -p "$SRC" ] && { echo "reject: source is a FIFO" >&2; exit 2; }
-    exec 9<>"$SRC" || { echo "reject: cannot open source" >&2; exit 2; }
-    case "$(readlink /proc/self/fd/9)" in
-      "$SRC") ;;
-      *) echo "reject: source moved between checks" >&2; exit 2 ;;
-    esac
-    [ -p /proc/self/fd/9 ] && { echo "reject: source is a FIFO" >&2; exit 2; }
-    [ "$(stat -L -c %u /proc/self/fd/9)" = "$UID_OK" ] || { echo "reject: fd owner changed" >&2; exit 2; }
-    [ -f /proc/self/fd/9 ] || { echo "reject: fd not a regular file" >&2; exit 2; }
-    [ "$(stat -L -c %s /proc/self/fd/9)" -le 262144 ] || { echo "reject: source too large" >&2; exit 2; }
+    # same class as the backlight helper: bash
+    # `exec 9<>` forces O_CREAT, which fs.protected_regular=2 denies for
+    # root on foreign /tmp files. Open moved into the validator: O_RDONLY
+    # without O_CREAT, O_NOFOLLOW, O_NONBLOCK; checks on the opened fd.
     # content validation is the boundary here
     # malformed TOML bricks tiny-dfr for every later start
     # validate AND install from ONE read see backlight
     # helper): the old split validate-then-install let the owner swap bytes
     TTMP="$CONF.$$.t2center.tmp"
-    python3 -I - "$TTMP" /proc/self/fd/9 <<'TOMCHK' || { rm -f "$TTMP"; echo "invalid toml" >&2; exit 2; }
-import os, sys
-tmp, src = sys.argv[1], sys.argv[2]
-# same class as the JSONCHK fix: cap the read to the shell's
-# 262144 ceiling so a grown-after-stat file can never be read/installed.
-data = open(src, "rb").read(262145)
-if len(data) > 262144:
+    python3 -I - "$TTMP" "$SRC" "$UID_OK" <<'TOMCHK' || { rm -f "$TTMP"; echo "invalid toml" >&2; exit 2; }
+import os, stat, sys
+tmp, src, uid = sys.argv[1], sys.argv[2], int(sys.argv[3])
+# single fd-based open (no O_CREAT), checks on the opened inode.
+try:
+    fd = os.open(src, os.O_RDONLY | os.O_NOFOLLOW | os.O_NONBLOCK)
+except OSError as e:
+    sys.stderr.write("open: %s\n" % e)
     sys.exit(2)
+try:
+    st = os.fstat(fd)
+    if not stat.S_ISREG(st.st_mode):
+        sys.stderr.write("open: not a regular file\n")
+        sys.exit(2)
+    if st.st_uid != uid:
+        sys.stderr.write("open: wrong owner\n")
+        sys.exit(2)
+    # cap enforced HERE, on the fd, size included.
+    data = b""
+    while True:
+        chunk = os.read(fd, 262145 - len(data))
+        if not chunk:
+            break
+        data += chunk
+        if len(data) > 262144:
+            sys.stderr.write("open: source too large\n")
+            sys.exit(2)
+finally:
+    os.close(fd)
 try:
     import tomllib
 except ImportError:
@@ -169,8 +185,29 @@ TOMCHK
     [ -L "$FACTORY" ] && { echo "reject: factory is a symlink" >&2; exit 2; }
     [ "$(stat -L -c %U "$FACTORY" 2>/dev/null)" = "root" ] || { echo "reject: factory not root-owned" >&2; exit 2; }
     [ "$(stat -L -c %s "$FACTORY" 2>/dev/null)" -le 262144 ] || { echo "reject: factory too large" >&2; exit 2; }
-    python3 -I -c '
-import sys
+    python3 -I - "$CONF.$$.t2center.tmp" "$FACTORY" <<'FACTCHK' || { rm -f "$CONF.$$.t2center.tmp"; echo "reject: factory TOML invalid" >&2; exit 2; }
+import os, sys
+tmp, src = sys.argv[1], sys.argv[2]
+# touchbar:202: reset validated $FACTORY by path, then `install`
+# RE-RESOLVED the same path — the two steps could disagree. Single open,
+# validated bytes == installed bytes (same rule as `set` since).
+try:
+    fd = os.open(src, os.O_RDONLY | os.O_NOFOLLOW | os.O_NONBLOCK)
+except OSError as e:
+    sys.stderr.write("open: %s\n" % e)
+    sys.exit(2)
+try:
+    data = b""
+    while True:
+        chunk = os.read(fd, 262145 - len(data))
+        if not chunk:
+            break
+        data += chunk
+        if len(data) > 262144:
+            sys.stderr.write("open: source too large\n")
+            sys.exit(2)
+finally:
+    os.close(fd)
 try:
     import tomllib
 except ImportError:
@@ -178,12 +215,6 @@ except ImportError:
         import tomli as tomllib
     except ImportError:
         tomllib = None
-try:
-    data = open(sys.argv[1], "rb").read(262145)
-except OSError:
-    sys.exit(1)
-if len(data) > 262144:
-    sys.exit(1)
 if tomllib is not None:
     tomllib.loads(data.decode("utf-8"))
 else:
@@ -198,15 +229,22 @@ else:
             continue
         if "=" not in s and s not in ("]", "}"):
             sys.exit("line %d: not a toml key line" % ln)
-' "$FACTORY" || { echo "reject: factory TOML invalid" >&2; exit 2; }
-    install -m 644 "$FACTORY" "$CONF.$$.t2center.tmp" && mv -f "$CONF.$$.t2center.tmp" "$CONF" || { rm -f "$CONF.$$.t2center.tmp"; echo "reject: factory install failed" >&2; exit 1; }
+# validated bytes go out exactly as read (DESIGNED 0644 like `set`)
+fd = os.open(tmp, os.O_WRONLY | os.O_CREAT | os.O_TRUNC | os.O_NOFOLLOW, 0o644)
+with os.fdopen(fd, "wb") as f:
+    f.write(data)
+FACTCHK
+    mv -f "$CONF.$$.t2center.tmp" "$CONF" || { rm -f "$CONF.$$.t2center.tmp"; echo "reject: factory install failed" >&2; exit 1; }
     # reset was the last success-lying path under pkexec
     systemctl restart tiny-dfr || { echo "factory config installed, but tiny-dfr restart failed (service=$(systemctl is-active tiny-dfr 2>/dev/null))" >&2; exit 1; }
     echo "RESET factory config loaded (backup: $CONF.t2center-bak)"
     ;;
   restart)
     # Emergency restart of the daemon (e.g. bar black/frozen). Config untouched.
-    systemctl restart tiny-dfr
+    # same class as the backlight helper: a failed systemd
+    # job used to exit 0 and the GUI toasted success on a dead tiny-dfr.
+    systemctl restart tiny-dfr || { echo "error: tiny-dfr failed to restart (service=$(systemctl is-active tiny-dfr 2>/dev/null))" >&2; exit 7; }
+    systemctl is-active --quiet tiny-dfr || { echo "error: tiny-dfr not active after restart (service=$(systemctl is-active tiny-dfr 2>/dev/null))" >&2; exit 7; }
     echo "RESTARTED service=$(systemctl is-active tiny-dfr 2>/dev/null)"
     ;;
   repair)

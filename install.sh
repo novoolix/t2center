@@ -22,10 +22,12 @@ STALE=$(find src VERSION Cargo.toml Cargo.lock -type f \( -newer "$BIN" -o -newe
 [ -z "$STALE" ] || { echo "FATAL: release binaries older than $STALE — run cargo build --release first" >&2; exit 1; }
 # guard above compares sources vs BOTH binaries but not
 # binaries against each other — a partial rebuild (app refreshed, daemon a
-# month old) passes it. cargo writes both within seconds of each other, so a
-> 300 s mtime gap means they never came from one build.
+# month old) passes it. A full cargo release build of BOTH targets can write
+# them up to the build duration apart (~13 min cold here), so the gap that
+# still proves "never one build" is an hour, not 5 minutes
+# 300 s vetoed a legit 13-min build with a 315 s link gap.
 BIN_T=$(stat -c %Y "$BIN"); BLD_T=$(stat -c %Y "$BLD")
-[ $(( BIN_T > BLD_T ? BIN_T - BLD_T : BLD_T - BIN_T )) -le 300 ] || { echo "FATAL: $BIN and $BLD mtime differ by more than 5 min — not one build; run cargo build --release" >&2; exit 1; }
+[ $(( BIN_T > BLD_T ? BIN_T - BLD_T : BLD_T - BIN_T )) -le 3600 ] || { echo "FATAL: $BIN and $BLD mtime differ by more than 1 h — not one build; run cargo build --release" >&2; exit 1; }
 
 install -Dm 755 "$BIN" /usr/local/bin/t2center
 install -d /usr/local/lib/t2center/helpers
@@ -37,7 +39,9 @@ install -m 755 helpers/t2center-setup-apply.sh /usr/local/lib/t2center/helpers/
 install -m 755 helpers/t2center-backlight-apply.sh /usr/local/lib/t2center/helpers/
 install -Dm 644 helpers/t2center-backlightd.service /etc/systemd/system/t2center-backlightd.service
 install -Dm 755 "$BLD" /usr/local/bin/t2center-backlightd
-systemctl daemon-reload 2>/dev/null || true
+# install.sh:40: a failed reload on an invalid unit used to pass
+# silently while every later is-active read speaks for the STALE unit.
+systemctl daemon-reload || echo "warning: systemctl daemon-reload failed — unit may be stale" >&2
 # new StartLimitBurst cap a flapped unit stays
 # failed across reinstalls — clear the counter so restart below works.
 systemctl reset-failed t2center-backlightd 2>/dev/null || true
@@ -69,4 +73,5 @@ done
 
 update-desktop-database /usr/share/applications 2>/dev/null || true
 gtk-update-icon-cache -q /usr/share/icons/hicolor 2>/dev/null || true
-echo "INSTALLED bin=/usr/local/bin/t2center helpers=3 policy=1 desktop=1 icon=1 actions=custom"
+# honorable: the counter lied — six helpers are installed.
+echo "INSTALLED bin=/usr/local/bin/t2center helpers=6 policy=1 desktop=1 icon=1 actions=custom"

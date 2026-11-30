@@ -359,7 +359,16 @@ pub fn build(state: &Rc<AppState>) -> adw::PreferencesDialog {
         let b = gtk::Button::builder().label(tr("about-open")).valign(gtk::Align::Center).build();
         b.connect_clicked(move |_| {
             // absolute path a failed spawn must not be silent
-            if std::process::Command::new("/usr/bin/xdg-open").arg(url).spawn().is_err() {
+            // spawn that SUCCEEDS but exits non-zero no
+            // handler for the URL) was still silent. status() waits — xdg-open
+            // returns after handing off, so this never blocks the UI thread
+            // beyond the handoff.
+            let ok = std::process::Command::new("/usr/bin/xdg-open")
+                .arg(url)
+                .status()
+                .map(|s| s.success())
+                .unwrap_or(false);
+            if !ok {
                 st_open.toast(&tr("about-open-failed"));
             }
         });

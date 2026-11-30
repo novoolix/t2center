@@ -445,17 +445,47 @@ pub fn build(state: &Rc<AppState>) -> gtk::Widget {
     // service status row
     let g_st = adw::PreferencesGroup::builder().title(tr("lig-status-group")).build();
     let running = kv.iter().find(|(k, _)| k == "service").map(|(_, v)| v == "active").unwrap_or(false);
+    // schema-rejected profile parks the daemon
+    // boot wait-loop while systemctl still says active — the page showed a
+    // healthy green switch for a service doing NOTHING. config_ok=1/0 from
+    // the helper tells the two apart.
+    let config_ok = kv.iter().find(|(k, _)| k == "config_ok").map(|(_, v)| v == "1").unwrap_or(true);
+    let wedged = running && !config_ok;
     let r_st = adw::ActionRow::builder().title(tr("lig-service")).build();
+    let (t_wait, t_on, t_off) = (tr("lig-service-wait"), tr("lig-service-on"), tr("lig-service-off"));
     let pill = gtk::Label::builder()
-        .label(if running { tr("lig-service-on") } else { tr("lig-service-off") })
+        .label(if wedged {
+            t_wait.as_str()
+        } else if running {
+            t_on.as_str()
+        } else {
+            t_off.as_str()
+        })
         .build();
     pill.add_css_class("t2-pill");
-    pill.add_css_class(if running { "t2-pill-on" } else { "t2-pill-off" });
+    // "t2-pill-on" never existed in styles.css — the running
+    // pill rendered colorless on every visit. The palette name is t2-pill-ok.
+    pill.add_css_class(if wedged {
+        "t2-pill-warn"
+    } else if running {
+        "t2-pill-ok"
+    } else {
+        "t2-pill-off"
+    });
     pill.set_valign(gtk::Align::Center);
     r_st.add_suffix(&pill);
     if let Some((_, l)) = kv.iter().find(|(k, _)| k == "als") {
         // raw bridge units, NOT lux — no unit label
-        r_st.set_subtitle(&format!("{}: {}", tr("lig-als-value"), l));
+        if wedged {
+            r_st.set_subtitle(&format!(
+                "{}: {} — {}",
+                tr("lig-service-wait"),
+                l,
+                tr("lig-config-corrupt")
+            ));
+        } else {
+            r_st.set_subtitle(&format!("{}: {}", tr("lig-als-value"), l));
+        }
     }
     // service self-service controls (same pkexec path as Apply)
     for (label_key, verb, css) in [

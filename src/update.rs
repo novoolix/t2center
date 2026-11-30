@@ -37,6 +37,20 @@ pub fn is_update(cur: &str, latest: &str) -> Option<bool> {
 }
 
 /// fetch the VERSION file (curl, 4 s cap); None on any network/parse failure
+/// strip stray leading/trailing dots ("0.7.1-." -> "").
+/// filter+trim FIRST, then cap at 16: the old order let a run
+/// of dots eat the whole budget and silently collapse the tag
+/// ("0.9.0-................abc" -> "0.9.0"). Redundant round-trips removed.
+pub fn sanitize_pre(t: &str) -> String {
+    t.chars()
+        .filter(|c| c.is_ascii_alphanumeric() || *c == '.')
+        .collect::<String>()
+        .trim_matches('.')
+        .chars()
+        .take(16)
+        .collect::<String>()
+}
+
 pub fn fetch_latest() -> Option<String> {
     // absolute path: no PATH search in a GUI-launched process
     // no signature/pin for the bare VERSION file
@@ -59,20 +73,7 @@ pub fn fetch_latest() -> Option<String> {
     // RAW fetched string — a mirror could smuggle 4 KiB of junk into the
     // toast behind a valid "0.9.0" prefix. Rebuild canonically; a
     // pre-release tag is kept only sanitized and short.
-    let pre = s
-        .split_once('-')
-        .map(|(_, t)| {
-            t.chars()
-                .filter(|c| c.is_ascii_alphanumeric() || *c == '.')
-                .take(16)
-                // strip stray leading/trailing dots ("0.7.1-." -> "")
-                .collect::<String>()
-                .trim_matches('.')
-                .to_string()
-                .chars()
-                .collect::<String>()
-        })
-        .unwrap_or_default();
+    let pre = s.split_once('-').map(|(_, t)| sanitize_pre(t)).unwrap_or_default();
     Some(if pre.is_empty() {
         format!("{a}.{b}.{c}")
     } else {
@@ -88,8 +89,18 @@ mod tests {
     fn version_marker_matches_package() {
         // VERSION (the update source) must never drift from
         // Cargo.toml — cargo test runs with the crate root as cwd
-        let v = std::fs::read_to_string("VERSION").unwrap_or_default();
+        let v = std::fs::read_to_string(concat!(env!("CARGO_MANIFEST_DIR"), "/VERSION"))
+            .unwrap_or_default();
         assert_eq!(v.trim(), env!("CARGO_PKG_VERSION"));
+    }
+
+    #[test]
+    fn dot_run_keeps_tag() {
+        // filter+trim BEFORE the cap, or a dot run eats the 16-char budget.
+        assert_eq!(sanitize_pre("................abc"), "abc");
+        assert_eq!(sanitize_pre("rc.1"), "rc.1");
+        assert_eq!(sanitize_pre("-.-"), "");
+        assert_eq!(sanitize_pre("abcdefghijklmnopqrstuvwxyz").len(), 16);
     }
 
     #[test]

@@ -131,7 +131,18 @@ pub fn raw_profile_complete(v: &serde_json::Value) -> bool {
             .and_then(|p| p.as_object())
             .map(|o| {
                 ["dim_after", "kbd_max", "tb_max"].iter().all(|k| {
-                    o.get(*k).and_then(|n| n.as_u64()).is_some()
+                    // kbd_max/tb_max are u32 in the model
+                    // oversized value passed this gate, failed serde
+                    // AFTERWARDS, and parked the daemon in the boot
+                    // wait-loop with a schema-valid-looking file on disk.
+                    let v = match o.get(*k).and_then(|n| n.as_u64()) {
+                        Some(v) => v,
+                        None => return false,
+                    };
+                    if *k == "dim_after" {
+                        return v <= 500_000;
+                    }
+                    v <= u64::from(u32::MAX)
                 })
                 // link_kbd/als carry NO serde default in Profile
                 // a file without them parses fine here but fails the daemon's
@@ -152,12 +163,19 @@ pub fn raw_profile_complete(v: &serde_json::Value) -> bool {
                         None => true,
                         Some(x) => x.is_boolean(),
                     })
-                && ["als_dark", "als_mid", "als_full", "disp_cap", "disp_floor",
-                    "night_cap", "night_from", "night_to"]
+                && ["als_dark", "als_mid", "als_full"]
                     .iter()
                     .all(|k| match o.get(*k) {
                         None => true,
                         Some(x) => x.is_i64() && x.as_i64().unwrap_or(0) >= 0,
+                    })
+                // these optional fields are u32 in the model
+                // same serde-after-gate parking bug as the required ones.
+                && ["disp_cap", "disp_floor", "night_cap", "night_from", "night_to"]
+                    .iter()
+                    .all(|k| match o.get(*k) {
+                        None => true,
+                        Some(x) => matches!(x.as_u64(), Some(v) if v <= u64::from(u32::MAX)),
                     })
             })
             .unwrap_or(false)
@@ -1064,6 +1082,14 @@ fn apply_tb_level(
         return; // small change within 5 min: skip (bar restart flickers)
     }
     let conf = "/etc/tiny-dfr/config.toml";
+    // on models WITHOUT a Touch Bar or before tiny-dfr
+    // installed) this file never exists; the loop still ran lock + backup
+    // copy + metadata + read at 100 ms cadence for the whole uptime,
+    // creating dirs and churning the lock inode for a feature that can
+    // never apply. No file -> nothing to do, ever.
+    if !std::path::Path::new(conf).exists() {
+        return;
+    }
     // backup USED to run before tb_lock
     // window the touchbar helper could be mid-replace and the "original"
     // backup would capture a tampered state forever. Copy happens inside
@@ -1598,6 +1624,16 @@ mod tests {
     }
 
     #[test]
+        #[test]
+    fn u32_gate_rejects_oversize() {
+        // kbd_max is u32 in the model; the gate must fail it BEFORE serde,
+        // or the daemon parks in the boot loop with the bad file on disk.
+        let v: serde_json::Value = serde_json::from_str(
+            r#"{"ac":{"dim_after":300,"kbd_max":5000000000,"tb_max":255,"link_kbd":true,"als":true},"battery":{"dim_after":30,"kbd_max":80,"tb_max":100,"link_kbd":true,"als":false}}"#,
+        )
+        .unwrap();
+        assert!(!raw_profile_complete(&v), "kbd_max beyond u32 passed the gate");
+    }
     fn empty_profile_objects_rejected() {
         // "ac":{},"battery":{}} is an OBJECT and slipped
         // old is_some() gate; serde then filled BOTH profiles with the

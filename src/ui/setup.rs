@@ -363,7 +363,7 @@ pub fn build(state: &Rc<AppState>) -> gtk::Widget {
             if comp.fix.is_some() {
                 // User-level fix: no pkexec, no root — apply directly.
                 apply_component(&st, &comp);
-                crate::app::spawn_setup_check(st.clone());
+                crate::app::spawn_setup_check_retry(st.clone());
                 rf();
                 return;
             }
@@ -372,7 +372,7 @@ pub fn build(state: &Rc<AppState>) -> gtk::Widget {
             let c2 = comp;
             show_confirm(&st, "setup-confirm-title", "setup-confirm-body", move || {
                 apply_component(&st2, &c2);
-                crate::app::spawn_setup_check(st2.clone());
+                crate::app::spawn_setup_check_retry(st2.clone());
             });
             rf2();
         });
@@ -405,7 +405,7 @@ pub fn build(state: &Rc<AppState>) -> gtk::Widget {
                         apply_component(&st2, c);
                     }
                     // exactly ONE re-check after the whole batch
-                    crate::app::spawn_setup_check(st2.clone());
+                    crate::app::spawn_setup_check_retry(st2.clone());
                 },
             );
             rf();
