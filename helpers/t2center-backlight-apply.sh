@@ -54,7 +54,13 @@ for side in ("ac","battery"):
         if isinstance(v,bool) or not isinstance(v,int) or v<0:
             sys.exit(1)
     for k in ("link_kbd","als","screen_off_blanks","als_display"):
-        if not isinstance(p.get(k,False),bool):
+        if k not in p:
+            continue # FRESH install never shows
+            # red (config_ok defaults on absent conf), but config_schema_ok
+            # also gates repair/status for PRE-0.7.4 files whose four bools
+            # are simply absent — the daemon migrates those in, so the gate
+            # must not call them broken. Only a PRESENT non-bool is a defect.
+        if not isinstance(p[k],bool):
             sys.exit(1)
     # backlight-apply:51-52: als_* were the only ints without
     # daemon clamp() 1_000_000 ceiling — a gate-passing curve silently
@@ -318,6 +324,14 @@ JSONCHK
     # would break every settings page. The values (dim windows, ALS curve)
     # are not secrets and the only local account is the machine owner.
     chmod 644 "$BTMP" && mv -f "$BTMP" "$CONF" || { rm -f "$BTMP"; echo "reject: config install failed" >&2; exit 1; }
+    # unit declares ReadWritePaths=/etc/tiny-dfr
+    # /etc/t2center; a missing target aborts exec with 226/NAMESPACE and
+    # Restart=always flaps into StartLimitBurst — the exact class the unit
+    # file documents for RuntimeDirectory. On TB-less T2 models /etc/tiny-dfr
+    # never exists (tiny-dfr not installed). Create both BEFORE enable/
+    # restart; an empty dir is harmless everywhere.
+    install -d -m 755 /etc/tiny-dfr /etc/t2center
+    systemctl daemon-reload >/dev/null 2>&1 || true
     systemctl enable "$SVC" >/dev/null 2>&1 || true
     # state-truthful failure: the config IS installed
     # running daemon hot-reloads it; only the service restart failed
@@ -391,7 +405,10 @@ JSONCHK
     fi
     # sanity: input devices the daemon needs (model-independent by-id probe)
     # daemon accepts kbd OR mouse nodes (candidate_paths): same union here
-    ls /dev/input/by-id 2>/dev/null | grep -q "Apple_Internal_Keyboard.*-event-\(kbd\|mouse\)" || { echo "repair: keyboard input node missing (T2 kbd not enumerated)" >&2; ERR=1; }
+    # daemon itself falls back to /dev/input/by-path
+    # kernels without by-id symlinks — repair must accept the same topology,
+    # else it cries "node missing" forever on a perfectly healthy daemon.
+    { ls /dev/input/by-id 2>/dev/null | grep -q "Apple_Internal_Keyboard.*-event-\(kbd\|mouse\)"; } || { ls /dev/input/by-path 2>/dev/null | grep -q "\-event-\(kbd\|mouse\)"; } || { echo "repair: keyboard input node missing (T2 kbd not enumerated)" >&2; ERR=1; }
     # warnings were invisible (exit 0, app showed plain done)
     [ $ERR -eq 0 ] && echo "REPAIRED ok" || { echo "REPAIRED with warnings" >&2; exit 1; }
     ;;
@@ -519,7 +536,11 @@ JSONCHK
         [ -e /var/lib/t2center/tinydfr.lock ] || install -m 600 /dev/null /var/lib/t2center/tinydfr.lock
         chmod 600 /var/lib/t2center/tinydfr.lock 2>/dev/null || true
         exec 8>/var/lib/t2center/tinydfr.lock
-        flock -w 10 8 || { echo "reject: tiny-dfr writer lock busy" >&2; exit 5; }
+        # at THIS point the daemon is already disabled+stopped
+        # LEDs handed back and kernel params restored — exit 5 ("nothing
+        # changed") lied. Report as partial restore (exit 1 + warning, backup
+        # kept, daemon_stopped=1 already in the state) and let the UI re-arm.
+        flock -w 10 8 || { RESTORE_ERR=1; echo "warning: touchbar revert skipped, tiny-dfr writer lock busy (backup kept; run stop again)" >&2; }
       fi
       # revert ONLY the two keys the daemon owns; user layout edits made after
       # backup stay intact whole-file mv
@@ -589,7 +610,14 @@ for ln, line in enumerate("\n".join(out).splitlines(), 1):
         if not st.endswith("]"):
             sys.exit("line %d: unbalanced section header" % ln)
         continue
-    if "=" not in st and st not in ("]", "}"):
+    # honorable mention: open inline table multi-line array
+    # element lines are legitimate continuations and must not be rejected
+    # as "not a key line"; an unterminated inline table still fails below.
+    if st[0] == "{":
+        if not st.endswith("}"):
+            sys.exit("line %d: unbalanced inline table" % ln)
+        continue
+    if "=" not in st and st[0] not in ("]", "}", '"'):
         sys.exit("line %d: not a toml key line: %s" % (ln, st[:40]))
 tmp = f"{conf}.t2center.{os.getpid()}.stop.tmp" # PID-unique, concurrent stops cannot clobber each other
 # same O_NOFOLLOW|O_EXCL-class flags as the set path
