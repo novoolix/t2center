@@ -104,7 +104,16 @@ impl AppConfig {
                                 kept = true;
                                 eprintln!("t2center: {reason} config COPIED to {} before overwrite", bak.display())
                             }
-                            Err(e2) => eprintln!("t2center: {reason}-config copy fallback also failed: {e2}"),
+                            // path left a 0-byte park file at
+                            // the timestamped name (the adjacent src-open arm
+                            // already remove_file'd) — empty forensic files
+                            // accumulated and burned a name. Drop + unlink on
+                            // copy failure so only a real copy survives.
+                            Err(e2) => {
+                                eprintln!("t2center: {reason}-config copy fallback also failed: {e2}");
+                                drop(dst);
+                                let _ = std::fs::remove_file(&bak);
+                            }
                         }
                       }
                     }

@@ -139,8 +139,12 @@ case "$CMD" in
     # low<high ordering, mirroring the strict input discipline everywhere.
     for pair in "$2:$3" "$6:$7"; do
       lo=${pair%%:*}; hi=${pair##*:}
-      [ "$lo" -le 150 ] && [ "$hi" -le 150 ] || { echo "temp out of range (0-150 C): $lo/$hi" >&2; exit 2; }
+      # upper bound let nonsense like =0/hi=1 through
+      # (a 0 C trip point never fires = fan pinned low on a hot machine).
+      # sane operating band for the T2 sensors plus a minimum low->high span.
+      [ "$lo" -ge 20 ] && [ "$lo" -le 150 ] && [ "$hi" -ge 20 ] && [ "$hi" -le 150 ] || { echo "temp out of range (20-150 C): $lo/$hi" >&2; exit 2; }
       [ "$lo" -lt "$hi" ] || { echo "low_temp must be < high_temp: $lo/$hi" >&2; exit 2; }
+      [ $((hi - lo)) -ge 5 ] || { echo "high_temp must be at least 5 C above low_temp: $lo/$hi" >&2; exit 2; }
     done
     write_conf "$2" "$3" "$4" "$5" "$6" "$7" "$8" "$9"
     exit 0
