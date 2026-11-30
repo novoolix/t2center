@@ -455,6 +455,7 @@ pub fn spawn_setup_check(state: Rc<AppState>) {
         let missing = crate::ui::setup::any_missing();
         let _ = tx.send(missing);
     });
+    let started = std::time::Instant::now();
     gtk::glib::timeout_add_local(std::time::Duration::from_millis(300), {
         let st = state.clone();
         move || match rx.try_recv() {
@@ -463,6 +464,10 @@ pub fn spawn_setup_check(state: Rc<AppState>) {
                 gtk::glib::ControlFlow::Break
             }
             Err(std::sync::mpsc::TryRecvError::Disconnected) => gtk::glib::ControlFlow::Break,
+            // a wedged dpkg/apt lock must not keep this timer alive forever
+            Err(std::sync::mpsc::TryRecvError::Empty) if started.elapsed().as_secs() > 30 => {
+                gtk::glib::ControlFlow::Break
+            }
             Err(std::sync::mpsc::TryRecvError::Empty) => gtk::glib::ControlFlow::Continue,
         }
     });
@@ -472,6 +477,7 @@ pub fn spawn_setup_check(state: Rc<AppState>) {
 /// toasts, automatic mode only announces when an update exists.
 pub fn spawn_update_check(state: Rc<AppState>, manual: bool) {
     let (tx, rx) = std::sync::mpsc::channel::<Option<String>>();
+    let started = std::time::Instant::now();
     std::thread::spawn(move || {
         let res = crate::update::fetch_latest();
         let _ = tx.send(res);
@@ -498,6 +504,9 @@ pub fn spawn_update_check(state: Rc<AppState>, manual: bool) {
                 gtk::glib::ControlFlow::Break
             }
             Err(std::sync::mpsc::TryRecvError::Disconnected) => gtk::glib::ControlFlow::Break,
+            Err(std::sync::mpsc::TryRecvError::Empty) if started.elapsed().as_secs() > 15 => {
+                gtk::glib::ControlFlow::Break
+            }
             Err(std::sync::mpsc::TryRecvError::Empty) => gtk::glib::ControlFlow::Continue,
         }
     });

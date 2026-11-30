@@ -3,6 +3,14 @@ Description=T2 Center — keyboard/touchbar auto-dim + ambient light daemon
 After=systemd-user-sessions.service
 
 [Service]
+# least privilege for a root daemon that only touches
+# sysfs/module params and two config files
+NoNewPrivileges=true
+PrivateTmp=true
+ProtectKernelModules=true
+ProtectControlGroups=true
+RestrictSUIDSGID=true
+LockPersonality=true
 ExecStart=/usr/local/bin/t2center-backlightd
 Restart=always
 RestartSec=3

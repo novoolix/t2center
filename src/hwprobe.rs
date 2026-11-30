@@ -69,7 +69,7 @@ fn kernel_is_t2(uts_release: &str) -> bool {
 /// OS support: t2linux targets Ubuntu 22.04/24.04; anything else = untested.
 fn os_is_supported(id: &str, version_id: &str) -> bool {
     let id = id.to_ascii_lowercase();
-    (id == "ubuntu" || id.contains("ubuntu"))
+    (id.contains("ubuntu"))
         && matches!(version_id.trim_matches('"'), "22.04" | "24.04")
 }
 
@@ -276,11 +276,12 @@ mod tests {
         let b = probe();
         assert!(std::ptr::eq(a, b));
         // this app runs on a T2 mac in CI/dev: at least one feature set exists
-        assert!(!a.feature_list().is_empty());
+        assert_eq!(a.feature_list().len(), 8); // full matrix row per machine
+        assert!(std::ptr::eq(a, crate::hwprobe::probe())); // OnceLock cache
     }
 
     #[test]
-    fn fan_count_at_least_zero() {
+    fn fan_count_sane_bound() {
         assert!(fan_count() < 64);
     }
 }

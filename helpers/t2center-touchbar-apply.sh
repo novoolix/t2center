@@ -23,7 +23,7 @@ case "${1:-}" in
     SRC="${2:?missing src file}"
     [ -r "$SRC" ] || { echo "cannot read $SRC" >&2; exit 3; }
     [ -f "$CONF" ] && cp "$CONF" "$CONF.t2center-bak"
-    install -m 644 "$SRC" "$CONF"
+    install -m 644 "$SRC" "$CONF.t2center.tmp" && mv -f "$CONF.t2center.tmp" "$CONF"
     systemctl restart tiny-dfr 2>/dev/null || true
     echo "APPLIED service=$(systemctl is-active tiny-dfr 2>/dev/null)"
     ;;
@@ -36,7 +36,7 @@ case "${1:-}" in
     [ -f "$FACTORY" ] || FACTORY=/usr/share/tiny-dfr/config.toml
     [ -f "$FACTORY" ] || { echo "factory config missing" >&2; exit 4; }
     [ -f "$CONF" ] && cp "$CONF" "$CONF.t2center-bak"
-    install -m 644 "$FACTORY" "$CONF"
+    install -m 644 "$FACTORY" "$CONF.t2center.tmp" && mv -f "$CONF.t2center.tmp" "$CONF"
     systemctl restart tiny-dfr 2>/dev/null || true
     echo "RESET factory config loaded (backup: $CONF.t2center-bak)"
     ;;

@@ -98,6 +98,19 @@ pub fn load_config(path: &str) -> Config {
         .unwrap_or_default()
 }
 
+/// Hot-reload variant: a truncated/half-written file must NOT reset the
+/// running profile to factory defaults — keep the last good config until a
+/// complete one lands the mtime poll can read
+/// helper's non-atomic write window).
+pub fn reload_config(path: &str, cur: &Config) -> Config {
+    match std::fs::read_to_string(path) {
+        Ok(s) => serde_json::from_str(&s)
+            .map(clamp)
+            .unwrap_or_else(|_| cur.clone()),
+        Err(_) => cur.clone(),
+    }
+}
+
 /// Root daemon trust boundary: whatever ends up in the JSON gets hard
 /// clamped before it can reach sysfs or the tiny-dfr config pool
 /// review — JSON syntax was validated, value ranges were not).
@@ -140,7 +153,10 @@ pub fn kbd_level(max_pct: u32, scale: f64, phase: u8) -> u32 {
     }
     match phase {
         0 => (max as f64 * scale) as u32,
-        1 => (max as f64 * scale * 0.2).max(300.0) as u32,
+        // announcement floor must never be BRIGHTER than the active level
+        1 => (max as f64 * scale * 0.2)
+            .max(300.0)
+            .min(max as f64 * scale) as u32,
         _ => 0,
     }
 }
@@ -396,6 +412,11 @@ fn display_tick(prof: &Profile, scale: f64, dc: &mut DisplayCtl) {
     if !prof.als_display {
         return;
     }
+    if !std::path::Path::new(GMUX_PATH).exists() {
+        // no gmux backlight here (or not ready yet): gmux_max()'s 65535
+        // fallback must not make us write against a nonexistent path
+        return;
+    }
     let off = !screen_on();
     if off {
         // never write while the panel is DPMS-off; remember to reapply on wake
@@ -406,7 +427,8 @@ fn display_tick(prof: &Profile, scale: f64, dc: &mut DisplayCtl) {
     let max = gmux_max();
     let seen = read_sys(GMUX_PATH).unwrap_or(dc.last_written);
     // someone else wrote brightness (F1/F2, slider): pause ALS takeover
-    if dc.last_written != i64::MIN && (seen - dc.last_written).abs() > 3000 {
+    let thr = (max as f64 * 0.01) as i64;
+    if dc.last_written != i64::MIN && (seen - dc.last_written).abs() > thr {
         dc.paused_until = Some(std::time::Instant::now() + std::time::Duration::from_secs(900));
         dc.last_written = seen;
         return;
@@ -485,7 +507,14 @@ fn set_kbd_idle(prof: &Profile, scale: f64, phase: u8) {
     if prof.link_kbd {
         set_kbd_led(kbd_level(prof.kbd_max, scale, phase));
     } else {
-        set_kbd_led((prof.kbd_max.min(100) as f64 / 100.0 * 14660.0 * scale) as u32);
+        // unlinked keyboard skips the dim announcement (phase 1) but must
+        // still go dark on screen-off idle-off (phase 2)
+        let lvl = if phase == 2 {
+            0
+        } else {
+            (prof.kbd_max.min(100) as f64 / 100.0 * 14660.0 * scale) as u32
+        };
+        set_kbd_led(lvl);
     }
 }
 
@@ -494,7 +523,7 @@ fn current_active_brightness() -> u32 {
         .ok()
         .and_then(|s| {
             s.lines()
-                .find(|l| l.trim().starts_with("ActiveBrightness"))
+                .find(|l| l.trim().split('=').next().unwrap_or("").trim() == "ActiveBrightness")
                 .and_then(|l| l.split('=').nth(1))
                 .and_then(|v| v.trim().parse::<u32>().ok())
         })
@@ -518,20 +547,26 @@ fn apply_tb_level(prof: &Profile, scale: f64, last_restart: &mut std::time::Inst
     }
     let conf = "/etc/tiny-dfr/config.toml";
     // never rewrite tiny-dfr's config when nothing changed (install-safe)
-    if !prof.als && want == current_active_brightness() {
+    if want == current_active_brightness() {
+        // file already holds the level (covers als mode too): no I/O, no restart
         *last_tb = want;
         return;
     }
+    let conf_mtime = std::fs::metadata(conf).ok().and_then(|m| m.modified().ok());
     if let Ok(s) = std::fs::read_to_string(conf) {
         let mut out = String::new();
         let mut done_ad = false;
+        let mut done_ab = false;
         for line in s.lines() {
-            let t = line.trim();
-            if t.starts_with("AdaptiveBrightness") {
+            // exact TOML key match: a prefix match would clobber unrelated
+            // keys sharing the prefix
+            let key = line.trim().split('=').next().unwrap_or("").trim();
+            if key == "AdaptiveBrightness" {
                 out.push_str("AdaptiveBrightness = false");
                 done_ad = true;
-            } else if t.starts_with("ActiveBrightness") {
+            } else if key == "ActiveBrightness" {
                 out.push_str(&format!("ActiveBrightness = {want}"));
+                done_ab = true;
             } else {
                 out.push_str(line);
             }
@@ -540,15 +575,34 @@ fn apply_tb_level(prof: &Profile, scale: f64, last_restart: &mut std::time::Inst
         if !done_ad {
             out.push_str("AdaptiveBrightness = false\n");
         }
+        if !done_ab {
+            // factory layout has no ActiveBrightness key at all: without
+            // appending it, `want` is silently never applied
+            out.push_str(&format!("ActiveBrightness = {want}\n"));
+        }
         // rename (not mv of a fixed shared name): the dir is root-owned so a
         // symlink race is impossible, but rename is atomic and dep-free
         let tmp = format!("{conf}.tmp");
-        if std::fs::write(&tmp, &out).is_ok() {
-            let _ = std::fs::rename(&tmp, conf);
+        let wrote = std::fs::write(&tmp, &out)
+            .and_then(|_| {
+                // optimistic concurrency: if the touchbar helper installed a
+                // new layout between our read and rename, let it win instead
+                // renaming a stale copy over
+                let now = std::fs::metadata(conf).ok().and_then(|m| m.modified().ok());
+                if now != conf_mtime {
+                    let _ = std::fs::remove_file(&tmp);
+                    return Err(std::io::Error::new(std::io::ErrorKind::Other, "conf changed"));
+                }
+                std::fs::rename(&tmp, conf)
+            })
+            .is_ok();
+        // only restart tiny-dfr and remember the level once the new config
+        // really landed (failed write must not look applied)
+        if wrote {
+            let _ = std::process::Command::new("systemctl").args(["restart", "tiny-dfr"]).status();
+            *last_tb = want;
+            *last_restart = std::time::Instant::now();
         }
-        let _ = std::process::Command::new("systemctl").args(["restart", "tiny-dfr"]).status();
-        *last_tb = want;
-        *last_restart = std::time::Instant::now();
     }
 }
 
@@ -566,6 +620,7 @@ pub fn run() {
         std::time::Instant::now() - std::time::Duration::from_secs(600);
     let mut cur_scale = 1.0f64; // hysteresis state for the ALS level
     let mut disp = DisplayCtl { last_written: i64::MIN, paused_until: None, was_off: false };
+    let mut tb_blank: Option<bool> = None;
     let mut last_als = std::time::Instant::now();
 
     loop {
@@ -574,7 +629,7 @@ pub fn run() {
             if let Ok(t) = m.modified() {
                 if Some(t) != mtime {
                     mtime = Some(t);
-                    cfg = load_config(CONFIG_PATH);
+                    cfg = reload_config(CONFIG_PATH, &cfg);
                     last_tb = u32::MAX;
                 }
             }
@@ -584,7 +639,7 @@ pub fn run() {
         if active {
             // key/touchpad press: restore keyboard instantly (no ramp wait)
             if prof.link_kbd {
-                let lvl = kbd_level(prof.kbd_max, cur_scale, 0);
+                let lvl = kbd_level(prof.kbd_max, if prof.als { cur_scale } else { 1.0 }, 0);
                 const P: &str = "/sys/class/leds/:white:kbd_backlight/brightness";
                 if read_sys(P).unwrap_or(0) as u32 != lvl {
                     write_sys(P, &lvl.to_string());
@@ -625,7 +680,25 @@ pub fn run() {
             2
         };
 
-        set_kbd_idle(&prof, scale, phase);
+        // the ALS toggle for the DISPLAY (als_display) must not dim the
+        // keyboard: keyboard follows ALS only via prof.als
+        let kbd_scale = if prof.als { scale } else { 1.0 };
+        set_kbd_idle(&prof, kbd_scale, phase);
+        // screen_off_blanks promises the bar goes dark with the screen; the
+        // kernel autodim timeouts are far too slow
+        if prof.screen_off_blanks {
+            let blanked = !screen_on();
+            if tb_blank != Some(blanked) {
+                tb_blank = Some(blanked);
+                write_sys(
+                    "/sys/class/backlight/appletb_backlight/brightness",
+                    if blanked { "0" } else { "2" },
+                );
+            }
+        } else if tb_blank.take().is_some() {
+            // feature switched off mid-way: give the bar backlight back
+            write_sys("/sys/class/backlight/appletb_backlight/brightness", "2");
+        }
         set_tb_idle(prof.dim_after, &mut last_tb_idle);
         apply_tb_level(&prof, scale, &mut last_restart, &mut last_tb);
         display_tick(&prof, scale, &mut disp);
@@ -657,6 +730,9 @@ mod tests {
         // announcement phase = 20 % with a floor
         assert_eq!(kbd_level(100, 1.0, 1), (14660.0 * 0.2) as u32);
         assert_eq!(kbd_level(0, 1.0, 1), 0); // 0 % user setting stays dark (fix)
+        // dim announcement must never be brighter than the active level
+        assert!(kbd_level(2, 1.0, 1) <= kbd_level(2, 1.0, 0));
+        assert!(kbd_level(10, 0.2, 1) <= kbd_level(10, 0.2, 0));
         // off phase
         assert_eq!(kbd_level(100, 1.0, 2), 0);
         // half scale
@@ -674,6 +750,24 @@ mod tests {
         assert_eq!(c.ac.dim_after, 60);
         assert_eq!(c.battery.dim_after, 30);
         assert!(!c.battery.link_kbd);
+    }
+
+    #[test]
+    fn reload_keeps_last_good_on_corrupt_write() {
+        // half-written JSON during a helper install must not reset
+        // the live profile to factory defaults
+        let dir = std::env::temp_dir().join(format!("t2c-reload-{}", std::process::id()));
+        let _ = std::fs::create_dir_all(&dir);
+        let f = dir.join("backlight.json");
+        std::fs::write(&f, "{\"ac\": {\"dim_after\": 0, \"link_kbd\": true, \"als\": true, \"kbd_max\": 5, \"tb_max\": 90, \"screen_off_blanks\": false, \"als_display\": false, \"disp_cap\": 80, \"disp_floor\": 20, \"night_cap\": 40, \"night_from\": 22, \"night_to\": 7}, \"battery\": {\"dim_after\": 0, \"link_kbd\": true, \"als\": false, \"kbd_max\": 7, \"tb_max\": 60, \"screen_off_blanks\": false, \"als_display\": false, \"disp_cap\": 70, \"disp_floor\": 20, \"night_cap\": 40, \"night_from\": 22, \"night_to\": 7}}").unwrap();
+        let good = reload_config(f.to_str().unwrap(), &Config::default());
+        assert_eq!(good.ac.dim_after, 0);
+        assert_eq!(good.ac.kbd_max, 5);
+        std::fs::write(&f, "{ truncated").unwrap();
+        let kept = reload_config(f.to_str().unwrap(), &good);
+        assert_eq!(kept.ac.dim_after, 0);
+        assert_eq!(kept.ac.kbd_max, 5);
+        let _ = std::fs::remove_dir_all(&dir);
     }
 
     #[test]

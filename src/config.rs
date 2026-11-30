@@ -41,7 +41,9 @@ impl AppConfig {
                         p.with_file_name(format!("config.json.bak{i}"))
                     };
                     if !bak.exists() {
-                        let _ = std::fs::rename(&p, &bak);
+                        if let Err(e) = std::fs::rename(&p, &bak) {
+                            eprintln!("t2center: corrupt-config backup failed: {e}");
+                        }
                         break;
                     }
                     i += 1;

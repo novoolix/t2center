@@ -25,7 +25,7 @@ install -m 755 helpers/t2center-setup-apply.sh /usr/local/lib/t2center/helpers/
 install -m 755 helpers/t2center-backlight-apply.sh /usr/local/lib/t2center/helpers/
 install -Dm 644 helpers/t2center-backlightd.service /etc/systemd/system/t2center-backlightd.service
 install -Dm 755 "$BLD" /usr/local/bin/t2center-backlightd
-systemctl daemon-reload
+systemctl daemon-reload 2>/dev/null || true
 install -Dm 644 factory/10-t2_161_speakers.conf /usr/local/lib/t2center/factory/10-t2_161_speakers.conf
 install -Dm 644 factory/11-t2_161_mic.conf /usr/local/lib/t2center/factory/11-t2_161_mic.conf
 install -Dm 644 factory/touchbar.toml /usr/local/lib/t2center/factory/touchbar.toml

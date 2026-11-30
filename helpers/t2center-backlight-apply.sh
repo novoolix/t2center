@@ -38,7 +38,7 @@ case "${1:-}" in
     # path goes through argv, NEVER interpolated into the program string
     python3 -c 'import json,sys; json.load(open(sys.argv[1]))' "$SRC" || { echo "invalid json" >&2; exit 2; }
     install -d /etc/t2center
-    install -m 644 "$SRC" "$CONF"
+    install -m 644 "$SRC" "$CONF.t2center.tmp" && mv -f "$CONF.t2center.tmp" "$CONF"
     systemctl enable "$SVC" >/dev/null 2>&1 || true
     systemctl restart "$SVC" || { echo "service restart failed" >&2; exit 1; }
     echo "APPLIED service=$(systemctl is-active $SVC 2>/dev/null)"
