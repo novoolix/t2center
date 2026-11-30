@@ -327,6 +327,26 @@ pub fn build(nav: Box<dyn Fn(&str)>) -> gtk::Widget {
     outer.append(&adv_box.inner);
     adv_box.update(&crate::ui::advisory::live());
 
+    // M17: untested OS/kernel combo -> persistent red hint right up top
+    let hw = crate::hwprobe::probe();
+    if !hw.os_supported || !hw.kernel_t2 {
+        let warn = gtk::Box::builder().orientation(gtk::Orientation::Horizontal).spacing(8).build();
+        warn.add_css_class("t2-card");
+        warn.set_margin_top(6);
+        warn.set_margin_bottom(6);
+        let img = gtk::Image::builder().icon_name("dialog-warning-symbolic").build();
+        img.add_css_class("error");
+        warn.append(&img);
+        let key = if !hw.os_supported { "hw-os-unsupported" } else { "hw-kernel-unsupported" };
+        let lbl = gtk::Label::builder().label(tr(key)).wrap(true).xalign(0.0).build();
+        warn.append(&lbl);
+        let dev = gtk::Label::builder().label(tr("hw-dev-hint")).wrap(true).xalign(0.0).build();
+        dev.add_css_class("caption");
+        dev.add_css_class("dim-label");
+        warn.append(&dev);
+        outer.insert_child_after(&warn, Some(&head_row));
+    }
+
     // ---------- refresh: re-derive all values every second ----------
     let cards = Cards { temp, cpu, batt, gpu, fans: fan_cards };
     refresh_tick(&cards);

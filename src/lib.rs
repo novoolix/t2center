@@ -5,6 +5,7 @@ pub mod app;
 pub mod backlightd;
 pub mod config;
 pub mod diag;
+pub mod hwprobe;
 pub mod i18n;
 pub mod privexec;
 pub mod sensors;

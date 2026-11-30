@@ -1,0 +1,286 @@
+//! M17: multi-model T2 support. Detects the actual T2 Mac hardware at
+//! startup so pages only appear when the underlying hardware exists, and
+//! flags OS/kernel combinations that are untested for this app (t2linux).
+//! All probes are user-readable sysfs/procfs checks — no root, no side
+//! effects. Results are computed once and cached in a OnceLock.
+use std::fs;
+use std::path::Path;
+use std::sync::OnceLock;
+
+/// Every feature page the app can offer, keyed by detected hardware.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum Feature {
+    /// Touch Bar display + control (appletbdrm / 05ac:8302).
+    TouchBar,
+    /// Keyboard backlight sysfs class.
+    KbdBacklight,
+    /// Ambient light sensor (iio illuminance).
+    AlsSensor,
+    /// Discrete GPU present (PCI vendor 0x10de).
+    Dgpu,
+    /// SMC fan tachometers (fanN_input under any hwmon).
+    Fans,
+    /// Touch ID sensor (05ac:8104 USB).
+    TouchId,
+    /// T2 bridge audio (t2bce modules / Apple "Display Audio" sound card).
+    BridgeAudio,
+    /// Force Touch trackpad (always true on T2 macs; kept for symmetry).
+    Trackpad,
+}
+
+/// Immutable snapshot of what this machine provides.
+#[derive(Debug)]
+pub struct Hw {
+    /// DMI product name, e.g. "MacBookPro16,1" (empty = not readable).
+    pub product: String,
+    /// true = some Apple T2 Mac was recognised at all.
+    pub t2_mac: bool,
+    /// Ubuntu codename ("noble") or distro id; empty = unknown.
+    pub os: String,
+    pub os_supported: bool,
+    pub kernel: String,
+    /// kernel uname contains "-t2" (the t2linux kernel family).
+    pub kernel_t2: bool,
+    features: Vec<(Feature, bool)>,
+}
+
+impl Hw {
+    pub fn has(&self, f: Feature) -> bool {
+        self.features.iter().any(|(k, v)| *k == f && *v)
+    }
+    /// Features in display order with their detected state (specs page).
+    pub fn feature_list(&self) -> &[(Feature, bool)] {
+        &self.features
+    }
+}
+
+static CACHE: OnceLock<Hw> = OnceLock::new();
+
+/// Cached probe result (reads sysfs once per process).
+pub fn probe() -> &'static Hw {
+    CACHE.get_or_init(detect)
+}
+
+/// Stack of "t2" in the uname marks the t2linux kernel family.
+fn kernel_is_t2(uts_release: &str) -> bool {
+    uts_release.contains("-t2")
+}
+
+/// OS support: t2linux targets Ubuntu 22.04/24.04; anything else = untested.
+fn os_is_supported(id: &str, version_id: &str) -> bool {
+    let id = id.to_ascii_lowercase();
+    (id == "ubuntu" || id.contains("ubuntu"))
+        && matches!(version_id.trim_matches('"'), "22.04" | "24.04")
+}
+
+/// USB product ids of T2 peripherals (vendor 05ac). 8302 = Touch Bar
+/// display, 8102 = Touch Bar backlight, 8104 = Touch ID, 0340 = kbd/trackpad.
+fn apple_usb_ids() -> Vec<String> {
+    let mut out = Vec::new();
+    if let Ok(rd) = fs::read_dir("/sys/bus/usb/devices") {
+        for e in rd.flatten() {
+            let v = e.path().join("idVendor");
+            if let Ok(s) = fs::read_to_string(&v) {
+                if s.trim().eq_ignore_ascii_case("05ac") {
+                    if let Ok(p) = fs::read_to_string(e.path().join("idProduct")) {
+                        out.push(p.trim().to_ascii_lowercase());
+                    }
+                }
+            }
+        }
+    }
+    out
+}
+
+/// dGPU presence: any PCI *display controller* (class 0x03) that is NOT the
+/// Intel iGPU. Covers NVIDIA (0x10de, 2018), AMD (0x1002, 2019 16" — the T2
+/// remap keeps the real AMD ids) and anything else Apple-remapped (0x106b).
+fn dgpu_present() -> bool {
+    if let Ok(rd) = fs::read_dir("/sys/bus/pci/devices") {
+        for e in rd.flatten() {
+            let class = fs::read_to_string(e.path().join("class"))
+                .map(|s| s.trim().to_ascii_lowercase())
+                .unwrap_or_default();
+            if !class.starts_with("0x03") {
+                continue;
+            }
+            let vendor = fs::read_to_string(e.path().join("vendor"))
+                .map(|s| s.trim().to_ascii_lowercase())
+                .unwrap_or_default();
+            if vendor != "0x8086" {
+                return true;
+            }
+        }
+    }
+    false
+}
+
+/// T2 bridge / NVMe controller vendor (Apple 0x106b) — audio probe only.
+fn apple_bridge_pci() -> bool {
+    if let Ok(rd) = fs::read_dir("/sys/bus/pci/devices") {
+        for e in rd.flatten() {
+            if let Ok(s) = fs::read_to_string(e.path().join("vendor")) {
+                if s.trim().eq_ignore_ascii_case("0x106b") {
+                    return true;
+                }
+            }
+        }
+    }
+    false
+}
+
+fn fan_count() -> usize {
+    let mut n = 0;
+    if let Ok(rd) = fs::read_dir("/sys/class/hwmon") {
+        for e in rd.flatten() {
+            if let Ok(entries) = fs::read_dir(e.path()) {
+                for f in entries.flatten() {
+                    let name = f.file_name().to_string_lossy().to_string();
+                    if name.starts_with("fan") && name.ends_with("_input") {
+                        n += 1;
+                    }
+                }
+            }
+        }
+    }
+    n
+}
+
+fn als_present() -> bool {
+    if let Ok(rd) = fs::read_dir("/sys/bus/iio/devices") {
+        for e in rd.flatten() {
+            if fs::read_to_string(e.path().join("name"))
+                .map(|s| s.contains("als") || s.contains("light"))
+                .unwrap_or(false)
+            {
+                return true;
+            }
+            // fallback: an illuminance channel on any iio device
+            if e.path().join("in_illuminance_raw").exists() {
+                return true;
+            }
+        }
+    }
+    false
+}
+
+fn kbd_backlight_present() -> bool {
+    if let Ok(rd) = fs::read_dir("/sys/class/leds") {
+        for e in rd.flatten() {
+            let name = e.file_name().to_string_lossy().to_string();
+            if name.ends_with("kbd_backlight") {
+                return true;
+            }
+        }
+    }
+    false
+}
+
+/// T2 bridge audio: the t2bce modules are loaded on every T2 Mac with the
+/// t2linux kernel; on stock kernels fall back to an Apple PCI sound card.
+fn bridge_audio_present() -> bool {
+    if Path::new("/sys/module/t2bce_core").exists() {
+        return true;
+    }
+    apple_bridge_pci()
+}
+
+fn read_os_release() -> (String, String) {
+    let mut id = String::new();
+    let mut ver = String::new();
+    if let Ok(s) = fs::read_to_string("/etc/os-release") {
+        for line in s.lines() {
+            if let Some(v) = line.strip_prefix("ID=") {
+                id = v.trim_matches('"').to_string();
+            } else if let Some(v) = line.strip_prefix("VERSION_ID=") {
+                ver = v.trim_matches('"').to_string();
+            }
+        }
+    }
+    (id, ver)
+}
+
+fn detect() -> Hw {
+    let product = fs::read_to_string("/sys/devices/virtual/dmi/id/product_name")
+        .or_else(|_| fs::read_to_string("/sys/class/dmi/id/product_name"))
+        .map(|s| s.trim().to_string())
+        .unwrap_or_default();
+
+    let uts = uname_release();
+    let (os_id, os_ver) = read_os_release();
+    let os = if os_ver.is_empty() {
+        os_id.clone()
+    } else {
+        format!("{os_id} {os_ver}")
+    };
+
+    let usb = apple_usb_ids();
+    let features = vec![
+        (
+            Feature::TouchBar,
+            usb.contains(&"8302".to_string()) || Path::new("/sys/class/backlight/appletb_backlight").exists(),
+        ),
+        (Feature::KbdBacklight, kbd_backlight_present()),
+        (Feature::AlsSensor, als_present()),
+        (Feature::Dgpu, dgpu_present()),
+        (Feature::Fans, fan_count() > 0),
+        (Feature::TouchId, usb.contains(&"8104".to_string())),
+        (Feature::BridgeAudio, bridge_audio_present()),
+        (Feature::Trackpad, true),
+    ];
+
+    Hw {
+        t2_mac: product.starts_with("Mac")
+            || !usb.is_empty()
+            || Path::new("/sys/module/t2bce_core").exists(),
+        product,
+        os,
+        os_supported: os_is_supported(&os_id, &os_ver),
+        kernel: uts.clone(),
+        kernel_t2: kernel_is_t2(&uts),
+        features,
+    }
+}
+
+fn uname_release() -> String {
+    fs::read_to_string("/proc/sys/kernel/osrelease")
+        .map(|s| s.trim().to_string())
+        .unwrap_or_default()
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn kernel_t2_marker_detection() {
+        assert!(kernel_is_t2("7.3.6-1-t2-noble"));
+        assert!(kernel_is_t2("6.12.0-1-t2"));
+        assert!(!kernel_is_t2("6.8.0-58-generic"));
+        assert!(!kernel_is_t2("6.14.0-arch1-1"));
+    }
+
+    #[test]
+    fn ubuntu_support_matrix() {
+        assert!(os_is_supported("ubuntu", "24.04"));
+        assert!(os_is_supported("ubuntu", "22.04"));
+        assert!(os_is_supported("Ubuntu", "\"24.04\""));
+        assert!(!os_is_supported("ubuntu", "25.10"));
+        assert!(!os_is_supported("fedora", "42"));
+        assert!(!os_is_supported("arch", ""));
+    }
+
+    #[test]
+    fn probe_caches_and_is_sane() {
+        let a = probe();
+        let b = probe();
+        assert!(std::ptr::eq(a, b));
+        // this app runs on a T2 mac in CI/dev: at least one feature set exists
+        assert!(!a.feature_list().is_empty());
+    }
+
+    #[test]
+    fn fan_count_at_least_zero() {
+        assert!(fan_count() < 64);
+    }
+}

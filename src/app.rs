@@ -192,6 +192,9 @@ fn build_content(state: &Rc<AppState>, win: &Window) {
 
     // Modules in sidebar order. Implemented ones build their real page;
     // the rest are placeholders until their milestone (M4..M9).
+    // M17: a page only shows when its hardware exists on THIS T2 mac
+    // (feature probe), so 13"/non-Touch-Bar models never see dead pages.
+    let hw = crate::hwprobe::probe();
     for (id, key, icon) in [
         ("gpu", "nav-gpu", "t2-gpu-symbolic"),
         ("specs", "nav-specs", "computer-symbolic"),
@@ -204,6 +207,20 @@ fn build_content(state: &Rc<AppState>, win: &Window) {
         ("audio", "nav-audio", "audio-speakers-symbolic"),
         ("setup", "nav-setup", "selection-mode-symbolic"),
     ] {
+        let needed: Option<crate::hwprobe::Feature> = match id {
+            "gpu" => Some(crate::hwprobe::Feature::Dgpu),
+            "touchbar" => Some(crate::hwprobe::Feature::TouchBar),
+            "touchid" => Some(crate::hwprobe::Feature::TouchId),
+            "lighting" => Some(crate::hwprobe::Feature::KbdBacklight),
+            "audio" => Some(crate::hwprobe::Feature::BridgeAudio),
+            "fan" => Some(crate::hwprobe::Feature::Fans),
+            _ => None,
+        };
+        if let Some(f) = needed {
+            if !hw.has(f) {
+                continue;
+            }
+        }
         let page: gtk::Widget = match id {
             // M3: real touchpad page (gsettings only, no root).
             "touchpad" => page_wrap(&touchpad::build(state)).upcast(),
