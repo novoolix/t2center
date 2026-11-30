@@ -22,8 +22,20 @@ case "${1:-}" in
     ;;
   set)
     SRC=${2:-}
+    # defence in depth: the app streams its config through a world-writable
+    # dir, so root must distrust the path: fixed shape, no symlink, owned by
+    # the authorising user (SUDO_UID from pkexec).
+    case "$SRC" in
+      /tmp/t2center-backlight-[0-9]*.json) ;;
+      *) echo "reject: unexpected source path" >&2; exit 2 ;;
+    esac
     [ -f "$SRC" ] || { echo "source json missing" >&2; exit 2; }
-    python3 -c "import json,sys; json.load(open('$SRC'))" || { echo "invalid json" >&2; exit 2; }
+    [ -L "$SRC" ] && { echo "reject: symlink" >&2; exit 2; }
+    if [ -n "${SUDO_UID:-}" ]; then
+      [ "$(stat -c %u "$SRC")" = "$SUDO_UID" ] || { echo "reject: wrong owner" >&2; exit 2; }
+    fi
+    # path goes through argv, NEVER interpolated into the program string
+    python3 -c 'import json,sys; json.load(open(sys.argv[1]))' "$SRC" || { echo "invalid json" >&2; exit 2; }
     install -d /etc/t2center
     install -m 644 "$SRC" "$CONF"
     systemctl enable "$SVC" >/dev/null 2>&1 || true
@@ -40,8 +52,9 @@ case "${1:-}" in
     echo "RESTARTED service=$(systemctl is-active $SVC 2>/dev/null)"
     ;;
   repair)
-    # self-heal: fix unit state, restart daemon, re-assert kernel params and
-    # make sure the config parses; prints what it checked.
+    # self-heal: fix unit state, restart daemon (the daemon itself re-asserts
+    # the hid_appletb_kbd params on start), and make sure the config parses;
+    # prints what it checked.
     ERR=0
     python3 -c "import json; json.load(open('$CONF'))" 2>/dev/null || { echo "repair: config unreadable/invalid (leaving defaults in effect)" >&2; ERR=1; }
     systemctl reset-failed "$SVC" >/dev/null 2>&1 || true

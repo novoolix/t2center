@@ -117,6 +117,9 @@ pub fn als_scale(raw: i64) -> f64 {
 /// keyboard level given state: idle phase (0 active, 1 dimmed, 2 off) and scale
 pub fn kbd_level(max_pct: u32, scale: f64, phase: u8) -> u32 {
     let max = (max_pct.min(100) as f64 / 100.0 * 14660.0) as u32;
+    if max == 0 {
+        return 0; // user said 0%: the dim announcement must not light it up
+    }
     match phase {
         0 => (max as f64 * scale) as u32,
         1 => (max as f64 * scale * 0.2).max(300.0) as u32,
@@ -329,7 +332,12 @@ struct DisplayCtl {
 
 fn set_gmux(v: i64) {
     let step = 2000i64;
-    let mut x = read_sys(GMUX_PATH).unwrap_or(v);
+    let Some(mut x) = read_sys(GMUX_PATH) else {
+        // read failed (transient I2C): still push the target once instead of
+        // silently skipping the write (review finding)
+        write_sys(GMUX_PATH, &v.to_string());
+        return;
+    };
     while x != v {
         let d = if x < v { step.min(v - x) } else { step.min(x - v) };
         x = if x < v { x + d } else { x - d };
@@ -440,6 +448,11 @@ fn apply_tb_level(prof: &Profile, scale: f64, last_restart: &mut std::time::Inst
     if want == *last_tb {
         return;
     }
+    // hard throttle: never restart the bar twice within 60 s (TV/light
+    // flicker must not machine-gun tiny-dfr, finding
+    if last_restart.elapsed().as_secs() < 60 {
+        return;
+    }
     if last_restart.elapsed().as_secs() < 300 && (*last_tb as i64 - want as i64).abs() < 60 {
         return; // small change within 5 min: skip (bar restart flickers)
     }
@@ -467,8 +480,12 @@ fn apply_tb_level(prof: &Profile, scale: f64, last_restart: &mut std::time::Inst
         if !done_ad {
             out.push_str("AdaptiveBrightness = false\n");
         }
-        let _ = std::fs::write("/etc/tiny-dfr/.backlightd.tmp", &out);
-        let _ = std::process::Command::new("mv").args(["-f", "/etc/tiny-dfr/.backlightd.tmp", conf]).status();
+        // rename (not mv of a fixed shared name): the dir is root-owned so a
+        // symlink race is impossible, but rename is atomic and dep-free
+        let tmp = format!("{conf}.tmp");
+        if std::fs::write(&tmp, &out).is_ok() {
+            let _ = std::fs::rename(&tmp, conf);
+        }
         let _ = std::process::Command::new("systemctl").args(["restart", "tiny-dfr"]).status();
         *last_tb = want;
         *last_restart = std::time::Instant::now();
@@ -576,7 +593,7 @@ mod tests {
         assert_eq!(kbd_level(100, 1.0, 0), 14660);
         // announcement phase = 20 % with a floor
         assert_eq!(kbd_level(100, 1.0, 1), (14660.0 * 0.2) as u32);
-        assert_eq!(kbd_level(0, 1.0, 1), 300); // floor even at 0 %
+        assert_eq!(kbd_level(0, 1.0, 1), 0); // 0 % user setting stays dark (fix)
         // off phase
         assert_eq!(kbd_level(100, 1.0, 2), 0);
         // half scale

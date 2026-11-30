@@ -28,7 +28,12 @@ impl AppConfig {
 
     pub fn load() -> Self {
         match std::fs::read_to_string(Self::config_path()) {
-            Ok(s) => serde_json::from_str(&s).unwrap_or_default(),
+            Ok(s) => serde_json::from_str(&s).unwrap_or_else(|_| {
+                // corrupt config: keep a forensic copy instead of silently
+                // clobbering it on the next save (finding)
+                let _ = std::fs::rename(Self::config_path(), Self::config_path().with_extension("json.bak"));
+                Self::default()
+            }),
             Err(_) => Self::default(),
         }
     }

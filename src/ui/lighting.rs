@@ -219,6 +219,29 @@ fn profile_group(title_key: &str, body_key: &str, p: Profile, base: Rc<RefCell<P
     )
 }
 
+/// tmp path the root helper also validates .
+fn tmp_path() -> std::path::PathBuf {
+    std::env::temp_dir().join(format!("t2center-backlight-{}.json", std::process::id()))
+}
+
+/// Write the staged JSON exclusive (O_EXCL) and owner-only (0600): a
+/// pre-planted symlink at the predictable name is refused instead of
+/// followed, and neighbours in /tmp cannot read the payload.
+fn write_private_json(json: &str) -> std::io::Result<()> {
+    use std::fs::OpenOptions;
+    use std::os::unix::fs::OpenOptionsExt;
+    let p = tmp_path();
+    let _ = std::fs::remove_file(&p);
+    let mut f = OpenOptions::new()
+        .write(true)
+        .create_new(true)
+        .mode(0o600)
+        .custom_flags(libc::O_NOFOLLOW)
+        .open(&p)?;
+    use std::io::Write;
+    f.write_all(json.as_bytes())
+}
+
 fn prof_json(c: &Config) -> String {
     serde_json::to_string(c).unwrap_or_default()
 }
@@ -293,18 +316,20 @@ pub fn build(state: &Rc<AppState>) -> gtk::Widget {
         let st2 = state.clone();
         b_ap.connect_clicked(move |_| {
             let cfg = Config { ac: cap_ac.snapshot(&ac_cell), battery: cap_batt.snapshot(&batt_cell) };
-            // if T2 owns display ALS anywhere, GNOME's ambient must step aside;
-            // otherwise give it back to GNOME
-            set_gnome_ambient(!(cfg.ac.als_display || cfg.battery.als_display));
             let json = prof_json(&cfg);
-            let tmp = std::env::temp_dir().join(format!("t2center-backlight-{}.json", std::process::id()));
-            if std::fs::write(&tmp, &json).is_err() {
+            // create exclusive+private (O_EXCL|O_NOFOLLOW, 0600) so a local
+            // attacker cannot pre-plant a symlink at the predictable name
+            if write_private_json(&json).is_err() {
                 st2.toast(&format!("{}: tmp write", tr("pw-apply-failed")));
                 return;
             }
+            let tmp = tmp_path();
             let res = privexec::run_helper("t2center-backlight-apply.sh", &["set", tmp.to_str().unwrap_or("")]);
             let _ = std::fs::remove_file(&tmp);
             if res.ok {
+                // T2 owns display ALS -> GNOME ambient must step aside; only
+                // flip AFTER the privileged apply succeeded (cancel-safe)
+                set_gnome_ambient(!(cfg.ac.als_display || cfg.battery.als_display));
                 st2.toast(&tr("lig-applied"));
                 st2.rebuild_ui();
             } else {
