@@ -58,6 +58,11 @@ case "${1:-}" in
     # malformed TOML bricks tiny-dfr for every later start
     # validate AND install from ONE read see backlight
     # helper): the old split validate-then-install let the owner swap bytes
+    # TTMP lives INSIDE /etc/tiny-dfr; on a fresh TB model where
+    # tiny-dfr was never installed the dir is absent and os.open raised an
+    # uncaught FileNotFoundError misreported as "invalid toml". Create it
+    # first (empty dir harmless; mirrors the backlight helper).
+    install -d -m 755 /etc/tiny-dfr
     TTMP="$CONF.$$.t2center.tmp"
     python3 -I - "$TTMP" "$SRC" "$UID_OK" <<'TOMCHK' || { rm -f "$TTMP"; echo "invalid toml" >&2; exit 2; }
 import os, stat, sys

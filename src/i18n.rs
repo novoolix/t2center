@@ -5,10 +5,14 @@ pub fn tr(key: &str) -> String {
 }
 
 /// Pick the language: explicit config override, else system locale, else "en".
+hoisted out of detect_language — the completeness test below
+// iterates THE SAME list, so a 17th language cannot silently skip its
+// key-parity check (the gettext-fallback bug guard was locale-list local).
+pub const SUPPORTED: [&str; 16] = [
+    "en", "de", "fr", "es", "it", "pt", "nl", "pl", "ru", "uk", "tr", "hi", "ar", "zh", "ko", "ja",
+];
+
 pub fn detect_language(override_lang: &str) -> &'static str {
-    const SUPPORTED: [&str; 16] = [
-        "en", "de", "fr", "es", "it", "pt", "nl", "pl", "ru", "uk", "tr", "hi", "ar", "zh", "ko", "ja",
-    ];
     let candidates: Vec<String> = if !override_lang.is_empty() {
         vec![override_lang.to_string()]
     } else {
@@ -54,7 +58,7 @@ mod tests {
         };
         let en = read("en");
         assert!(!en.is_empty());
-        for loc in ["de", "fr", "es", "it", "pt", "nl", "pl", "ru", "uk", "tr", "hi", "ar", "zh", "ko", "ja"] {
+        for loc in crate::i18n::SUPPORTED.iter().filter(|l| **l != "en") {
             let have: std::collections::HashSet<String> = read(loc).into_iter().collect();
             let missing: Vec<&String> = en.iter().filter(|k| !have.contains(*k)).collect();
             assert!(missing.is_empty(), "{loc} missing {} keys: {:?}", missing.len(), &missing[..missing.len().min(8)]);

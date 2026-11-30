@@ -260,9 +260,11 @@ fn detect() -> Hw {
         // an autostart racing USB probe used to hide the lighting page for
         // the whole session (OnceLock never re-probes). Every MacBook
         // shipped a keyboard backlight - the model alone is the fact.
+        // third disjunct was DEAD code short-circuited by
+        // first term) — dropped. Model gate is the fact; LED presence stays
+        // as corroboration for non-MacBook-class kernels.
         (Feature::KbdBacklight, product.starts_with("MacBook")
-            || kbd_backlight_present()
-            || (product.starts_with("MacBook") && usb.contains(&"0340".to_string()))),
+            || kbd_backlight_present()),
         (Feature::AlsSensor, als_present()),
         (Feature::Dgpu, dgpu_present()),
         (Feature::Fans, fan_count() > 0),
@@ -271,8 +273,7 @@ fn detect() -> Hw {
         // same model gate — every MacBook (Pro/Air) has a trackpad
         // runtime USB/LED state must not decide feature presence permanently.
         (Feature::Trackpad, product.starts_with("MacBook")
-            || trackpad_present()
-            || (product.starts_with("MacBook") && usb.contains(&"0340".to_string()))),
+            || trackpad_present()),
     ];
 
     Hw {

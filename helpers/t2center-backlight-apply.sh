@@ -20,10 +20,17 @@ SVC=t2center-backlightd
 # when present: the daemon fills serde defaults for missing ones).
 config_schema_ok() {
   python3 -I -c '
-import json,sys
+import json,sys,os,stat as _stat
 try:
-    raw=open(sys.argv[1],"rb").read(65537)
-    if len(raw)>65536:
+    # last two plain opens on the root config — every other
+    # root-side read here uses O_NOFOLLOW; keep the invariant (the
+    # O_NOFOLLOW discipline is what makes the root-owned dir load-bearing).
+    _fd = os.open(sys.argv[1], os.O_RDONLY | os.O_NOFOLLOW | os.O_NONBLOCK)
+    if not _stat.S_ISREG(os.fstat(_fd).st_mode):
+        sys.exit(1)
+    with os.fdopen(_fd, "rb") as _f:
+        raw = _f.read(65537)
+    if len(raw) > 65536:
         sys.exit(1)
     cfg=json.loads(raw)
 except Exception:
@@ -82,11 +89,17 @@ sys.exit(0)
 # never the raw hardware max. $1 = sysfs node; fails if config unreadable.
 profile_level() {
   python3 -I -c '
-import json,sys,os
+import json,sys,os,stat as _stat
 node=sys.argv[1]
 try:
     mx=int(open(node+"/max_brightness").read().strip())
-    raw=open("/etc/t2center/backlight.json").read(65537)
+    # config read drives a root-level brightness write at
+    # stop — plain open() followed symlinks. O_NOFOLLOW + regular check.
+    _fd = os.open("/etc/t2center/backlight.json", os.O_RDONLY | os.O_NOFOLLOW | os.O_NONBLOCK)
+    if not _stat.S_ISREG(os.fstat(_fd).st_mode):
+        sys.exit(1)
+    with os.fdopen(_fd, "rb") as _f:
+        raw = _f.read(65537)
     if len(raw)>65536: sys.exit(1)
     cfg=json.loads(raw)
     # pick the profile that was ACTUALLY live

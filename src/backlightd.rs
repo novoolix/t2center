@@ -525,9 +525,23 @@ fn ac_source() -> Option<&'static str> {
     if let Some(s) = AC_SRC.get() {
         return Some(s.as_str());
     }
-    if let Some(found) = ac_source_fresh() {
-        let _ = AC_SRC.set(found);
-        return AC_SRC.get().map(|s| s.as_str());
+    // node was missing this ran EVERY 100 ms control
+    // tick — read_dir("/sys/class/power_supply") + per-entry exists() at
+    // ~10x/s for the whole boot. Same retry discipline as every other
+    // re-probe in this file: at most one scan per 5 s.
+    static NEXT_SCAN: std::sync::atomic::AtomicU64 = std::sync::atomic::AtomicU64::new(0);
+    use std::sync::atomic::Ordering::Relaxed;
+    let now = std::time::UNIX_EPOCH.elapsed().unwrap_or_default().as_secs();
+    let prev = NEXT_SCAN.load(Relaxed);
+    if now >= prev
+        && NEXT_SCAN
+            .compare_exchange(prev, now + 5, Relaxed, Relaxed)
+            .is_ok()
+    {
+        if let Some(found) = ac_source_fresh() {
+            let _ = AC_SRC.set(found);
+            return AC_SRC.get().map(|s| s.as_str());
+        }
     }
     None
 }

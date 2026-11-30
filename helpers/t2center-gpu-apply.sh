@@ -62,6 +62,10 @@ case "$ACT" in
     # cat > follows a planted symlink and truncates
     # place; write a temp and rename (atomic, no symlink target write).
     BLTMP="$BL.t2c.$$.tmp"
+    # sibling verbs guard temps — cat > still follows
+    # planted symlink at the predictable PID name. Guard + clear stale.
+    [ -L "$BLTMP" ] && { echo "REFUSED: $BLTMP is a symlink" >&2; exit 4; }
+    rm -f "$BLTMP"
     cat > "$BLTMP" <<'EOF'
 # amd dGPU deaktiviert (Display laeuft an Intel; dgpu-intel4 muss gesetzt sein!)
 blacklist amdgpu

@@ -572,17 +572,19 @@ pub fn spawn_setup_check(state: Rc<AppState>) -> bool {
             }
             // a wedged dpkg/apt lock must not keep this timer alive forever
             Some(Err(std::sync::mpsc::TryRecvError::Empty)) if started.elapsed().as_secs() > 30 => {
-                // un-arm so the next rebuild_ui retries
-                // a busy apt/dpkg lock is transient, the status is not.
-                // worker is NOT abandoned — hand
-                // receiver to an orphan thread so the eventual result lands
-                // and the worker ends instead of leaking per rebuild. The
-                // orphan self-caps at 5 min so it can never leak either.
-                AUTO_CHECKS.store(false, std::sync::atomic::Ordering::SeqCst);
-                // wedged worker is STILL running orphan holds
-                // its result): keep the retry chain armed so no fresh batch
-                // stacks onto the locked dpkg. The orphan clears the flag
-                // when the result finally lands.
+                // wanted un-arm here so the next rebuild_ui
+                // retries — BUT caught the fallout: un-arming at
+                // 30 s while the worker is STILL wedged let every setup-page
+                // action (apply/confirm/fix-all) spawn a FRESH worker onto
+                // the same locked dpkg; workers stacked until the orphan cap.
+                // worker is NOT abandoned
+                // hand its receiver to an orphan thread so the eventual
+                // result lands and the worker ends instead of leaking per
+                // rebuild. The orphan self-caps at 5 min. The gate is now
+                // released by the ORPHAN (worker landed or cap hit), never
+                // by the timeout itself: at most one wedged dpkg probe at a
+                // time, and is still served — the gate DOES
+                // open again, just only once the old probe is really done.
                 if let Some(rx) = rx_opt.take() {
                     std::thread::spawn(move || {
                         // bare recv never returns
@@ -601,6 +603,12 @@ pub fn spawn_setup_check(state: Rc<AppState>) -> bool {
                         // hit): release the retry chain either way — leaving
                         // it armed forever would kill every future re-check.
                         RETRY_ARMED.store(false, std::sync::atomic::Ordering::SeqCst);
+                        // release the single-flight gate
+                        // HERE (the timeout arm deliberately no longer does)
+                        // — from this moment exactly one fresh probe may
+                        // start; the retry chain picks it up on its next
+                        // 45 s tick, or the next rebuild_ui() does.
+                        AUTO_CHECKS.store(false, std::sync::atomic::Ordering::SeqCst);
                     });
                 }
                 gtk::glib::ControlFlow::Break
