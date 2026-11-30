@@ -346,6 +346,24 @@ fn screen_on() -> bool {
 
 pub const ALS_PATH: &str = "/sys/bus/iio/devices/iio:device0/in_illuminance_raw";
 
+/// discover the illuminance attribute like hwprobe does
+// hardcoding iio:device0 silently pins ALS to full brightness on models
+// where the sensor sits on another device index.
+fn als_source() -> &'static str {
+    static ALS: std::sync::OnceLock<String> = std::sync::OnceLock::new();
+    ALS.get_or_init(|| {
+        if let Ok(rd) = std::fs::read_dir("/sys/bus/iio/devices") {
+            for e in rd.flatten() {
+                let p = e.path().join("in_illuminance_raw");
+                if p.exists() {
+                    return p.to_string_lossy().into_owned();
+                }
+            }
+        }
+        ALS_PATH.to_string()
+    })
+}
+
 /// median of the last <=5 samples: the sensor glitches (TV in view, hand in
 /// front). One sample per ALS tick, NO sleeping — the old 5x60 ms burst
 /// blocked the 100 ms control loop and delayed keyboard wake up to ~360 ms
@@ -411,12 +429,17 @@ struct DisplayCtl {
 
 fn set_gmux(v: i64) -> i64 {
     let step = 2000i64;
-    let Some(mut x) = read_sys(GMUX_PATH) else {
+    let mut x = match read_sys(GMUX_PATH) {
+        Some(x) => x,
         // read failed (transient I2C): still push the target once instead of
         // silently skipping the write (review finding), but report back
-        // what sysfs actually holds so the caller can detect a wedge
-        write_sys(GMUX_PATH, &v.to_string());
-        return read_sys(GMUX_PATH).unwrap_or(v);
+        // what sysfs actually holds so the caller can detect a wedge .
+        // FAILED follow-up read must not echo the target
+        // that faked success and hid a wedged gmux forever
+        None => {
+            write_sys(GMUX_PATH, &v.to_string());
+            return read_sys(GMUX_PATH).unwrap_or(i64::MIN);
+        }
     };
     // bounded ramp: if the write never sticks (locked brightness, wedged
     // I2C give up after ~40 steps instead of spinning forever
@@ -492,11 +515,13 @@ fn display_tick(prof: &Profile, scale: f64, dc: &mut DisplayCtl) {
     let want_pct = display_target_pct(scale, prof, local_hour());
     let want = (want_pct * max as f64) as i64;
     // deadband: don't chase tiny differences (visible flicker / I2C churn)
-    if (want - seen).abs() < (max as f64 * 0.03) as i64 && !woke {
+    // i128 deltas so the i64,MIN failure sentinel cannot
+    // overflow in debug builds
+    if (want as i128 - seen as i128).unsigned_abs() < (max as f64 * 0.03) as u128 && !woke {
         return;
     }
     let after = set_gmux(want);
-    if (after - want).abs() >= (max as f64 * 0.03) as i64 {
+    if (after as i128 - want as i128).unsigned_abs() >= (max as f64 * 0.03) as u128 {
         // our write never took effect (locked driver, wedged I2C): track the
         // real value and back off 30 s — never claim a user override that
         // never happened, never hot-loop the retry
@@ -575,17 +600,22 @@ fn set_tb_idle(dim_after: u64, last: &mut (u64, bool), skip_until: &mut Option<s
             // aggressive timeouts in the module params; restore the captured
             // baseline so a later re-enable cannot inherit them
             if let Ok(s) = std::fs::read_to_string("/etc/t2center/tb-kernel.bak") {
+                // validate before root sysfs writes (digits only)
+                fn num(v: Option<&str>) -> Option<&str> {
+                    v.filter(|v| !v.is_empty() && v.bytes().all(|b| b.is_ascii_digit()))
+                }
                 let mut it = s.split_whitespace();
-                if let (Some(_a), Some(d), Some(i)) = (it.next(), it.next(), it.next()) {
+                if let (Some(_a), Some(d), Some(i)) = (it.next(), num(it.next()), num(it.next())) {
                     write_sys("/sys/module/hid_appletb_kbd/parameters/dim_timeout", d);
                     write_sys("/sys/module/hid_appletb_kbd/parameters/idle_timeout", i);
                 }
             }
         }
         *last = want;
-    } else if std::fs::read_to_string("/sys/module/hid_appletb_kbd/parameters/autodim")
-        .is_err()
-    {
+    } else {
+        // back off on ANY non-convergence — a driver that clamps
+        // the timeouts we push would otherwise hammer 3 writes + 3 reads
+        // every 100 ms forever
         *skip_until = Some(std::time::Instant::now() + std::time::Duration::from_secs(60));
     }
 }
@@ -786,7 +816,19 @@ fn apply_tb_level(prof: &Profile, scale: f64, last_restart: &mut std::time::Inst
 pub fn run() {
     init_kbd_hw_max();
     capture_tb_baseline();
-    let cfg0 = load_config(CONFIG_PATH);
+    // missing/corrupt profile must NOT fail open
+    // Config::default() at boot (Restart=always re-arms aggressive dimming
+    // every start; the interactive verbs refuse it since — wait
+    // a real profile instead (set creates it, stop disables the unit).
+    let cfg0 = loop {
+        match std::fs::read_to_string(CONFIG_PATH)
+            .ok()
+            .and_then(|s| serde_json::from_str::<Config>(&s).ok())
+        {
+            Some(c) => break clamp(c),
+            None => std::thread::sleep(std::time::Duration::from_secs(5)),
+        }
+    };
     let mut watcher = InputWatcher::new();
     let mut mtime: Option<std::time::SystemTime> =
         std::fs::metadata(CONFIG_PATH).ok().and_then(|m| m.modified().ok());
@@ -847,7 +889,7 @@ pub fn run() {
         let scale = if prof.als || prof.als_display {
             if last_als.elapsed().as_secs() >= 2 {
                 last_als = std::time::Instant::now();
-                if let Some(v) = read_sys(ALS_PATH) {
+                if let Some(v) = read_sys(als_source()) {
                     if v > 0 {
                         als_samples.push(v);
                         if als_samples.len() > 5 {
@@ -896,9 +938,17 @@ pub fn run() {
                 let back = if blanked {
                     0
                 } else {
-                    // max_brightness, not hardcoded 2 models may
-                    // differ; the feature-off branch below already does this)
-                    read_sys("/sys/class/backlight/appletb_backlight/max_brightness").unwrap_or(2)
+                    // return to the CONFIGURED bar level
+                    // max_brightness flashed 100 % until the next throttled
+                    // apply_tb_level tick (up to 60 s)
+                    let mx = read_sys("/sys/class/backlight/appletb_backlight/max_brightness")
+                        .unwrap_or(2);
+                    let lvl = if prof.als {
+                        (255.0 * scale.max(0.2) * (prof.tb_max as f64 / 255.0)) as i64
+                    } else {
+                        prof.tb_max as i64
+                    };
+                    lvl.min(mx).max(0)
                 };
                 write_sys(
                     "/sys/class/backlight/appletb_backlight/brightness",

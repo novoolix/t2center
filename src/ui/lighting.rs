@@ -292,7 +292,10 @@ pub fn build(state: &Rc<AppState>) -> gtk::Widget {
     let (kv, profs) = read_status();
     // showing defaults after a failed read and letting Apply write
     // them back over the real config is a data-loss path — disable Apply
-    let status_readable = profs.is_some();
+    // absent config must stay bootstrappable (set creates it)
+    // only an unparseable EXISTING config gates Apply
+    let config_absent = kv.iter().any(|(k, _)| k == "config_absent");
+    let status_readable = profs.is_some() || config_absent;
     let (ac, batt) = profs.unwrap_or((default_profile(), default_profile()));
 
     // service status row

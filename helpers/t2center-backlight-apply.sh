@@ -1,4 +1,4 @@
-#!/usr/bin/env bash
+#!/bin/bash
 # T2 Center — keyboard/touchbar auto-dim helper. Run via pkexec.
 # status         : service state + current config.json (or defaults)
 # set <src.json> : install config.json (world-readable tmp streamed by the app),
@@ -27,7 +27,9 @@ case "${1:-}" in
     echo "tb_autodim=$(cat /sys/module/hid_appletb_kbd/parameters/autodim 2>/dev/null)"
     echo "tb_dim_timeout=$(cat /sys/module/hid_appletb_kbd/parameters/dim_timeout 2>/dev/null)"
     echo "tb_idle_timeout=$(cat /sys/module/hid_appletb_kbd/parameters/idle_timeout 2>/dev/null)"
-    if [ -f "$CONF" ]; then echo "---config---"; cat "$CONF"; fi
+    # distinguish 'config absent' (bootstrap OK) from 'read/parse
+    # failed' (data-loss hazard) — the app gates Apply only on the latter
+    if [ -f "$CONF" ]; then echo "---config---"; cat "$CONF"; else echo "config_absent=1"; fi
     ;;
   set)
     SRC=${2:-}
@@ -138,9 +140,19 @@ JSONCHK
     # restore kernel touch-bar params to the values captured before the daemon
     # first touched them without a capture, leave them alone
     # mainline 60/15 is measurably wrong on the t2 fork (300/330 live here)
+    # daemon may have parked the keyboard LED at 0
+    # daemon gone nothing relights it — hand full brightness back on stop
+    KBL=/sys/class/leds/:white:kbd_backlight
+    if [ -f "$KBL/brightness" ] && [ -f "$KBL/max_brightness" ]; then
+      cat "$KBL/max_brightness" > "$KBL/brightness" 2>/dev/null || true
+    fi
     KBAK=/etc/t2center/tb-kernel.bak
     if [ -f "$KBAK" ]; then
       read -r ka kd ki < "$KBAK"
+      # validate before writing sysfs as root (Y/N digits only)
+      case "$ka" in Y|N) ;; *) ka="" ;; esac
+      case "$kd" in ""|*[!0-9]*) kd="" ;; esac
+      case "$ki" in ""|*[!0-9]*) ki="" ;; esac
       [ -n "$ka" ] && [ -n "$kd" ] && [ -n "$ki" ] && {
         echo "$ka" > /sys/module/hid_appletb_kbd/parameters/autodim 2>/dev/null || true
         echo "$kd" > /sys/module/hid_appletb_kbd/parameters/dim_timeout 2>/dev/null || true

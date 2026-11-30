@@ -33,6 +33,29 @@ mod tests {
     use super::*;
 
     #[test]
+    fn locales_are_key_complete() {
+        rust-i18n falls back to EN SILENTLY — a missing key
+        // one of 16 languages is invisible until a user hits the code path.
+        // Pin completeness against en.toml instead.
+        let read = |l: &str| -> Vec<String> {
+            std::fs::read_to_string(format!("locales/{l}.toml"))
+                .unwrap_or_default()
+                .lines()
+                .filter_map(|s| s.trim().split_once('='))
+                .map(|(k, _)| k.trim().to_string())
+                .filter(|k| !k.is_empty())
+                .collect()
+        };
+        let en = read("en");
+        assert!(!en.is_empty());
+        for loc in ["de", "fr", "es", "it", "pt", "nl", "pl", "ru", "uk", "tr", "hi", "ar", "zh", "ko", "ja"] {
+            let have: std::collections::HashSet<String> = read(loc).into_iter().collect();
+            let missing: Vec<&String> = en.iter().filter(|k| !have.contains(*k)).collect();
+            assert!(missing.is_empty(), "{loc} missing {} keys: {:?}", missing.len(), &missing[..missing.len().min(8)]);
+        }
+    }
+
+    #[test]
     fn override_wins() {
         assert_eq!(detect_language("de"), "de");
     }

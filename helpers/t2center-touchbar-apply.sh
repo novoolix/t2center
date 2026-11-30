@@ -1,4 +1,4 @@
-#!/usr/bin/env bash
+#!/bin/bash
 # T2 Center — Touch Bar (tiny-dfr) helper. Run via pkexec (or sudo -n in QA).
 # status : key=value summary of /etc/tiny-dfr/config.toml + service state
 # set    : $1=src file (world-readable tmp file streamed by the app holding the
@@ -74,7 +74,12 @@ else:
     # key = value line — enough to stop gross corruption bricking tiny-dfr
     for ln, line in enumerate(data.decode("utf-8", "replace").splitlines(), 1):
         s = line.strip()
-        if not s or s[0] in "#[":
+        if not s or s[0] == "#":
+            continue
+        if s[0] == "[":
+            # section header must actually close its brackets
+            if not s.endswith("]"):
+                sys.exit("line %d: unbalanced section header: %s" % (ln, s[:40]))
             continue
         if "=" not in s:
             sys.exit("line %d: not a toml key line: %s" % (ln, s[:40]))
@@ -82,10 +87,11 @@ fd = os.open(tmp, os.O_WRONLY | os.O_CREAT | os.O_TRUNC | os.O_NOFOLLOW, 0o600)
 with os.fdopen(fd, "wb") as f:
     f.write(data)
 TOMCHK
-    [ -f "$CONF" ] && cp "$CONF" "$CONF.t2center-bak"
-    # same advisory lock the daemon takes around its rewrite
+    # lock FIRST, backup INSIDE it — before the lock the daemon can
+    # rewrite the file and the backup would not match what mv replaces
     install -d /run/t2center && exec 8>/run/t2center/tinydfr.lock
     flock -w 10 8 || { echo "reject: tiny-dfr writer lock busy" >&2; exit 5; }
+    [ -f "$CONF" ] && cp "$CONF" "$CONF.t2center-bak"
     chmod 644 "$CONF.t2center.tmp" && mv -f "$CONF.t2center.tmp" "$CONF" || { echo "install failed" >&2; exit 1; }
     # never report success when the restart failed — the config
     # would sit applied but inert
@@ -100,9 +106,9 @@ TOMCHK
     FACTORY=/usr/local/lib/t2center/factory/touchbar.toml
     [ -f "$FACTORY" ] || FACTORY=/usr/share/tiny-dfr/config.toml
     [ -f "$FACTORY" ] || { echo "factory config missing" >&2; exit 4; }
-    [ -f "$CONF" ] && cp "$CONF" "$CONF.t2center-bak"
     install -d /run/t2center && exec 8>/run/t2center/tinydfr.lock
     flock -w 10 8 || { echo "reject: tiny-dfr writer lock busy" >&2; exit 5; }
+    [ -f "$CONF" ] && cp "$CONF" "$CONF.t2center-bak"
     install -m 644 "$FACTORY" "$CONF.t2center.tmp" && mv -f "$CONF.t2center.tmp" "$CONF" || { echo "reject: factory install failed" >&2; exit 1; }
     # reset was the last success-lying path under pkexec
     systemctl restart tiny-dfr || { echo "factory config installed, but tiny-dfr restart failed (service=$(systemctl is-active tiny-dfr 2>/dev/null))" >&2; exit 1; }
