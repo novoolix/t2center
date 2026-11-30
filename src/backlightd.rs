@@ -109,8 +109,7 @@ impl Default for Config {
 /// config MUST go through reload_config() (migrate + raw gate + clamp) or
 /// the boot wait-loop. Kept only for tests; do not wire it into the daemon.
 pub fn load_config(path: &str) -> Config {
-    std::fs::read_to_string(path)
-        .ok()
+    read_config_text(path)
         .and_then(|s| serde_json::from_str(&s).ok())
         .map(clamp)
         .unwrap_or_default()
@@ -225,13 +224,59 @@ pub fn migrate_legacy_profile(mut v: serde_json::Value) -> serde_json::Value {
     v
 }
 
+/// count double quotes that are neither backslash-escaped
+/// nor inside an inline comment (a `#` outside a string ends the line).
+fn unescaped_quote_parity(l: &str) -> u32 {
+    let mut q = 0u32;
+    let mut in_s = false;
+    let mut esc = false;
+    for c in l.chars() {
+        if esc {
+            esc = false;
+        } else if c == '\\' {
+            esc = true;
+        } else if c == '"' {
+            in_s = !in_s;
+            q += 1;
+        } else if c == '#' && !in_s {
+            break;
+        }
+    }
+    q
+}
+
+/// daemon's config reads were the ONE place
+/// skipped the file-wide O_NOFOLLOW invariant (sysfs + write paths all use
+/// it). Same-directory symlink + writable dir is blocked by the helper's
+/// dirs_root_owned gate, but the invariant should hold at the reader too.
+/// Single open: O_NOFOLLOW + size cap on the fd (validated bytes == read
+/// bytes), same discipline as every other root read here.
+pub const CONFIG_MAX_BYTES: u64 = 262_144;
+fn read_config_text(path: &str) -> Option<String> {
+    use std::os::unix::fs::OpenOptionsExt;
+    let f = std::fs::OpenOptions::new()
+        .read(true)
+        .custom_flags(libc::O_NOFOLLOW)
+        .open(path)
+        .ok()?;
+    let len = f.metadata().ok()?.len();
+    if len > CONFIG_MAX_BYTES {
+        return None;
+    }
+    let mut s = String::new();
+    match std::io::Read::read_to_string(&mut &f, &mut s) {
+        Ok(_) => Some(s),
+        Err(_) => None,
+    }
+}
+
 pub fn reload_config(path: &str, cur: &Config) -> Config {
     // boot wait-loop demands BOTH profile objects
     // raw JSON; hot reload used to accept {} / {"ac":{...}} and serde filled
     // the gap with aggressive Config::default() — same hole, one tick later.
     // Anything incomplete keeps the last known good config.
-    match std::fs::read_to_string(path) {
-        Ok(s) => serde_json::from_str::<serde_json::Value>(&s)
+    match read_config_text(path) {
+        Some(s) => serde_json::from_str::<serde_json::Value>(&s)
             .ok()
             // hot reload was the last gate without the legacy
             // migration. A pre-0.7.4 file boots fine and passes the helper
@@ -242,7 +287,7 @@ pub fn reload_config(path: &str, cur: &Config) -> Config {
             .and_then(|v| serde_json::from_value::<Config>(v).ok())
             .map(clamp)
             .unwrap_or_else(|| cur.clone()),
-        Err(_) => cur.clone(),
+        None => cur.clone(),
     }
 }
 
@@ -545,15 +590,21 @@ fn ac_source() -> Option<&'static str> {
     // tick — read_dir("/sys/class/power_supply") + per-entry exists() at
     // ~10x/s for the whole boot. Same retry discipline as every other
     // re-probe in this file: at most one scan per 5 s.
-    static NEXT_SCAN: std::sync::atomic::AtomicU64 = std::sync::atomic::AtomicU64::new(0);
-    use std::sync::atomic::Ordering::Relaxed;
-    let now = std::time::UNIX_EPOCH.elapsed().unwrap_or_default().as_secs();
-    let prev = NEXT_SCAN.load(Relaxed);
-    if now >= prev
-        && NEXT_SCAN
-            .compare_exchange(prev, now + 5, Relaxed, Relaxed)
-            .is_ok()
-    {
+    // used UNIX_EPOCH wall-clock seconds — after
+    // backward NTP step (fast-forward RTC at boot, timesyncd steps back)
+    // prev sat ahead of `now` for the whole step and NO re-scan could ever
+    // fire: the 60-s fallback pinned AC profile on battery for hours.
+    // Monotonic Instant (thread_local: ac_source is only ever called from
+    // the control loop thread, same discipline as the screen_on() cache).
+    thread_local! {
+        static NEXT_SCAN: std::cell::Cell<Option<std::time::Instant>> = const { std::cell::Cell::new(None) };
+    }
+    let due = NEXT_SCAN.with(|c| match c.get() {
+        None => true,
+        Some(t) => t.elapsed() >= std::time::Duration::from_secs(5),
+    });
+    if due {
+        NEXT_SCAN.with(|c| c.set(Some(std::time::Instant::now())));
         if let Some(found) = ac_source_fresh() {
             let _ = AC_SRC.set(found);
             return AC_SRC.get().map(|s| s.as_str());
@@ -904,7 +955,7 @@ fn set_kbd_led(v: u32) {
     // readable branch on every tick, only to re-arm at the wedge break —
     // the exact ~30-writes-per-second spin this backoff exists to stop.
     // Armed = no writes on ANY path for 10 s.
-    if let Some(t) = *KBD_NODE_BACKOFF.lock().unwrap() {
+    if let Some(t) = *KBD_NODE_BACKOFF.lock().unwrap_or_else(|p| p.into_inner()) {
         if t.elapsed() < std::time::Duration::from_secs(10) {
             return;
         }
@@ -913,7 +964,7 @@ fn set_kbd_led(v: u32) {
         let cur = cur as u32;
         if cur == v {
             // healthy node already at target: an expired backoff is done
-            *KBD_NODE_BACKOFF.lock().unwrap() = None;
+            *KBD_NODE_BACKOFF.lock().unwrap_or_else(|p| p.into_inner()) = None;
             return;
         }
         // ramp gently (max ~0.3 s) so changes are not a hard flicker;
@@ -942,7 +993,7 @@ fn set_kbd_led(v: u32) {
                 // stuck LED, the exact spurious-write class the backoff
                 // exists to stop.
                 wedged = true;
-                *KBD_NODE_BACKOFF.lock().unwrap() = Some(std::time::Instant::now());
+                *KBD_NODE_BACKOFF.lock().unwrap_or_else(|p| p.into_inner()) = Some(std::time::Instant::now());
                 break;
             }
         }
@@ -954,11 +1005,11 @@ fn set_kbd_led(v: u32) {
             // LED is write-gated or wedged late: back off like a failed
             // node probe instead of believing success.
             if read_sys(P).map(|r| r as u32) != Some(v) {
-                *KBD_NODE_BACKOFF.lock().unwrap() = Some(std::time::Instant::now());
+                *KBD_NODE_BACKOFF.lock().unwrap_or_else(|p| p.into_inner()) = Some(std::time::Instant::now());
             }
         }
     } else {
-        let mut back = KBD_NODE_BACKOFF.lock().unwrap();
+        let mut back = KBD_NODE_BACKOFF.lock().unwrap_or_else(|p| p.into_inner());
         match *back {
             Some(t) if t.elapsed() < std::time::Duration::from_secs(10) => {}
             _ => {
@@ -1018,15 +1069,26 @@ fn set_tb_idle(dim_after: u64, last: &mut (u64, bool), skip_until: &mut Option<s
                 // same 3600 ceiling the helper stop-verb applies
                 // SAME backup file — trust-boundary
                 // parity: both writers of these params clamp identically.
-                fn num(v: Option<&str>) -> Option<&str> {
+                fn num(v: Option<&str>, limit: u64) -> Option<&str> {
                     v.filter(|v| {
                         !v.is_empty()
                             && v.bytes().all(|b| b.is_ascii_digit())
-                            && v.parse::<u64>().map(|x| x <= 3600).unwrap_or(false)
+                            // gate restores BOTH kernel
+                            // params from one backup line; the daemon itself
+                            // writes idle_timeout = dim_after+OFF_DELAY_S,
+                            // i.e. up to 3630. A single 3600 ceiling made a
+                            // legit self-written baseline un-restorable
+                            // forever after a crash between write and
+                            // capture. Per-position ceilings instead.
+                            && v.parse::<u64>().unwrap_or(u64::MAX) <= limit
                     })
                 }
                 let mut it = s.split_whitespace();
-                if let (Some(_a), Some(d), Some(i)) = (it.next(), num(it.next()), num(it.next())) {
+                if let (Some(_a), Some(d), Some(i)) = (
+                    it.next(),
+                    num(it.next(), 3600),
+                    num(it.next(), 3600 + OFF_DELAY_S),
+                ) {
                     write_sys("/sys/module/hid_appletb_kbd/parameters/dim_timeout", d);
                     write_sys("/sys/module/hid_appletb_kbd/parameters/idle_timeout", i);
                 }
@@ -1113,7 +1175,14 @@ pub fn tiny_state_in(s: &str) -> Option<(u32, bool)> {
 fn capture_tb_baseline() {
     const BAK: &str = "/etc/t2center/tb-kernel.bak";
     if std::path::Path::new(BAK).exists() {
-        return; // one-time baseline
+        // EMPTY bak can only come from a crash between
+        // O_EXCL open and the write - the pristine baseline would be lost
+        // forever and stop would later restore wrong kernel params. A
+        // non-empty bak keeps first-touch semantics untouched.
+        if std::fs::metadata(BAK).map(|m| m.len() > 0).unwrap_or(false) {
+            return; // one-time baseline
+        }
+        let _ = std::fs::remove_file(BAK);
     }
     let rd = |p: &str| std::fs::read_to_string(p).ok().map(|s| s.trim().to_string());
     let a = rd("/sys/module/hid_appletb_kbd/parameters/autodim");
@@ -1169,7 +1238,11 @@ fn tb_lock() -> Option<std::fs::File> {
         .ok()?;
     // mode(0o600) only applies at CREATION; a pre-existing 0644 lock from an
     // older install must be tightened too
-    let _ = l.set_permissions(std::fs::Permissions::from_mode(0o600));
+    // chmod IS the DoS-hardening - a silent failure
+    // leaves a 0644 lock any local user can hold LOCK_EX on. Log it.
+    if let Err(e) = l.set_permissions(std::fs::Permissions::from_mode(0o600)) {
+        eprintln!("t2center-backlightd: cannot tighten tinydfr.lock to 0600: {e}");
+    }
     // LOCK_EX blocked the 100 ms control loop INDEFINITELY if
     // helper wedged. Non-blocking: busy -> skip this tick, helper wins.
     if unsafe { libc::flock(l.as_raw_fd(), libc::LOCK_EX | libc::LOCK_NB) } != 0 {
@@ -1184,7 +1257,30 @@ fn apply_tb_level(
     last_restart: &mut std::time::Instant,
     last_tb: &mut u32,
     last_reverify: &mut std::time::Instant,
+    tb_pending: &mut Option<(u32, std::time::Instant)>,
 ) {
+    // no-block only proves the RESTART JOB
+    // queued; tiny-dfr itself can still fail to come up. Readback authority
+    // means: ~3 s later, verify the unit actually came up before recording
+    // the level as applied. Failed start -> u32::MAX (restart-pending) so
+    // the 60 s cycle re-writes+retries instead of the file short-circuit
+    // claiming "applied" forever while the bar sits on the old level.
+    if let Some((pw, at)) = *tb_pending {
+        if at.elapsed() >= std::time::Duration::from_secs(3) {
+            *tb_pending = None;
+            let active = std::process::Command::new("/usr/bin/systemctl")
+                .args(["is-active", "--quiet", "tiny-dfr"])
+                .status()
+                .map(|s| s.success())
+                .unwrap_or(false);
+            if active {
+                *last_tb = pw;
+            } else {
+                eprintln!("t2center-backlightd: tiny-dfr restart job queued but unit not active — level {} will be retried", pw);
+                *last_tb = u32::MAX;
+            }
+        }
+    }
     let want = if prof.als { (255.0 * scale.max(0.2) * (prof.tb_max as f64 / 255.0)) as u32 } else { prof.tb_max };
     if want == *last_tb {
         // touchbar helper may have mv'd over level since we
@@ -1327,7 +1423,13 @@ fn apply_tb_level(
                 // Same shape rules as the helper stop-revert validator
                 // lineage: odd quotes, dangling inline tables
                 // bare non-key lines are rejected.
-                if l.chars().filter(|c| *c == '"').count() % 2 == 1 {
+                // bare parity count rejected legal TOML
+                // with escaped quotes ("a\"b" -> 3) and comment quotes
+                // (k = "v" # sagte "hi -> 3); a rewrite of an already
+                // installed config then failed forever and ALS stopped
+                // applying. Count unescaped quotes, cut at a comment that
+                // starts outside a string.
+                if unescaped_quote_parity(&l) % 2 == 1 {
                     return Err(std::io::Error::new(std::io::ErrorKind::InvalidData, "unbalanced quotes"));
                 }
                 if l.starts_with('{') && !(l.ends_with('}') || l.ends_with("},")) {
@@ -1350,7 +1452,25 @@ fn apply_tb_level(
                 .truncate(true)
                 .mode(0o600)
                 .custom_flags(libc::O_NOFOLLOW | libc::O_EXCL)
-                .open(&tmp)?;
+                .open(&tmp)
+                // refuse-and-replace parity with every helper
+                // path - a crashed-run leftover at this PID-unique name must
+                // not wedge the apply forever. The name carries OUR pid, so
+                // unlinking it can never race another writer.
+                .or_else(|e| {
+                    if e.kind() == std::io::ErrorKind::AlreadyExists {
+                        let _ = std::fs::remove_file(&tmp);
+                        std::fs::OpenOptions::new()
+                            .write(true)
+                            .create(true)
+                            .truncate(true)
+                            .mode(0o600)
+                            .custom_flags(libc::O_NOFOLLOW | libc::O_EXCL)
+                            .open(&tmp)
+                    } else {
+                        Err(e)
+                    }
+                })?;
             std::io::Write::write_all(&mut f, out.as_bytes())?;
             std::io::Write::flush(&mut f)?;
             // tmp is 0600 (private while half-written)
@@ -1394,7 +1514,9 @@ fn apply_tb_level(
                 .map(|s| s.success())
                 .unwrap_or(false);
             if ok {
-                *last_tb = want;
+                // do NOT commit the level yet — verification
+                // above commits it once the unit is provably active.
+                *tb_pending = Some((want, std::time::Instant::now()));
             } else {
                 // on failure the OLD last_tb let
                 // current_tiny_state() short-circuit claim the level was
@@ -1429,7 +1551,7 @@ pub fn run() {
         // but incomplete file ({} / {"ac":{}}) resurrected the aggressive
         // Config::default() dimming this wait-loop was meant to prevent.
         // Demand both profile objects explicitly in the raw JSON.
-        if let Ok(v) = std::fs::read_to_string(CONFIG_PATH)
+        if let Some(v) = read_config_text(CONFIG_PATH)
             .map(|s| serde_json::from_str::<serde_json::Value>(&s))
         {
             if let Ok(v) = v {
@@ -1458,6 +1580,7 @@ pub fn run() {
     let mut cfg = cfg0;
     let mut last_tb: u32 = u32::MAX;
     let mut last_tb_reverify = std::time::Instant::now();
+    let mut tb_pending: Option<(u32, std::time::Instant)> = None;
     let mut last_tb_idle: (u64, bool) = (u64::MAX, false);
     let mut tb_idle_skip: Option<std::time::Instant> = None;
     // start OUT of the throttle window: the first brightness application must
@@ -1688,7 +1811,7 @@ pub fn run() {
         // restart would re-apply the config brightness and un-blank the bar —
         // skip the level machinery until the panel is back
         if !(prof.screen_off_blanks && screen_off) {
-            apply_tb_level(&prof, scale, &mut last_restart, &mut last_tb, &mut last_tb_reverify);
+            apply_tb_level(&prof, scale, &mut last_restart, &mut last_tb, &mut last_tb_reverify, &mut tb_pending);
         }
         display_tick(&prof, scale, &mut disp);
 

@@ -540,7 +540,12 @@ pub fn build(state: &Rc<AppState>) -> gtk::Widget {
     // healthy green switch for a service doing NOTHING. config_ok=1/0 from
     // the helper tells the two apart.
     let config_ok = kv.iter().find(|(k, _)| k == "config_ok").map(|(_, v)| v == "1").unwrap_or(true);
-    let wedged = running && !config_ok;
+    // honorable mention, became the DEFAULT state
+    // first-install autostart): no profile file yet -> helper says config_ok=0
+    // while the daemon runs perfectly fine on built-in defaults. Only a
+    // PRESENT-but-schema-rejected file wedges; an absent one must render
+    // the normal green "on" pill, not the corrupt-profile warning.
+    let wedged = running && !config_ok && !config_absent;
     let r_st = adw::ActionRow::builder().title(tr("lig-service")).build();
     let (t_wait, t_on, t_off) = (tr("lig-service-wait"), tr("lig-service-on"), tr("lig-service-off"));
     let pill = gtk::Label::builder()

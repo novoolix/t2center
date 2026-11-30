@@ -280,7 +280,13 @@ fn detect() -> Hw {
         // bare Apple USB device (iPhone on any PC) must NOT
         // classify the machine as a T2 Mac — DMI product is authoritative,
         // USB presence only corroborates it
-        t2_mac: (product.starts_with("Mac") && !usb.is_empty())
+        // usb.is_empty at autostart probe cached forever
+        // OnceLock) used to cache t2_mac=false for the whole session — the
+        // exact USB-enumeration race already fixed for KbdBacklight/Trackpad
+        // DMI product is authoritative: no non-Mac ships a "Mac*"
+        // product string without root, so 's iPhone worry is already
+        // answered by the product gate alone.
+        t2_mac: product.starts_with("Mac")
             || Path::new("/sys/module/t2bce_core").exists(),
         product,
         os,

@@ -1,5 +1,6 @@
 //! App config persisted at ~/.config/t2center/config.json.
 use serde::{Deserialize, Serialize};
+use std::os::unix::fs::OpenOptionsExt;
 use std::path::PathBuf;
 
 #[derive(Debug, Clone, Serialize, Deserialize)]
@@ -76,21 +77,36 @@ impl AppConfig {
                     // replace the link itself, copy writes THROUGH it. Only
                     // fall back to copy when the target is absent or a
                     // regular file we own (same invariant as everywhere).
-                    let l = std::fs::symlink_metadata(&bak);
-                    let safe = match l {
-                        Err(_) => true, // absent
-                        Ok(md) => md.file_type().is_file(),
-                    };
-                    if !safe {
-                        eprintln!("t2center: refusing copy into non-regular {}", bak.display());
-                    } else {
-                        match std::fs::copy(&p, &bak) {
+                    // symlink_metadata separate copy
+                    // still check-then-act - a symlink planted between them
+                    // gets followed by copy(). create_new(O_EXCL)+O_NOFOLLOW
+                    // closes the window atomically at the open itself.
+                    let dst = std::fs::OpenOptions::new()
+                        .write(true)
+                        .create_new(true)
+                        .custom_flags(libc::O_NOFOLLOW)
+                        .open(&bak);
+                    match dst {
+                      Err(e) if e.kind() == std::io::ErrorKind::AlreadyExists => {
+                        let md = std::fs::symlink_metadata(&bak);
+                        match md {
+                          Ok(md) if md.file_type().is_file() => {
+                            eprintln!("t2center: refusing to overwrite existing {}", bak.display());
+                          }
+                          _ => eprintln!("t2center: refusing copy into non-regular {}", bak.display()),
+                        }
+                      }
+                      Err(e) => eprintln!("t2center: forensic copy open failed: {e}"),
+                      Ok(mut dst) => {
+                        let src = match std::fs::File::open(&p) { Ok(f) => f, Err(e) => { eprintln!("t2center: forensic copy open src failed: {e}"); continue; } };
+                        match std::io::copy(&mut &src, &mut dst) {
                             Ok(_) => {
                                 kept = true;
                                 eprintln!("t2center: {reason} config COPIED to {} before overwrite", bak.display())
                             }
                             Err(e2) => eprintln!("t2center: {reason}-config copy fallback also failed: {e2}"),
                         }
+                      }
                     }
                 } else {
                     kept = true;

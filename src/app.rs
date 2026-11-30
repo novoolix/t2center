@@ -644,7 +644,12 @@ pub fn spawn_setup_check_retry(state: Rc<AppState>) {
     // would then let a second chain arm in parallel. Every chain carries
     // its own token: the moment the global gate is held by a different
     // arm, this chain retires WITHOUT touching the gate.
-    let token = RETRY_GEN.fetch_add(1, std::sync::atomic::Ordering::SeqCst);
+    // of the fix: fetch_add returns
+    // PRE-increment value — the raw return could never equal the subsequent
+    // load(), so the chain retired on its very first tick AND left
+    // RETRY_ARMED=true forever (every later retry dead). token must be the
+    // POST-increment generation this chain owns.
+    let token = RETRY_GEN.fetch_add(1, std::sync::atomic::Ordering::SeqCst) + 1;
     gtk::glib::timeout_add_local(std::time::Duration::from_secs(45), move || {
         // 45 s > the 30 s worker timeout: the wedged holder has un-armed.
         // Bounded: 4 tries (~3 min), then the next explicit action re-arms.

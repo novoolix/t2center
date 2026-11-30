@@ -53,7 +53,12 @@ case "$PRESET" in
     echo 0 > "$RAPL/constraint_0_power_limit_uw" 2>/dev/null || true
     echo 0 > "$RAPL/constraint_1_power_limit_uw" 2>/dev/null || true
     if [ -f "$TLP_CONF" ]; then
-      cp -a "$TLP_CONF" "$TLP_CONF.t2center-bak"
+      # unconditional cp -a overwrote the pristine backup
+      # already-tuned state on every apply
+      # backlight/touchbar backups avoid. First-touch semantics.
+      if [ ! -e "$TLP_CONF.t2center-bak" ]; then
+        cp -a "$TLP_CONF" "$TLP_CONF.t2center-bak"
+      fi
       rm -f "$TLP_CONF"
     fi
     systemctl is-active --quiet tlp && tlp start >/dev/null 2>&1 || true
@@ -71,7 +76,11 @@ if [ -f "$TLP_CONF" ]; then
   # refuse symlinked drop-in sed - >> would write
   # through a planted target); writes go to a temp + atomic rename below.
   [ ! -L "$TLP_CONF" ] || { echo "REFUSED: $TLP_CONF is a symlink" >&2; exit 4; }
-  cp -a "$TLP_CONF" "$TLP_CONF.t2center-bak"
+  # keep the FIRST pristine backup; re-applying presets must not
+  # replace it with the previous preset's tuned file.
+  if [ ! -e "$TLP_CONF.t2center-bak" ]; then
+    cp -a "$TLP_CONF" "$TLP_CONF.t2center-bak"
+  fi
   # guard comment promised temp+rename but set_key still wrote
   # in place (sed -i / >>) with a check-vs-use gap. Operate on a temp copy,
   # atomic rename at the end — same pattern as gpu/backlight/touchbar.

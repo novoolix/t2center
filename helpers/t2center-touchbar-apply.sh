@@ -10,6 +10,34 @@ set -u
 PATH=/usr/sbin:/usr/bin:/sbin:/bin
 CONF=/etc/tiny-dfr/config.toml
 
+# backlight sister helper gained dirs_root_owned
+# because every O_EXCL/O_NOFOLLOW guard in here assumes the PARENT dir is not
+# writable by unprivileged users (predictable PID temp names). Same invariant,
+# same message: root-owned AND not group/world-writable.
+dirs_root_owned() {
+  local d u m
+  for d in /etc/tiny-dfr; do
+    [ -e "$d" ] || continue
+    u=$(stat -c '%u' "$d" 2>/dev/null)
+    if [ "$u" != "0" ]; then
+      echo "reject: $d is not root-owned (uid=$u) — fix ownership (chown root:root $d) before applying" >&2
+      return 1
+    fi
+    # of the guard: the old *2|*3|*6|*7 case
+    # matched only the LAST octal digit — a group-writable 775/757 slipped
+    # through. Check the group AND world digits explicitly (owner bits like
+    # 711 stay legal).
+    m=$(stat -c '%a' "$d" 2>/dev/null)
+    gw="${m: -2}"
+    case "$gw" in
+      *[2367]*)
+        echo "reject: $d mode $m is group/world-writable — chmod go-w $d before applying" >&2
+        return 1;;
+    esac
+  done
+  return 0
+}
+
 case "${1:-}" in
   status)
     echo "service=$(systemctl is-active tiny-dfr 2>/dev/null)"
@@ -23,6 +51,7 @@ case "${1:-}" in
     fi
     ;;
   set)
+    dirs_root_owned || exit 3
     SRC="${2:?missing src file}"
     # root must not copy arbitrary files — same hardening
     # as the backlight helper: fixed staging shape, no symlink, owner check,
@@ -129,7 +158,26 @@ else:
         # slipped the gross-corruption gate; tiny-dfr then failed on
         # restart with the validated bytes already installed. Odd double-
         # quote count means a broken string: reject BEFORE installing.
-        if s.count('"') % 2:
+        # bare count('"') rejected legal TOML with escaped
+        # quotes ('Title = "a\"b"' -> 3) and quotes inside comments
+        # ('k = "v" # sagte "hi' -> 3). Count only unescaped quotes outside
+        # an inline comment that starts outside a string.
+        q = 0
+        in_s = False
+        esc = False
+        cut = len(s)
+        for i2, c in enumerate(s):
+            if esc:
+                esc = False
+            elif c == "\\":
+                esc = True
+            elif c == '"':
+                in_s = not in_s
+                q += 1
+            elif c == "#" and not in_s:
+                cut = i2
+                break
+        if q % 2:
             sys.exit("line %d: unbalanced quotes: %s" % (ln, s[:40]))
 # predictable name -> O_EXCL per the project invariant
 flags = os.O_WRONLY | os.O_CREAT | os.O_EXCL | os.O_NOFOLLOW
@@ -175,6 +223,7 @@ TOMCHK
     echo "APPLIED service=$(systemctl is-active tiny-dfr 2>/dev/null)"
     ;;
   reset)
+    dirs_root_owned || exit 3
     # Reset = load the FULL T2 Center default layout into /etc (copy, never
     # delete). factory/touchbar.toml has the complete set (F1-F12 + Print +
     # Sleep + clock + battery; 11 media icons + clock) — the distro template
@@ -272,7 +321,26 @@ else:
         # slipped the gross-corruption gate; tiny-dfr then failed on
         # restart with the validated bytes already installed. Odd double-
         # quote count means a broken string: reject BEFORE installing.
-        if s.count('"') % 2:
+        # bare count('"') rejected legal TOML with escaped
+        # quotes ('Title = "a\"b"' -> 3) and quotes inside comments
+        # ('k = "v" # sagte "hi' -> 3). Count only unescaped quotes outside
+        # an inline comment that starts outside a string.
+        q = 0
+        in_s = False
+        esc = False
+        cut = len(s)
+        for i2, c in enumerate(s):
+            if esc:
+                esc = False
+            elif c == "\\":
+                esc = True
+            elif c == '"':
+                in_s = not in_s
+                q += 1
+            elif c == "#" and not in_s:
+                cut = i2
+                break
+        if q % 2:
             sys.exit("line %d: unbalanced quotes: %s" % (ln, s[:40]))
 # validated bytes go out exactly as read (DESIGNED 0644 like `set`)
 # predictable name -> O_EXCL per the project invariant

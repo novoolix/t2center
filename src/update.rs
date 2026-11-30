@@ -61,7 +61,11 @@ pub fn fetch_latest() -> Option<String> {
         // L was unbounded, a hostile mirror could chain
         // redirects through arbitrary hosts. Two hops cover any legitimate
         // CDN move; payload stays capped and parse-gated regardless.
-        .args(["-fsSL", "--max-time", "4", "--max-filesize", "4096", "--max-redirs", "2", VERSION_URL])
+        // proto-redir =https,https keeps
+        // every hop on HTTPS (no https->http downgrade via redirect) —
+        // combined with the cap+parse gate the payload cannot be steered
+        // onto cleartext by a malicious or broken CDN hop.
+        .args(["-fsSL", "--max-time", "4", "--max-filesize", "4096", "--max-redirs", "2", "--proto-redir", "=https,https", VERSION_URL])
         .output()
         .ok()?;
     if !out.status.success() {

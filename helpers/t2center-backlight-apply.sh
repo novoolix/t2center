@@ -16,7 +16,12 @@ SVC=t2center-backlightd
 # nothing ever VERIFIED it — a package mishap or hand chmod would silently
 # collapse the whole chain at once. Refuse loudly instead.
 dirs_root_owned() {
-  local d u
+  # uid==0 alone was NOT enough — a root-owned dir set
+  # 0777/0766 by accident (package bug, hand chmod) still lets any local
+  # user pre-plant symlinks at our predictable PID-based temp names and
+  # hollow out every O_EXCL/O_NOFOLLOW guard downstream. Root-owned AND
+  # not group/world-writable is the load-bearing invariant.
+  local d u m
   for d in /etc/t2center /etc/tiny-dfr; do
     [ -e "$d" ] || continue
     u=$(stat -c '%u' "$d" 2>/dev/null)
@@ -24,6 +29,17 @@ dirs_root_owned() {
       echo "reject: $d is not root-owned (uid=$u) — fix ownership (chown root:root $d) before applying" >&2
       return 1
     fi
+    # of the guard: the old *2|*3|*6|*7 case
+    # matched only the LAST octal digit — a group-writable 775/757 slipped
+    # through. Check the group AND world digits explicitly (owner bits like
+    # 711 stay legal).
+    m=$(stat -c '%a' "$d" 2>/dev/null)
+    gw="${m: -2}"
+    case "$gw" in
+      *[2367]*)
+        echo "reject: $d mode $m is group/world-writable — chmod go-w $d before applying" >&2
+        return 1;;
+    esac
   done
   return 0
 }
@@ -387,6 +403,8 @@ JSONCHK
     install -d -m 755 /etc/tiny-dfr /etc/t2center
     systemctl daemon-reload >/dev/null 2>&1 || true
     systemctl enable "$SVC" >/dev/null 2>&1 || true
+    # applying a profile starting = explicit opt-in
+    rm -f /etc/t2center/user-disabled 2>/dev/null || true
     # state-truthful failure: the config IS installed
     # running daemon hot-reloads it; only the service restart failed
     systemctl reset-failed "$SVC" >/dev/null 2>&1 || true
@@ -405,6 +423,8 @@ JSONCHK
     [ -f "$CONF" ] || { echo "reject: no saved profile ($CONF missing) — use the Beleuchtung page first" >&2; exit 2; }
     config_schema_ok "$CONF" || { echo "reject: saved profile fails schema check ($CONF edited by hand?) — apply a valid profile in the Beleuchtung page" >&2; exit 2; }
     systemctl enable "$SVC" >/dev/null 2>&1 || true
+    # applying a profile starting = explicit opt-in
+    rm -f /etc/t2center/user-disabled 2>/dev/null || true
     # StartLimitBurst flap (10/300 s) start/restart
     # from the GUI stay dead for 5 minutes ("start request repeated too
     # quickly") with no self-heal. The verb IS user intent — clear first.
@@ -498,18 +518,28 @@ JSONCHK
       flock -w 10 8 || { echo "reject: touchbar writer lock busy — refusing to stop, nothing changed" >&2; exit 5; }
       LOCK_HELD=1
     fi
-    systemctl disable "$SVC" >/dev/null 2>&1 || true
+    # disable used to run BEFORE stop. A failed stop then
+    # left the established half opt-out: unit disabled, daemon still live
+    # regulating kernel params, restore skipped (exit 6) — and after any
+    # reboot the tuned kernel params stay forever with no daemon left to
+    # undo them. Same rule as the lock probe: no irreversible state
+    # change before the stop is VERIFIED.
     systemctl stop "$SVC" 2>/dev/null || true
     # "|| true" also ate a stop failure JobTimedOut
     # D-state daemon). The restore legs then rewrote kernel params the live
     # daemon still owned, rm -f'd the ONLY baseline backup, and reported
     # success — the daemon kept regulating while the GUI said off. Verify.
     if systemctl is-active --quiet "$SVC" 2>/dev/null; then
-      echo "error: daemon stop failed (unit still active) — no restore, backup kept" >&2
+      echo "error: daemon stop failed (unit still active) — no restore, nothing changed, backup kept" >&2
       exit 6
     fi
+    systemctl disable "$SVC" >/dev/null 2>&1 || true
     # structured state marker string-matching service=
     # fragile); any leg failing AFTER this still tells the app ambient is needed
+    # explicit opt-out marker — install.sh must not
+    # re-enable a daemon the user disabled on a machine that never had a
+    # profile written either.
+    : > /etc/t2center/user-disabled || echo "warning: could not write user-disabled marker — a later reinstall may re-enable the daemon" >&2
     echo "daemon_stopped=1"
     # kernel-restore FIRST — a failing tiny-dfr below
     # must not strand the bar on the daemon's aggressive timeouts
@@ -579,8 +609,12 @@ JSONCHK
       # clamp every other dim value to.
       case "$kd" in ""|*[!0-9]*) kd="" ;; esac
       case "$ki" in ""|*[!0-9]*) ki="" ;; esac
+      # ki is idle_timeout = dim_after+OFF_DELAY(30) which
+      # the daemon legitimately writes up to 3630 — a 3600 ceiling here
+      # refused the daemon's OWN baseline and stranded the kernel tuned
+      # after any crash between write and capture. Per-param ceilings.
       [ -n "$kd" ] && [ "$kd" -gt 3600 ] && kd=""
-      [ -n "$ki" ] && [ "$ki" -gt 3600 ] && ki=""
+      [ -n "$ki" ] && [ "$ki" -gt 3630 ] && ki=""
       if [ -z "$ka" ] || [ -z "$kd" ] || [ -z "$ki" ]; then
         # invalid backup used to skip the restore SILENTLY
         # skipping the restore silently while the verb reports
@@ -698,11 +732,40 @@ for ln, line in enumerate("\n".join(out).splitlines(), 1):
     # element lines are legitimate continuations and must not be rejected
     # as "not a key line"; an unterminated inline table still fails below.
     if st[0] == "{":
-        if not st.endswith("}"):
+        # of the PYREV: factory/touchbar
+        # spreads inline tables one-per-line ending in "}," — the bare
+        # endswith("}") check rejected the ENTIRE factory layout and made
+        # stop's touchbar revert fail by design. Strip the trailing comma.
+        if not st.rstrip(",").endswith("}"):
             sys.exit("line %d: unbalanced inline table" % ln)
         continue
-    if "=" not in st and st[0] not in ("]", "}", '"'):
+    # multi-line arrays continue with bare values
+    # ("100,", "1,") which have no "=" and no bracket — the old gate called
+    # them non-key lines and refused a legitimate revert (fail-safe
+    # direction, but a false failure on non-factory layouts).
+    if "=" not in st and st[0] not in ("]", "}", '"') and not st[0].isdigit():
         sys.exit("line %d: not a toml key line: %s" % (ln, st[:40]))
+    # parity: the daemon and both touchbar validators count
+    # UNESCAPED quotes outside inline comments; this fourth writer (the stop
+    # revert) had NO quote gate at all — a backup line cut mid-string or a
+    # hand-corrupted bak sailed through PYREV and got mv'd into tiny-dfr,
+    # which then failed to start with the bad bytes installed. Same
+    # escape/comment-aware rule; escaped and comment quotes stay legal.
+    q = 0
+    in_s = False
+    esc = False
+    for ch in st:
+        if esc:
+            esc = False
+        elif ch == "\\":
+            esc = True
+        elif ch == '"':
+            in_s = not in_s
+            q += 1
+        elif ch == "#" and not in_s:
+            break
+    if q % 2:
+        sys.exit("line %d: unbalanced quotes: %s" % (ln, st[:40]))
 tmp = f"{conf}.t2center.{os.getpid()}.stop.tmp" # PID-unique, concurrent stops cannot clobber each other
 # same O_NOFOLLOW|O_EXCL-class flags as the set path
 # predictable name opened with plain open() would follow a planted symlink.

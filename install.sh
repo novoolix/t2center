@@ -83,6 +83,18 @@ elif systemctl is-enabled --quiet t2center-backlightd 2>/dev/null; then
     # bring an enabled service back up, not leave it off until manual start.
     systemctl start t2center-backlightd \
         || echo "warning: t2center-backlightd start failed after reinstall" >&2
+elif systemctl is-enabled t2center-backlightd 2>/dev/null | grep -qx masked; then
+    # MASKED unit is an explicit operator opt-out
+    # (stronger than disabled). is-enabled --quiet reports non-zero for it,
+    # which used to fall into the enable branch and silently unmask+start.
+    echo "note: t2center-backlightd is masked — staying untouched (unmask manually to use it)" >&2
+elif [ -f /etc/t2center/user-disabled ]; then
+    # USER-DISABLED daemon must never be re-armed by
+    # upgrade — the opt-out would silently come back live. stop writes an
+    # explicit marker (profile presence alone cannot tell "never configured"
+    # from "configured then disabled"); set and start — both explicit
+    # opt-ins — remove it. Only a never-configured machine auto-enables.
+    echo "note: t2center-backlightd stays disabled — user opt-out marker present (apply a profile in the Beleuchtung page to re-enable)" >&2
 else
     # first install had NO enable branch at all
     # freshly installed unit stayed disabled+stopped until the user opened

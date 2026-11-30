@@ -18,7 +18,14 @@ valid_curve() {
 
 write_conf() {
   # args: low1 high1 curve1 full1 low2 high2 curve2 full2
-  if [ -f "$CONF" ]; then
+  # fan helper was the one writer pair without
+  # project symlink discipline on its target, and cp -a re-clobbered the
+  # pristine backup on every apply (TLP class).
+  if [ -L "$CONF" ]; then
+    echo "REFUSED: $CONF is a symlink" >&2
+    return 4
+  fi
+  if [ -f "$CONF" ] && [ ! -e "$CONF.t2center-bak" ]; then
     cp -a "$CONF" "$CONF.t2center-bak"
   fi
   cat > "$CONF" <<EOF
@@ -34,7 +41,18 @@ high_temp=$6
 speed_curve=$7
 always_full_speed=$8
 EOF
-  systemctl restart t2fanrd.service
+  # under set -e a failed restart used to abort AFTER
+  # new config was already written — the caller saw a bare exit and the
+  # fan ran with an unverified profile. Restore the previous file on
+  # restart failure so the reported failure matches the actual state.
+  if ! systemctl restart t2fanrd.service; then
+    if [ -f "$CONF.t2center-bak" ]; then
+      cp -a "$CONF.t2center-bak" "$CONF"
+      systemctl restart t2fanrd.service || true
+    fi
+    echo "error: t2fanrd restart failed — previous config restored" >&2
+    return 1
+  fi
   echo "APPLIED"
 }
 
