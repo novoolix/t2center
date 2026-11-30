@@ -602,3 +602,6 @@ hw-feat-fans = "Тахометри вентиляторів"
 hw-feat-touchid = "Touch ID"
 hw-feat-audio = "Аудіо-міст T2"
 hw-feat-trackpad = "Трекпад Force Touch"
+
+sp-tested-env = "Перевірене середовище"
+lig-config-corrupt = "Збережений профіль пошкоджений і не читається. Застосування перезапише його значеннями нижче."

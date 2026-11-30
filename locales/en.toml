@@ -600,3 +600,6 @@ hw-feat-fans = "Fan tachometers"
 hw-feat-touchid = "Touch ID"
 hw-feat-audio = "T2 bridge audio"
 hw-feat-trackpad = "Force Touch trackpad"
+
+sp-tested-env = "Tested environment"
+lig-config-corrupt = "The saved profile file is corrupt and cannot be read. Applying will overwrite it with the values below."

@@ -1,7 +1,7 @@
 #!/bin/bash
 # T2 Center — keyboard/touchbar auto-dim helper. Run via pkexec.
 # status         : service state + current config.json (or defaults)
-# set <src.json> : install config.json (world-readable tmp streamed by the app),
+# set <src.json> : install config.json (private 0600 tmp streamed by the app),
 #                  enable+restart t2center-backlightd
 # stop           : disable+stop the daemon, reset kernel autodim to defaults
 set -u
@@ -29,7 +29,12 @@ case "${1:-}" in
     echo "tb_idle_timeout=$(cat /sys/module/hid_appletb_kbd/parameters/idle_timeout 2>/dev/null)"
     # distinguish 'config absent' (bootstrap OK) from 'read/parse
     # failed' (data-loss hazard) — the app gates Apply only on the latter
-    if [ -f "$CONF" ]; then echo "---config---"; cat "$CONF"; else echo "config_absent=1"; fi
+    if [ -f "$CONF" ]; then
+      echo "config_present=1"
+      echo "---config---"; cat "$CONF"
+    else
+      echo "config_absent=1"
+    fi
     ;;
   set)
     SRC=${2:-}
@@ -150,17 +155,20 @@ JSONCHK
     # screen_off_blanks may have parked the touch BAR at 0 too
     # the daemon restores max_brightness when the feature is turned off at
     # runtime — stop must do the same or the bar stays dark forever
+    # already-stopped daemon leftover backup used
+    # to blast 100% into both LEDs — a user who dimmed via F-keys got flashed.
+    # Rule now: live daemon -> always hand back (it may have parked them);
+    # stopped daemon -> only when the node really sits at 0 (daemon-parked
+    # dark), never over a nonzero user level.
     if [ "$WAS_RUNNING" = active ] || [ -f /etc/t2center/tb-kernel.bak ]; then
-    TBB=/sys/class/backlight/appletb_backlight
-    if [ -f "$TBB/brightness" ] && [ -f "$TBB/max_brightness" ]; then
-      cat "$TBB/max_brightness" > "$TBB/brightness" 2>/dev/null || true
-    fi
-    # daemon may have parked the keyboard LED at 0
-    # daemon gone nothing relights it — hand full brightness back on stop
-    KBL=/sys/class/leds/:white:kbd_backlight
-    if [ -f "$KBL/brightness" ] && [ -f "$KBL/max_brightness" ]; then
-      cat "$KBL/max_brightness" > "$KBL/brightness" 2>/dev/null || true
-    fi
+    for NODE in /sys/class/backlight/appletb_backlight /sys/class/leds/:white:kbd_backlight; do
+      if [ -f "$NODE/brightness" ] && [ -f "$NODE/max_brightness" ]; then
+        CURB=$(cat "$NODE/brightness" 2>/dev/null)
+        if [ "$WAS_RUNNING" = active ] || [ "${CURB:-0}" = 0 ]; then
+          cat "$NODE/max_brightness" > "$NODE/brightness" 2>/dev/null || true
+        fi
+      fi
+    done
     fi
     KBAK=/etc/t2center/tb-kernel.bak
     if [ -f "$KBAK" ]; then
@@ -188,7 +196,9 @@ JSONCHK
     fi
     TBCONF=/etc/tiny-dfr/config.toml
     if [ -f "$TBCONF.t2center-daemon-bak" ]; then
-      install -d /run/t2center && exec 8>/run/t2center/tinydfr.lock
+      install -d /run/t2center
+      [ -e /run/t2center/tinydfr.lock ] || install -m 600 /dev/null /run/t2center/tinydfr.lock
+      exec 8>/run/t2center/tinydfr.lock
       flock -w 10 8 || { echo "reject: tiny-dfr writer lock busy" >&2; exit 5; }
       # revert ONLY the two keys the daemon owns; user layout edits made after
       # backup stay intact whole-file mv

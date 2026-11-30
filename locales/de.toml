@@ -600,3 +600,6 @@ hw-feat-fans = "Lüfter-Tachos"
 hw-feat-touchid = "Touch ID"
 hw-feat-audio = "T2-Brücken-Audio"
 hw-feat-trackpad = "Force-Touch-Touchpad"
+
+sp-tested-env = "Getestete Umgebung"
+lig-config-corrupt = "Die gespeicherte Profildatei ist unlesbar. Anwenden überschreibt sie mit den Werten unten."

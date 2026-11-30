@@ -602,3 +602,6 @@ hw-feat-fans = "Fan takometreleri"
 hw-feat-touchid = "Touch ID"
 hw-feat-audio = "T2 köprü sesi"
 hw-feat-trackpad = "Force Touch touchpad"
+
+sp-tested-env = "Test edilen ortam"
+lig-config-corrupt = "Kayıtlı profil dosyası bozuk ve okunamıyor. Uygulama, aşağıdaki değerlerle üzerine yazacak."

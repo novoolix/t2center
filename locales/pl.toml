@@ -602,3 +602,6 @@ hw-feat-fans = "Tachometry wentylatorów"
 hw-feat-touchid = "Touch ID"
 hw-feat-audio = "Audio bridge T2"
 hw-feat-trackpad = "Touchpad Force Touch"
+
+sp-tested-env = "Testowane środowisko"
+lig-config-corrupt = "Zapisany profil jest uszkodzony i nieczytelny. Zastosowanie nadpisze go wartościami poniżej."

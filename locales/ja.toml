@@ -602,3 +602,6 @@ hw-feat-fans = "ファンタコメータ"
 hw-feat-touchid = "Touch ID"
 hw-feat-audio = "T2ブリッジオーディオ"
 hw-feat-trackpad = "Force Touchトラックパッド"
+
+sp-tested-env = "検証済み環境"
+lig-config-corrupt = "保存されたプロファイルファイルは壊れており読み込めません。適用すると下の値で上書きされます。"

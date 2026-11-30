@@ -15,6 +15,14 @@ pub struct AppConfig {
     pub log_level: String,
     /// Check GitHub VERSION file for a newer release at startup (default off).
     pub update_on_start: bool,
+    /// GNOME ambient state captured when the lighting feature
+    /// FIRST took over; Disable hands THIS back instead of forcing ON.
+    #[serde(default = "default_ambient_pref")]
+    pub ambient_user_pref: bool,
+}
+
+fn default_ambient_pref() -> bool {
+    true
 }
 
 impl AppConfig {
@@ -82,6 +90,7 @@ mod tests {
             language: "de".into(),
             log_level: "verbose".into(),
             update_on_start: true,
+            ambient_user_pref: true,
         };
         let s = serde_json::to_string(&c).unwrap();
         let d: AppConfig = serde_json::from_str(&s).unwrap();
@@ -96,5 +105,8 @@ mod tests {
         let d: AppConfig = serde_json::from_str("{}").unwrap();
         assert_eq!(d.log_level, "");
         assert_eq!(d.theme, "");
+        // pref MUST default to true (GNOME default) or
+        // old config.json silently loses the ambient-restore information
+        assert!(d.ambient_user_pref);
     }
 }

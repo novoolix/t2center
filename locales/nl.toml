@@ -602,3 +602,6 @@ hw-feat-fans = "Ventilator-toerentellers"
 hw-feat-touchid = "Touch ID"
 hw-feat-audio = "T2-bridge-audio"
 hw-feat-trackpad = "Force Touch trackpad"
+
+sp-tested-env = "Geteste omgeving"
+lig-config-corrupt = "Het opgeslagen profiel is beschadigd en onleesbaar. Toepassen overschrijft het met de onderstaande waarden."

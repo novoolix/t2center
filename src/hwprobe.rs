@@ -232,7 +232,11 @@ fn detect() -> Hw {
             Feature::TouchBar,
             usb.contains(&"8302".to_string()) || Path::new("/sys/class/backlight/appletb_backlight").exists(),
         ),
-        (Feature::KbdBacklight, kbd_backlight_present()),
+        // LED class is driver STATE; a session starting before
+        // enumeration hid the lighting page for good (OnceLock cache). Every
+        // T2 MacBook has a keyboard backlight: OR the hardware fact.
+        (Feature::KbdBacklight, kbd_backlight_present()
+            || (product.starts_with("MacBook") && usb.contains(&"0340".to_string()))),
         (Feature::AlsSensor, als_present()),
         (Feature::Dgpu, dgpu_present()),
         (Feature::Fans, fan_count() > 0),

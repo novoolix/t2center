@@ -103,10 +103,20 @@ pub fn load_config(path: &str) -> Config {
 /// complete one lands the mtime poll can read
 /// helper's non-atomic write window).
 pub fn reload_config(path: &str, cur: &Config) -> Config {
+    // boot wait-loop demands BOTH profile objects
+    // raw JSON; hot reload used to accept {} / {"ac":{...}} and serde filled
+    // the gap with aggressive Config::default() — same hole, one tick later.
+    // Anything incomplete keeps the last known good config.
     match std::fs::read_to_string(path) {
-        Ok(s) => serde_json::from_str(&s)
+        Ok(s) => serde_json::from_str::<serde_json::Value>(&s)
+            .ok()
+            .filter(|v| {
+                v.get("ac").and_then(|a| a.as_object()).is_some()
+                    && v.get("battery").and_then(|a| a.as_object()).is_some()
+            })
+            .and_then(|v| serde_json::from_value::<Config>(v).ok())
             .map(clamp)
-            .unwrap_or_else(|_| cur.clone()),
+            .unwrap_or_else(|| cur.clone()),
         Err(_) => cur.clone(),
     }
 }
@@ -348,14 +358,16 @@ fn ac_source() -> &'static str {
     })
 }
 
-fn ac_online(last: &mut bool) -> bool {
+fn ac_online(last: &mut Option<bool>) -> bool {
     match std::fs::read_to_string(ac_source()).ok().and_then(|s| s.trim().parse::<i64>().ok()) {
         Some(v) => {
-            *last = v == 1;
-            *last
+            *last = Some(v == 1);
+            v == 1
         }
-        // I2C transient must not flip the active profile
-        None => *last,
+        // I2C transient must not flip the active profile.
+        // unknown state falls back to AC but STAYS unknown, so
+        // next tick retries instead of pinning the guess for the session.
+        None => last.unwrap_or(true),
     }
 }
 
@@ -578,7 +590,9 @@ fn set_kbd_led(v: u32) {
         }
         // ramp gently (max ~0.3 s) so changes are not a hard flicker;
         // bounded: a wedged/locked LED must not spin the loop
-        let step = 1500u32;
+        // halve dwell and double step — the ramp stays smooth
+        // but the worst-case block of the 100 ms control loop drops to 100 ms
+        let step = 3000u32;
         let mut x = cur;
         let mut steps = 0u32;
         while x != v && steps < 20 {
@@ -587,7 +601,7 @@ fn set_kbd_led(v: u32) {
             x = if x < v { x + d } else { x - d };
             write_sys(P, &x.to_string());
             // 30 ms x 20 stalled key-wake ~0.6 s in the loop
-            std::thread::sleep(std::time::Duration::from_millis(10));
+            std::thread::sleep(std::time::Duration::from_millis(5));
             // mirror set_gmux's early abort — a wedged
             // LED burned all 20 steps (~200 ms) at every phase change
             if steps == 3 && read_sys(P).map(|x| x as u32).unwrap_or(cur) == cur {
@@ -687,16 +701,34 @@ pub fn parse_tiny_value(v: &str) -> Option<u32> {
 /// (ActiveBrightness, AdaptiveBrightness) as the file REALLY holds;
 /// None when the file or a key is unreadable.
 fn current_tiny_state() -> Option<(u32, bool)> {
-    let s = std::fs::read_to_string("/etc/tiny-dfr/config.toml").ok()?;
+    tiny_state_in(&std::fs::read_to_string("/etc/tiny-dfr/config.toml").ok()?)
+}
+
+/// parse only TOP-LEVEL keys — exactly the scope the writer
+/// (apply_tb_level) and the stop-PYREV operate on. A layout section carrying
+/// the same key names must never masquerade as the daemon's state.
+pub fn tiny_state_in(s: &str) -> Option<(u32, bool)> {
     let mut ab: Option<u32> = None;
     let mut ad: Option<bool> = None;
+    // WRITE side (apply_tb_level, PYREV) only ever touches
+    // TOP-LEVEL keys; a layout section carrying the same key names used to
+    // be read here as if it were the daemon's state -> silent no-apply or
+    // phantom adaptive mode. Read only where we write.
+    let mut in_section = false;
     for line in s.lines() {
         // section headers like [layout] carry no '=': skip, don't abort
+        if line.trim_start().starts_with('[') {
+            in_section = true;
+            continue;
+        }
         let val = match line.split_once('=') {
             Some((_, v)) => v,
             None => continue,
         };
         let key = line.trim().split('=').next().unwrap_or("").trim().to_string();
+        if in_section {
+            continue;
+        }
         if key == "ActiveBrightness" {
             ab = parse_tiny_value(val);
         } else if key == "AdaptiveBrightness" {
@@ -734,11 +766,19 @@ fn tb_lock() -> Option<std::fs::File> {
     // root-owned dir — /run/lock is world-writable, so any
     // local user could hold an advisory lock there forever (helper DoS)
     let _ = std::fs::create_dir_all("/run/t2center");
+    // lock FILE was still world-openable 0644 via shell
+    // redirect), so any user could hold LOCK_EX and DoS both writers. Create
+    // it root-only; tighten an existing one on every daemon start.
+    use std::os::unix::fs::{OpenOptionsExt, PermissionsExt};
     let l = std::fs::OpenOptions::new()
         .create(true)
         .write(true)
+        .mode(0o600)
         .open("/run/t2center/tinydfr.lock")
         .ok()?;
+    // mode(0o600) only applies at CREATION; a pre-existing 0644 lock from an
+    // older install must be tightened too
+    let _ = l.set_permissions(std::fs::Permissions::from_mode(0o600));
     // LOCK_EX blocked the 100 ms control loop INDEFINITELY if
     // helper wedged. Non-blocking: busy -> skip this tick, helper wins.
     if unsafe { libc::flock(l.as_raw_fd(), libc::LOCK_EX | libc::LOCK_NB) } != 0 {
@@ -933,8 +973,12 @@ pub fn run() {
         max_cache: 0,
     };
     let mut tb_blank: Option<bool> = None;
-    // remember last good AC state; boot default = AC
-    let mut ac_last = true;
+    let mut tb_bak = std::path::Path::new("/etc/t2center/tb-kernel.bak").exists();
+    let mut tb_try = std::time::Instant::now();
+    // AC state is UNKNOWN until proven by a read. Boot default
+    // AC + fail-open on a transient read meant battery users ran the AC
+    // profile for the whole session when I2C was not ready at first read.
+    let mut ac_last: Option<bool> = None;
     let mut last_als = std::time::Instant::now();
     let mut als_samples: Vec<i64> = Vec::new();
 
@@ -957,6 +1001,16 @@ pub fn run() {
         // keyboard enumeration used to pin wrong percentages all session)
         if KBD_HW_MAX.load(std::sync::atomic::Ordering::Relaxed) == 0 {
             init_kbd_hw_max();
+        }
+        // same boot race applies to the touch-bar baseline
+        // module may enumerate AFTER daemon start. Retry until captured
+        // (capture_tb_baseline is a no-op once the backup file exists).
+        if !tb_bak {
+            if tb_try.elapsed().as_secs() >= 10 {
+                capture_tb_baseline();
+                tb_try = std::time::Instant::now();
+                tb_bak = std::path::Path::new("/etc/t2center/tb-kernel.bak").exists();
+            }
         }
         let mut prof = if ac_online(&mut ac_last) { cfg.ac } else { cfg.battery };
         // mixed als_display left GNOME ambient AND the daemon
@@ -1151,6 +1205,40 @@ mod tests {
         assert_eq!(kept.ac.dim_after, 0);
         assert_eq!(kept.ac.kbd_max, 5);
         let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    #[test]
+    fn reload_rejects_incomplete_profile_json() {
+        // } or {"ac":{...}} is VALID json and serde would fill
+        // the missing side with the aggressive Config::default(). The hot
+        // reload must apply the same "both profile objects present" gate as
+        // the boot wait-loop, keeping the last known good config.
+        let dir = std::env::temp_dir().join(format!("t2c-reload2-{}", std::process::id()));
+        let _ = std::fs::create_dir_all(&dir);
+        let f = dir.join("backlight.json");
+        std::fs::write(
+            &f,
+            "{\"ac\":{\"dim_after\":0,\"link_kbd\":true,\"als\":true,\"kbd_max\":5,\"tb_max\":90,\"screen_off_blanks\":false,\"als_display\":false,\"disp_cap\":80,\"disp_floor\":20,\"night_cap\":40,\"night_from\":22,\"night_to\":7},\"battery\":{\"dim_after\":0,\"link_kbd\":true,\"als\":false,\"kbd_max\":7,\"tb_max\":60,\"screen_off_blanks\":false,\"als_display\":false,\"disp_cap\":70,\"disp_floor\":20,\"night_cap\":40,\"night_from\":22,\"night_to\":7}}",
+        )
+        .unwrap();
+        let good = reload_config(f.to_str().unwrap(), &Config::default());
+        std::fs::write(&f, "{}").unwrap();
+        let kept = reload_config(f.to_str().unwrap(), &good);
+        assert_eq!(kept.ac.kbd_max, 5);
+        std::fs::write(&f, "{\"ac\":{\"kbd_max\":42}}").unwrap();
+        let kept2 = reload_config(f.to_str().unwrap(), &good);
+        assert_eq!(kept2.ac.kbd_max, 5, "incomplete json must not replace the good profile");
+        let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    #[test]
+    fn tiny_state_ignores_section_keys() {
+        // identical keys inside a layout section used to be read
+        // the daemon's state -> apply short-circuits on the wrong value.
+        let s = "AdaptiveBrightness = false\nActiveBrightness = 100\n\n[PrimaryLayerKeys]\nAdaptiveBrightness = true\nActiveBrightness = 999\n";
+        assert_eq!(tiny_state_in(s), Some((100, false)));
+        // real config shape: keys top-level, layout below
+        assert_eq!(tiny_state_in("ActiveBrightness = 128 # bar level\nAdaptiveBrightness = false\n[PrimaryLayerKeys]\nIcon = \"search\"\n"), Some((128, false)));
     }
 
     #[test]

@@ -57,6 +57,26 @@ fn set_gnome_ambient(enable: bool) -> bool {
     ok
 }
 
+/// current GNOME ambient state; None if gsettings/schema unavailable
+fn gnome_ambient_get() -> Option<bool> {
+    let o = std::process::Command::new("/usr/bin/gsettings")
+        .args([
+            "get",
+            "org.gnome.settings-daemon.plugins.power",
+            "ambient-enabled",
+        ])
+        .output()
+        .ok()?;
+    if !o.status.success() {
+        return None;
+    }
+    match String::from_utf8_lossy(&o.stdout).trim() {
+        "true" => Some(true),
+        "false" => Some(false),
+        _ => None,
+    }
+}
+
 /// parse helper `status` output: kv lines + optional trailing config JSON
 fn read_status() -> (Vec<(String, String)>, Option<(Profile, Profile)>) {
     let res = privexec::run_plain("t2center-backlight-apply.sh", &["status"]);
@@ -310,7 +330,12 @@ pub fn build(state: &Rc<AppState>) -> gtk::Widget {
     // absent config must stay bootstrappable (set creates it)
     // only an unparseable EXISTING config gates Apply
     let config_absent = kv.iter().any(|(k, _)| k == "config_absent");
-    let status_readable = profs.is_some() || config_absent;
+    // config PRESENT but unparseable used to leave Apply dead
+    // forever with no recovery path. The data is already unusable — let the
+    // user overwrite it, but SAY so (subtitle swap below).
+    let corrupt_config = kv.iter().any(|(k, _)| k == "config_present") && profs.is_none();
+    let status_readable = profs.is_some() || config_absent || corrupt_config;
+    let svc_was_enabled = kv.iter().any(|(k, v)| k == "enabled" && v == "enabled");
     let (ac, batt) = profs.unwrap_or((default_profile(), default_profile()));
 
     // service status row
@@ -370,6 +395,9 @@ pub fn build(state: &Rc<AppState>) -> gtk::Widget {
     // apply / disable
     let g_ap = adw::PreferencesGroup::builder().title(tr("lig-actions-group")).build();
     let r_ap = adw::ActionRow::builder().title(tr("lig-apply")).subtitle(tr("lig-apply-body")).build();
+    if corrupt_config {
+        r_ap.set_subtitle(&tr("lig-config-corrupt"));
+    }
     let b_ap = gtk::Button::builder().label(tr("lig-apply-btn")).valign(gtk::Align::Center).build();
     b_ap.add_css_class("suggested-action");
     if !status_readable {
@@ -394,6 +422,16 @@ pub fn build(state: &Rc<AppState>) -> gtk::Widget {
             if res.ok {
                 // T2 owns display ALS -> GNOME ambient must step aside; only
                 // flip AFTER the privileged apply succeeded (cancel-safe)
+                // remember the USER's ambient state exactly once
+                // at the first takeover (feature was off before this Apply).
+                // Disable later restores THAT, never a forced ON.
+                if !svc_was_enabled {
+                    if let Some(cur) = gnome_ambient_get() {
+                        let mut ac = st2.config.borrow_mut();
+                        ac.ambient_user_pref = cur;
+                        let _ = ac.save();
+                    }
+                }
                 // daemon only regulates the ACTIVE
                 // profile; disabling GNOME ambient on an OR of both profiles
                 // left the other profile with NO auto-brightness. Only take
@@ -432,7 +470,10 @@ pub fn build(state: &Rc<AppState>) -> gtk::Widget {
         b_off.connect_clicked(move |_| {
             let res = privexec::run_helper("t2center-backlight-apply.sh", &["stop"]);
             if res.ok {
-                let _ = set_gnome_ambient(true);
+                // hand back what the user actually had before
+                // feature took over, not a forced ON
+                let pref = st2.config.borrow().ambient_user_pref;
+                let _ = set_gnome_ambient(pref);
                 st2.toast(&tr("lig-disabled"));
                 st2.rebuild_ui();
             } else {
@@ -440,7 +481,8 @@ pub fn build(state: &Rc<AppState>) -> gtk::Widget {
                 // leg may fail AFTER the daemon
                 // stopped — then GNOME ambient must still step back in
                 if res.stdout.contains("daemon_stopped=1") {
-                    let _ = set_gnome_ambient(true);
+                    let pref = st2.config.borrow().ambient_user_pref;
+                    let _ = set_gnome_ambient(pref);
                     st2.rebuild_ui();
                 }
                 st2.toast(&format!("{}: {}", tr("pw-apply-failed"), detail));

@@ -39,8 +39,12 @@ pub fn is_update(cur: &str, latest: &str) -> Option<bool> {
 /// fetch the VERSION file (curl, 4 s cap); None on any network/parse failure
 pub fn fetch_latest() -> Option<String> {
     // absolute path: no PATH search in a GUI-launched process
+    // no signature/pin for the bare VERSION file
+    // DELIBERATE decision: the value only ever feeds a toast, never an
+    // auto-download or executed code. If that ever changes, pin + sign HERE.
+    // --max-filesize caps a hostile mirror's payload (VERSION is <100 B).
     let out = Command::new("/usr/bin/curl")
-        .args(["-fsSL", "--max-time", "4", VERSION_URL])
+        .args(["-fsSL", "--max-time", "4", "--max-filesize", "4096", VERSION_URL])
         .output()
         .ok()?;
     if !out.status.success() {

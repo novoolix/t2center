@@ -602,3 +602,6 @@ hw-feat-fans = "पंखा टैकोमीटर"
 hw-feat-touchid = "Touch ID"
 hw-feat-audio = "T2 ब्रिज ऑडियो"
 hw-feat-trackpad = "Force Touch ट्रैकपैड"
+
+sp-tested-env = "परीक्षित वातावरण"
+lig-config-corrupt = "सहेजी गई प्रोफ़ाइल फ़ाइल भ्रष्ट है और पढ़ी नहीं जा सकती। लागू करने पर इसे नीचे दिए मानों से अधिलेखित कर दिया जाएगा।"

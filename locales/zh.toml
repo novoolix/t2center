@@ -602,3 +602,6 @@ hw-feat-fans = "风扇转速计"
 hw-feat-touchid = "Touch ID"
 hw-feat-audio = "T2 桥接音频"
 hw-feat-trackpad = "Force Touch 触控板"
+
+sp-tested-env = "已测试环境"
+lig-config-corrupt = "保存的配置文件已损坏且无法读取。应用后将用下方值覆盖它。"

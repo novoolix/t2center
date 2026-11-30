@@ -602,3 +602,6 @@ hw-feat-fans = "عدادات المراوح"
 hw-feat-touchid = "Touch ID"
 hw-feat-audio = "صوت جسر T2"
 hw-feat-trackpad = "لوحة تتبع Force Touch"
+
+sp-tested-env = "بيئة مُختبرة"
+lig-config-corrupt = "ملف الملف الشخصي المحفوظ تالف ولا يمكن قراءته. سيؤدي التطبيق إلى استبداله بالقيم أدناه."

@@ -602,3 +602,6 @@ hw-feat-fans = "Tachymètres de ventilateurs"
 hw-feat-touchid = "Touch ID"
 hw-feat-audio = "Audio pont T2"
 hw-feat-trackpad = "Trackpad Force Touch"
+
+sp-tested-env = "Environnement testé"
+lig-config-corrupt = "Le profil enregistré est corrompu et illisible. Appliquer le remplacera par les valeurs ci-dessous."

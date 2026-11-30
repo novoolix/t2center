@@ -363,6 +363,7 @@ pub fn build(state: &Rc<AppState>) -> gtk::Widget {
             if comp.fix.is_some() {
                 // User-level fix: no pkexec, no root — apply directly.
                 apply_component(&st, &comp);
+                crate::app::spawn_setup_check(st.clone());
                 rf();
                 return;
             }
@@ -371,6 +372,7 @@ pub fn build(state: &Rc<AppState>) -> gtk::Widget {
             let c2 = comp;
             show_confirm(&st, "setup-confirm-title", "setup-confirm-body", move || {
                 apply_component(&st2, &c2);
+                crate::app::spawn_setup_check(st2.clone());
             });
             rf2();
         });
@@ -402,6 +404,8 @@ pub fn build(state: &Rc<AppState>) -> gtk::Widget {
                     for c in &pending {
                         apply_component(&st2, c);
                     }
+                    // exactly ONE re-check after the whole batch
+                    crate::app::spawn_setup_check(st2.clone());
                 },
             );
             rf();
@@ -438,11 +442,10 @@ pub fn build(state: &Rc<AppState>) -> gtk::Widget {
 /// every call goes through the pkexec allowlist helper behind a confirm.
 fn apply_component(st: &Rc<AppState>, c: &Component) -> bool {
     let done = run_apply_component(st, c);
-    // one-shot auto check left the sidebar red/green stale
-    // until restart — re-evaluate right after any apply.
-    // off the UI thread any_missing spawns ~10 probes
-    // held dpkg lock freezes the whole window for seconds)
-    crate::app::spawn_setup_check(st.clone());
+    // re-check spawn moved to the CALLERS — Fix-all used
+    // launch one ~10-probe storm per component right after the heavy
+    // installs, all guaranteed to return the same result.
+    let _ = st;
     done
 }
 

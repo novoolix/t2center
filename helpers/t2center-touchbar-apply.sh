@@ -98,7 +98,9 @@ with os.fdopen(fd, "wb") as f:
 TOMCHK
     # lock FIRST, backup INSIDE it — before the lock the daemon can
     # rewrite the file and the backup would not match what mv replaces
-    install -d /run/t2center && exec 8>/run/t2center/tinydfr.lock
+    install -d /run/t2center
+    [ -e /run/t2center/tinydfr.lock ] || install -m 600 /dev/null /run/t2center/tinydfr.lock
+    exec 8>/run/t2center/tinydfr.lock
     flock -w 10 8 || { echo "reject: tiny-dfr writer lock busy" >&2; exit 5; }
     [ -f "$CONF" ] && cp "$CONF" "$CONF.t2center-bak"
     chmod 644 "$TTMP" && mv -f "$TTMP" "$CONF" || { rm -f "$TTMP"; echo "install failed" >&2; exit 1; }
@@ -115,7 +117,9 @@ TOMCHK
     FACTORY=/usr/local/lib/t2center/factory/touchbar.toml
     [ -f "$FACTORY" ] || FACTORY=/usr/share/tiny-dfr/config.toml
     [ -f "$FACTORY" ] || { echo "factory config missing" >&2; exit 4; }
-    install -d /run/t2center && exec 8>/run/t2center/tinydfr.lock
+    install -d /run/t2center
+    [ -e /run/t2center/tinydfr.lock ] || install -m 600 /dev/null /run/t2center/tinydfr.lock
+    exec 8>/run/t2center/tinydfr.lock
     flock -w 10 8 || { echo "reject: tiny-dfr writer lock busy" >&2; exit 5; }
     [ -f "$CONF" ] && cp "$CONF" "$CONF.t2center-bak"
     install -m 644 "$FACTORY" "$CONF.$$.t2center.tmp" && mv -f "$CONF.$$.t2center.tmp" "$CONF" || { rm -f "$CONF.$$.t2center.tmp"; echo "reject: factory install failed" >&2; exit 1; }

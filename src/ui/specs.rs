@@ -395,4 +395,20 @@ mod tests {
         }
         assert!(!ram_total().is_empty());
     }
+
+    #[test]
+    fn every_gather_row_key_has_en_locale() {
+        // "sp-tested-env" rendered as a raw key in the Specs
+        // page because NO locale defined it. locales_are_key_complete only
+        // cross-checks locales against en.toml — code keys were unchecked.
+        let en = std::fs::read_to_string(concat!(
+            env!("CARGO_MANIFEST_DIR"),
+            "/locales/en.toml"
+        ))
+        .expect("locales/en.toml readable");
+        for (key, _, body) in gather() {
+            assert!(en.contains(&format!("{key} =")), "missing en locale key {key}");
+            assert!(en.contains(&format!("{body} =")), "missing en locale body {body}");
+        }
+    }
 }
