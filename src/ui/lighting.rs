@@ -122,6 +122,12 @@ struct Cap {
     // preserve an off-TIMES dim_after until the user touches the dd
     raw_dim: u64,
     dd_touched: Rc<std::cell::Cell<bool>>,
+    // page has NO widgets for the ALS curve
+    // snapshot() used to rebuild from default_profile() and wiped a curve the
+    // user tuned directly in /etc/t2center/backlight.json on every Apply.
+    als_dark: i64,
+    als_mid: i64,
+    als_full: i64,
 }
 
 impl Cap {
@@ -129,6 +135,10 @@ impl Cap {
         // every field is read from the widgets — the old
         // RefCell<Profile> base was dead weight that only looked meaningful
         let mut p = default_profile();
+        // carry the calibration this page cannot edit (see Cap fields)
+        p.als_dark = self.als_dark;
+        p.als_mid = self.als_mid;
+        p.als_full = self.als_full;
         p.dim_after = if self.sw_dim.is_active() {
             if !self.dd_touched.get() && !TIMES.iter().any(|(v, _)| *v == self.raw_dim) {
                 self.raw_dim
@@ -138,6 +148,15 @@ impl Cap {
         } else {
             0
         };
+        // switch ON but dropdown "Nie" (0) applied dim_after=0
+        // the switch promised dimming the profile would never deliver. The
+        // switch is the intent: an active switch with a never-selection gets
+        // the factory default (60 s) instead of silently never-dimming.
+        // dd_touched-on-open claim: — selected_notify only
+        // fires on an ACTUAL selection change, opening does not set it.)
+        if self.sw_dim.is_active() && p.dim_after == 0 {
+            p.dim_after = 60;
+        }
         p.link_kbd = self.sw_kbd.is_active();
         p.screen_off_blanks = self.sw_screen.is_active();
         p.als = self.sw_als.is_active();
@@ -265,6 +284,9 @@ fn profile_group(title_key: &str, body_key: &str, p: Profile) -> (adw::Preferenc
             dd_nto: dnt,
             raw_dim: p.dim_after,
             dd_touched,
+            als_dark: p.als_dark,
+            als_mid: p.als_mid,
+            als_full: p.als_full,
         },
     )
 }
@@ -419,6 +441,23 @@ pub fn build(state: &Rc<AppState>) -> gtk::Widget {
                     return;
                 }
             };
+            // capture the USER's GNOME ambient BEFORE
+            // apply — the on-disk config read below would already carry the
+            // NEW profile (a disabling apply wrote als_display=false into
+            // it), which read as "no takeover", skipped the capture and
+            // lost the pref. Page-build ac/batt are the LIVE pre-apply
+            // profile; the service state is queried now. Same race window
+            // as the old working page-build capture, one step earlier.
+            let pre_takeover = ac.als_display && batt.als_display && running;
+            if !pre_takeover {
+                if let Some(cur) = gnome_ambient_get() {
+                    let mut acf = st2.config.borrow_mut();
+                    if acf.ambient_user_pref != cur {
+                        acf.ambient_user_pref = cur;
+                        let _ = acf.save();
+                    }
+                }
+            }
             let res = privexec::run_helper("t2center-backlight-apply.sh", &["set", tmp.to_str().unwrap_or("")]);
             let _ = std::fs::remove_file(&tmp);
             if res.ok {
@@ -431,26 +470,39 @@ pub fn build(state: &Rc<AppState>) -> gtk::Widget {
                 // Capture on EVERY successful Apply: the current gsettings
                 // value is what the user lived with before this takeover,
                 // including deliberate manual toggles between Applies.
-                if let Some(cur) = gnome_ambient_get() {
-                    let mut ac = st2.config.borrow_mut();
-                    if ac.ambient_user_pref != cur {
-                        ac.ambient_user_pref = cur;
-                        let _ = ac.save();
-                    }
-                }
+                // capturing on EVERY apply self-poisoned
+                // pref — after a takeover apply gsettings reads false (we
+                // wrote it), so the next apply stored pref=false and Disable
+                // later handed back OFF. Only capture when the CURRENT live
+                // ambient state is user-controlled: the daemon is stopped,
+                // or the previously LIVE config (the `ac`/`batt` this page
+                // was built from) was not a full ALS takeover.
+                // pref capture now runs
+                // BEFORE the privileged apply (pre_takeover above) — an
+                // after-the-rename config read sees the NEW profile and
+                // re-opens the poisoning hole for disabling applies.
                 // daemon only regulates the ACTIVE
                 // profile; disabling GNOME ambient on an OR of both profiles
                 // left the other profile with NO auto-brightness. Only take
                 // over when BOTH profiles want ALS display.
-                let ambient_ok =
-                    set_gnome_ambient(!(cfg.ac.als_display && cfg.battery.als_display));
+                // NOT taking over must restore the USER's
+                // stored preference, never force ON — the old `!(both)` wrote
+                // ambient-enabled=true even for a user who had it off
+                // (default=true masquerading as a restore target).
+                let take_over = cfg.ac.als_display && cfg.battery.als_display;
+                let ambient_target = if take_over {
+                    false
+                } else {
+                    st2.config.borrow().ambient_user_pref
+                };
+                let ambient_ok = set_gnome_ambient(ambient_target);
                 if cfg.ac.als_display != cfg.battery.als_display {
                     st2.toast(&tr("lig-ambient-mixed"));
                 }
                 // GUI has no stderr — show the failed ambient flip
                 if ambient_ok {
                     st2.toast(&tr("lig-applied"));
-                } else if cfg.ac.als_display && cfg.battery.als_display {
+                } else if take_over {
                     // apply succeeded but GNOME ambient stayed
                     // -> TWO controllers fight over the panel; a bare
                     // "⚠ gsettings" hides that the daemon is now live

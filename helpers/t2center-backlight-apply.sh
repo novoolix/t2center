@@ -11,6 +11,98 @@ PATH=/usr/sbin:/usr/bin:/sbin:/bin
 CONF=/etc/t2center/backlight.json
 SVC=t2center-backlightd
 
+# config_schema_ok must
+# accept EXACTLY the profile set that `set`'s JSONCHK accepts and the daemon's
+# serde can parse. The old 3-field gate let start/restart/repair report
+# "STARTED service=active" while the daemon sat in the boot wait-loop forever
+# (link_kbd:"yes" or dim_after:999999 pass serde-shape but not serde).
+# KEEP IN SYNC with the JSONCHK block below (types for optional fields only
+# when present: the daemon fills serde defaults for missing ones).
+config_schema_ok() {
+  python3 -I -c '
+import json,sys
+try:
+    cfg=json.load(open(sys.argv[1]))
+except Exception:
+    sys.exit(1)
+if not isinstance(cfg,dict):
+    sys.exit(1)
+for side in ("ac","battery"):
+    p=cfg.get(side)
+    if not isinstance(p,dict):
+        sys.exit(1)
+    for k in ("dim_after","kbd_max","tb_max"):
+        v=p.get(k)
+        if isinstance(v,bool) or not isinstance(v,int) or v<0:
+            sys.exit(1)
+    # link_kbd/als are serde-REQUIRED in the daemon — a profile
+    # missing them must fail here, not sit in the boot wait-loop.
+    for k in ("link_kbd","als"):
+        if not isinstance(p.get(k),bool):
+            sys.exit(1)
+    for k in ("dim_after","kbd_max","tb_max","disp_cap","disp_floor",
+              "night_cap","night_from","night_to","als_dark","als_mid","als_full"):
+        v=p.get(k,0)
+        if isinstance(v,bool) or not isinstance(v,int) or v<0:
+            sys.exit(1)
+    for k in ("link_kbd","als","screen_off_blanks","als_display"):
+        if not isinstance(p.get(k,False),bool):
+            sys.exit(1)
+    for k,hi in (("kbd_max",100),("tb_max",255),("dim_after",3600),
+                 ("disp_cap",100),("disp_floor",50),("night_cap",100),
+                 ("night_from",23),("night_to",23)):
+        if p.get(k,0)>hi:
+            sys.exit(1)
+    if p.get("disp_cap",100)<20:
+        sys.exit(1)
+sys.exit(0)
+' "$1" 2>/dev/null
+}
+
+# hand back a parked LED to the CONFIGURED profile level
+# (kbd_max % of max for the keyboard, tb_max clamped to max for the bar),
+# never the raw hardware max. $1 = sysfs node; fails if config unreadable.
+profile_level() {
+  python3 -I -c '
+import json,sys,os
+node=sys.argv[1]
+try:
+    mx=int(open(node+"/max_brightness").read().strip())
+    cfg=json.load(open("/etc/t2center/backlight.json"))
+    # pick the profile that was ACTUALLY live
+    # source lookup as the daemon (macsmc-ac first, then any online node).
+    side="ac"
+    ps="/sys/class/power_supply"
+    def online(p):
+        try:
+            return open(p).read().strip() != "0"
+        except OSError:
+            return None
+    det=None
+    if os.path.exists(ps+"/macsmc-ac/online"):
+        det=online(ps+"/macsmc-ac/online")
+    else:
+        try:
+            for d in sorted(os.listdir(ps)):
+                v=online(os.path.join(ps,d,"online"))
+                if v is not None:
+                    det=v
+                    break
+        except OSError:
+            pass
+    if det is False:
+        side="battery"
+    p=cfg[side]
+    if "kbd_backlight" in node:
+        lv=int(p.get("kbd_max",100))*mx//100
+    else:
+        lv=min(int(p.get("tb_max",mx)),mx)
+    sys.stdout.write(str(max(lv,0)))
+except Exception:
+    sys.exit(1)
+' "$1" 2>/dev/null
+}
+
 case "${1:-}" in
   status)
     echo "service=$(systemctl is-active $SVC 2>/dev/null)"
@@ -30,8 +122,16 @@ case "${1:-}" in
     # distinguish 'config absent' (bootstrap OK) from 'read/parse
     # failed' (data-loss hazard) — the app gates Apply only on the latter
     if [ -f "$CONF" ]; then
+      # bound the dump — sysfs nodes cap themselves, $CONF
+      # the only unbounded file in this verb; never stream an oversized
+      # root-owned file into the GUI (16 KB = way above any real profile)
+      CSZ=$(stat -c%s "$CONF" 2>/dev/null || echo 999999)
       echo "config_present=1"
-      echo "---config---"; cat "$CONF"
+      if [ "$CSZ" -le 16384 ]; then
+        echo "---config---"; cat "$CONF"
+      else
+        echo "config_too_large=$CSZ"
+      fi
     else
       echo "config_absent=1"
     fi
@@ -64,6 +164,12 @@ case "${1:-}" in
     # open on an attacker-held FIFO BLOCKS forever
     # pkexec (the -p check ran after the open). '<>' never blocks on FIFOs,
     # and the -p rejection below still refuses them.
+    # switched this to 9< and REINTRODUCED the FIFO
+    # hang — a read-only open blocks forever when the (authorising user's own)
+    # staged file is a FIFO. '9<>' (O_RDWR) never blocks on FIFOs; keep it and
+    # reject FIFOs up front instead. 's O_CREAT worry is covered
+    # by the owner/regular-file checks on /proc/self/fd/9 right below.
+    [ -p "$SRC" ] && { echo "reject: source is a FIFO" >&2; exit 2; }
     exec 9<>"$SRC" || { echo "reject: cannot open source" >&2; exit 2; }
     case "$(readlink /proc/self/fd/9)" in
       "$SRC") ;;
@@ -98,7 +204,10 @@ for side in ("ac", "battery"):
     p = cfg.get(side)
     if not isinstance(p, dict):
         bad(side + " profile object missing")
-    for k in ("dim_after", "kbd_max", "tb_max"):
+    # link_kbd/als have NO serde default in backlightd,Profile
+    # missing them parses as Ok in this gate but fails the daemon's serde and
+    # parks it in the boot wait-loop behind an "active" unit. Required here.
+    for k in ("dim_after", "kbd_max", "tb_max", "link_kbd", "als"):
         if k not in p:
             bad(side + "." + k + " required (daemon has no default)")
     for k in ("dim_after", "kbd_max", "tb_max", "disp_cap", "disp_floor",
@@ -120,6 +229,10 @@ fd = os.open(tmp, os.O_WRONLY | os.O_CREAT | os.O_TRUNC | os.O_NOFOLLOW, 0o600)
 with os.fdopen(fd, "wb") as f:
     f.write(data)
 JSONCHK
+    # DESIGNED 0644 (all flagged): the GUI
+    # reads the profile UNPRIVILEGED via `status` for page pre-fill; 0600
+    # would break every settings page. The values (dim windows, ALS curve)
+    # are not secrets and the only local account is the machine owner.
     chmod 644 "$BTMP" && mv -f "$BTMP" "$CONF" || { rm -f "$BTMP"; echo "reject: config install failed" >&2; exit 1; }
     systemctl enable "$SVC" >/dev/null 2>&1 || true
     # state-truthful failure: the config IS installed
@@ -132,12 +245,14 @@ JSONCHK
     # Config::default() and silently rewrites tiny-dfr + kernel dim params —
     # an unattended "Start" must not do that; use the Beleuchtung page
     [ -f "$CONF" ] || { echo "reject: no saved profile ($CONF missing) — use the Beleuchtung page first" >&2; exit 2; }
+    config_schema_ok "$CONF" || { echo "reject: saved profile fails schema check ($CONF edited by hand?) — apply a valid profile in the Beleuchtung page" >&2; exit 2; }
     systemctl enable "$SVC" >/dev/null 2>&1 || true
     systemctl start "$SVC"
     echo "STARTED service=$(systemctl is-active $SVC 2>/dev/null)"
     ;;
   restart)
     [ -f "$CONF" ] || { echo "reject: no saved profile ($CONF missing) — use the Beleuchtung page first" >&2; exit 2; }
+    config_schema_ok "$CONF" || { echo "reject: saved profile fails schema check ($CONF edited by hand?) — apply a valid profile in the Beleuchtung page" >&2; exit 2; }
     systemctl restart "$SVC"
     echo "RESTARTED service=$(systemctl is-active $SVC 2>/dev/null)"
     ;;
@@ -147,7 +262,7 @@ JSONCHK
     # prints what it checked.
     ERR=0
     CFG_OK=0
-    python3 -I -c 'import json,sys; json.load(open(sys.argv[1]))' "$CONF" 2>/dev/null && CFG_OK=1 || { echo "repair: config unreadable/invalid" >&2; ERR=1; }
+    if config_schema_ok "$CONF"; then CFG_OK=1; else echo "repair: config unreadable/invalid" >&2; ERR=1; fi
     systemctl reset-failed "$SVC" >/dev/null 2>&1 || true
     if [ "$CFG_OK" = 1 ]; then
       systemctl restart "$SVC" && echo "service=$(systemctl is-active $SVC 2>/dev/null)" || { echo "repair: service failed to start" >&2; ERR=1; }
@@ -158,7 +273,9 @@ JSONCHK
       echo "repair: daemon left stopped (no valid profile; apply one in the app)" >&2
     fi
     # touch bar display stack: if tiny-dfr is wedged, restart it too
-    systemctl is-active tiny-dfr >/dev/null 2>&1 || systemctl restart tiny-dfr 2>/dev/null || true
+    systemctl is-active tiny-dfr >/dev/null 2>&1 || {
+      systemctl restart tiny-dfr >/dev/null 2>&1 || { echo "repair: tiny-dfr restart failed" >&2; ERR=1; }
+    }
     # sanity: input devices the daemon needs (model-independent by-id probe)
     # daemon accepts kbd OR mouse nodes (candidate_paths): same union here
     ls /dev/input/by-id 2>/dev/null | grep -q "Apple_Internal_Keyboard.*-event-\(kbd\|mouse\)" || { echo "repair: keyboard input node missing (T2 kbd not enumerated)" >&2; ERR=1; }
@@ -173,6 +290,8 @@ JSONCHK
     # hand brightness back if the daemon actually owned
     # LEDs; a user who dimmed to 10% via F-keys must not be blasted to 100%
     WAS_RUNNING=$(systemctl is-active "$SVC" 2>/dev/null)
+    LED_ERR=0
+    RESTORE_ERR=0
     systemctl disable "$SVC" >/dev/null 2>&1 || true
     systemctl stop "$SVC" 2>/dev/null || true
     # structured state marker string-matching service=
@@ -188,15 +307,29 @@ JSONCHK
     # runtime — stop must do the same or the bar stays dark forever
     # already-stopped daemon leftover backup used
     # to blast 100% into both LEDs — a user who dimmed via F-keys got flashed.
-    # Rule now: live daemon -> always hand back (it may have parked them);
-    # stopped daemon -> only when the node really sits at 0 (daemon-parked
-    # dark), never over a nonzero user level.
+    # LIVE-daemon half of that rule still
+    # blasted max_brightness over a real configured/user level. Unified rule:
+    # hand back ONLY a node sitting at 0 (daemon-parked dark), and then to
+    # the configured profile level, never the raw hardware max.
     if [ "$WAS_RUNNING" = active ] || [ -f /etc/t2center/tb-kernel.bak ]; then
     for NODE in /sys/class/backlight/appletb_backlight /sys/class/leds/:white:kbd_backlight; do
       if [ -f "$NODE/brightness" ] && [ -f "$NODE/max_brightness" ]; then
         CURB=$(cat "$NODE/brightness" 2>/dev/null)
-        if [ "$WAS_RUNNING" = active ] || [ "${CURB:-0}" = 0 ]; then
-          cat "$NODE/max_brightness" > "$NODE/brightness" 2>/dev/null || true
+        # EMPTY CURB means the read failed — not "parked
+        # at 0". Only hand back when the daemon was live or the node really
+        # sits at 0; a failed read must never blast 100% over an unknown level.
+        if [ -n "$CURB" ] && [ "$CURB" = 0 ]; then
+          CFG_LV=$(profile_level "$NODE" 2>/dev/null)
+          if [ -n "$CFG_LV" ]; then
+            printf '%s' "$CFG_LV" > "$NODE/brightness" 2>/dev/null || LED_ERR=1
+          else
+            # max_brightness > brightness — a full-blast that breaks the
+            # "never the raw hardware max" rule stated above. On an
+            # unreadable/broken profile we do NOT know any safe level:
+            # leave the node exactly where it is (a daemon-parked 0 stays
+            # dark; a user-set level stays user-set) and flag it.
+            LED_ERR=1
+          fi
         fi
       fi
     done
@@ -213,14 +346,15 @@ JSONCHK
         echo "warning: kernel-param backup invalid, restore skipped (kept: $KBAK)" >&2
       fi
       [ -n "$ka" ] && [ -n "$kd" ] && [ -n "$ki" ] && {
-        echo "$ka" > /sys/module/hid_appletb_kbd/parameters/autodim 2>/dev/null || true
-        echo "$kd" > /sys/module/hid_appletb_kbd/parameters/dim_timeout 2>/dev/null || true
-        echo "$ki" > /sys/module/hid_appletb_kbd/parameters/idle_timeout 2>/dev/null || true
+        echo "$ka" > /sys/module/hid_appletb_kbd/parameters/autodim 2>/dev/null || RESTORE_ERR=1
+        echo "$kd" > /sys/module/hid_appletb_kbd/parameters/dim_timeout 2>/dev/null || RESTORE_ERR=1
+        echo "$ki" > /sys/module/hid_appletb_kbd/parameters/idle_timeout 2>/dev/null || RESTORE_ERR=1
         # keep the backup unless the restore actually stuck
         got=$(cat /sys/module/hid_appletb_kbd/parameters/autodim /sys/module/hid_appletb_kbd/parameters/dim_timeout /sys/module/hid_appletb_kbd/parameters/idle_timeout 2>/dev/null | tr '\n' ' ')
         if [ "$got" = "$ka $kd $ki " ]; then
           rm -f "$KBAK"
         else
+          RESTORE_ERR=1
           echo "warning: kernel param restore incomplete (backup kept: $KBAK)" >&2
         fi
       }
@@ -229,6 +363,9 @@ JSONCHK
     if [ -f "$TBCONF.t2center-daemon-bak" ]; then
       install -d /run/t2center
       [ -e /run/t2center/tinydfr.lock ] || install -m 600 /dev/null /run/t2center/tinydfr.lock
+      # stale 0644 lock from an old install stays world-open
+      # while the daemon (which tightens on start) is down -> tighten here too
+      chmod 600 /run/t2center/tinydfr.lock 2>/dev/null || true
       exec 8>/run/t2center/tinydfr.lock
       flock -w 10 8 || { echo "reject: tiny-dfr writer lock busy" >&2; exit 5; }
       # revert ONLY the two keys the daemon owns; user layout edits made after
@@ -283,7 +420,11 @@ add = [f"{k} = {v}" for k, v in orig.items() if k not in seen]
 if add:
     pos = first_sec if first_sec is not None else len(out)
     out[pos:pos] = add
-tmp = conf + ".t2center.stop.tmp"
+# der Trace-Fund 'daemon-injizierte Keys bleiben nach stop
+# erhalten wenn bak sie nicht enthaelt' trifft auf unsere Fassung NICHT zu —
+# das continue im Hauptloop laesst jeden Top-Level-Key ohne orig-Eintrag
+# fallen. Einziger realer Punkt hier: fester tmp-Name bei parallelen stops.
+tmp = f"{conf}.t2center.{os.getpid()}.stop.tmp" # PID-unique, concurrent stops cannot clobber each other
 open(tmp, "w", encoding="utf-8").write("\n".join(out) + "\n")
 os.replace(tmp, conf)
 PYREV
@@ -297,6 +438,13 @@ PYREV
         echo "reject: touchbar revert failed, backup kept (service=$(systemctl is-active $SVC 2>/dev/null))" >&2
         exit 1
       fi
+    fi
+    # partial restore must not look like a clean disable — the app
+    # still sees daemon_stopped=1 (ambient re-armed) but now also a failure.
+    if [ "$LED_ERR" = 1 ] || [ "$RESTORE_ERR" = 1 ]; then
+      echo "warning: partial restore (LED hand-back or kernel params failed); daemon stays stopped" >&2
+      echo STOPPED
+      exit 1
     fi
     echo STOPPED
     ;;

@@ -15,12 +15,22 @@ LockPersonality=true
 # /sys writes (LED, gmux, module params) stay open by design and
 # PrivateDevices stays OFF because we read /dev/input/by-id.
 ProtectSystem=strict
+# CRITICAL (live finding 30.11): ReadWritePaths= on a directory that does not
+# exist makes systemd abort the exec with status 226/NAMESPACE, and
+# Restart=always turned that into an infinite flap (268 restarts in 15 min).
+# /run is tmpfs -> /run/t2center is GONE after every boot. RuntimeDirectory
+# makes systemd create it before ExecStart, so the path always exists.
+RuntimeDirectory=t2center
+RuntimeDirectoryMode=0700
 ReadWritePaths=/etc/tiny-dfr /etc/t2center /run/t2center
 # bound capabilities to what the loop actually does sysfs/class
 # writes + config files as root; no exec, no signals, no net). IPAddress
 # deny/allow: the daemon has no network path at all (update check lives in
 # the GUI process).
-CapabilityBoundingSet=CAP_CHOWN CAP_DAC_OVERRIDE CAP_FOWNER CAP_SETGID CAP_SETUID CAP_SETPCAP
+# SETUID/SETGID/SETPCAP are not used by this process it never
+# drops privileges or spawns) — bounding them only narrows the blast radius if
+# they are REALLY unreachable, so take them out of the set entirely.
+CapabilityBoundingSet=CAP_CHOWN CAP_DAC_OVERRIDE CAP_FOWNER
 IPAddressAllow=127.0.0.0/8
 IPAddressAllow=::1/128
 IPAddressDeny=any

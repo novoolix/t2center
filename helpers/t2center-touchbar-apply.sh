@@ -44,6 +44,12 @@ case "${1:-}" in
     [ "$(stat -c %u "$SRC")" = "$UID_OK" ] || { echo "reject: wrong owner" >&2; exit 2; }
     # '<>' never blocks on an attacker-held FIFO the -p
     # check only ran AFTER the open, which hangs pkexec forever)
+    # switched this to 9< and REINTRODUCED the FIFO
+    # hang — a read-only open blocks forever when the (authorising user's own)
+    # staged file is a FIFO. '9<>' (O_RDWR) never blocks on FIFOs; keep it and
+    # reject FIFOs up front instead. 's O_CREAT worry is covered
+    # by the owner/regular-file checks on /proc/self/fd/9 right below.
+    [ -p "$SRC" ] && { echo "reject: source is a FIFO" >&2; exit 2; }
     exec 9<>"$SRC" || { echo "reject: cannot open source" >&2; exit 2; }
     case "$(readlink /proc/self/fd/9)" in
       "$SRC") ;;
@@ -100,9 +106,24 @@ TOMCHK
     # rewrite the file and the backup would not match what mv replaces
     install -d /run/t2center
     [ -e /run/t2center/tinydfr.lock ] || install -m 600 /dev/null /run/t2center/tinydfr.lock
+    chmod 600 /run/t2center/tinydfr.lock 2>/dev/null || true
     exec 8>/run/t2center/tinydfr.lock
     flock -w 10 8 || { echo "reject: tiny-dfr writer lock busy" >&2; exit 5; }
-    [ -f "$CONF" ] && cp "$CONF" "$CONF.t2center-bak"
+    # cp used to run on EVERY apply — once a bad
+    # layout was installed, the only undo copy held exactly that bad state.
+    # Keep the first-touch backup (same rule as the daemon's tb-kernel.bak):
+    # undo always reaches a state that predates our writes.
+    # if the daemon already keeps an OLDER first-touch copy
+    # (.t2center-daemon-bak), seed our undo from IT — an editor backup made
+    # after the daemon wrote AdaptiveBrightness=false into the config would
+    # otherwise hand back the daemon-modified state, not the user's layout.
+    if [ -f "$CONF" ] && [ ! -f "$CONF.t2center-bak" ]; then
+        if [ -f "$CONF.t2center-daemon-bak" ]; then
+            cp "$CONF.t2center-daemon-bak" "$CONF.t2center-bak"
+        else
+            cp "$CONF" "$CONF.t2center-bak"
+        fi
+    fi
     chmod 644 "$TTMP" && mv -f "$TTMP" "$CONF" || { rm -f "$TTMP"; echo "install failed" >&2; exit 1; }
     # never report success when the restart failed — the config
     # would sit applied but inert
@@ -119,9 +140,20 @@ TOMCHK
     [ -f "$FACTORY" ] || { echo "factory config missing" >&2; exit 4; }
     install -d /run/t2center
     [ -e /run/t2center/tinydfr.lock ] || install -m 600 /dev/null /run/t2center/tinydfr.lock
+    chmod 600 /run/t2center/tinydfr.lock 2>/dev/null || true
     exec 8>/run/t2center/tinydfr.lock
     flock -w 10 8 || { echo "reject: tiny-dfr writer lock busy" >&2; exit 5; }
-    [ -f "$CONF" ] && cp "$CONF" "$CONF.t2center-bak"
+    # cp used to run on EVERY apply — once a bad
+    # layout was installed, the only undo copy held exactly that bad state.
+    # Keep the first-touch backup (same rule as the daemon's tb-kernel.bak):
+    # undo always reaches a state that predates our writes.
+    if [ -f "$CONF" ] && [ ! -f "$CONF.t2center-bak" ]; then
+        if [ -f "$CONF.t2center-daemon-bak" ]; then
+            cp "$CONF.t2center-daemon-bak" "$CONF.t2center-bak"
+        else
+            cp "$CONF" "$CONF.t2center-bak"
+        fi
+    fi
     install -m 644 "$FACTORY" "$CONF.$$.t2center.tmp" && mv -f "$CONF.$$.t2center.tmp" "$CONF" || { rm -f "$CONF.$$.t2center.tmp"; echo "reject: factory install failed" >&2; exit 1; }
     # reset was the last success-lying path under pkexec
     systemctl restart tiny-dfr || { echo "factory config installed, but tiny-dfr restart failed (service=$(systemctl is-active tiny-dfr 2>/dev/null))" >&2; exit 1; }

@@ -383,7 +383,8 @@ fn build_content(state: &Rc<AppState>, win: &Window) {
     // empty page titles: "Sidebar"/"Content" showed as header title in
     // narrow mode — user wants them gone
     split.set_sidebar(Some(&adw::NavigationPage::new(&sidebar_toolbar, "")));
-    split.set_content(Some(&adw::NavigationPage::new(&content_toolbar, "")));
+    // journal fix: an empty NavigationPage title warns on every start
+    split.set_content(Some(&adw::NavigationPage::new(&content_toolbar, "T2 Center")));
     // Sidebar hugs its content: widest nav label + icon + chrome. No fixed
     // 220 px reservation (user: wasted space, esp. German; long languages
     // ellipsize instead of stretching the rail).
@@ -451,20 +452,38 @@ fn build_content(state: &Rc<AppState>, win: &Window) {
     // async setup self-check -> recolour the sidebar "Einrichtung" entry.
     // once per process: rebuild_ui() re-enters build_content() after every
     // Apply, and re-spawning worker+timer each time leaks
-    static AUTO_CHECKS: std::sync::atomic::AtomicBool = std::sync::atomic::AtomicBool::new(false);
-    if !AUTO_CHECKS.swap(true, std::sync::atomic::Ordering::SeqCst) {
-        spawn_setup_check(state.clone());
-        // optional startup update check (config switch, silent failures)
-        if state.config.borrow().update_on_start {
-            spawn_update_check(state.clone(), false);
-        }
+    // single-flight gate moved INTO spawn_setup_check so
+    // every caller (setup.rs apply/confirm/fix-all) is covered, not just
+    // this startup path. Returns true when THIS call owns the check.
+    spawn_setup_check(state.clone());
+    // chaining this through the setup-check return fired
+    // update curl on EVERY rebuild (once the setup gate was free again) and
+    // SKIPPED it whenever a setup check happened to be running. Its own
+    // once-per-process flag matches the locale promise "beim App-Start".
+    static UPDATE_STARTED: std::sync::atomic::AtomicBool =
+        std::sync::atomic::AtomicBool::new(false);
+    if state.config.borrow().update_on_start
+        && !UPDATE_STARTED.swap(true, std::sync::atomic::Ordering::SeqCst)
+    {
+        spawn_update_check(state.clone(), false);
     }
 }
 
 /// Check the setup components off the UI thread and recolour the nav entry
 /// (red = something missing, grey = complete). mpsc + poll: glib 0.20 has
 /// no MainContext::channel anymore.
-pub fn spawn_setup_check(state: Rc<AppState>) {
+// module scope so a TIMED-OUT check can un-arm itself
+// the flag local to build_content a wedged dpkg lock left the nav colour
+// unset for the entire session (AUTO_CHECKS stayed true, retries impossible).
+static AUTO_CHECKS: std::sync::atomic::AtomicBool = std::sync::atomic::AtomicBool::new(false);
+
+pub fn spawn_setup_check(state: Rc<AppState>) -> bool {
+    // rapid Apply/confirm/fix-all clicks used to stack
+    // function's callers (each ~10 dpkg/apt/gsettings subprocesses) and two
+    // running checks raced LAST_SETUP_MISSING (the slower stale one won).
+    if AUTO_CHECKS.swap(true, std::sync::atomic::Ordering::SeqCst) {
+        return false;
+    }
     let (tx, rx) = std::sync::mpsc::channel::<bool>();
     std::thread::spawn(move || {
         let missing = crate::ui::setup::any_missing();
@@ -476,16 +495,30 @@ pub fn spawn_setup_check(state: Rc<AppState>) {
         move || match rx.try_recv() {
             Ok(missing) => {
                 st.set_setup_status(missing);
+                // success path must un-arm too — with the gate
+                // inside spawn_setup_check, leaving it armed blocked every
+                // later re-check from setup.rs (apply/confirm/fix-all).
+                AUTO_CHECKS.store(false, std::sync::atomic::Ordering::SeqCst);
                 gtk::glib::ControlFlow::Break
             }
-            Err(std::sync::mpsc::TryRecvError::Disconnected) => gtk::glib::ControlFlow::Break,
+            // panicking worker used to leave AUTO_CHECKS true
+            // forever (nav colour never recomputed again) — un-arm exactly
+            // like the timeout branch below so the next rebuild_ui() retries.
+            Err(std::sync::mpsc::TryRecvError::Disconnected) => {
+                AUTO_CHECKS.store(false, std::sync::atomic::Ordering::SeqCst);
+                gtk::glib::ControlFlow::Break
+            }
             // a wedged dpkg/apt lock must not keep this timer alive forever
             Err(std::sync::mpsc::TryRecvError::Empty) if started.elapsed().as_secs() > 30 => {
+                // un-arm so the next rebuild_ui retries
+                // a busy apt/dpkg lock is transient, the status is not
+                AUTO_CHECKS.store(false, std::sync::atomic::Ordering::SeqCst);
                 gtk::glib::ControlFlow::Break
             }
             Err(std::sync::mpsc::TryRecvError::Empty) => gtk::glib::ControlFlow::Continue,
         }
     });
+    true
 }
 
 /// Fetch the repo VERSION off the UI thread; toast result. manual=true always

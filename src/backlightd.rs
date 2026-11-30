@@ -121,10 +121,45 @@ pub fn load_config(path: &str) -> Config {
 /// Presence alone is not enough: demand the fields serde has no default for
 /// (mirrors the helper JSONCHK schema gate at install time).
 pub fn raw_profile_complete(v: &serde_json::Value) -> bool {
+    // mere presence was not enough — {"kbd_max":"abc"} passed
+    // this gate, then from_value() failed and the boot wait-loop turned into
+    // a silent forever-retry. Demand a NON-NEGATIVE INTEGER here, so a type
+    // break never even reaches the parser (and the wait loop keeps waiting
+    // for a real profile, which the 60-s journal line explains).
     ["ac", "battery"].iter().all(|side| {
         v.get(*side)
             .and_then(|p| p.as_object())
-            .map(|o| ["dim_after", "kbd_max", "tb_max"].iter().all(|k| o.contains_key(*k)))
+            .map(|o| {
+                ["dim_after", "kbd_max", "tb_max"].iter().all(|k| {
+                    o.get(*k).and_then(|n| n.as_u64()).is_some()
+                })
+                // link_kbd/als carry NO serde default in Profile
+                // a file without them parses fine here but fails the daemon's
+                // serde and parks it in the boot wait-loop behind an
+                // "active" unit. All three gates (JSONCHK, config_schema_ok,
+                // here) must accept exactly the serde-parsable set.
+                && ["link_kbd", "als"].iter().all(|k| {
+                    o.get(*k).and_then(|x| x.as_bool()).is_some()
+                })
+                // OPTIONAL fields with a serde default must
+                // still have the RIGHT TYPE when present — a string in
+                // screen_off_blanks or night_from passed this gate, failed
+                // serde, and parked the daemon in the boot wait-loop while
+                // the helper gates (JSONCHK, config_schema_ok) reject it.
+                && ["screen_off_blanks", "als_display"]
+                    .iter()
+                    .all(|k| match o.get(*k) {
+                        None => true,
+                        Some(x) => x.is_boolean(),
+                    })
+                && ["als_dark", "als_mid", "als_full", "disp_cap", "disp_floor",
+                    "night_cap", "night_from", "night_to"]
+                    .iter()
+                    .all(|k| match o.get(*k) {
+                        None => true,
+                        Some(x) => x.is_i64() && x.as_i64().unwrap_or(0) >= 0,
+                    })
+            })
             .unwrap_or(false)
     })
 }
@@ -531,6 +566,9 @@ fn local_hour() -> u32 {
 /// night window test, wraps over midnight when from > to
 pub fn in_night(h: u32, from: u32, to: u32) -> bool {
     if from == to {
+        // UI has two free 0-23 dropdowns and same-hour means "no window" to
+        // every user; a silent 24 h cap is the worse failure. night_cap=0
+        // remains the explicit off.
         false
     } else if from < to {
         h >= from && h < to
@@ -541,10 +579,15 @@ pub fn in_night(h: u32, from: u32, to: u32) -> bool {
 
 /// desired display level in % (floor..cap, cap may drop to night_cap)
 pub fn display_target_pct(scale: f64, prof: &Profile, h: u32) -> f64 {
-    let floor = (prof.disp_floor as f64 / 100.0).clamp(0.0, 0.5);
+    let mut floor = (prof.disp_floor as f64 / 100.0).clamp(0.0, 0.5);
     let mut cap = (prof.disp_cap as f64 / 100.0).clamp(0.2, 1.0);
     if prof.night_cap > 0 && in_night(h, prof.night_from, prof.night_to) {
         cap = cap.min(prof.night_cap as f64 / 100.0);
+        // inside the night window the floor must not silently
+        // undo an explicit night cap (night_cap=5 + floor=15 -> stayed 15 %).
+        if floor > cap {
+            floor = cap;
+        }
     }
     if cap < floor {
         cap = floor;
@@ -558,6 +601,9 @@ struct DisplayCtl {
     max_cache: i64,
     /// paused until (manual F1/F2 detected): hand control back for a while
     paused_until: Option<std::time::Instant>,
+    // distance from the target after LAST write. A ramp
+    // keeps shrinking this distance is IN FLIGHT, not wedged.
+    last_want: i64,
     /// DPMS was off last tick
     was_off: bool,
 }
@@ -668,8 +714,24 @@ fn display_tick(prof: &Profile, scale: f64, dc: &mut DisplayCtl) {
         return;
     }
     let (after, stalled) = set_gmux(want);
-    dc.last_written = after;
-    if stalled || (after as i128 - want as i128).unsigned_abs() >= (max as f64 * 0.30) as u128 {
+    // do not store the i64,MIN read-failure sentinel as if
+    // were a real sysfs value — keep the last trusted one so the dead-band
+    // comparison stays meaningful (the stalled back-off covers the wedge).
+    if after != i64::MIN {
+        dc.last_written = after;
+    }
+    // old absolute 30%-distance gate paused a ramp
+    // still making progress — 30 s freeze per 8-step segment, minutes for a
+    // big jump, contradicting set_gmux's "budget exhausted while moving —
+    // next tick finishes the ramp". Wedge = our value did NOT move toward
+    // the target since the previous tick (locked driver, wedged I2C).
+    // last_want == MIN is the FIRST tick: no baseline yet, so "no progress"
+    // cannot be claimed — a mid-ramp return there must NOT pause.
+    let progress = dc.last_want == i64::MIN
+        || (after as i128 - want as i128).unsigned_abs()
+            < (dc.last_want as i128 - want as i128).unsigned_abs();
+    dc.last_want = after;
+    if stalled || (!progress && after != want) {
         // our write never took effect (locked driver, wedged I2C): track the
         // real value and back off 30 s — never claim a user override that
         // never happened, never hot-loop the retry .
@@ -682,7 +744,13 @@ fn display_tick(prof: &Profile, scale: f64, dc: &mut DisplayCtl) {
 
 fn set_kbd_led(v: u32) {
     const P: &str = "/sys/class/leds/:white:kbd_backlight/brightness";
+    // missing LED node used to hit the blind write below
+    // every 100 ms tick -> open-failed ~10x/second into journald forever.
+    // Back off 10 s per failure; the boot-race class still recovers.
+    static KBD_NODE_BACKOFF: std::sync::Mutex<Option<std::time::Instant>> =
+        std::sync::Mutex::new(None);
     if let Some(cur) = read_sys(P) {
+        *KBD_NODE_BACKOFF.lock().unwrap() = None;
         let cur = cur as u32;
         if cur == v {
             return;
@@ -711,7 +779,15 @@ fn set_kbd_led(v: u32) {
             write_sys(P, &v.to_string());
         }
     } else {
-        write_sys(P, &v.to_string());
+        let mut back = KBD_NODE_BACKOFF.lock().unwrap();
+        match *back {
+            Some(t) if t.elapsed() < std::time::Duration::from_secs(10) => {}
+            _ => {
+                // one honest probe per 10 s, not ten per second
+                write_sys(P, &v.to_string());
+                *back = Some(std::time::Instant::now());
+            }
+        }
     }
 }
 
@@ -1021,6 +1097,11 @@ fn apply_tb_level(
             // permanently failing restart must retry no sooner than the 60 s
             // flicker throttle, not every 100 ms tick
             *last_restart = std::time::Instant::now();
+        } else {
+            // failed config write must ALSO respect
+            // throttle — without this the whole read/rewrite cycle retried
+            // every 100 ms tick when the write kept failing.
+            *last_restart = std::time::Instant::now();
         }
     }
 }
@@ -1032,6 +1113,7 @@ pub fn run() {
     // Config::default() at boot (Restart=always re-arms aggressive dimming
     // every start; the interactive verbs refuse it since — wait
     // a real profile instead (set creates it, stop disables the unit).
+    let mut wait_logged = std::time::Instant::now();
     let cfg0 = loop {
         // serde fills MISSING profiles with defaults, so a valid
         // but incomplete file ({} / {"ac":{}}) resurrected the aggressive
@@ -1047,6 +1129,13 @@ pub fn run() {
                     }
                 }
             }
+        }
+        // trace: eternal silent wait looked like a healthy
+        // 'active' daemon; log the reason once a minute so the journal shows
+        // WHY no profile is applied yet (this is a deliberate wait,).
+        if wait_logged.elapsed().as_secs() >= 60 {
+            eprintln!("t2center-backlightd: waiting for a complete profile at {CONFIG_PATH} (none applied yet)");
+            wait_logged = std::time::Instant::now();
         }
         std::thread::sleep(std::time::Duration::from_secs(5));
     };
@@ -1066,6 +1155,7 @@ pub fn run() {
     let mut disp = DisplayCtl {
         last_written: i64::MIN,
         paused_until: None,
+        last_want: i64::MIN,
         was_off: false,
         max_cache: 0,
     };
@@ -1104,7 +1194,9 @@ pub fn run() {
         // module may enumerate AFTER daemon start. Retry until captured
         // (capture_tb_baseline is a no-op once the backup file exists).
         if !tb_bak {
-            if tb_try.elapsed().as_secs() >= 10 {
+            // attempt every tick, not every 10 s — narrows
+            // window in which a param write could poison the baseline
+            if tb_try.elapsed().as_millis() >= 500 {
                 capture_tb_baseline();
                 tb_try = std::time::Instant::now();
                 tb_bak = std::path::Path::new("/etc/t2center/tb-kernel.bak").exists();
@@ -1130,6 +1222,12 @@ pub fn run() {
             std::thread::sleep(std::time::Duration::from_millis(100));
             continue;
         };
+        // >60 s AC fallback never stored its decision, so
+        // same journal line fired every tick forever. Remember it; a late-
+        // enumerating node still overrides via `ac` on the next tick.
+        if ac.is_none() && ac_last.is_none() {
+            ac_last = Some(ac_flag);
+        }
         let mut prof = if ac_flag { cfg.ac } else { cfg.battery };
         // mixed als_display left GNOME ambient AND the daemon
         // writing gmux at once (UI only toasts about it). Mirror the UI rule:
@@ -1229,12 +1327,30 @@ pub fn run() {
                 );
             }
         } else if tb_blank.take().is_some() {
-            // feature switched off mid-way: give the bar backlight back
-            let back = read_sys("/sys/class/backlight/appletb_backlight/max_brightness")
+            // path used max_brightness — the same 100 %
+            // flash the blanked=false path fixed in . Return
+            // CONFIGURED bar level instead.
+            let mx = read_sys("/sys/class/backlight/appletb_backlight/max_brightness")
                 .unwrap_or(2);
-            write_sys("/sys/class/backlight/appletb_backlight/brightness", &back.to_string());
+            let lvl = if prof.als {
+                (255.0 * scale.max(0.2) * (prof.tb_max as f64 / 255.0)) as i64
+            } else {
+                prof.tb_max as i64
+            };
+            write_sys(
+                "/sys/class/backlight/appletb_backlight/brightness",
+                &lvl.min(mx).max(0).to_string(),
+            );
         }
-        set_tb_idle(prof.dim_after, &mut last_tb_idle, &mut tb_idle_skip);
+        // trace: the baseline retry runs every 10 s, but
+        // set_tb_idle wrote autodim/dim_timeout/idle_timeout on the FIRST
+        // tick the module appeared — a late capture then stored OUR values as
+        // the kernel baseline; stop later restores them and deletes the file,
+        // losing the true defaults forever. Never touch the params until the
+        // pristine baseline is on disk.
+        if tb_bak {
+            set_tb_idle(prof.dim_after, &mut last_tb_idle, &mut tb_idle_skip);
+        }
         // bar is blanked by screen_off_blanks, a tiny-dfr
         // restart would re-apply the config brightness and un-blank the bar —
         // skip the level machinery until the panel is back
@@ -1339,10 +1455,65 @@ mod tests {
             serde_json::from_str(r#"{"ac":{"kbd_max":5},"battery":{}}"#).unwrap();
         assert!(!raw_profile_complete(&v2));
         let full: serde_json::Value = serde_json::from_str(
-            r#"{"ac":{"dim_after":0,"kbd_max":5,"tb_max":90},"battery":{"dim_after":60,"kbd_max":7,"tb_max":60}}"#,
+            // link_kbd/als are serde-required now, so the "full"
+            // fixture must carry them — without them the gate rejects by design.
+            r#"{"ac":{"dim_after":0,"kbd_max":5,"tb_max":90,"link_kbd":true,"als":true},"battery":{"dim_after":60,"kbd_max":7,"tb_max":60,"link_kbd":true,"als":false}}"#,
         )
         .unwrap();
         assert!(raw_profile_complete(&full));
+    }
+
+    #[test]
+    fn serde_required_bools_rejected_at_gate() {
+        // link_kbd/als have no serde default — the boot gate must
+        // reject files missing them, not wait behind an "active" unit.
+        let no_link = r#"{"ac":{"dim_after":300,"kbd_max":100,"tb_max":255,"als":true},"battery":{"dim_after":30,"kbd_max":80,"tb_max":100,"als":false}}"#;
+        let v: serde_json::Value = serde_json::from_str(no_link).unwrap();
+        assert!(!raw_profile_complete(&v), "missing link_kbd passed the gate");
+        let bad_type = r#"{"ac":{"dim_after":300,"kbd_max":100,"tb_max":255,"link_kbd":"yes","als":true},"battery":{"dim_after":30,"kbd_max":80,"tb_max":100,"link_kbd":true,"als":false}}"#;
+        let v: serde_json::Value = serde_json::from_str(bad_type).unwrap();
+        assert!(!raw_profile_complete(&v), "link_kbd string passed");
+        let good = r#"{"ac":{"dim_after":300,"kbd_max":100,"tb_max":255,"link_kbd":true,"als":true},"battery":{"dim_after":30,"kbd_max":80,"tb_max":100,"link_kbd":true,"als":false}}"#;
+        let v: serde_json::Value = serde_json::from_str(good).unwrap();
+        assert!(raw_profile_complete(&v), "valid profile rejected");
+        // typed-reject of broken OPTIONAL fields.
+        let bad_opt = r#"{"ac":{"dim_after":300,"kbd_max":100,"tb_max":255,"link_kbd":true,"als":true,"screen_off_blanks":"yes"},"battery":{"dim_after":30,"kbd_max":80,"tb_max":100,"link_kbd":true,"als":false}}"#;
+        let v: serde_json::Value = serde_json::from_str(bad_opt).unwrap();
+        assert!(!raw_profile_complete(&v), "string screen_off_blanks passed");
+        let bad_nf = r#"{"ac":{"dim_after":300,"kbd_max":100,"tb_max":255,"link_kbd":true,"als":true,"night_from":"x"},"battery":{"dim_after":30,"kbd_max":80,"tb_max":100,"link_kbd":true,"als":false}}"#;
+        let v: serde_json::Value = serde_json::from_str(bad_nf).unwrap();
+        assert!(!raw_profile_complete(&v), "string night_from passed");
+        let neg = r#"{"ac":{"dim_after":300,"kbd_max":100,"tb_max":255,"link_kbd":true,"als":true,"disp_floor":-5},"battery":{"dim_after":30,"kbd_max":80,"tb_max":100,"link_kbd":true,"als":false}}"#;
+        let v: serde_json::Value = serde_json::from_str(neg).unwrap();
+        assert!(!raw_profile_complete(&v), "negative disp_floor passed");
+        let good_opt = r#"{"ac":{"dim_after":300,"kbd_max":100,"tb_max":255,"link_kbd":true,"als":true,"screen_off_blanks":true,"night_from":22,"als_full":900},"battery":{"dim_after":30,"kbd_max":80,"tb_max":100,"link_kbd":true,"als":false}}"#;
+        let v: serde_json::Value = serde_json::from_str(good_opt).unwrap();
+        assert!(raw_profile_complete(&v), "valid optional fields rejected");
+    }
+
+    #[test]
+    fn type_broken_profile_rejected_at_gate() {
+        // "kbd_max":"abc"} is valid JSON with the keys all
+        // PRESENT — the old contains_key() gate waved it through, then
+        // from_value() failed and the boot wait-loop retried forever without
+        // ever applying a profile. The gate itself must demand integers.
+        let v: serde_json::Value = serde_json::from_str(
+            r#"{"ac":{"dim_after":60,"kbd_max":"abc","tb_max":90},"battery":{"dim_after":60,"kbd_max":7,"tb_max":60}}"#,
+        )
+        .unwrap();
+        assert!(!raw_profile_complete(&v));
+        // bools sneak past JSON-as-int in some parsers: rejected here too
+        let v2: serde_json::Value = serde_json::from_str(
+            r#"{"ac":{"dim_after":60,"kbd_max":true,"tb_max":90},"battery":{"dim_after":60,"kbd_max":7,"tb_max":60}}"#,
+        )
+        .unwrap();
+        assert!(!raw_profile_complete(&v2));
+        // negatives: as_u64 fails on -1
+        let v3: serde_json::Value = serde_json::from_str(
+            r#"{"ac":{"dim_after":-5,"kbd_max":5,"tb_max":90},"battery":{"dim_after":60,"kbd_max":7,"tb_max":60}}"#,
+        )
+        .unwrap();
+        assert!(!raw_profile_complete(&v3));
     }
 
     #[test]
@@ -1437,7 +1608,27 @@ mod tests {
         // non-wrapping window
         assert!(in_night(13, 12, 14));
         assert!(!in_night(15, 12, 14));
-        // disabled
+        // same start+end hour = no window, not
+        // 24 h cap (two free dropdowns; same hour reads as OFF)
+        assert!(!in_night(0, 12, 12));
         assert!(!in_night(12, 12, 12));
+        assert!(!in_night(23, 12, 12));
+    }
+
+    #[test]
+    fn night_cap_below_floor_is_not_neutralized() {
+        // night_cap=5 with disp_floor=15 used to sit at
+        // 15 % floor all night — the floor must step down inside the night
+        // window so an explicit cap is actually honored.
+        let mut p = Config::default().ac;
+        p.disp_floor = 15;
+        p.disp_cap = 85;
+        p.night_cap = 5;
+        p.night_from = 22;
+        p.night_to = 7;
+        let t = display_target_pct(1.0, &p, 23);
+        assert!(t <= 0.05 + 1e-9, "night cap was neutralized: {t}");
+        // daytime: the floor still guards normally
+        assert!(display_target_pct(1.0, &p, 12) >= 0.15);
     }
 }

@@ -189,7 +189,6 @@ dropdown.tb-col-str {
    buttons carry generous padding + a theme min-width, both overridden here */
 button.tb-col-ico {
     min-width: 24px;
-    max-width: 24px;
     min-height: 24px;
     margin: 0;
     padding: 4px;
@@ -199,7 +198,6 @@ button.tb-col-ico + button.tb-col-ico {
 }
 label.tb-col-ico {
     min-width: 25px;
-    max-width: 25px;
     margin-left: 1px;
 }
 /* smaller font also for the popup list of these dropdowns */
@@ -216,5 +214,8 @@ dropdown.tb-col-str > button {
     min-width: 0;
 }
 entry.tb-col-disp {
-    text-align: center;
+    /* replaced the unsupported `text-align: center`
+       `min-width: 0`, which CASCADOES over the 110px rule above (same
+       specificity, later in file) and re-introduces the per-row column
+       drift. Simply drop it — the 110px min-width must survive. */
 }
