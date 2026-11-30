@@ -11,6 +11,9 @@ cd "$(dirname "$0")"
 
 BIN=target/release/t2center
 [ -x "$BIN" ] || { echo "build first: cargo build --release" >&2; exit 1; }
+BLD="$(dirname "$BIN")/backlightd"
+# validate before ANY filesystem write: no unit without its binary
+[ -f "$BLD" ] || { echo "FATAL: $BLD not built — refusing to install the daemon unit without its binary" >&2; exit 1; }
 
 install -Dm 755 "$BIN" /usr/local/bin/t2center
 install -d /usr/local/lib/t2center/helpers
@@ -21,8 +24,6 @@ install -m 755 helpers/t2center-gpu-apply.sh /usr/local/lib/t2center/helpers/
 install -m 755 helpers/t2center-setup-apply.sh /usr/local/lib/t2center/helpers/
 install -m 755 helpers/t2center-backlight-apply.sh /usr/local/lib/t2center/helpers/
 install -Dm 644 helpers/t2center-backlightd.service /etc/systemd/system/t2center-backlightd.service
-BLD="$(dirname "$BIN")/backlightd"
-[ -f "$BLD" ] || { echo "FATAL: $BLD not built — refusing to install the daemon unit without its binary" >&2; exit 1; }
 install -Dm 755 "$BLD" /usr/local/bin/t2center-backlightd
 systemctl daemon-reload
 install -Dm 644 factory/10-t2_161_speakers.conf /usr/local/lib/t2center/factory/10-t2_161_speakers.conf

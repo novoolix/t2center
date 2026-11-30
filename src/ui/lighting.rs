@@ -219,9 +219,10 @@ fn profile_group(title_key: &str, body_key: &str, p: Profile, base: Rc<RefCell<P
     )
 }
 
-/// tmp path the root helper also validates .
+// fixed staging dir: TMPDIR (user-influenced) must NEVER shape the path the
+// root helper later reads (CLI finding)
 fn tmp_path() -> std::path::PathBuf {
-    std::env::temp_dir().join(format!("t2center-backlight-{}.json", std::process::id()))
+    std::path::Path::new("/tmp").join(format!("t2center-backlight-{}.json", std::process::id()))
 }
 
 /// Write the staged JSON exclusive (O_EXCL) and owner-only (0600): a

@@ -31,7 +31,24 @@ impl AppConfig {
             Ok(s) => serde_json::from_str(&s).unwrap_or_else(|_| {
                 // corrupt config: keep a forensic copy instead of silently
                 // clobbering it on the next save (finding)
-                let _ = std::fs::rename(Self::config_path(), Self::config_path().with_extension("json.bak"));
+                // never overwrite an older backup (rename clobbers)
+                let p = Self::config_path();
+                let mut i = 0;
+                loop {
+                    let bak = if i == 0 {
+                        p.with_file_name("config.json.bak")
+                    } else {
+                        p.with_file_name(format!("config.json.bak{i}"))
+                    };
+                    if !bak.exists() {
+                        let _ = std::fs::rename(&p, &bak);
+                        break;
+                    }
+                    i += 1;
+                    if i > 5 {
+                        break;
+                    }
+                }
                 Self::default()
             }),
             Err(_) => Self::default(),

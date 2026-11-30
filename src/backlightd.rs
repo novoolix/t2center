@@ -94,7 +94,25 @@ pub fn load_config(path: &str) -> Config {
     std::fs::read_to_string(path)
         .ok()
         .and_then(|s| serde_json::from_str(&s).ok())
+        .map(clamp)
         .unwrap_or_default()
+}
+
+/// Root daemon trust boundary: whatever ends up in the JSON gets hard
+/// clamped before it can reach sysfs or the tiny-dfr config pool
+/// review — JSON syntax was validated, value ranges were not).
+pub fn clamp(mut c: Config) -> Config {
+    for p in [&mut c.ac, &mut c.battery] {
+        p.kbd_max = p.kbd_max.min(100);
+        p.tb_max = p.tb_max.min(255);
+        p.dim_after = p.dim_after.min(3600);
+        p.disp_cap = p.disp_cap.clamp(20, 100);
+        p.disp_floor = p.disp_floor.min(50);
+        p.night_cap = p.night_cap.min(100);
+        p.night_from = p.night_from.min(23);
+        p.night_to = p.night_to.min(23);
+    }
+    c
 }
 
 /// ambient-light scale 0.2..1.0 (calibrated on this MacBookPro16,1:
@@ -156,8 +174,25 @@ struct InputWatcher {
 }
 
 fn candidate_paths() -> Vec<PathBuf> {
-    // stable-ish paths for the internal keyboard + trackpad on T2
+    // Model-independent (CLI finding): the by-id symlinks carry
+    // the USB product string, identical across all T2 MacBook Pro models.
     let mut v: Vec<PathBuf> = Vec::new();
+    if let Ok(rd) = std::fs::read_dir("/dev/input/by-id") {
+        for e in rd.flatten() {
+            let name = e.file_name().to_string_lossy().to_string();
+            if name.contains("Apple_Internal_Keyboard")
+                && (name.ends_with("-event-kbd") || name.ends_with("-event-mouse"))
+            {
+                if let Ok(t) = std::fs::canonicalize(e.path()) {
+                    v.push(t);
+                }
+            }
+        }
+    }
+    if !v.is_empty() {
+        return v;
+    }
+    // fallback: this 16,1's by-path topology (older kernels without by-id)
     for link in [
         "/dev/input/by-path/pci-0000:04:00.1-usb-0:5:1.1-event-kbd",
         "/dev/input/by-path/pci-0000:04:00.1-usb-0:5:1.2-event-mouse",
@@ -176,12 +211,16 @@ impl InputWatcher {
 
     /// returns true if any activity happened since the last call
     fn poll(&mut self) -> bool {
-        // (re)open missing fds
+        // (re)open missing fds; drop fds whose device disappeared, and reset
+        // the idle clock on (re)open so a re-enumerated keyboard is not
+        // instantly treated as idle (finding)
         self.paths = candidate_paths();
+        self.fds.retain(|(p, _)| self.paths.iter().any(|q| q == p));
         for p in &self.paths {
             if !self.fds.iter().any(|(q, _)| q == p) {
                 if let Some(fd) = open_evdev(p.to_str().unwrap_or("")) {
                     self.fds.push((p.clone(), fd));
+                    self.last_event = std::time::Instant::now();
                 }
             }
         }
@@ -330,20 +369,27 @@ struct DisplayCtl {
     was_off: bool,
 }
 
-fn set_gmux(v: i64) {
+fn set_gmux(v: i64) -> i64 {
     let step = 2000i64;
     let Some(mut x) = read_sys(GMUX_PATH) else {
         // read failed (transient I2C): still push the target once instead of
         // silently skipping the write (review finding)
         write_sys(GMUX_PATH, &v.to_string());
-        return;
+        return v;
     };
-    while x != v {
+    // bounded ramp: if the write never sticks (locked brightness, wedged
+    // I2C give up after ~40 steps instead of spinning forever
+    let mut steps = 0u32;
+    while x != v && steps < 40 {
+        steps += 1;
         let d = if x < v { step.min(v - x) } else { step.min(x - v) };
         x = if x < v { x + d } else { x - d };
         write_sys(GMUX_PATH, &x.to_string());
         std::thread::sleep(std::time::Duration::from_millis(25));
     }
+    // report what sysfs actually holds now caller must not treat
+    // ineffective write as a user override)
+    read_sys(GMUX_PATH).unwrap_or(x)
 }
 
 fn display_tick(prof: &Profile, scale: f64, dc: &mut DisplayCtl) {
@@ -377,8 +423,16 @@ fn display_tick(prof: &Profile, scale: f64, dc: &mut DisplayCtl) {
     if (want - seen).abs() < (max as f64 * 0.03) as i64 && !woke {
         return;
     }
-    set_gmux(want);
-    dc.last_written = want;
+    let after = set_gmux(want);
+    if (after - want).abs() >= (max as f64 * 0.03) as i64 {
+        // our write never took effect (locked driver, wedged I2C): track the
+        // real value and back off 30 s — never claim a user override that
+        // never happened, never hot-loop the retry
+        dc.last_written = after;
+        dc.paused_until = Some(std::time::Instant::now() + std::time::Duration::from_secs(30));
+    } else {
+        dc.last_written = after;
+    }
 }
 
 fn set_kbd_led(v: u32) {
@@ -388,14 +442,20 @@ fn set_kbd_led(v: u32) {
         if cur == v {
             return;
         }
-        // ramp gently (max ~0.3 s) so changes are not a hard flicker
+        // ramp gently (max ~0.3 s) so changes are not a hard flicker;
+        // bounded: a wedged/locked LED must not spin the loop
         let step = 1500u32;
         let mut x = cur;
-        while x != v {
+        let mut steps = 0u32;
+        while x != v && steps < 20 {
+            steps += 1;
             let d = if x < v { step.min(v - x) } else { step.min(x - v) };
             x = if x < v { x + d } else { x - d };
             write_sys(P, &x.to_string());
             std::thread::sleep(std::time::Duration::from_millis(30));
+        }
+        if x != v {
+            write_sys(P, &v.to_string());
         }
     } else {
         write_sys(P, &v.to_string());
@@ -500,7 +560,10 @@ pub fn run() {
     let mut cfg = cfg0;
     let mut last_tb: u32 = u32::MAX;
     let mut last_tb_idle: (u64, bool) = (u64::MAX, false);
-    let mut last_restart = std::time::Instant::now();
+    // start OUT of the throttle window: the first brightness application must
+    // not be blocked for 60 s after boot/reload
+    let mut last_restart =
+        std::time::Instant::now() - std::time::Duration::from_secs(600);
     let mut cur_scale = 1.0f64; // hysteresis state for the ALS level
     let mut disp = DisplayCtl { last_written: i64::MIN, paused_until: None, was_off: false };
     let mut last_als = std::time::Instant::now();
@@ -611,6 +674,25 @@ mod tests {
         assert_eq!(c.ac.dim_after, 60);
         assert_eq!(c.battery.dim_after, 30);
         assert!(!c.battery.link_kbd);
+    }
+
+    #[test]
+    fn clamp_bounds_hostile_config() {
+        // root daemon must never trust JSON value ranges
+        let raw = r#"{"ac":{"dim_after":99999999,"link_kbd":true,"als":false,"kbd_max":4000,"tb_max":999999,"screen_off_blanks":false,"als_display":false,"disp_cap":1000,"disp_floor":9999,"night_cap":777,"night_from":99,"night_to":98}}"#;
+        let c: Config = serde_json::from_str(raw).unwrap();
+        let c = clamp(c);
+        assert_eq!(c.ac.kbd_max, 100);
+        assert_eq!(c.ac.tb_max, 255);
+        assert_eq!(c.ac.dim_after, 3600);
+        assert_eq!(c.ac.disp_cap, 100);
+        assert_eq!(c.ac.disp_floor, 50);
+        assert_eq!(c.ac.night_cap, 100);
+        assert_eq!(c.ac.night_from, 23);
+        assert_eq!(c.ac.night_to, 23);
+        // defaults survive clamping
+        let d = clamp(Config::default());
+        assert_eq!(d.ac.kbd_max, 100);
     }
 
     #[test]
