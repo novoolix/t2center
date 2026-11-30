@@ -14,6 +14,10 @@ BIN=target/release/t2center
 BLD="$(dirname "$BIN")/backlightd"
 # validate before ANY filesystem write: no unit without its binary
 [ -f "$BLD" ] || { echo "FATAL: $BLD not built — refusing to install the daemon unit without its binary" >&2; exit 1; }
+# leftover release binary older than the sources would be
+# installed and started as root. Refuse when any input is newer than either.
+STALE=$(find src VERSION Cargo.toml helpers -type f \( -newer "$BIN" -o -newer "$BLD" \) -print 2>/dev/null | head -1)
+[ -z "$STALE" ] || { echo "FATAL: release binaries older than $STALE — run cargo build --release first" >&2; exit 1; }
 
 install -Dm 755 "$BIN" /usr/local/bin/t2center
 install -d /usr/local/lib/t2center/helpers

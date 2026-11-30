@@ -88,7 +88,16 @@ fn read_status() -> (Vec<(String, String)>, Option<(Profile, Profile)>) {
     if res.ok {
         if let Some(idx) = res.stdout.find("---config---") {
             let json = res.stdout[idx + "---config---".len()..].trim();
-            if let Ok(c) = serde_json::from_str::<Config>(json) {
+            // pre-0.7.4 file (link_kbd/als ABSENT) failed
+            // this parse: the page pre-filled FACTORY defaults and the next
+            // Apply overwrote the user's tuned profile. Same migration the
+            // daemon boot, hot reload and helper gate all perform.
+            let parsed = serde_json::from_str::<Config>(json).or_else(|_| {
+                serde_json::from_str::<serde_json::Value>(json)
+                    .map(crate::backlightd::migrate_legacy_profile)
+                    .and_then(serde_json::from_value::<Config>)
+            });
+            if let Ok(c) = parsed {
                 profs = Some((c.ac, c.battery));
             }
         }

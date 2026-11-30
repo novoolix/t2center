@@ -45,7 +45,11 @@ ReadWritePaths=/etc/tiny-dfr /etc/t2center /var/lib/t2center
 # SETUID/SETGID/SETPCAP are not used by this process it never
 # drops privileges or spawns) — bounding them only narrows the blast radius if
 # they are REALLY unreachable, so take them out of the set entirely.
-CapabilityBoundingSet=CAP_CHOWN CAP_DAC_OVERRIDE CAP_FOWNER
+# DAC_OVERRIDE (bypass file-permission checks) is dead weight
+# for a UID-0 daemon - every target here (sysfs class/module nodes, /etc
+# configs, /var/lib lock) is root-owned rw- for root, so owner-based DAC
+# already permits all writes. One less tool in a compromised daemon.
+CapabilityBoundingSet=CAP_CHOWN CAP_FOWNER
 IPAddressAllow=127.0.0.0/8
 IPAddressAllow=::1/128
 IPAddressDeny=any

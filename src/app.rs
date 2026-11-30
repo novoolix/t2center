@@ -459,7 +459,15 @@ fn build_content(state: &Rc<AppState>, win: &Window) {
     // single-flight gate moved INTO spawn_setup_check so
     // every caller (setup.rs apply/confirm/fix-all) is covered, not just
     // this startup path. Returns true when THIS call owns the check.
-    spawn_setup_check(state.clone());
+    // rebuild_ui re-enters build_content after EVERY Apply
+    // so this startup probe fired ~10 dpkg/apt/gsettings subprocesses per
+    // lighting apply. Once per process; setup.rs keeps its EXPLICIT
+    // re-checks after user actions (apply/confirm/fix-all) untouched.
+    static STARTUP_CHECK_DONE: std::sync::atomic::AtomicBool =
+        std::sync::atomic::AtomicBool::new(false);
+    if !STARTUP_CHECK_DONE.swap(true, std::sync::atomic::Ordering::SeqCst) {
+        spawn_setup_check(state.clone());
+    }
     // chaining this through the setup-check return fired
     // update curl on EVERY rebuild (once the setup gate was free again) and
     // SKIPPED it whenever a setup check happened to be running. Its own
@@ -560,8 +568,29 @@ pub fn spawn_setup_check(state: Rc<AppState>) -> bool {
 /// toasts, automatic mode only announces when an update exists.
 pub fn spawn_update_check(state: Rc<AppState>, manual: bool) {
     // single-flight — stacked checks pile up curl timers
-    static INFLIGHT: std::sync::atomic::AtomicBool = std::sync::atomic::AtomicBool::new(false);
-    if INFLIGHT.swap(true, std::sync::atomic::Ordering::SeqCst) {
+    // plain bool the 15-s timeout arm released
+    // gate, a NEW check claimed it, and the old wedged worker then cleared
+    // the flag AGAIN (double-clear) -> stacked curl+threads. Generation-
+    // based single-flight: even = free, odd = held, release only ever moves
+    // an ODD value up by one, so a dis-armed stale worker's release is a
+    // no-op once a newer check holds an odd (newer) generation.
+    static INFLIGHT: std::sync::atomic::AtomicU64 = std::sync::atomic::AtomicU64::new(0);
+    let my_gen = loop {
+        let cur = INFLIGHT.load(std::sync::atomic::Ordering::SeqCst);
+        if cur % 2 == 1 {
+            break 0u64; // held
+        }
+        match INFLIGHT.compare_exchange_weak(
+            cur,
+            cur + 1,
+            std::sync::atomic::Ordering::SeqCst,
+            std::sync::atomic::Ordering::SeqCst,
+        ) {
+            Ok(_) => break cur + 1,
+            Err(_) => continue,
+        }
+    };
+    if my_gen == 0 {
         // dropped manual click must not look dead
         if manual {
             state.toast(&tr("update-inflight"));
@@ -573,15 +602,43 @@ pub fn spawn_update_check(state: Rc<AppState>, manual: bool) {
     std::thread::spawn(move || {
         // panicking worker used to strand INFLIGHT=true forever
         // (auto-checks dead until restart); guard resets it on any exit path
-        struct DoneGuard;
+        // panicking worker used to strand the gate forever
+        // guard resets on any exit path. release is generation
+        // guarded: odd->odd+1 (even) only while the value is still odd and
+        // >= OUR generation; after a timeout release the value is even and
+        // this becomes a no-op, so we never dis-arm a newer check.
+        struct DoneGuard {
+            rel: Option<Box<dyn FnOnce() + Send>>,
+        }
         impl Drop for DoneGuard {
             fn drop(&mut self) {
-                INFLIGHT.store(false, std::sync::atomic::Ordering::SeqCst);
+                if let Some(f) = self.rel.take() {
+                    f();
+                }
             }
         }
-        let _guard = DoneGuard;
+        let release = move || {
+            loop {
+                let cur = INFLIGHT.load(std::sync::atomic::Ordering::SeqCst);
+                if cur != my_gen {
+                    break; // slot already released or owned by a NEWER check
+                }
+                match INFLIGHT.compare_exchange_weak(
+                    cur,
+                    cur + 1,
+                    std::sync::atomic::Ordering::SeqCst,
+                    std::sync::atomic::Ordering::SeqCst,
+                ) {
+                    Ok(_) => break,
+                    Err(_) => continue,
+                }
+            }
+        };
+        let _guard = DoneGuard {
+            rel: Some(Box::new(release.clone())),
+        };
         let res = crate::update::fetch_latest();
-        INFLIGHT.store(false, std::sync::atomic::Ordering::SeqCst);
+        release();
         let _ = tx.send(res);
     });
     gtk::glib::timeout_add_local(std::time::Duration::from_millis(300), {
@@ -607,10 +664,24 @@ pub fn spawn_update_check(state: Rc<AppState>, manual: bool) {
             }
             Err(std::sync::mpsc::TryRecvError::Disconnected) => gtk::glib::ControlFlow::Break,
             Err(std::sync::mpsc::TryRecvError::Empty) if started.elapsed().as_secs() > 15 => {
-                // mirror spawn_setup_check — un-arm on EVERY exit
-                // path so a wedged worker (curl ignoring --max-time) cannot
-                // strand INFLIGHT=true and kill all later checks.
-                INFLIGHT.store(false, std::sync::atomic::Ordering::SeqCst);
+                // un-arm on EVERY exit path so a wedged worker
+                // cannot strand the gate. generation-aware release
+                // (odd->even); the late worker's own release then no-ops.
+                loop {
+                    let cur = INFLIGHT.load(std::sync::atomic::Ordering::SeqCst);
+                    if cur != my_gen {
+                        break; // our slot already free or a newer check owns it
+                    }
+                    match INFLIGHT.compare_exchange_weak(
+                        cur,
+                        cur + 1,
+                        std::sync::atomic::Ordering::SeqCst,
+                        std::sync::atomic::Ordering::SeqCst,
+                    ) {
+                        Ok(_) => break,
+                        Err(_) => continue,
+                    }
+                }
                 gtk::glib::ControlFlow::Break
             }
             Err(std::sync::mpsc::TryRecvError::Empty) => gtk::glib::ControlFlow::Continue,
@@ -752,4 +823,53 @@ pub fn run() {
         }
     });
     let _ = app.run();
+}
+
+#[cfg(test)]
+mod tests {
+    use std::sync::atomic::{AtomicU64, Ordering};
+
+    // Mirror of spawn_update_check's generation lock (double-clear fix).
+    struct Gen(AtomicU64);
+    impl Gen {
+        fn claim(&self) -> u64 {
+            loop {
+                let cur = self.0.load(Ordering::SeqCst);
+                if cur % 2 == 1 { return 0; }
+                match self.0.compare_exchange_weak(cur, cur + 1, Ordering::SeqCst, Ordering::SeqCst) {
+                    Ok(_) => return cur + 1,
+                    Err(_) => continue,
+                }
+            }
+        }
+        fn release(&self, my_gen: u64) {
+            loop {
+                let cur = self.0.load(Ordering::SeqCst);
+                if cur != my_gen { return; }
+                match self.0.compare_exchange_weak(cur, cur + 1, Ordering::SeqCst, Ordering::SeqCst) {
+                    Ok(_) => return,
+                    Err(_) => continue,
+                }
+            }
+        }
+    }
+
+    #[test]
+    fn generation_single_flight() {
+        // timeout release late worker must not open
+        // newer check's gate (the plain-bool double-clear stacked curls).
+        let g = Gen(AtomicU64::new(0));
+        let a = g.claim();
+        assert!(a > 0 && a % 2 == 1);
+        assert_eq!(g.claim(), 0, "second claim while held");
+        g.release(a); // timeout path releases worker A
+        let b = g.claim();
+        assert!(b > a && b % 2 == 1);
+        g.release(a); // LATE worker A: must be a no-op under B
+        assert_eq!(g.claim(), 0, "late worker A dis-armed B's gate!");
+        g.release(b);
+        let c = g.claim();
+        assert!(c > b && c % 2 == 1);
+        g.release(c);
+    }
 }

@@ -196,6 +196,11 @@ pub fn reload_config(path: &str, cur: &Config) -> Config {
     match std::fs::read_to_string(path) {
         Ok(s) => serde_json::from_str::<serde_json::Value>(&s)
             .ok()
+            // hot reload was the last gate without the legacy
+            // migration. A pre-0.7.4 file boots fine and passes the helper
+            // gate, but any mtime touch made reload silently REFUSE it and
+            // freeze the stale in-memory config until a full restart.
+            .map(migrate_legacy_profile)
             .filter(|v| raw_profile_complete(v))
             .and_then(|v| serde_json::from_value::<Config>(v).ok())
             .map(clamp)
@@ -1123,7 +1128,45 @@ fn apply_tb_level(
         // unique per writer (pid): crash debris or a second writer cannot
         // collide on a fixed shared name
         let tmp = format!("{conf}.{}.tmp", std::process::id());
-        let wrote = std::fs::write(&tmp, &out)
+        // std,fs,write follows symlinks and a plain create
+        // reuses/collides; O_NOFOLLOW|O_EXCL matches every other root write
+        // project. the helper gates every INPUT TOML
+        // but nobody gated this scanner's OUTPUT: validate before rename so
+        // a malformed rewrite can never brick tiny-dfr's live config.
+        let wrote = (|| -> std::io::Result<()> {
+            let t = out.trim();
+            if t.is_empty() || out.len() > 2_000_000 {
+                return Err(std::io::Error::new(std::io::ErrorKind::InvalidData, "output size"));
+            }
+            for l in t.lines() {
+                let l = l.trim();
+                if l.starts_with("[[") {
+                    if !l.ends_with("]]") {
+                        return Err(std::io::Error::new(std::io::ErrorKind::InvalidData, "unbalanced table header"));
+                    }
+                } else if l.starts_with('[') {
+                    if !l.ends_with(']') {
+                        return Err(std::io::Error::new(std::io::ErrorKind::InvalidData, "unbalanced section header"));
+                    }
+                }
+            }
+            if !out.lines().any(|l| l.trim() == "AdaptiveBrightness = false") {
+                return Err(std::io::Error::new(std::io::ErrorKind::InvalidData, "AdaptiveBrightness line missing"));
+            }
+            if !out.lines().any(|l| l.trim().starts_with("ActiveBrightness = ")) {
+                return Err(std::io::Error::new(std::io::ErrorKind::InvalidData, "ActiveBrightness line missing"));
+            }
+            use std::os::unix::fs::OpenOptionsExt;
+            let mut f = std::fs::OpenOptions::new()
+                .write(true)
+                .create(true)
+                .truncate(true)
+                .mode(0o600)
+                .custom_flags(libc::O_NOFOLLOW | libc::O_EXCL)
+                .open(&tmp)?;
+            std::io::Write::write_all(&mut f, out.as_bytes())?;
+            std::io::Write::flush(&mut f)
+        })()
             .and_then(|_| {
                 // optimistic concurrency: if the touchbar helper installed a
                 // new layout between our read and rename, let it win instead
@@ -1134,6 +1177,12 @@ fn apply_tb_level(
                     return Err(std::io::Error::new(std::io::ErrorKind::Other, "conf changed"));
                 }
                 std::fs::rename(&tmp, conf)
+            })
+            .inspect_err(|_| {
+                // the CAS-reject path already unlinks; a failed write must
+                // not leave {pid}.tmp debris that would wedge later O_EXCL
+                // creates forever.
+                let _ = std::fs::remove_file(&tmp);
             })
             .is_ok();
         // only restart tiny-dfr and remember the level once the new config
@@ -1547,6 +1596,24 @@ mod tests {
         )
         .unwrap();
         assert!(raw_profile_complete(&full));
+    }
+
+    #[test]
+    fn reload_config_accepts_legacy_file() {
+        // boot/helper/repair migrated legacy files, hot reload
+        // refused one on any mtime touch and froze the stale config.
+        let dir = std::env::temp_dir().join(format!("t2c_legacy_rl_{}", std::process::id()));
+        let _ = std::fs::create_dir_all(&dir);
+        let p = dir.join("backlight.json");
+        std::fs::write(
+            &p,
+            r#"{"ac":{"dim_after":300,"kbd_max":80,"tb_max":100,"screen_off_blanks":false,"als_display":false,"disp_cap":85,"disp_floor":15,"night_cap":0,"night_from":22,"night_to":7},"battery":{"dim_after":30,"kbd_max":70,"tb_max":90,"screen_off_blanks":true,"als_display":false,"disp_cap":70,"disp_floor":15,"night_cap":40,"night_from":21,"night_to":7}}"#,
+        )
+        .unwrap();
+        let got = reload_config(p.to_str().unwrap(), &Config::default());
+        let _ = std::fs::remove_dir_all(&dir);
+        assert_eq!(got.ac.dim_after, 300);
+        assert!(got.ac.link_kbd && got.ac.als && got.battery.als);
     }
 
     #[test]

@@ -44,7 +44,10 @@ pub fn fetch_latest() -> Option<String> {
     // auto-download or executed code. If that ever changes, pin + sign HERE.
     // --max-filesize caps a hostile mirror's payload (VERSION is <100 B).
     let out = Command::new("/usr/bin/curl")
-        .args(["-fsSL", "--max-time", "4", "--max-filesize", "4096", VERSION_URL])
+        // L was unbounded, a hostile mirror could chain
+        // redirects through arbitrary hosts. Two hops cover any legitimate
+        // CDN move; payload stays capped and parse-gated regardless.
+        .args(["-fsSL", "--max-time", "4", "--max-filesize", "4096", "--max-redirs", "2", VERSION_URL])
         .output()
         .ok()?;
     if !out.status.success() {
