@@ -305,7 +305,9 @@ fn build_content(state: &Rc<AppState>, win: &Window) {
     let stack_names: Vec<String> = stack_pages.iter().map(|(n, _, _)| n.clone()).collect();
     // dev/QA hook T2CENTER_PAGE=<stack-id> opens that page directly
     // so single pages can be screenshot-verified without GUI clicking.
-    // Env-gated; zero effect on normal launches.
+    // compile-gated to debug — QA drives DEBUG builds
+    // release artifact must not carry a debug navigation behaviour at all.
+    #[cfg(debug_assertions)]
     if let Ok(pg) = std::env::var("T2CENTER_PAGE") {
         if let Some(i) = stack_names.iter().position(|n| n == &pg) {
             // select the NAV ROW, not just the stack child: the initial

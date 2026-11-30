@@ -612,6 +612,28 @@ pub fn build(state: &Rc<AppState>) -> gtk::Widget {
     // the Apply closure consumes the originals, for the default-reset row.
     let cap_ac_r = cap_ac.clone();
     let cap_batt_r = cap_batt.clone();
+    // display ALS is ONE shared resource (the gmux panel)
+    // daemon rule (AND over both profiles) and the GNOME-ambient handover
+    // are joint, yet the page offered INDEPENDENT switches -> a user could
+    // save a switch that was never effective (silent demotion at
+    // hot-reload/repair). Link the two switches: flipping one mirrors the
+    // other (identical value re-entry is a no-op), and a legacy mixed
+    // config is displayed as what the daemon actually applies (AND).
+    {
+        let (sa, sb) = (cap_ac.sw_disp.clone(), cap_batt.sw_disp.clone());
+        let mixed = ac.als_display != batt.als_display;
+        for (src, dst) in [(sa.clone(), sb.clone()), (sb.clone(), sa.clone())] {
+            src.connect_state_set(move |_sw, on| {
+                dst.set_active(on);
+                gtk::glib::Propagation::Proceed // do not block the user's own toggle
+            });
+        }
+        if mixed {
+            let eff = ac.als_display && batt.als_display;
+            sa.set_active(eff);
+            sb.set_active(eff);
+        }
+    }
     outer.append(&g_ac);
     outer.append(&g_batt);
 
