@@ -369,7 +369,7 @@ pub fn build(state: &Rc<AppState>) -> adw::PreferencesDialog {
             // spawn() + a non-blocking reap: failure only if the SPAWN itself
             // fails; a slow handler must never freeze the page.
             match std::process::Command::new("/usr/bin/xdg-open").arg(url).spawn() {
-                Ok(mut child) => {
+                Ok(child) => {
                     let rx = std::rc::Rc::new(std::cell::Cell::new(Some(child)))
                         ;
                     let to = gtk::glib::timeout_add_local(
