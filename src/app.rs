@@ -635,7 +635,7 @@ pub fn spawn_update_check(state: Rc<AppState>, manual: bool) {
             }
         };
         let _guard = DoneGuard {
-            rel: Some(Box::new(release.clone())),
+            rel: Some(Box::new(release)),
         };
         let res = crate::update::fetch_latest();
         release();

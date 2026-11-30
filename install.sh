@@ -16,8 +16,16 @@ BLD="$(dirname "$BIN")/backlightd"
 [ -f "$BLD" ] || { echo "FATAL: $BLD not built — refusing to install the daemon unit without its binary" >&2; exit 1; }
 # leftover release binary older than the sources would be
 # installed and started as root. Refuse when any input is newer than either.
-STALE=$(find src VERSION Cargo.toml helpers -type f \( -newer "$BIN" -o -newer "$BLD" \) -print 2>/dev/null | head -1)
+# helpers/ factory/ ship verbatim (never compiled)
+# mtime must not veto a deploy; only actual BUILD inputs gate the binaries.
+STALE=$(find src VERSION Cargo.toml Cargo.lock -type f \( -newer "$BIN" -o -newer "$BLD" \) -print 2>/dev/null | head -1)
 [ -z "$STALE" ] || { echo "FATAL: release binaries older than $STALE — run cargo build --release first" >&2; exit 1; }
+# guard above compares sources vs BOTH binaries but not
+# binaries against each other — a partial rebuild (app refreshed, daemon a
+# month old) passes it. cargo writes both within seconds of each other, so a
+> 300 s mtime gap means they never came from one build.
+BIN_T=$(stat -c %Y "$BIN"); BLD_T=$(stat -c %Y "$BLD")
+[ $(( BIN_T > BLD_T ? BIN_T - BLD_T : BLD_T - BIN_T )) -le 300 ] || { echo "FATAL: $BIN and $BLD mtime differ by more than 5 min — not one build; run cargo build --release" >&2; exit 1; }
 
 install -Dm 755 "$BIN" /usr/local/bin/t2center
 install -d /usr/local/lib/t2center/helpers
@@ -38,6 +46,12 @@ if systemctl is-active --quiet t2center-backlightd 2>/dev/null; then
     # silent failure kept the OLD binary loaded until reboot
     systemctl restart t2center-backlightd 2>/dev/null \
         || echo "warning: t2center-backlightd restart failed — old binary stays loaded until reboot" >&2
+elif systemctl is-enabled --quiet t2center-backlightd 2>/dev/null; then
+    # ENABLED unit that was failed/inactive got its counter
+    # cleared above but stayed down — reinstall with a fixed binary must
+    # bring an enabled service back up, not leave it off until manual start.
+    systemctl start t2center-backlightd 2>/dev/null \
+        || echo "warning: t2center-backlightd start failed after reinstall" >&2
 fi
 install -Dm 644 factory/10-t2_161_speakers.conf /usr/local/lib/t2center/factory/10-t2_161_speakers.conf
 install -Dm 644 factory/11-t2_161_mic.conf /usr/local/lib/t2center/factory/11-t2_161_mic.conf

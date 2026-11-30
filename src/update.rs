@@ -65,6 +65,11 @@ pub fn fetch_latest() -> Option<String> {
             t.chars()
                 .filter(|c| c.is_ascii_alphanumeric() || *c == '.')
                 .take(16)
+                // strip stray leading/trailing dots ("0.7.1-." -> "")
+                .collect::<String>()
+                .trim_matches('.')
+                .to_string()
+                .chars()
                 .collect::<String>()
         })
         .unwrap_or_default();

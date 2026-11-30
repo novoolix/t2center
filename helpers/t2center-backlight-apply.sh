@@ -228,6 +228,10 @@ for side in ("ac", "battery"):
     p = cfg.get(side)
     if not isinstance(p, dict):
         bad(side + " profile object missing")
+    # STRICTER than config_schema_ok ON PURPOSE — this payload
+    # produced by our own GUI (which migrates legacy files on read), so a
+    # missing bool here means a broken writer: fail loud. config_schema_ok
+    # gates files already ON DISK (upgrade path) and heals absent bools.
     # link_kbd/als have NO serde default in backlightd,Profile
     # missing them parses as Ok in this gate but fails the daemon's serde and
     # parks it in the boot wait-loop behind an "active" unit. Required here.
@@ -302,10 +306,15 @@ JSONCHK
       systemctl stop "$SVC" 2>/dev/null || true
       echo "repair: daemon left stopped (no valid profile; apply one in the app)" >&2
     fi
-    # touch bar display stack: if tiny-dfr is wedged, restart it too
-    systemctl is-active tiny-dfr >/dev/null 2>&1 || {
-      systemctl restart tiny-dfr >/dev/null 2>&1 || { echo "repair: tiny-dfr restart failed" >&2; ERR=1; }
-    }
+    # touch bar display stack: if tiny-dfr is wedged, restart it too.
+    # on machines that HAVE a touch bar — 13"/15" T2
+    # models have kbd backlight but no appletb/tiny-dfr, and repair failed
+    # there forever. Same node-existence gate as the stop path uses.
+    if [ -e /sys/class/backlight/appletb_backlight ]; then
+      systemctl is-active tiny-dfr >/dev/null 2>&1 || {
+        systemctl restart tiny-dfr >/dev/null 2>&1 || { echo "repair: tiny-dfr restart failed" >&2; ERR=1; }
+      }
+    fi
     # sanity: input devices the daemon needs (model-independent by-id probe)
     # daemon accepts kbd OR mouse nodes (candidate_paths): same union here
     ls /dev/input/by-id 2>/dev/null | grep -q "Apple_Internal_Keyboard.*-event-\(kbd\|mouse\)" || { echo "repair: keyboard input node missing (T2 kbd not enumerated)" >&2; ERR=1; }
@@ -324,6 +333,14 @@ JSONCHK
     RESTORE_ERR=0
     systemctl disable "$SVC" >/dev/null 2>&1 || true
     systemctl stop "$SVC" 2>/dev/null || true
+    # "|| true" also ate a stop failure JobTimedOut
+    # D-state daemon). The restore legs then rewrote kernel params the live
+    # daemon still owned, rm -f'd the ONLY baseline backup, and reported
+    # success — the daemon kept regulating while the GUI said off. Verify.
+    if systemctl is-active --quiet "$SVC" 2>/dev/null; then
+      echo "error: daemon stop failed (unit still active) — no restore, backup kept" >&2
+      exit 6
+    fi
     # structured state marker string-matching service=
     # fragile); any leg failing AFTER this still tells the app ambient is needed
     echo "daemon_stopped=1"

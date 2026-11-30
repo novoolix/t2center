@@ -213,9 +213,3 @@ dropdown.tb-col-act > button,
 dropdown.tb-col-str > button {
     min-width: 0;
 }
-entry.tb-col-disp {
-    /* replaced the unsupported `text-align: center`
-       `min-width: 0`, which CASCADOES over the 110px rule above (same
-       specificity, later in file) and re-introduces the per-row column
-       drift. Simply drop it — the 110px min-width must survive. */
-}

@@ -832,6 +832,14 @@ fn set_kbd_led(v: u32) {
         }
         if x != v && !wedged {
             write_sys(P, &v.to_string());
+            // state-carrying root write
+            // without read-verify — the project rule (set_gmux, set_tb_idle,
+            // stop path) is "the read is the authority". On mismatch the
+            // LED is write-gated or wedged late: back off like a failed
+            // node probe instead of believing success.
+            if read_sys(P).map(|r| r as u32) != Some(v) {
+                *KBD_NODE_BACKOFF.lock().unwrap() = Some(std::time::Instant::now());
+            }
         }
     } else {
         let mut back = KBD_NODE_BACKOFF.lock().unwrap();
@@ -1165,7 +1173,13 @@ fn apply_tb_level(
                 .custom_flags(libc::O_NOFOLLOW | libc::O_EXCL)
                 .open(&tmp)?;
             std::io::Write::write_all(&mut f, out.as_bytes())?;
-            std::io::Write::flush(&mut f)
+            std::io::Write::flush(&mut f)?;
+            // tmp is 0600 (private while half-written)
+            // renaming it over the live file used to leave tiny-dfr's config
+            // world-UNreadable, flipping the mode back and forth against the
+            // helper paths' 644. Restore the shared mode before rename.
+            use std::os::unix::fs::PermissionsExt;
+            f.set_permissions(std::fs::Permissions::from_mode(0o644))
         })()
             .and_then(|_| {
                 // optimistic concurrency: if the touchbar helper installed a
@@ -1386,11 +1400,15 @@ pub fn run() {
             if last_als.elapsed().as_secs() >= 2 {
                 last_als = std::time::Instant::now();
                 if let Some(v) = als_source().and_then(read_sys) {
-                    if v > 0 {
-                        als_samples.push(v);
-                        if als_samples.len() > 5 {
-                            als_samples.remove(0);
-                        }
+                    // "v > 0" discarded legitimate 0 readings
+                    // in real darkness (calibration says dark is ~0-300) the
+                    // median never filled and cur_scale froze at 1.0: ALS on
+                    // meant FULL brightness in the dark, the exact inversion.
+                    // read_sys already maps errors to None; the 5-median is
+                    // the glitch filter.
+                    als_samples.push(v);
+                    if als_samples.len() > 5 {
+                        als_samples.remove(0);
                     }
                 }
                 if let Some(raw) = als_median(&als_samples) {

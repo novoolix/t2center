@@ -224,10 +224,8 @@ fn profile_group(title_key: &str, body_key: &str, p: Profile, has_tb: bool) -> (
             // 60 s behind the page's own label. Switching on moves the dd
             // off Never; no interactive state can contradict the 60-s
             // fallback anymore.
-            if on {
-                if TIMES.get(dd2.selected() as usize).map(|(v, _)| *v) == Some(0) {
-                    dd2.set_selected(2);
-                }
+            if on && TIMES.get(dd2.selected() as usize).map(|(v, _)| *v) == Some(0) {
+                dd2.set_selected(2);
             }
             gtk::glib::Propagation::Proceed
         });
@@ -306,8 +304,31 @@ fn profile_group(title_key: &str, body_key: &str, p: Profile, has_tb: bool) -> (
     // ==to means "no window at all" — a user who
     // turned the night cap on and picked equal hours used to get silence.
     // Semantics stay (test-baked), but say so instead of nothing.
-    if p.night_cap > 0 && p.night_from == p.night_to {
-        r12.set_subtitle(tr("lig-night-equal-warn").as_str());
+    // warning was evaluated ONCE from the page-load profile
+    // picking equal hours during the session stayed silent. Wire it live to
+    // both dropdowns AND the cap slider (cap 0 means no warning anyway).
+    let warn = tr("lig-night-equal-warn");
+    let upd: Rc<dyn Fn()> = {
+        let (dnf, dnt, sc11, r12, warn) = (dnf.clone(), dnt.clone(), sc11.clone(), r12.clone(), warn.clone());
+        Rc::new(move || {
+            let from = dnf.selected().min(23);
+            let to = dnt.selected().min(23);
+            let cap = sc11.value() as u32;
+            if cap > 0 && from == to {
+                r12.set_subtitle(warn.as_str());
+            } else {
+                r12.set_subtitle("");
+            }
+        })
+    };
+    upd();
+    {
+        let u = upd.clone();
+        dnf.connect_selected_notify(move |_| u());
+        let u = upd.clone();
+        dnt.connect_selected_notify(move |_| u());
+        let u = upd.clone();
+        sc11.connect_value_changed(move |_| u());
     }
     r12.add_suffix(&dnf);
     r12.add_suffix(&dnt);

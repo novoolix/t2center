@@ -38,8 +38,10 @@ mod tests {
         // one of 16 languages is invisible until a user hits the code path.
         // Pin completeness against en.toml instead.
         let read = |l: &str| -> Vec<String> {
+            unwrap_or_default made a DELETED locale file look
+            // like an empty-but-complete one in some failure modes.
             std::fs::read_to_string(format!("locales/{l}.toml"))
-                .unwrap_or_default()
+                .unwrap_or_else(|e| panic!("locale file locales/{l}.toml unreadable: {e}"))
                 .lines()
                 .map(str::trim)
                 .filter(|s| !s.is_empty() && !s.starts_with('#'))
