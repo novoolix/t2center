@@ -157,7 +157,8 @@ pub fn build(state: &Rc<AppState>) -> gtk::Widget {
     outer.set_margin_start(18);
     outer.set_margin_end(18);
 
-    let user = std::process::Command::new("whoami")
+    // absolute path (no-PATH rule)
+    let user = std::process::Command::new("/usr/bin/whoami")
         .output()
         .ok()
         .filter(|o| o.status.success())

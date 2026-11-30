@@ -27,7 +27,11 @@ install -Dm 644 helpers/t2center-backlightd.service /etc/systemd/system/t2center
 install -Dm 755 "$BLD" /usr/local/bin/t2center-backlightd
 systemctl daemon-reload 2>/dev/null || true
 # RUNNING daemon would keep the old binary until reboot
-systemctl is-active --quiet t2center-backlightd 2>/dev/null && systemctl restart t2center-backlightd 2>/dev/null || true
+if systemctl is-active --quiet t2center-backlightd 2>/dev/null; then
+    # silent failure kept the OLD binary loaded until reboot
+    systemctl restart t2center-backlightd 2>/dev/null \
+        || echo "warning: t2center-backlightd restart failed — old binary stays loaded until reboot" >&2
+fi
 install -Dm 644 factory/10-t2_161_speakers.conf /usr/local/lib/t2center/factory/10-t2_161_speakers.conf
 install -Dm 644 factory/11-t2_161_mic.conf /usr/local/lib/t2center/factory/11-t2_161_mic.conf
 install -Dm 644 factory/touchbar.toml /usr/local/lib/t2center/factory/touchbar.toml

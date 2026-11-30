@@ -15,7 +15,13 @@ case "${1:-}" in
   status)
     echo "service=$(systemctl is-active $SVC 2>/dev/null)"
     echo "enabled=$(systemctl is-enabled $SVC 2>/dev/null)"
-    echo "als=$(cat /sys/bus/iio/devices/iio:device0/in_illuminance_raw 2>/dev/null)"
+    # do not hardcode iio:device0 — hwprobe finds the ALS by
+    # attribute; mirror that here so non-device0 models show real values
+    ALSV=""
+    for d in /sys/bus/iio/devices/iio:device*; do
+      if [ -f "$d/in_illuminance_raw" ]; then ALSV=$(cat "$d/in_illuminance_raw" 2>/dev/null); break; fi
+    done
+    echo "als=$ALSV"
     echo "kbd=$(cat /sys/class/leds/:white:kbd_backlight/brightness 2>/dev/null)"
     echo "kbd_max=$(cat /sys/class/leds/:white:kbd_backlight/max_brightness 2>/dev/null)"
     echo "tb_autodim=$(cat /sys/module/hid_appletb_kbd/parameters/autodim 2>/dev/null)"
@@ -57,9 +63,22 @@ case "${1:-}" in
     [ "$(stat -L -c %u /proc/self/fd/9)" = "$UID_OK" ] || { echo "reject: fd owner changed" >&2; exit 2; }
     [ -f /proc/self/fd/9 ] || { echo "reject: fd not a regular file" >&2; exit 2; }
     [ "$(stat -L -c %s /proc/self/fd/9)" -le 65536 ] || { echo "reject: source too large" >&2; exit 2; }
-    python3 -c 'import json,sys; json.load(open(sys.argv[1]))' /proc/self/fd/9 || { echo "invalid json" >&2; exit 2; }
+    # proven live: `install` RE-RESOLVES the path, so
+    # owner could rewrite the inode between validation and copy — the
+    # "validated bytes == installed bytes" claim was false. One python
+    # process now reads the fd once, validates the bytes and writes EXACTLY
+    # those (O_NOFOLLOW on a fresh 0600 tmp the attacker cannot pre-plant).
     install -d /etc/t2center
-    install -m 600 /proc/self/fd/9 "$CONF.t2center.tmp" && chmod 644 "$CONF.t2center.tmp" && mv -f "$CONF.t2center.tmp" "$CONF" || { echo "reject: config install failed" >&2; exit 1; }
+    python3 -I - "$CONF.t2center.tmp" /proc/self/fd/9 <<'JSONCHK' || { echo "invalid json" >&2; exit 2; }
+import json, os, sys
+tmp, src = sys.argv[1], sys.argv[2]
+data = open(src, "rb").read()
+json.loads(data)
+fd = os.open(tmp, os.O_WRONLY | os.O_CREAT | os.O_TRUNC | os.O_NOFOLLOW, 0o600)
+with os.fdopen(fd, "wb") as f:
+    f.write(data)
+JSONCHK
+    chmod 644 "$CONF.t2center.tmp" && mv -f "$CONF.t2center.tmp" "$CONF" || { echo "reject: config install failed" >&2; exit 1; }
     systemctl enable "$SVC" >/dev/null 2>&1 || true
     # state-truthful failure: the config IS installed
     # running daemon hot-reloads it; only the service restart failed
@@ -86,7 +105,7 @@ case "${1:-}" in
     # prints what it checked.
     ERR=0
     CFG_OK=0
-    python3 -c 'import json,sys; json.load(open(sys.argv[1]))' "$CONF" 2>/dev/null && CFG_OK=1 || { echo "repair: config unreadable/invalid" >&2; ERR=1; }
+    python3 -I -c 'import json,sys; json.load(open(sys.argv[1]))' "$CONF" 2>/dev/null && CFG_OK=1 || { echo "repair: config unreadable/invalid" >&2; ERR=1; }
     systemctl reset-failed "$SVC" >/dev/null 2>&1 || true
     if [ "$CFG_OK" = 1 ]; then
       systemctl restart "$SVC" && echo "service=$(systemctl is-active $SVC 2>/dev/null)" || { echo "repair: service failed to start" >&2; ERR=1; }
@@ -101,7 +120,8 @@ case "${1:-}" in
     # sanity: input devices the daemon needs (model-independent by-id probe)
     # daemon accepts kbd OR mouse nodes (candidate_paths): same union here
     ls /dev/input/by-id 2>/dev/null | grep -q "Apple_Internal_Keyboard.*-event-\(kbd\|mouse\)" || { echo "repair: keyboard input node missing (T2 kbd not enumerated)" >&2; ERR=1; }
-    [ $ERR -eq 0 ] && echo "REPAIRED ok" || echo "REPAIRED with warnings (see stderr)"
+    # warnings were invisible (exit 0, app showed plain done)
+    [ $ERR -eq 0 ] && echo "REPAIRED ok" || { echo "REPAIRED with warnings" >&2; exit 1; }
     ;;
   stop)
     # daemon permanently flips tiny-dfr's config while
@@ -110,6 +130,9 @@ case "${1:-}" in
     # re-clobber the reverted keys
     systemctl disable "$SVC" >/dev/null 2>&1 || true
     systemctl stop "$SVC" 2>/dev/null || true
+    # structured state marker string-matching service=
+    # fragile); any leg failing AFTER this still tells the app ambient is needed
+    echo "daemon_stopped=1"
     # kernel-restore FIRST — a failing tiny-dfr below
     # must not strand the bar on the daemon's aggressive timeouts
     # restore kernel touch-bar params to the values captured before the daemon
@@ -133,12 +156,12 @@ case "${1:-}" in
     fi
     TBCONF=/etc/tiny-dfr/config.toml
     if [ -f "$TBCONF.t2center-daemon-bak" ]; then
-      exec 8>/run/lock/t2center-tinydfr.lock
+      install -d /run/t2center && exec 8>/run/t2center/tinydfr.lock
       flock -w 10 8 || { echo "reject: tiny-dfr writer lock busy" >&2; exit 5; }
       # revert ONLY the two keys the daemon owns; user layout edits made after
       # backup stay intact whole-file mv
       # silently destroyed newer touchbar layouts)
-      python3 - "$TBCONF" "$TBCONF.t2center-daemon-bak" <<'PYREV'
+      python3 -I - "$TBCONF" "$TBCONF.t2center-daemon-bak" <<'PYREV'
 import re, sys, os
 conf, bak = sys.argv[1], sys.argv[2]
 keys = ("AdaptiveBrightness", "ActiveBrightness")

@@ -494,6 +494,10 @@ pub fn spawn_update_check(state: Rc<AppState>, manual: bool) {
     // single-flight — stacked checks pile up curl timers
     static INFLIGHT: std::sync::atomic::AtomicBool = std::sync::atomic::AtomicBool::new(false);
     if INFLIGHT.swap(true, std::sync::atomic::Ordering::SeqCst) {
+        // dropped manual click must not look dead
+        if manual {
+            state.toast(&tr("update-inflight"));
+        }
         return;
     }
     let (tx, rx) = std::sync::mpsc::channel::<Option<String>>();

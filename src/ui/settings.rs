@@ -238,7 +238,7 @@ pub fn build(state: &Rc<AppState>) -> adw::PreferencesDialog {
 
     dlg.add(&page);
 
-    // ---------- Diagnostics page (user wish: user-reportable app errors) ----------
+    // Diagnostics page (user wish: user-reportable app errors) ----------
     let dpage = adw::PreferencesPage::new();
     dpage.set_visible(true);
     dpage.set_name(Some("diagnostics"));
@@ -310,7 +310,7 @@ pub fn build(state: &Rc<AppState>) -> adw::PreferencesDialog {
     dpage.add(&dgroup);
     dlg.add(&dpage);
 
-    // ---------- About page (user wish: author, license, repo, updates) ----------
+    // About page (user wish: author, license, repo, updates) ----------
     let apage = adw::PreferencesPage::new();
     apage.set_visible(true);
     apage.set_name(Some("about"));
@@ -355,9 +355,13 @@ pub fn build(state: &Rc<AppState>) -> adw::PreferencesDialog {
     let agroup = adw::PreferencesGroup::new();
     agroup.set_title(&tr("about-group"));
     let open_url = |url: &'static str| -> gtk::Button {
+        let st_open = state.clone();
         let b = gtk::Button::builder().label(tr("about-open")).valign(gtk::Align::Center).build();
         b.connect_clicked(move |_| {
-            let _ = std::process::Command::new("xdg-open").arg(url).spawn();
+            // absolute path a failed spawn must not be silent
+            if std::process::Command::new("/usr/bin/xdg-open").arg(url).spawn().is_err() {
+                st_open.toast(&tr("about-open-failed"));
+            }
         });
         b
     };
@@ -368,7 +372,7 @@ pub fn build(state: &Rc<AppState>) -> adw::PreferencesDialog {
     agroup.add(&a_auth);
     let a_lic = adw::ActionRow::builder().title(tr("about-license")).subtitle("MIT").build();
     agroup.add(&a_lic);
-    let a_repo = adw::ActionRow::builder().title(tr("about-repo")).subtitle("github.com/novoolix/t2center").build();
+    let a_repo = adw::ActionRow::builder().title(tr("about-repo")).subtitle(crate::update::REPO).build();
     a_repo.add_suffix(&open_url(crate::update::REPO));
     agroup.add(&a_repo);
     apage.add(&agroup);

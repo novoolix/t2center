@@ -21,6 +21,10 @@ pub fn parse(s: &str) -> Option<(u32, u32, u32)> {
     let a = it.next()?.parse().ok()?;
     let b = it.next()?.parse().ok()?;
     let c = it.next().unwrap_or("0").parse().ok()?;
+    // fail closed on x.y.z.w instead of silently truncating
+    if it.next().is_some() {
+        return None;
+    }
     Some((a, b, c))
 }
 
@@ -52,11 +56,20 @@ mod tests {
     use super::*;
 
     #[test]
+    fn version_marker_matches_package() {
+        // VERSION (the update source) must never drift from
+        // Cargo.toml — cargo test runs with the crate root as cwd
+        let v = std::fs::read_to_string("VERSION").unwrap_or_default();
+        assert_eq!(v.trim(), env!("CARGO_PKG_VERSION"));
+    }
+
+    #[test]
     fn parse_and_compare() {
         assert_eq!(parse("0.6.1"), Some((0, 6, 1)));
         assert_eq!(parse("v1.2.3-rc1"), Some((1, 2, 3)));
         assert_eq!(parse("1.2"), Some((1, 2, 0)));
         assert_eq!(parse("junk"), None);
+        assert_eq!(parse("1.2.3.4"), None);
         assert_eq!(is_update("0.6.1", "0.6.2"), Some(true));
         // numeric compare, NOT lexical (0.10 > 0.6)
         assert_eq!(is_update("0.6.1", "0.10.0"), Some(true));

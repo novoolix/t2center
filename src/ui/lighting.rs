@@ -40,7 +40,8 @@ fn default_profile() -> Profile {
 
 /// GNOME's own ambient brightness (user-level, no root needed)
 fn set_gnome_ambient(enable: bool) -> bool {
-    let r = std::process::Command::new("gsettings")
+    // absolute path, consistent with update.rs rule
+    let r = std::process::Command::new("/usr/bin/gsettings")
         .args([
             "set",
             "org.gnome.settings-daemon.plugins.power",
@@ -377,7 +378,15 @@ pub fn build(state: &Rc<AppState>) -> gtk::Widget {
             if res.ok {
                 // T2 owns display ALS -> GNOME ambient must step aside; only
                 // flip AFTER the privileged apply succeeded (cancel-safe)
-                let ambient_ok = set_gnome_ambient(!(cfg.ac.als_display || cfg.battery.als_display));
+                // daemon only regulates the ACTIVE
+                // profile; disabling GNOME ambient on an OR of both profiles
+                // left the other profile with NO auto-brightness. Only take
+                // over when BOTH profiles want ALS display.
+                let ambient_ok =
+                    set_gnome_ambient(!(cfg.ac.als_display && cfg.battery.als_display));
+                if cfg.ac.als_display != cfg.battery.als_display {
+                    st2.toast(&tr("lig-ambient-mixed"));
+                }
                 // GUI has no stderr — show the failed ambient flip
                 if ambient_ok {
                     st2.toast(&tr("lig-applied"));
@@ -409,7 +418,7 @@ pub fn build(state: &Rc<AppState>) -> gtk::Widget {
                 let detail = res.error.unwrap_or_else(|| res.stderr.trim().to_string());
                 // leg may fail AFTER the daemon
                 // stopped — then GNOME ambient must still step back in
-                if res.stderr.contains("service=inactive") {
+                if res.stdout.contains("daemon_stopped=1") {
                     let _ = set_gnome_ambient(true);
                     st2.rebuild_ui();
                 }

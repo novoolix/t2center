@@ -15,7 +15,7 @@ LockPersonality=true
 # /sys writes (LED, gmux, module params) stay open by design and
 # PrivateDevices stays OFF because we read /dev/input/by-id.
 ProtectSystem=strict
-ReadWritePaths=/etc/tiny-dfr /etc/t2center /run/lock
+ReadWritePaths=/etc/tiny-dfr /etc/t2center /run/t2center
 ExecStart=/usr/local/bin/t2center-backlightd
 Restart=always
 RestartSec=3

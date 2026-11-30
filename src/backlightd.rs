@@ -536,7 +536,16 @@ fn set_kbd_led(v: u32) {
 }
 
 /// sync the kernel touch-bar idle params (hid_appletb_kbd) with our schedule
-fn set_tb_idle(dim_after: u64, last: &mut (u64, bool)) {
+fn set_tb_idle(dim_after: u64, last: &mut (u64, bool), skip_until: &mut Option<std::time::Instant>) {
+    // unreadable module param (kernel without the driver)
+    // made ok_ad false forever -> 30 sysfs open/write/read per second;
+    // back off a full minute on any unreadable readback
+    if let Some(t) = *skip_until {
+        if std::time::Instant::now() < t {
+            return;
+        }
+        *skip_until = None;
+    }
     // touch-bar dim/off are kernel-owned; mirror our dim schedule onto them.
     // dim_after=0 -> disable kernel autodim entirely (bar stays on).
     let want = (dim_after, dim_after != 0);
@@ -561,17 +570,34 @@ fn set_tb_idle(dim_after: u64, last: &mut (u64, bool)) {
             && read_sys("/sys/module/hid_appletb_kbd/parameters/idle_timeout")
                 == Some((dim_after + OFF_DELAY_S) as i64));
     if ok_ad && ok_t {
+        if dim_after == 0 {
+            // 4th report: live autodim=OFF left the daemon-pushed
+            // aggressive timeouts in the module params; restore the captured
+            // baseline so a later re-enable cannot inherit them
+            if let Ok(s) = std::fs::read_to_string("/etc/t2center/tb-kernel.bak") {
+                let mut it = s.split_whitespace();
+                if let (Some(_a), Some(d), Some(i)) = (it.next(), it.next(), it.next()) {
+                    write_sys("/sys/module/hid_appletb_kbd/parameters/dim_timeout", d);
+                    write_sys("/sys/module/hid_appletb_kbd/parameters/idle_timeout", i);
+                }
+            }
+        }
         *last = want;
+    } else if std::fs::read_to_string("/sys/module/hid_appletb_kbd/parameters/autodim")
+        .is_err()
+    {
+        *skip_until = Some(std::time::Instant::now() + std::time::Duration::from_secs(60));
     }
 }
 
-fn set_kbd_idle(prof: &Profile, scale: f64, phase: u8) {
+fn set_kbd_idle(prof: &Profile, scale: f64, phase: u8, screen_off: bool) {
     if prof.link_kbd {
         set_kbd_led(kbd_level(prof.kbd_max, scale, phase));
     } else {
-        // unlinked keyboard skips the dim announcement (phase 1) but must
-        // still go dark on screen-off idle-off (phase 2)
-        let lvl = if phase == 2 {
+        // UI promises "Aus = Tastaturbeleuchtung bleibt
+        // immer an, nur die Touch Bar dimmt" — idle-off must NOT kill the
+        // unlinked keyboard; only the explicit screen-off blank may
+        let lvl = if phase == 2 && screen_off {
             0
         } else {
             (prof.kbd_max.min(100) as f64 / 100.0 * kbd_hw_max() as f64 * scale) as u32
@@ -633,12 +659,19 @@ fn capture_tb_baseline() {
 /// (helper uses flock(1) on the same file). Dropped on return.
 fn tb_lock() -> Option<std::fs::File> {
     use std::os::unix::io::AsRawFd;
+    // root-owned dir — /run/lock is world-writable, so any
+    // local user could hold an advisory lock there forever (helper DoS)
+    let _ = std::fs::create_dir_all("/run/t2center");
     let l = std::fs::OpenOptions::new()
         .create(true)
         .write(true)
-        .open("/run/lock/t2center-tinydfr.lock")
+        .open("/run/t2center/tinydfr.lock")
         .ok()?;
-    unsafe { libc::flock(l.as_raw_fd(), libc::LOCK_EX) };
+    // LOCK_EX blocked the 100 ms control loop INDEFINITELY if
+    // helper wedged. Non-blocking: busy -> skip this tick, helper wins.
+    if unsafe { libc::flock(l.as_raw_fd(), libc::LOCK_EX | libc::LOCK_NB) } != 0 {
+        return None;
+    }
     Some(l)
 }
 
@@ -679,7 +712,10 @@ fn apply_tb_level(prof: &Profile, scale: f64, last_restart: &mut std::time::Inst
     }
     // exclusive lock SHARED with the touchbar helper around
     // read-modify-rename-restart; the mtime CAS alone leaves a micro-window
-    let _tb_lock = tb_lock();
+    let Some(_tb_lock) = tb_lock() else {
+        // lock busy (helper installing) — retry next tick
+        return;
+    };
     let conf_mtime = std::fs::metadata(conf).ok().and_then(|m| m.modified().ok());
     if let Ok(s) = std::fs::read_to_string(conf) {
         let mut out = String::new();
@@ -757,6 +793,7 @@ pub fn run() {
     let mut cfg = cfg0;
     let mut last_tb: u32 = u32::MAX;
     let mut last_tb_idle: (u64, bool) = (u64::MAX, false);
+    let mut tb_idle_skip: Option<std::time::Instant> = None;
     // start OUT of the throttle window: the first brightness application must
     // not be blocked for 60 s after boot/reload
     let mut last_restart =
@@ -849,7 +886,7 @@ pub fn run() {
         // the ALS toggle for the DISPLAY (als_display) must not dim the
         // keyboard: keyboard follows ALS only via prof.als
         let kbd_scale = if prof.als { scale } else { 1.0 };
-        set_kbd_idle(&prof, kbd_scale, phase);
+        set_kbd_idle(&prof, kbd_scale, phase, screen_off);
         // screen_off_blanks promises the bar goes dark with the screen; the
         // kernel autodim timeouts are far too slow
         if prof.screen_off_blanks {
@@ -874,7 +911,7 @@ pub fn run() {
                 .unwrap_or(2);
             write_sys("/sys/class/backlight/appletb_backlight/brightness", &back.to_string());
         }
-        set_tb_idle(prof.dim_after, &mut last_tb_idle);
+        set_tb_idle(prof.dim_after, &mut last_tb_idle, &mut tb_idle_skip);
         // bar is blanked by screen_off_blanks, a tiny-dfr
         // restart would re-apply the config brightness and un-blank the bar —
         // skip the level machinery until the panel is back
