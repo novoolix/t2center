@@ -96,6 +96,21 @@ case "${1:-}" in
     # re-clobber the reverted keys
     systemctl disable "$SVC" >/dev/null 2>&1 || true
     systemctl stop "$SVC" 2>/dev/null || true
+    # kernel-restore FIRST — a failing tiny-dfr below
+    # must not strand the bar on the daemon's aggressive timeouts
+    # restore kernel touch-bar params to the values captured before the daemon
+    # first touched them without a capture, leave them alone
+    # mainline 60/15 is measurably wrong on the t2 fork (300/330 live here)
+    KBAK=/etc/t2center/tb-kernel.bak
+    if [ -f "$KBAK" ]; then
+      read -r ka kd ki < "$KBAK"
+      [ -n "$ka" ] && [ -n "$kd" ] && [ -n "$ki" ] && {
+        echo "$ka" > /sys/module/hid_appletb_kbd/parameters/autodim 2>/dev/null || true
+        echo "$kd" > /sys/module/hid_appletb_kbd/parameters/dim_timeout 2>/dev/null || true
+        echo "$ki" > /sys/module/hid_appletb_kbd/parameters/idle_timeout 2>/dev/null || true
+        rm -f "$KBAK"
+      }
+    fi
     TBCONF=/etc/tiny-dfr/config.toml
     if [ -f "$TBCONF.t2center-daemon-bak" ]; then
       # revert ONLY the two keys the daemon owns; user layout edits made after
@@ -139,22 +154,11 @@ PYREV
         systemctl restart tiny-dfr 2>/dev/null || true
       else
         # never delete the only backup after a failed
-        echo "reject: touchbar revert failed, backup kept" >&2
+        # service is already stopped — say so, the app re-arms
+        # GNOME ambient on that marker even though this verb exits 1)
+        echo "reject: touchbar revert failed, backup kept (service=$(systemctl is-active $SVC 2>/dev/null))" >&2
         exit 1
       fi
-    fi
-    # restore kernel touch-bar params to the values captured before the daemon
-    # first touched them without a capture, leave them alone
-    # mainline 60/15 is measurably wrong on the t2 fork (300/330 live here)
-    KBAK=/etc/t2center/tb-kernel.bak
-    if [ -f "$KBAK" ]; then
-      read -r ka kd ki < "$KBAK"
-      [ -n "$ka" ] && [ -n "$kd" ] && [ -n "$ki" ] && {
-        echo "$ka" > /sys/module/hid_appletb_kbd/parameters/autodim 2>/dev/null || true
-        echo "$kd" > /sys/module/hid_appletb_kbd/parameters/dim_timeout 2>/dev/null || true
-        echo "$ki" > /sys/module/hid_appletb_kbd/parameters/idle_timeout 2>/dev/null || true
-        rm -f "$KBAK"
-      }
     fi
     echo STOPPED
     ;;

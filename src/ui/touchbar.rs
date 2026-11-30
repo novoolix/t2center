@@ -834,7 +834,7 @@ pub fn build(state: &Rc<AppState>) -> gtk::Widget {
             {
                 use std::fs::OpenOptions;
                 use std::os::unix::fs::OpenOptionsExt;
-                let _ = std::fs::remove_file(&tmp);
+                // no pre-open unlink (squat window)
                 match OpenOptions::new()
                     .write(true)
                     .create_new(true)

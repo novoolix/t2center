@@ -52,7 +52,28 @@ case "${1:-}" in
     [ "$(stat -L -c %s /proc/self/fd/9)" -le 262144 ] || { echo "reject: source too large" >&2; exit 2; }
     # content validation is the boundary here
     # malformed TOML bricks tiny-dfr for every later start
-    python3 -c 'import tomllib,sys; tomllib.load(open(sys.argv[1],"rb"))' /proc/self/fd/9 || { echo "invalid toml" >&2; exit 2; }
+    python3 - /proc/self/fd/9 <<'TOMCHK' || { echo "invalid toml" >&2; exit 2; }
+import sys
+try:
+    import tomllib
+except ImportError:
+    try:
+        import tomli as tomllib
+    except ImportError:
+        tomllib = None
+if tomllib is not None:
+    tomllib.load(open(sys.argv[1], "rb"))
+else:
+    # structural fallback 22.04 has neither tomllib nor
+    # tomli): reject anything that is not a comment, a section header or a
+    # key = value line — enough to stop gross corruption bricking tiny-dfr
+    for ln, line in enumerate(open(sys.argv[1], encoding="utf-8"), 1):
+        s = line.strip()
+        if not s or s[0] in "#[":
+            continue
+        if "=" not in s:
+            sys.exit("line %d: not a toml key line: %s" % (ln, s[:40]))
+TOMCHK
     [ -f "$CONF" ] && cp "$CONF" "$CONF.t2center-bak"
     install -m 600 /proc/self/fd/9 "$CONF.t2center.tmp" && chmod 644 "$CONF.t2center.tmp" && mv -f "$CONF.t2center.tmp" "$CONF" || { echo "install failed" >&2; exit 1; }
     # never report success when the restart failed — the config
@@ -69,8 +90,9 @@ case "${1:-}" in
     [ -f "$FACTORY" ] || FACTORY=/usr/share/tiny-dfr/config.toml
     [ -f "$FACTORY" ] || { echo "factory config missing" >&2; exit 4; }
     [ -f "$CONF" ] && cp "$CONF" "$CONF.t2center-bak"
-    install -m 644 "$FACTORY" "$CONF.t2center.tmp" && mv -f "$CONF.t2center.tmp" "$CONF"
-    systemctl restart tiny-dfr 2>/dev/null || true
+    install -m 644 "$FACTORY" "$CONF.t2center.tmp" && mv -f "$CONF.t2center.tmp" "$CONF" || { echo "reject: factory install failed" >&2; exit 1; }
+    # reset was the last success-lying path under pkexec
+    systemctl restart tiny-dfr || { echo "factory config installed, but tiny-dfr restart failed (service=$(systemctl is-active tiny-dfr 2>/dev/null))" >&2; exit 1; }
     echo "RESET factory config loaded (backup: $CONF.t2center-bak)"
     ;;
   restart)

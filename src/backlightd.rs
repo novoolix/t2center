@@ -402,6 +402,7 @@ pub fn display_target_pct(scale: f64, prof: &Profile, h: u32) -> f64 {
 struct DisplayCtl {
     /// what we last wrote (for external-write/override detection)
     last_written: i64,
+    max_cache: i64,
     /// paused until (manual F1/F2 detected): hand control back for a while
     paused_until: Option<std::time::Instant>,
     /// DPMS was off last tick
@@ -450,7 +451,16 @@ fn display_tick(prof: &Profile, scale: f64, dc: &mut DisplayCtl) {
         return;
     }
     let woke = std::mem::replace(&mut dc.was_off, false);
-    let max = gmux_max();
+    // transient I2C read failure must not mix the 65535
+    // pseudo-max with a real brightness — keep the last known max
+    let max = match read_sys("/sys/class/backlight/gmux_backlight/max_brightness") {
+        Some(m) => {
+            dc.max_cache = m;
+            m
+        }
+        None if dc.max_cache > 0 => dc.max_cache,
+        None => gmux_max(),
+    };
     let seen = read_sys(GMUX_PATH).unwrap_or(dc.last_written);
     // someone else wrote brightness (F1/F2, slider): pause ALS takeover.
     // delta that appeared across DPMS off (driver quirk;)
@@ -506,7 +516,8 @@ fn set_kbd_led(v: u32) {
             let d = if x < v { step.min(v - x) } else { step.min(x - v) };
             x = if x < v { x + d } else { x - d };
             write_sys(P, &x.to_string());
-            std::thread::sleep(std::time::Duration::from_millis(30));
+            // 30 ms x 20 stalled key-wake ~0.6 s in the loop
+            std::thread::sleep(std::time::Duration::from_millis(10));
         }
         if x != v {
             write_sys(P, &v.to_string());
@@ -724,7 +735,12 @@ pub fn run() {
     let mut last_restart =
         std::time::Instant::now() - std::time::Duration::from_secs(600);
     let mut cur_scale = 1.0f64; // hysteresis state for the ALS level
-    let mut disp = DisplayCtl { last_written: i64::MIN, paused_until: None, was_off: false };
+    let mut disp = DisplayCtl {
+        last_written: i64::MIN,
+        paused_until: None,
+        was_off: false,
+        max_cache: 0,
+    };
     let mut tb_blank: Option<bool> = None;
     let mut last_als = std::time::Instant::now();
     let mut als_samples: Vec<i64> = Vec::new();

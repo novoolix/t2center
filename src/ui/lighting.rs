@@ -252,17 +252,30 @@ fn tmp_path() -> std::path::PathBuf {
 fn write_private_json(json: &str) -> std::io::Result<std::path::PathBuf> {
     use std::fs::OpenOptions;
     use std::os::unix::fs::OpenOptionsExt;
-    let p = tmp_path();
-    let _ = std::fs::remove_file(&p);
-    let mut f = OpenOptions::new()
-        .write(true)
-        .create_new(true)
-        .mode(0o600)
-        .custom_flags(libc::O_NOFOLLOW)
-        .open(&p)?;
-    use std::io::Write;
-    f.write_all(json.as_bytes())?;
-    Ok(p)
+    // no remove_file before create_new — the unlink
+    // opens a squat window and a planted name must not kill the Apply; on
+    // EEXIST just draw a fresh name (bounded).
+    let mut last_err = std::io::Error::other("no attempt");
+    for _ in 0..3u8 {
+        let p = tmp_path();
+        match OpenOptions::new()
+            .write(true)
+            .create_new(true)
+            .mode(0o600)
+            .custom_flags(libc::O_NOFOLLOW)
+            .open(&p)
+        {
+            Ok(mut f) => {
+                use std::io::Write;
+                match f.write_all(json.as_bytes()) {
+                    Ok(()) => return Ok(p),
+                    Err(e) => last_err = e,
+                }
+            }
+            Err(e) => last_err = e,
+        }
+    }
+    Err(last_err)
 }
 
 fn prof_json(c: &Config) -> String {
@@ -290,7 +303,8 @@ pub fn build(state: &Rc<AppState>) -> gtk::Widget {
     pill.set_valign(gtk::Align::Center);
     r_st.add_suffix(&pill);
     if let Some((_, l)) = kv.iter().find(|(k, _)| k == "als") {
-        r_st.set_subtitle(&format!("{}: {} lx", tr("lig-als-value"), l));
+        // raw bridge units, NOT lux — no unit label
+        r_st.set_subtitle(&format!("{}: {}", tr("lig-als-value"), l));
     }
     // service self-service controls (same pkexec path as Apply)
     for (label_key, verb, css) in [
@@ -390,6 +404,12 @@ pub fn build(state: &Rc<AppState>) -> gtk::Widget {
                 st2.rebuild_ui();
             } else {
                 let detail = res.error.unwrap_or_else(|| res.stderr.trim().to_string());
+                // leg may fail AFTER the daemon
+                // stopped — then GNOME ambient must still step back in
+                if res.stderr.contains("service=inactive") {
+                    let _ = set_gnome_ambient(true);
+                    st2.rebuild_ui();
+                }
                 st2.toast(&format!("{}: {}", tr("pw-apply-failed"), detail));
             }
         });
