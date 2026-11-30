@@ -9,7 +9,6 @@ use crate::i18n::tr;
 use crate::privexec;
 use crate::ui::info;
 use adw::prelude::*;
-use std::cell::RefCell;
 use std::rc::Rc;
 
 const TIMES: [(u64, &str); 6] = [
@@ -97,13 +96,22 @@ struct Cap {
     sc_night: gtk::Scale,
     dd_nfrom: gtk::DropDown,
     dd_nto: gtk::DropDown,
+    // preserve an off-TIMES dim_after until the user touches the dd
+    raw_dim: u64,
+    dd_touched: Rc<std::cell::Cell<bool>>,
 }
 
 impl Cap {
-    fn snapshot(&self, base: &RefCell<Profile>) -> Profile {
-        let mut p = *base.borrow();
+    fn snapshot(&self) -> Profile {
+        // every field is read from the widgets — the old
+        // RefCell<Profile> base was dead weight that only looked meaningful
+        let mut p = default_profile();
         p.dim_after = if self.sw_dim.is_active() {
-            TIMES.get(self.dd.selected() as usize).map(|(v, _)| *v).unwrap_or(0)
+            if !self.dd_touched.get() && !TIMES.iter().any(|(v, _)| *v == self.raw_dim) {
+                self.raw_dim
+            } else {
+                TIMES.get(self.dd.selected() as usize).map(|(v, _)| *v).unwrap_or(0)
+            }
         } else {
             0
         };
@@ -132,7 +140,7 @@ fn hour_dd(sel: u32) -> gtk::DropDown {
 }
 
 /// one profile block: switches + dim time + level sliders
-fn profile_group(title_key: &str, body_key: &str, p: Profile, base: Rc<RefCell<Profile>>) -> (adw::PreferencesGroup, Cap) {
+fn profile_group(title_key: &str, body_key: &str, p: Profile) -> (adw::PreferencesGroup, Cap) {
     let g = adw::PreferencesGroup::builder().title(tr(title_key)).description(tr(body_key)).build();
 
     let r1 = adw::ActionRow::builder().title(tr("lig-autodim")).build();
@@ -147,6 +155,12 @@ fn profile_group(title_key: &str, body_key: &str, p: Profile, base: Rc<RefCell<P
     let sel = TIMES.iter().position(|(v, _)| *v == p.dim_after).unwrap_or(2) as u32;
     dd.set_selected(sel);
     dd.set_valign(gtk::Align::Center);
+    // any user interaction with the dd unlocks the raw value
+    let dd_touched = Rc::new(std::cell::Cell::new(false));
+    {
+        let t = dd_touched.clone();
+        dd.connect_selected_notify(move |_| t.set(true));
+    }
     r2.add_suffix(&dd);
 
     let r3 = adw::ActionRow::builder().title(tr("lig-kbd-link")).subtitle(tr("lig-kbd-link-body")).build();
@@ -210,7 +224,6 @@ fn profile_group(title_key: &str, body_key: &str, p: Profile, base: Rc<RefCell<P
     for r in [&r1, &r2, &r3, &r4, &r5, &r6, &r7, &r8, &r9, &r10, &r11, &r12] {
         g.add(r);
     }
-    let _ = &base; // base read at snapshot time
     (
         g,
         Cap {
@@ -227,6 +240,8 @@ fn profile_group(title_key: &str, body_key: &str, p: Profile, base: Rc<RefCell<P
             sc_night: sc11,
             dd_nfrom: dnf,
             dd_nto: dnt,
+            raw_dim: p.dim_after,
+            dd_touched,
         },
     )
 }
@@ -347,10 +362,8 @@ pub fn build(state: &Rc<AppState>) -> gtk::Widget {
     g_info.add(&r_info);
     outer.append(&g_info);
 
-    let ac_cell = Rc::new(RefCell::new(ac));
-    let batt_cell = Rc::new(RefCell::new(batt));
-    let (g_ac, cap_ac) = profile_group("lig-profile-ac", "lig-profile-ac-body", ac, ac_cell.clone());
-    let (g_batt, cap_batt) = profile_group("lig-profile-batt", "lig-profile-batt-body", batt, batt_cell.clone());
+    let (g_ac, cap_ac) = profile_group("lig-profile-ac", "lig-profile-ac-body", ac);
+    let (g_batt, cap_batt) = profile_group("lig-profile-batt", "lig-profile-batt-body", batt);
     outer.append(&g_ac);
     outer.append(&g_batt);
 
@@ -365,7 +378,7 @@ pub fn build(state: &Rc<AppState>) -> gtk::Widget {
     {
         let st2 = state.clone();
         b_ap.connect_clicked(move |_| {
-            let cfg = Config { ac: cap_ac.snapshot(&ac_cell), battery: cap_batt.snapshot(&batt_cell) };
+            let cfg = Config { ac: cap_ac.snapshot(), battery: cap_batt.snapshot() };
             let json = prof_json(&cfg);
             // create exclusive+private (O_EXCL|O_NOFOLLOW, 0600) so a local
             // attacker cannot pre-plant a symlink at the predictable name

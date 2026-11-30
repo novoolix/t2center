@@ -503,6 +503,15 @@ pub fn spawn_update_check(state: Rc<AppState>, manual: bool) {
     let (tx, rx) = std::sync::mpsc::channel::<Option<String>>();
     let started = std::time::Instant::now();
     std::thread::spawn(move || {
+        // panicking worker used to strand INFLIGHT=true forever
+        // (auto-checks dead until restart); guard resets it on any exit path
+        struct DoneGuard;
+        impl Drop for DoneGuard {
+            fn drop(&mut self) {
+                INFLIGHT.store(false, std::sync::atomic::Ordering::SeqCst);
+            }
+        }
+        let _guard = DoneGuard;
         let res = crate::update::fetch_latest();
         INFLIGHT.store(false, std::sync::atomic::Ordering::SeqCst);
         let _ = tx.send(res);

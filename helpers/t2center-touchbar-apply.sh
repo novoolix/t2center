@@ -57,7 +57,8 @@ case "${1:-}" in
     # malformed TOML bricks tiny-dfr for every later start
     # validate AND install from ONE read see backlight
     # helper): the old split validate-then-install let the owner swap bytes
-    python3 -I - "$CONF.t2center.tmp" /proc/self/fd/9 <<'TOMCHK' || { echo "invalid toml" >&2; exit 2; }
+    TTMP="$CONF.$$.t2center.tmp"
+    python3 -I - "$TTMP" /proc/self/fd/9 <<'TOMCHK' || { rm -f "$TTMP"; echo "invalid toml" >&2; exit 2; }
 import os, sys
 tmp, src = sys.argv[1], sys.argv[2]
 data = open(src, "rb").read()
@@ -74,7 +75,13 @@ else:
     # structural fallback 22.04 has neither tomllib nor
     # tomli): reject anything that is not a comment, a section header or a
     # key = value line — enough to stop gross corruption bricking tiny-dfr
-    for ln, line in enumerate(data.decode("utf-8", "replace").splitlines(), 1):
+    try:
+        # 'replace' let invalid UTF-8 pass validation while tiny-dfr
+        # (strict parser) then fails to load it — exactly the brick we screen
+        text = data.decode("utf-8")
+    except UnicodeDecodeError as e:
+        sys.exit("invalid utf-8: %s" % e)
+    for ln, line in enumerate(text.splitlines(), 1):
         s = line.strip()
         if not s or s[0] == "#":
             continue
@@ -94,7 +101,7 @@ TOMCHK
     install -d /run/t2center && exec 8>/run/t2center/tinydfr.lock
     flock -w 10 8 || { echo "reject: tiny-dfr writer lock busy" >&2; exit 5; }
     [ -f "$CONF" ] && cp "$CONF" "$CONF.t2center-bak"
-    chmod 644 "$CONF.t2center.tmp" && mv -f "$CONF.t2center.tmp" "$CONF" || { echo "install failed" >&2; exit 1; }
+    chmod 644 "$TTMP" && mv -f "$TTMP" "$CONF" || { rm -f "$TTMP"; echo "install failed" >&2; exit 1; }
     # never report success when the restart failed — the config
     # would sit applied but inert
     systemctl restart tiny-dfr || { echo "config installed, but tiny-dfr restart failed (service=$(systemctl is-active tiny-dfr 2>/dev/null))" >&2; exit 1; }
@@ -111,7 +118,7 @@ TOMCHK
     install -d /run/t2center && exec 8>/run/t2center/tinydfr.lock
     flock -w 10 8 || { echo "reject: tiny-dfr writer lock busy" >&2; exit 5; }
     [ -f "$CONF" ] && cp "$CONF" "$CONF.t2center-bak"
-    install -m 644 "$FACTORY" "$CONF.t2center.tmp" && mv -f "$CONF.t2center.tmp" "$CONF" || { echo "reject: factory install failed" >&2; exit 1; }
+    install -m 644 "$FACTORY" "$CONF.$$.t2center.tmp" && mv -f "$CONF.$$.t2center.tmp" "$CONF" || { rm -f "$CONF.$$.t2center.tmp"; echo "reject: factory install failed" >&2; exit 1; }
     # reset was the last success-lying path under pkexec
     systemctl restart tiny-dfr || { echo "factory config installed, but tiny-dfr restart failed (service=$(systemctl is-active tiny-dfr 2>/dev/null))" >&2; exit 1; }
     echo "RESET factory config loaded (backup: $CONF.t2center-bak)"

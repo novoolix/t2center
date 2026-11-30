@@ -67,10 +67,13 @@ pub fn run_helper(name: &str, args: &[&str]) -> PrivResult {
         };
     };
     let use_sudo = std::env::var("T2CENTER_TEST_SUDO").is_ok();
+    // resolve the privilege broker ABSOLUTELY — pkexec/sudo
+    // inherit the caller's PATH and this diff hardened every other call site
+    // the same way (a planted ~/.local/bin/pkexec would eat the password prompt)
     let (prog, mut argv) = if use_sudo {
-        ("sudo", vec!["-n", path.as_str()])
+        ("/usr/bin/sudo", vec!["-n", path.as_str()])
     } else {
-        ("pkexec", vec![path.as_str()])
+        ("/usr/bin/pkexec", vec![path.as_str()])
     };
     argv.extend(args.iter().copied());
     match Command::new(prog).args(&argv).output() {

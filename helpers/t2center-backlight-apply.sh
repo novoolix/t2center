@@ -74,7 +74,8 @@ case "${1:-}" in
     # process now reads the fd once, validates the bytes and writes EXACTLY
     # those (O_NOFOLLOW on a fresh 0600 tmp the attacker cannot pre-plant).
     install -d /etc/t2center
-    python3 -I - "$CONF.t2center.tmp" /proc/self/fd/9 <<'JSONCHK' || { echo "invalid json" >&2; exit 2; }
+    BTMP="$CONF.$$.t2center.tmp"
+    python3 -I - "$BTMP" /proc/self/fd/9 <<'JSONCHK' || { rm -f "$BTMP"; echo "invalid json" >&2; exit 2; }
 import json, os, sys
 tmp, src = sys.argv[1], sys.argv[2]
 data = open(src, "rb").read()
@@ -83,7 +84,7 @@ fd = os.open(tmp, os.O_WRONLY | os.O_CREAT | os.O_TRUNC | os.O_NOFOLLOW, 0o600)
 with os.fdopen(fd, "wb") as f:
     f.write(data)
 JSONCHK
-    chmod 644 "$CONF.t2center.tmp" && mv -f "$CONF.t2center.tmp" "$CONF" || { echo "reject: config install failed" >&2; exit 1; }
+    chmod 644 "$BTMP" && mv -f "$BTMP" "$CONF" || { rm -f "$BTMP"; echo "reject: config install failed" >&2; exit 1; }
     systemctl enable "$SVC" >/dev/null 2>&1 || true
     # state-truthful failure: the config IS installed
     # running daemon hot-reloads it; only the service restart failed
@@ -133,6 +134,9 @@ JSONCHK
     # stopping restores the pre-daemon backup it made (opt-out has a way back).
     # stop the writer FIRST: reverting while the daemon still runs lets it
     # re-clobber the reverted keys
+    # hand brightness back if the daemon actually owned
+    # LEDs; a user who dimmed to 10% via F-keys must not be blasted to 100%
+    WAS_RUNNING=$(systemctl is-active "$SVC" 2>/dev/null)
     systemctl disable "$SVC" >/dev/null 2>&1 || true
     systemctl stop "$SVC" 2>/dev/null || true
     # structured state marker string-matching service=
@@ -146,6 +150,7 @@ JSONCHK
     # screen_off_blanks may have parked the touch BAR at 0 too
     # the daemon restores max_brightness when the feature is turned off at
     # runtime — stop must do the same or the bar stays dark forever
+    if [ "$WAS_RUNNING" = active ] || [ -f /etc/t2center/tb-kernel.bak ]; then
     TBB=/sys/class/backlight/appletb_backlight
     if [ -f "$TBB/brightness" ] && [ -f "$TBB/max_brightness" ]; then
       cat "$TBB/max_brightness" > "$TBB/brightness" 2>/dev/null || true
@@ -156,6 +161,7 @@ JSONCHK
     if [ -f "$KBL/brightness" ] && [ -f "$KBL/max_brightness" ]; then
       cat "$KBL/max_brightness" > "$KBL/brightness" 2>/dev/null || true
     fi
+    fi
     KBAK=/etc/t2center/tb-kernel.bak
     if [ -f "$KBAK" ]; then
       read -r ka kd ki < "$KBAK"
@@ -163,6 +169,10 @@ JSONCHK
       case "$ka" in Y|N) ;; *) ka="" ;; esac
       case "$kd" in ""|*[!0-9]*) kd="" ;; esac
       case "$ki" in ""|*[!0-9]*) ki="" ;; esac
+      if [ -z "$ka" ] || [ -z "$kd" ] || [ -z "$ki" ]; then
+        # invalid backup used to skip the restore SILENTLY
+        echo "warning: kernel-param backup invalid, restore skipped (kept: $KBAK)" >&2
+      fi
       [ -n "$ka" ] && [ -n "$kd" ] && [ -n "$ki" ] && {
         echo "$ka" > /sys/module/hid_appletb_kbd/parameters/autodim 2>/dev/null || true
         echo "$kd" > /sys/module/hid_appletb_kbd/parameters/dim_timeout 2>/dev/null || true
@@ -202,8 +212,15 @@ try:
 except OSError:
     sys.exit(1)
 out, seen = [], set()
+# keys live TOP-LEVEL; a same-named key in a [section] must
+# not be touched, and restored keys go above the first section, not at EOF
+in_sec, first_sec = False, None
 for line in text.splitlines():
-    m = re.match(r"\s*(\w+)\s*=", line)
+    if line.strip().startswith("["):
+        if first_sec is None:
+            first_sec = len(out)
+        in_sec = True
+    m = None if in_sec else re.match(r"\s*(\w+)\s*=", line)
     if m and m.group(1) in keys:
         k = m.group(1)
         if k in orig:
@@ -211,9 +228,10 @@ for line in text.splitlines():
             seen.add(k)
         continue
     out.append(line)
-for k, v in orig.items():
-    if k not in seen:
-        out.append(f"{k} = {v}")
+add = [f"{k} = {v}" for k, v in orig.items() if k not in seen]
+if add:
+    pos = first_sec if first_sec is not None else len(out)
+    out[pos:pos] = add
 tmp = conf + ".t2center.stop.tmp"
 open(tmp, "w", encoding="utf-8").write("\n".join(out) + "\n")
 os.replace(tmp, conf)

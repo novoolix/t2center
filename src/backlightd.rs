@@ -148,10 +148,17 @@ pub fn als_scale(raw: i64) -> f64 {
 /// keyboard level given state: idle phase (0 active, 1 dimmed, 2 off) and scale
 /// hardware ceiling of the keyboard LED; read once at daemon start,
 /// 14660 is only the MacBookPro16,1 fallback (multi-model M17)
-static KBD_HW_MAX: std::sync::atomic::AtomicU64 = std::sync::atomic::AtomicU64::new(14660);
+// 0 = not read yet LED node may not have enumerated when
+// the daemon starts at boot); the MBP16,1 value is only the fallback
+static KBD_HW_MAX: std::sync::atomic::AtomicU64 = std::sync::atomic::AtomicU64::new(0);
 
 pub fn kbd_hw_max() -> u64 {
-    KBD_HW_MAX.load(std::sync::atomic::Ordering::Relaxed)
+    let v = KBD_HW_MAX.load(std::sync::atomic::Ordering::Relaxed);
+    if v == 0 {
+        14660
+    } else {
+        v
+    }
 }
 
 pub fn init_kbd_hw_max() {
@@ -318,8 +325,38 @@ fn read_sys(path: &str) -> Option<i64> {
     std::fs::read_to_string(path).ok()?.trim().parse().ok()
 }
 
-fn ac_online() -> bool {
-    read_sys("/sys/class/power_supply/macsmc-ac/online").unwrap_or(1) == 1
+/// hardcoded to macsmc-ac and failed OPEN
+/// "on AC" on any read error -> the battery profile could be silently
+/// ignored forever. Discover the supply like the ALS node does, and on a
+/// transient read failure keep the LAST known state instead of guessing.
+fn ac_source() -> &'static str {
+    static SRC: std::sync::OnceLock<String> = std::sync::OnceLock::new();
+    SRC.get_or_init(|| {
+        if std::path::Path::new("/sys/class/power_supply/macsmc-ac/online").exists() {
+            return "/sys/class/power_supply/macsmc-ac/online".to_string();
+        }
+        if let Ok(rd) = std::fs::read_dir("/sys/class/power_supply") {
+            for e in rd.flatten() {
+                let name = e.file_name().to_string_lossy().to_lowercase();
+                let p = e.path().join("online");
+                if (name.contains("ac") || name.contains("adapter")) && p.exists() {
+                    return p.to_string_lossy().into_owned();
+                }
+            }
+        }
+        "/sys/class/power_supply/macsmc-ac/online".to_string()
+    })
+}
+
+fn ac_online(last: &mut bool) -> bool {
+    match std::fs::read_to_string(ac_source()).ok().and_then(|s| s.trim().parse::<i64>().ok()) {
+        Some(v) => {
+            *last = v == 1;
+            *last
+        }
+        // I2C transient must not flip the active profile
+        None => *last,
+    }
 }
 
 /// built-in panel DPMS state: any eDP connector "On" counts as screen on
@@ -551,6 +588,11 @@ fn set_kbd_led(v: u32) {
             write_sys(P, &x.to_string());
             // 30 ms x 20 stalled key-wake ~0.6 s in the loop
             std::thread::sleep(std::time::Duration::from_millis(10));
+            // mirror set_gmux's early abort — a wedged
+            // LED burned all 20 steps (~200 ms) at every phase change
+            if steps == 3 && read_sys(P).map(|x| x as u32).unwrap_or(cur) == cur {
+                break;
+            }
         }
         if x != v {
             write_sys(P, &v.to_string());
@@ -705,15 +747,27 @@ fn tb_lock() -> Option<std::fs::File> {
     Some(l)
 }
 
-fn apply_tb_level(prof: &Profile, scale: f64, last_restart: &mut std::time::Instant, last_tb: &mut u32) {
+fn apply_tb_level(
+    prof: &Profile,
+    scale: f64,
+    last_restart: &mut std::time::Instant,
+    last_tb: &mut u32,
+    last_reverify: &mut std::time::Instant,
+) {
     let want = if prof.als { (255.0 * scale.max(0.2) * (prof.tb_max as f64 / 255.0)) as u32 } else { prof.tb_max };
     if want == *last_tb {
         // touchbar helper may have mv'd over level since we
         // recorded it — outside the flicker window, re-verify the file rather
         // than trusting last_tb forever
         if last_restart.elapsed().as_secs() < 300
-            || current_tiny_state() == Some((want, false))
+            || last_reverify.elapsed() < std::time::Duration::from_secs(5)
         {
+            return;
+        }
+        // external-edit re-check at most every 5 s — steady state
+        // used to re-open+parse the whole config on every 100 ms tick
+        *last_reverify = std::time::Instant::now();
+        if current_tiny_state() == Some((want, false)) {
             return;
         }
     }
@@ -755,10 +809,17 @@ fn apply_tb_level(prof: &Profile, scale: f64, last_restart: &mut std::time::Inst
         let mut out = String::new();
         let mut done_ad = false;
         let mut done_ab = false;
+        // two keys are TOP-LEVEL TOML keys; rewriting
+        // same-named key inside a [section] corrupts user layout data
+        let mut in_section = false;
         for line in s.lines() {
+            let t = line.trim();
+            if t.starts_with('[') {
+                in_section = true;
+            }
             // exact TOML key match: a prefix match would clobber unrelated
             // keys sharing the prefix
-            let key = line.trim().split('=').next().unwrap_or("").trim();
+            let key = if in_section { "" } else { t.split('=').next().unwrap_or("").trim() };
             if key == "AdaptiveBrightness" {
                 out.push_str("AdaptiveBrightness = false");
                 done_ad = true;
@@ -770,13 +831,21 @@ fn apply_tb_level(prof: &Profile, scale: f64, last_restart: &mut std::time::Inst
             }
             out.push('\n');
         }
+        let mut extra = String::new();
         if !done_ad {
-            out.push_str("AdaptiveBrightness = false\n");
+            extra.push_str("AdaptiveBrightness = false\n");
         }
         if !done_ab {
             // factory layout has no ActiveBrightness key at all: without
             // appending it, `want` is silently never applied
-            out.push_str(&format!("ActiveBrightness = {want}\n"));
+            extra.push_str(&format!("ActiveBrightness = {want}\n"));
+        }
+        if in_section {
+            // appending at EOF would land inside the LAST
+            // section — our top-level keys go to the very top instead
+            out = format!("{extra}{out}");
+        } else {
+            out.push_str(&extra);
         }
         // rename (not mv of a fixed shared name): the dir is root-owned so a
         // symlink race is impossible, but rename is atomic and dep-free
@@ -825,19 +894,31 @@ pub fn run() {
     // every start; the interactive verbs refuse it since — wait
     // a real profile instead (set creates it, stop disables the unit).
     let cfg0 = loop {
-        match std::fs::read_to_string(CONFIG_PATH)
-            .ok()
-            .and_then(|s| serde_json::from_str::<Config>(&s).ok())
+        // serde fills MISSING profiles with defaults, so a valid
+        // but incomplete file ({} / {"ac":{}}) resurrected the aggressive
+        // Config::default() dimming this wait-loop was meant to prevent.
+        // Demand both profile objects explicitly in the raw JSON.
+        if let Ok(v) = std::fs::read_to_string(CONFIG_PATH)
+            .map(|s| serde_json::from_str::<serde_json::Value>(&s))
         {
-            Some(c) => break clamp(c),
-            None => std::thread::sleep(std::time::Duration::from_secs(5)),
+            if let Ok(v) = v {
+                if v.get("ac").and_then(|a| a.as_object()).is_some()
+                    && v.get("battery").and_then(|a| a.as_object()).is_some()
+                {
+                    if let Ok(c) = serde_json::from_value::<Config>(v) {
+                        break clamp(c);
+                    }
+                }
+            }
         }
+        std::thread::sleep(std::time::Duration::from_secs(5));
     };
     let mut watcher = InputWatcher::new();
     let mut mtime: Option<std::time::SystemTime> =
         std::fs::metadata(CONFIG_PATH).ok().and_then(|m| m.modified().ok());
     let mut cfg = cfg0;
     let mut last_tb: u32 = u32::MAX;
+    let mut last_tb_reverify = std::time::Instant::now();
     let mut last_tb_idle: (u64, bool) = (u64::MAX, false);
     let mut tb_idle_skip: Option<std::time::Instant> = None;
     // start OUT of the throttle window: the first brightness application must
@@ -852,6 +933,8 @@ pub fn run() {
         max_cache: 0,
     };
     let mut tb_blank: Option<bool> = None;
+    // remember last good AC state; boot default = AC
+    let mut ac_last = true;
     let mut last_als = std::time::Instant::now();
     let mut als_samples: Vec<i64> = Vec::new();
 
@@ -870,7 +953,18 @@ pub fn run() {
                 }
             }
         }
-        let prof = if ac_online() { cfg.ac } else { cfg.battery };
+        // retry the LED ceiling while unset boot race
+        // keyboard enumeration used to pin wrong percentages all session)
+        if KBD_HW_MAX.load(std::sync::atomic::Ordering::Relaxed) == 0 {
+            init_kbd_hw_max();
+        }
+        let mut prof = if ac_online(&mut ac_last) { cfg.ac } else { cfg.battery };
+        // mixed als_display left GNOME ambient AND the daemon
+        // writing gmux at once (UI only toasts about it). Mirror the UI rule:
+        // the daemon takes the panel ONLY when both profiles want ALS, so
+        // the inactive profile never loses auto-brightness and the active
+        // one never fights GNOME for the same sysfs file.
+        prof.als_display = cfg.ac.als_display && cfg.battery.als_display;
         let active = watcher.poll();
         let screen_off = prof.screen_off_blanks && !screen_on();
         if active && !screen_off {
@@ -970,7 +1064,7 @@ pub fn run() {
         // restart would re-apply the config brightness and un-blank the bar —
         // skip the level machinery until the panel is back
         if !(prof.screen_off_blanks && screen_off) {
-            apply_tb_level(&prof, scale, &mut last_restart, &mut last_tb);
+            apply_tb_level(&prof, scale, &mut last_restart, &mut last_tb, &mut last_tb_reverify);
         }
         display_tick(&prof, scale, &mut disp);
 
