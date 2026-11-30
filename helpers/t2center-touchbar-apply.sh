@@ -49,7 +49,9 @@ case "${1:-}" in
     [ "$(stat -c %s /proc/self/fd/9)" -le 262144 ] || { echo "reject: source too large" >&2; exit 2; }
     [ -f "$CONF" ] && cp "$CONF" "$CONF.t2center-bak"
     install -m 600 /proc/self/fd/9 "$CONF.t2center.tmp" && chmod 644 "$CONF.t2center.tmp" && mv -f "$CONF.t2center.tmp" "$CONF" || { echo "install failed" >&2; exit 1; }
-    systemctl restart tiny-dfr 2>/dev/null || true
+    # never report success when the restart failed — the config
+    # would sit applied but inert
+    systemctl restart tiny-dfr || { echo "reject: tiny-dfr restart failed" >&2; exit 1; }
     echo "APPLIED service=$(systemctl is-active tiny-dfr 2>/dev/null)"
     ;;
   reset)

@@ -241,8 +241,10 @@ fn detect() -> Hw {
     ];
 
     Hw {
-        t2_mac: product.starts_with("Mac")
-            || !usb.is_empty()
+        // bare Apple USB device (iPhone on any PC) must NOT
+        // classify the machine as a T2 Mac — DMI product is authoritative,
+        // USB presence only corroborates it
+        t2_mac: (product.starts_with("Mac") && !usb.is_empty())
             || Path::new("/sys/module/t2bce_core").exists(),
         product,
         os,

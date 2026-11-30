@@ -39,7 +39,7 @@ fn default_profile() -> Profile {
 }
 
 /// GNOME's own ambient brightness (user-level, no root needed)
-fn set_gnome_ambient(enable: bool) {
+fn set_gnome_ambient(enable: bool) -> bool {
     let r = std::process::Command::new("gsettings")
         .args([
             "set",
@@ -50,9 +50,11 @@ fn set_gnome_ambient(enable: bool) {
         .status();
     // failed flip means GNOME keeps its ambient control
     // can fight our ALS — surface it (non-GNOME sessions, locked schema)
-    if !matches!(r, Ok(s) if s.success()) {
+    let ok = matches!(r, Ok(s) if s.success());
+    if !ok {
         eprintln!("t2center: gsettings ambient-enabled={enable} failed (not a GNOME session?)");
     }
+    ok
 }
 
 /// parse helper `status` output: kv lines + optional trailing config JSON
@@ -271,6 +273,9 @@ pub fn build(state: &Rc<AppState>) -> gtk::Widget {
     let outer = gtk::Box::new(gtk::Orientation::Vertical, 18);
 
     let (kv, profs) = read_status();
+    // showing defaults after a failed read and letting Apply write
+    // them back over the real config is a data-loss path — disable Apply
+    let status_readable = profs.is_some();
     let (ac, batt) = profs.unwrap_or((default_profile(), default_profile()));
 
     // service status row
@@ -333,6 +338,9 @@ pub fn build(state: &Rc<AppState>) -> gtk::Widget {
     let r_ap = adw::ActionRow::builder().title(tr("lig-apply")).subtitle(tr("lig-apply-body")).build();
     let b_ap = gtk::Button::builder().label(tr("lig-apply-btn")).valign(gtk::Align::Center).build();
     b_ap.add_css_class("suggested-action");
+    if !status_readable {
+        b_ap.set_sensitive(false);
+    }
     {
         let st2 = state.clone();
         b_ap.connect_clicked(move |_| {
@@ -352,8 +360,13 @@ pub fn build(state: &Rc<AppState>) -> gtk::Widget {
             if res.ok {
                 // T2 owns display ALS -> GNOME ambient must step aside; only
                 // flip AFTER the privileged apply succeeded (cancel-safe)
-                set_gnome_ambient(!(cfg.ac.als_display || cfg.battery.als_display));
-                st2.toast(&tr("lig-applied"));
+                let ambient_ok = set_gnome_ambient(!(cfg.ac.als_display || cfg.battery.als_display));
+                // GUI has no stderr — show the failed ambient flip
+                if ambient_ok {
+                    st2.toast(&tr("lig-applied"));
+                } else {
+                    st2.toast(&format!("{} ⚠ gsettings", tr("lig-applied")));
+                }
                 st2.rebuild_ui();
             } else {
                 let detail = res.error.unwrap_or_else(|| res.stderr.trim().to_string());
@@ -372,7 +385,7 @@ pub fn build(state: &Rc<AppState>) -> gtk::Widget {
         b_off.connect_clicked(move |_| {
             let res = privexec::run_helper("t2center-backlight-apply.sh", &["stop"]);
             if res.ok {
-                set_gnome_ambient(true);
+                let _ = set_gnome_ambient(true);
                 st2.toast(&tr("lig-disabled"));
                 st2.rebuild_ui();
             } else {

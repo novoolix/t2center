@@ -203,6 +203,7 @@ struct InputWatcher {
     paths: Vec<PathBuf>,
     fds: Vec<(PathBuf, OwnedFd)>,
     last_event: std::time::Instant,
+    last_scan: std::time::Instant,
 }
 
 fn candidate_paths() -> Vec<PathBuf> {
@@ -238,15 +239,25 @@ fn candidate_paths() -> Vec<PathBuf> {
 
 impl InputWatcher {
     fn new() -> Self {
-        Self { paths: candidate_paths(), fds: Vec::new(), last_event: std::time::Instant::now() }
+        Self {
+            paths: candidate_paths(),
+            fds: Vec::new(),
+            last_event: std::time::Instant::now(),
+            last_scan: std::time::Instant::now(),
+        }
     }
 
     /// returns true if any activity happened since the last call
     fn poll(&mut self) -> bool {
         // (re)open missing fds; drop fds whose device disappeared, and reset
         // the idle clock on (re)open so a re-enumerated keyboard is not
-        // instantly treated as idle (finding)
-        self.paths = candidate_paths();
+        // instantly treated as idle (finding).
+        // by-id scan+canonicalize at most every 5 s: static after boot,
+        // loop runs every 100 ms (perf)
+        if self.last_scan.elapsed().as_secs() >= 5 {
+            self.paths = candidate_paths();
+            self.last_scan = std::time::Instant::now();
+        }
         self.fds.retain(|(p, _)| self.paths.iter().any(|q| q == p));
         for p in &self.paths {
             if !self.fds.iter().any(|(q, _)| q == p) {
@@ -333,20 +344,16 @@ fn screen_on() -> bool {
     !seen
 }
 
-fn als_raw() -> Option<i64> {
-    // median of 5 samples: the sensor glitches (TV in view, hand in front)
-    let mut s: Vec<i64> = Vec::new();
-    for _ in 0..5 {
-        if let Some(v) = read_sys("/sys/bus/iio/devices/iio:device0/in_illuminance_raw") {
-            if v > 0 {
-                s.push(v);
-            }
-        }
-        std::thread::sleep(std::time::Duration::from_millis(60));
-    }
-    if s.is_empty() {
+pub const ALS_PATH: &str = "/sys/bus/iio/devices/iio:device0/in_illuminance_raw";
+
+/// median of the last <=5 samples: the sensor glitches (TV in view, hand in
+/// front). One sample per ALS tick, NO sleeping — the old 5x60 ms burst
+/// blocked the 100 ms control loop and delayed keyboard wake up to ~360 ms
+pub fn als_median(samples: &[i64]) -> Option<i64> {
+    if samples.is_empty() {
         return None;
     }
+    let mut s = samples.to_vec();
     s.sort();
     Some(s[s.len() / 2])
 }
@@ -405,9 +412,10 @@ fn set_gmux(v: i64) -> i64 {
     let step = 2000i64;
     let Some(mut x) = read_sys(GMUX_PATH) else {
         // read failed (transient I2C): still push the target once instead of
-        // silently skipping the write (review finding)
+        // silently skipping the write (review finding), but report back
+        // what sysfs actually holds so the caller can detect a wedge
         write_sys(GMUX_PATH, &v.to_string());
-        return v;
+        return read_sys(GMUX_PATH).unwrap_or(v);
     };
     // bounded ramp: if the write never sticks (locked brightness, wedged
     // I2C give up after ~40 steps instead of spinning forever
@@ -442,16 +450,22 @@ fn display_tick(prof: &Profile, scale: f64, dc: &mut DisplayCtl) {
     let woke = std::mem::replace(&mut dc.was_off, false);
     let max = gmux_max();
     let seen = read_sys(GMUX_PATH).unwrap_or(dc.last_written);
-    // someone else wrote brightness (F1/F2, slider): pause ALS takeover
+    // someone else wrote brightness (F1/F2, slider): pause ALS takeover.
+    // delta that appeared across DPMS off (driver quirk;)
+    // is NOT a user override: re-sync on the wake tick instead of pausing.
     let thr = (max as f64 * 0.01) as i64;
-    if dc.last_written != i64::MIN && (seen - dc.last_written).abs() > thr {
+    if woke {
+        dc.last_written = seen;
+    } else if dc.last_written != i64::MIN && (seen - dc.last_written).abs() > thr {
         dc.paused_until = Some(std::time::Instant::now() + std::time::Duration::from_secs(900));
         dc.last_written = seen;
         return;
     }
     if let Some(u) = dc.paused_until {
-        if std::time::Instant::now() < u && !woke {
-            return; // user override window still active
+        // pause is absolute: waking the panel must not revoke the documented
+        // 15-min hand-back to manual control
+        if std::time::Instant::now() < u {
+            return;
         }
         dc.paused_until = None;
     }
@@ -534,16 +548,36 @@ fn set_kbd_idle(prof: &Profile, scale: f64, phase: u8) {
     }
 }
 
+/// parse a TOML scalar: stock tiny-dfr configs carry inline comments
+/// ("ActiveBrightness = 128 # bar level") — strip everything after '#'
+pub fn parse_tiny_value(v: &str) -> Option<u32> {
+    v.split('#').next()?.trim().parse::<u32>().ok()
+}
+
+/// (ActiveBrightness, AdaptiveBrightness) as the file REALLY holds;
+/// None when the file or a key is unreadable.
+fn current_tiny_state() -> Option<(u32, bool)> {
+    let s = std::fs::read_to_string("/etc/tiny-dfr/config.toml").ok()?;
+    let mut ab: Option<u32> = None;
+    let mut ad: Option<bool> = None;
+    for line in s.lines() {
+        // section headers like [layout] carry no '=': skip, don't abort
+        let val = match line.split_once('=') {
+            Some((_, v)) => v,
+            None => continue,
+        };
+        let key = line.trim().split('=').next().unwrap_or("").trim().to_string();
+        if key == "ActiveBrightness" {
+            ab = parse_tiny_value(val);
+        } else if key == "AdaptiveBrightness" {
+            ad = Some(val.split('#').next().unwrap_or("").trim() == "true");
+        }
+    }
+    Some((ab?, ad?))
+}
+
 fn current_active_brightness() -> u32 {
-    std::fs::read_to_string("/etc/tiny-dfr/config.toml")
-        .ok()
-        .and_then(|s| {
-            s.lines()
-                .find(|l| l.trim().split('=').next().unwrap_or("").trim() == "ActiveBrightness")
-                .and_then(|l| l.split('=').nth(1))
-                .and_then(|v| v.trim().parse::<u32>().ok())
-        })
-        .unwrap_or(128) // tiny-dfr default
+    current_tiny_state().map(|(a, _)| a).unwrap_or(128) // tiny-dfr default
 }
 
 /// set tiny-dfr ActiveBrightness (+ AdaptiveBrightness=false) and restart it,
@@ -568,8 +602,10 @@ fn apply_tb_level(prof: &Profile, scale: f64, last_restart: &mut std::time::Inst
     if !std::path::Path::new(&bak).exists() {
         let _ = std::fs::copy(conf, &bak);
     }
-    // never rewrite tiny-dfr's config when nothing changed (install-safe)
-    if want == current_active_brightness() {
+    // never rewrite tiny-dfr's config when nothing changed (install-safe);
+    // require AdaptiveBrightness=false, otherwise a stock
+    // config with the same level short-circuits and leaves adaptive mode on
+    if current_tiny_state() == Some((want, false)) {
         // file already holds the level (covers als mode too): no I/O, no restart
         *last_tb = want;
         return;
@@ -655,6 +691,7 @@ pub fn run() {
     let mut disp = DisplayCtl { last_written: i64::MIN, paused_until: None, was_off: false };
     let mut tb_blank: Option<bool> = None;
     let mut last_als = std::time::Instant::now();
+    let mut als_samples: Vec<i64> = Vec::new();
 
     loop {
         // hot-reload config on change
@@ -688,7 +725,15 @@ pub fn run() {
         let scale = if prof.als || prof.als_display {
             if last_als.elapsed().as_secs() >= 2 {
                 last_als = std::time::Instant::now();
-                if let Some(raw) = als_raw() {
+                if let Some(v) = read_sys(ALS_PATH) {
+                    if v > 0 {
+                        als_samples.push(v);
+                        if als_samples.len() > 5 {
+                            als_samples.remove(0);
+                        }
+                    }
+                }
+                if let Some(raw) = als_median(&als_samples) {
                     let s = als_scale(raw);
                     if (s - cur_scale).abs() > 0.05 {
                         cur_scale = s;
@@ -754,6 +799,24 @@ pub fn run() {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    #[test]
+    fn parse_tiny_value_strips_inline_comments() {
+        assert_eq!(parse_tiny_value("128"), Some(128));
+        assert_eq!(parse_tiny_value("128   # bar level"), Some(128));
+        assert_eq!(parse_tiny_value(" 42 #x"), Some(42));
+        assert_eq!(parse_tiny_value("abc"), None);
+        assert_eq!(parse_tiny_value(""), None);
+    }
+
+    #[test]
+    fn als_median_gates_glitches() {
+        assert_eq!(als_median(&[10000, 5, 10000]), Some(10000)); // dark glitch
+        assert_eq!(als_median(&[1, 2, 3, 4, 200000]), Some(3)); // bright glitch
+        assert_eq!(als_median(&[7]), Some(7));
+        assert_eq!(als_median(&[]), None);
+    }
 
     #[test]
     fn als_scale_anchors() {

@@ -9,6 +9,9 @@ use std::cell::RefCell;
 use std::rc::Rc;
 
 /// Shared mutable UI state (single window, main thread only).
+/// last setup self-check result: 0 ok, 1 missing, 255 unknown
+static LAST_SETUP_MISSING: std::sync::atomic::AtomicU8 = std::sync::atomic::AtomicU8::new(u8::MAX);
+
 #[derive(Default)]
 pub struct AppState {
     pub config: RefCell<AppConfig>,
@@ -60,10 +63,17 @@ impl AppState {
     /// Register the sidebar "Einrichtung" icon+label for the setup self-check.
     pub fn set_setup_refs(&self, img: &gtk::Image, lbl: &gtk::Label) {
         self.setup_refs.replace(Some((img.downgrade(), lbl.downgrade())));
+        // AUTO_CHECKS spawns once per process: re-apply the last known status
+        // freshly rebuilt nav rows keep ok/missing colour
+        let last = LAST_SETUP_MISSING.load(std::sync::atomic::Ordering::SeqCst);
+        if last != u8::MAX {
+            self.set_setup_status(last == 1);
+        }
     }
 
     /// Recolour the setup nav entry: red = something missing, grey = all ok.
     pub fn set_setup_status(&self, missing: bool) {
+        LAST_SETUP_MISSING.store(if missing { 1 } else { 0 }, std::sync::atomic::Ordering::SeqCst);
         let refs = match self.setup_refs.borrow().as_ref() {
             Some((a, b)) => (a.upgrade(), b.upgrade()),
             None => return,

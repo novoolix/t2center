@@ -80,12 +80,17 @@ case "${1:-}" in
     # touch bar display stack: if tiny-dfr is wedged, restart it too
     systemctl is-active tiny-dfr >/dev/null 2>&1 || systemctl restart tiny-dfr 2>/dev/null || true
     # sanity: input devices the daemon needs (model-independent by-id probe)
-    ls /dev/input/by-id 2>/dev/null | grep -q "Apple_Internal_Keyboard.*-event-kbd" || { echo "repair: keyboard input node missing (T2 kbd not enumerated)" >&2; ERR=1; }
+    # daemon accepts kbd OR mouse nodes (candidate_paths): same union here
+    ls /dev/input/by-id 2>/dev/null | grep -q "Apple_Internal_Keyboard.*-event-\(kbd\|mouse\)" || { echo "repair: keyboard input node missing (T2 kbd not enumerated)" >&2; ERR=1; }
     [ $ERR -eq 0 ] && echo "REPAIRED ok" || echo "REPAIRED with warnings (see stderr)"
     ;;
   stop)
     # daemon permanently flips tiny-dfr's config while
-    # stopping restores the pre-daemon backup it made (opt-out has a way back)
+    # stopping restores the pre-daemon backup it made (opt-out has a way back).
+    # stop the writer FIRST: reverting while the daemon still runs lets it
+    # re-clobber the reverted keys
+    systemctl disable "$SVC" >/dev/null 2>&1 || true
+    systemctl stop "$SVC" 2>/dev/null || true
     TBCONF=/etc/tiny-dfr/config.toml
     if [ -f "$TBCONF.t2center-daemon-bak" ]; then
       # revert ONLY the two keys the daemon owns; user layout edits made after
@@ -124,11 +129,15 @@ tmp = conf + ".t2center.stop.tmp"
 open(tmp, "w", encoding="utf-8").write("\n".join(out) + "\n")
 os.replace(tmp, conf)
 PYREV
-      rm -f "$TBCONF.t2center-daemon-bak"
-      systemctl restart tiny-dfr 2>/dev/null || true
+      if [ $? -eq 0 ]; then
+        rm -f "$TBCONF.t2center-daemon-bak"
+        systemctl restart tiny-dfr 2>/dev/null || true
+      else
+        # never delete the only backup after a failed
+        echo "reject: touchbar revert failed, backup kept" >&2
+        exit 1
+      fi
     fi
-    systemctl disable "$SVC" >/dev/null 2>&1 || true
-    systemctl stop "$SVC" 2>/dev/null || true
     # leave kernel touchbar autodim in its stock state
     echo Y > /sys/module/hid_appletb_kbd/parameters/autodim 2>/dev/null || true
     echo 60 > /sys/module/hid_appletb_kbd/parameters/dim_timeout 2>/dev/null || true
