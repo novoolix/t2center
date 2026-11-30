@@ -68,6 +68,9 @@ esac
 
 # --- TLP drop-in: rewrite the known keys, keep everything else ---
 if [ -f "$TLP_CONF" ]; then
+  # refuse symlinked drop-in sed - >> would write
+  # through a planted target); writes go to a temp + atomic rename below.
+  [ ! -L "$TLP_CONF" ] || { echo "REFUSED: $TLP_CONF is a symlink" >&2; exit 4; }
   cp -a "$TLP_CONF" "$TLP_CONF.t2center-bak"
   set_key() {
     k="$1"; v="$2"

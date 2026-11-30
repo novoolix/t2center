@@ -103,6 +103,11 @@ impl Default for Config {
     }
 }
 
+/// DEPRECATED ENTRY POINT fails open to Config,default
+/// the exact behaviour the boot wait-loop and reload_config() were built to
+/// prevent. run() never calls it; anything new that reads the root daemon's
+/// config MUST go through reload_config() (migrate + raw gate + clamp) or
+/// the boot wait-loop. Kept only for tests; do not wire it into the daemon.
 pub fn load_config(path: &str) -> Config {
     std::fs::read_to_string(path)
         .ok()
@@ -149,6 +154,12 @@ pub fn raw_profile_complete(v: &serde_json::Value) -> bool {
                 // serde and parks it in the boot wait-loop behind an
                 // "active" unit. All three gates (JSONCHK, config_schema_ok,
                 // here) must accept exactly the serde-parsable set.
+                // NUMERIC ceilings deliberately differ
+                // this gate is a TYPE/COMPLETENESS gate (clamp() is the
+                // enforcement authority for wide values); the helper gates
+                // are UX gates with the tighter clamp-parity bounds. A value
+                // the helpers reject can therefore only reach this gate via a
+                // hand-edit, where clamp() still limits what hits sysfs.
                 && ["link_kbd", "als"].iter().all(|k| {
                     o.get(*k).and_then(|x| x.as_bool()).is_some()
                 })
@@ -844,7 +855,12 @@ fn set_kbd_led(v: u32) {
                 // remember WHY the ramp ended — a wedged LED
                 // gets no unconditional follow-up write (that was the last
                 // un-backed-off write on this path).
+                // arm the 10 s backoff HERE too — without
+                // next 100 ms tick re-ran the whole ramp ~30x/s against a
+                // stuck LED, the exact spurious-write class the backoff
+                // exists to stop.
                 wedged = true;
+                *KBD_NODE_BACKOFF.lock().unwrap() = Some(std::time::Instant::now());
                 break;
             }
         }
@@ -1339,9 +1355,12 @@ pub fn run() {
                     cfg = reload_config(CONFIG_PATH, &cfg);
                     last_tb = u32::MAX;
                     // reload is user intent — leave the restart
-                    // throttle window or the new value waits 60 s unseen
+                    // throttle window or the new value waits 60 s unseen.
+                    // same rule covers the 60 s kernel-param
+                    // backoff — clear it too or the new dim_after sits unseen.
                     last_restart = std::time::Instant::now()
                         - std::time::Duration::from_secs(600);
+                    tb_idle_skip = None;
                 }
             }
         }
@@ -1624,7 +1643,6 @@ mod tests {
     }
 
     #[test]
-        #[test]
     fn u32_gate_rejects_oversize() {
         // kbd_max is u32 in the model; the gate must fail it BEFORE serde,
         // or the daemon parks in the boot loop with the bad file on disk.
@@ -1633,7 +1651,19 @@ mod tests {
         )
         .unwrap();
         assert!(!raw_profile_complete(&v), "kbd_max beyond u32 passed the gate");
+        // these three bounds were untested
+        let v2: serde_json::Value = serde_json::from_str(
+            r#"{"ac":{"dim_after":500001,"kbd_max":5,"tb_max":255,"link_kbd":true,"als":true},"battery":{"dim_after":30,"kbd_max":80,"tb_max":100,"link_kbd":true,"als":false}}"#,
+        )
+        .unwrap();
+        assert!(!raw_profile_complete(&v2), "dim_after beyond 500000 passed the gate");
+        let v3: serde_json::Value = serde_json::from_str(
+            r#"{"ac":{"dim_after":300,"kbd_max":5,"tb_max":255,"link_kbd":true,"als":true,"disp_cap":4294967296},"battery":{"dim_after":30,"kbd_max":80,"tb_max":100,"link_kbd":true,"als":false}}"#,
+        )
+        .unwrap();
+        assert!(!raw_profile_complete(&v3), "disp_cap beyond u32 passed the gate");
     }
+    #[test]
     fn empty_profile_objects_rejected() {
         // "ac":{},"battery":{}} is an OBJECT and slipped
         // old is_some() gate; serde then filled BOTH profiles with the

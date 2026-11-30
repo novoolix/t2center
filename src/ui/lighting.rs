@@ -152,7 +152,13 @@ impl Cap {
             if !self.dd_touched.get() && !TIMES.iter().any(|(v, _)| *v == self.raw_dim) {
                 self.raw_dim
             } else {
-                TIMES.get(self.dd.selected() as usize).map(|(v, _)| *v).unwrap_or(0)
+                // hand-edited off-TIMES value gets
+                // dropdown row (see build) — selecting that row must re-apply
+                // the shown value, not silently 0.
+                match TIMES.get(self.dd.selected() as usize) {
+                    Some((v, _)) => *v,
+                    None => self.raw_dim,
+                }
             }
         } else {
             0
@@ -200,10 +206,19 @@ fn profile_group(title_key: &str, body_key: &str, p: Profile, has_tb: bool) -> (
     r1.add_suffix(&sw1);
 
     let r2 = adw::ActionRow::builder().title(tr("lig-dim-after")).build();
-    let labels: Vec<String> = TIMES.iter().map(|(_, k)| tr(k)).collect();
+    // hand-edited dim_after (45 s) used to display "1 Min"
+    // while Apply wrote 45 — the page now shows exactly what it applies:
+    // off-TIMES values get one extra row labelled with the raw seconds.
+    let mut labels: Vec<String> = TIMES.iter().map(|(_, k)| tr(k)).collect();
+    if !TIMES.iter().any(|(v, _)| *v == p.dim_after) {
+        labels.push(format!("{} s", p.dim_after));
+    }
     let refs: Vec<&str> = labels.iter().map(|s| s.as_str()).collect();
     let dd = gtk::DropDown::from_strings(&refs);
-    let sel = TIMES.iter().position(|(v, _)| *v == p.dim_after).unwrap_or(2) as u32;
+    let sel = match TIMES.iter().position(|(v, _)| *v == p.dim_after) {
+        Some(i) => i as u32,
+        None => (labels.len() - 1) as u32,
+    };
     dd.set_selected(sel);
     dd.set_valign(gtk::Align::Center);
     // any user interaction with the dd unlocks the raw value
@@ -235,8 +250,13 @@ fn profile_group(title_key: &str, body_key: &str, p: Profile, has_tb: bool) -> (
     // (dim_after=0), instead of the page showing Never while dimming at 60.
     {
         let sw = sw1.clone();
+        let raw_never = p.dim_after;
         dd.connect_selected_notify(move |d| {
-            let v = TIMES.get(d.selected() as usize).map(|(v, _)| *v).unwrap_or(0);
+            // off-TIMES row -> the raw value, not 0 ("Never")
+            let v = TIMES
+                .get(d.selected() as usize)
+                .map(|(v, _)| *v)
+                .unwrap_or(raw_never);
             if v == 0 {
                 sw.set_active(false);
             } else if !sw.is_active() {
@@ -477,12 +497,9 @@ pub fn build(state: &Rc<AppState>) -> gtk::Widget {
     if let Some((_, l)) = kv.iter().find(|(k, _)| k == "als") {
         // raw bridge units, NOT lux — no unit label
         if wedged {
-            r_st.set_subtitle(&format!(
-                "{}: {} — {}",
-                tr("lig-service-wait"),
-                l,
-                tr("lig-config-corrupt")
-            ));
+            // pill already carries lig-service-wait
+            // subtitle repeats only the CAUSE (no duplicate label)
+            r_st.set_subtitle(&tr("lig-config-corrupt"));
         } else {
             r_st.set_subtitle(&format!("{}: {}", tr("lig-als-value"), l));
         }
@@ -559,7 +576,15 @@ pub fn build(state: &Rc<AppState>) -> gtk::Widget {
             // lost the pref. Page-build ac/batt are the LIVE pre-apply
             // profile; the service state is queried now. Same race window
             // as the old working page-build capture, one step earlier.
-            let pre_takeover = ac.als_display && batt.als_display && running;
+            // `running` is the PAGE-BUILD state
+            // service can have started/stopped since. The capture decision
+            // uses a fresh is-active readback (cheap, no pkexec).
+            let svc_now = std::process::Command::new("/usr/bin/systemctl")
+                .args(["is-active", "--quiet", "t2center-backlightd"])
+                .status()
+                .map(|s| s.success())
+                .unwrap_or(running);
+            let pre_takeover = ac.als_display && batt.als_display && svc_now;
             if !pre_takeover {
                 if let Some(cur) = gnome_ambient_get() {
                     let mut acf = st2.config.borrow_mut();
@@ -641,7 +666,13 @@ pub fn build(state: &Rc<AppState>) -> gtk::Widget {
             // gsettings deliberately OFF) used to get GNOME ambient forced
             // to the default pref (true) by Disable. Capture the live state
             // first whenever we are NOT in a takeover — same rule as Apply.
-            let in_takeover = running && ac.als_display && batt.als_display;
+            // same live readback as Apply (see above)
+            let in_takeover = std::process::Command::new("/usr/bin/systemctl")
+                .args(["is-active", "--quiet", "t2center-backlightd"])
+                .status()
+                .map(|s| s.success())
+                .unwrap_or(running)
+                && ac.als_display && batt.als_display;
             if !in_takeover {
                 if let Some(cur) = gnome_ambient_get() {
                     let mut acf = st2.config.borrow_mut();
@@ -664,9 +695,19 @@ pub fn build(state: &Rc<AppState>) -> gtk::Widget {
                 // leg may fail AFTER the daemon
                 // stopped — then GNOME ambient must still step back in
                 if res.stdout.contains("daemon_stopped=1") {
+                    // partial success — the daemon IS stopped; only
+                    // a revert leg failed. Telling the user "Apply failed"
+                    // claims a running daemon that no longer exists.
                     let pref = st2.config.borrow().ambient_user_pref;
-                    let _ = set_gnome_ambient(pref);
+                    if set_gnome_ambient(pref) {
+                        // daemon down + ambient handed back = disabled as far
+                        // as the GUI can observe; helper stderr carries detail
+                        st2.toast(&tr("lig-disabled"));
+                    } else {
+                        st2.toast(&tr("lig-disable-partial"));
+                    }
                     st2.rebuild_ui();
+                    return;
                 }
                 st2.toast(&format!("{}: {}", tr("pw-apply-failed"), detail));
             }

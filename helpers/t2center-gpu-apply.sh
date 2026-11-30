@@ -55,11 +55,16 @@ case "$ACT" in
     if [ -f "$BL" ]; then
       cp -a "$BL" "$BL.t2center-bak"
     fi
-    cat > "$BL" <<'EOF'
+    # cat > follows a planted symlink and truncates
+    # place; write a temp and rename (atomic, no symlink target write).
+    [ ! -L "$BL" ] || { echo "REFUSED: $BL is a symlink" >&2; exit 4; }
+    BLTMP="$BL.t2c.$$.tmp"
+    cat > "$BLTMP" <<'EOF'
 # amd dGPU deaktiviert (Display laeuft an Intel; dgpu-intel4 muss gesetzt sein!)
 blacklist amdgpu
 blacklist amdxcp
 EOF
+    chmod 644 "$BLTMP" && mv -f "$BLTMP" "$BL" || { rm -f "$BLTMP"; echo "write failed" >&2; exit 4; }
     ;;
   on)
     if [ -f "$BL" ]; then
@@ -76,6 +81,9 @@ EOF
     # Phantom connector guard: after the gmux routes eDP to Intel, amdgpu
     # still reports a connected eDP-2 with no EDID (commit-fail spam).
     if ! grep -q 'video=eDP-2:d' /etc/default/grub; then
+      # same rule — sed - without a symlink guard replaces
+      # a planted link with a regular file.
+      [ ! -L /etc/default/grub ] || { echo "REFUSED: /etc/default/grub is a symlink" >&2; exit 4; }
       cp -a /etc/default/grub /etc/default/grub.t2center-bak
       sed -i '/^GRUB_CMDLINE_LINUX_DEFAULT=/ s/"$/ video=eDP-2:d"/' /etc/default/grub
       update-grub

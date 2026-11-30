@@ -305,6 +305,10 @@ JSONCHK
     # running daemon hot-reloads it; only the service restart failed
     systemctl reset-failed "$SVC" >/dev/null 2>&1 || true
     systemctl restart "$SVC" || { echo "config installed, but service restart failed (service=$(systemctl is-active $SVC 2>/dev/null))" >&2; exit 1; }
+    # `set` was the ONLY verb without the is-active gate
+    # a systemd job can return 0 while the unit then dies (ExecStartPre,
+    # burst). Readback is the authority, same as start/restart.
+    systemctl is-active --quiet "$SVC" || { echo "error: unit not active after restart (service=$(systemctl is-active $SVC 2>/dev/null))" >&2; exit 7; }
     echo "APPLIED service=$(systemctl is-active $SVC 2>/dev/null)"
     ;;
   start)
@@ -344,7 +348,14 @@ JSONCHK
     if config_schema_ok "$CONF"; then CFG_OK=1; else echo "repair: config unreadable/invalid" >&2; ERR=1; fi
     systemctl reset-failed "$SVC" >/dev/null 2>&1 || true
     if [ "$CFG_OK" = 1 ]; then
-      systemctl restart "$SVC" && echo "service=$(systemctl is-active $SVC 2>/dev/null)" || { echo "repair: service failed to start" >&2; ERR=1; }
+      # same readback authority rule as the other verbs — this verb
+      # exists precisely to self-heal a wedged daemon; believing exit 0 of a
+      # job whose unit then fails reports a clean restore for a dead unit.
+      if systemctl restart "$SVC" && systemctl is-active --quiet "$SVC"; then
+        echo "service=$(systemctl is-active $SVC 2>/dev/null)"
+      else
+        echo "repair: service failed to start" >&2; ERR=1
+      fi
     else
       # restarting WITHOUT a valid profile activates
       # Config::default() = silent aggressive dimming — leave it stopped

@@ -152,6 +152,9 @@ TOMCHK
     # never report success when the restart failed — the config
     # would sit applied but inert
     systemctl restart tiny-dfr || { echo "config installed, but tiny-dfr restart failed (service=$(systemctl is-active tiny-dfr 2>/dev/null))" >&2; exit 1; }
+    # exit 0 from a systemd job is NOT proof
+    # active readback is the authority (rule, `restart` verb has it).
+    systemctl is-active --quiet tiny-dfr || { echo "error: tiny-dfr not active after restart (service=$(systemctl is-active tiny-dfr 2>/dev/null))" >&2; exit 7; }
     echo "APPLIED service=$(systemctl is-active tiny-dfr 2>/dev/null)"
     ;;
   reset)
@@ -186,7 +189,7 @@ TOMCHK
     [ "$(stat -L -c %U "$FACTORY" 2>/dev/null)" = "root" ] || { echo "reject: factory not root-owned" >&2; exit 2; }
     [ "$(stat -L -c %s "$FACTORY" 2>/dev/null)" -le 262144 ] || { echo "reject: factory too large" >&2; exit 2; }
     python3 -I - "$CONF.$$.t2center.tmp" "$FACTORY" <<'FACTCHK' || { rm -f "$CONF.$$.t2center.tmp"; echo "reject: factory TOML invalid" >&2; exit 2; }
-import os, sys
+import os, stat, sys
 tmp, src = sys.argv[1], sys.argv[2]
 # touchbar:202: reset validated $FACTORY by path, then `install`
 # RE-RESOLVED the same path — the two steps could disagree. Single open,
@@ -197,6 +200,16 @@ except OSError as e:
     sys.stderr.write("open: %s\n" % e)
     sys.exit(2)
 try:
+    # L/-U/-s shell prechecks are a separate stat — verify
+    # the OPENED inode (the established invariant), factory must be regular
+    # and root-owned.
+    st = os.fstat(fd)
+    if not stat.S_ISREG(st.st_mode):
+        sys.stderr.write("open: not a regular file\n")
+        sys.exit(2)
+    if st.st_uid != 0:
+        sys.stderr.write("open: not root-owned\n")
+        sys.exit(2)
     data = b""
     while True:
         chunk = os.read(fd, 262145 - len(data))
@@ -234,9 +247,13 @@ fd = os.open(tmp, os.O_WRONLY | os.O_CREAT | os.O_TRUNC | os.O_NOFOLLOW, 0o644)
 with os.fdopen(fd, "wb") as f:
     f.write(data)
 FACTCHK
-    mv -f "$CONF.$$.t2center.tmp" "$CONF" || { rm -f "$CONF.$$.t2center.tmp"; echo "reject: factory install failed" >&2; exit 1; }
+    # os.open mode is umask-clamped (pkexec root shell can run 0077)
+    # — make the 0644 design explicit like `set` does.
+    chmod 644 "$CONF.$$.t2center.tmp" && mv -f "$CONF.$$.t2center.tmp" "$CONF" || { rm -f "$CONF.$$.t2center.tmp"; echo "reject: factory install failed" >&2; exit 1; }
     # reset was the last success-lying path under pkexec
     systemctl restart tiny-dfr || { echo "factory config installed, but tiny-dfr restart failed (service=$(systemctl is-active tiny-dfr 2>/dev/null))" >&2; exit 1; }
+    # same is-active authority rule as `set`/`restart`
+    systemctl is-active --quiet tiny-dfr || { echo "error: tiny-dfr not active after restart (service=$(systemctl is-active tiny-dfr 2>/dev/null))" >&2; exit 7; }
     echo "RESET factory config loaded (backup: $CONF.t2center-bak)"
     ;;
   restart)

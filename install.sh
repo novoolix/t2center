@@ -18,7 +18,10 @@ BLD="$(dirname "$BIN")/backlightd"
 # installed and started as root. Refuse when any input is newer than either.
 # helpers/ factory/ ship verbatim (never compiled)
 # mtime must not veto a deploy; only actual BUILD inputs gate the binaries.
-STALE=$(find src VERSION Cargo.toml Cargo.lock -type f \( -newer "$BIN" -o -newer "$BLD" \) -print 2>/dev/null | head -1)
+# build.rs AND assets/styles.css are genuine build inputs too
+# (include_str! embeds the CSS; build.rs rerun-if-changed on locales) —
+# omitting them let a stale CSS-embedded binary pass the guard.
+STALE=$(find src build.rs assets/styles.css VERSION Cargo.toml Cargo.lock -type f \( -newer "$BIN" -o -newer "$BLD" \) -print 2>/dev/null | head -1)
 [ -z "$STALE" ] || { echo "FATAL: release binaries older than $STALE — run cargo build --release first" >&2; exit 1; }
 # guard above compares sources vs BOTH binaries but not
 # binaries against each other — a partial rebuild (app refreshed, daemon a
@@ -26,8 +29,13 @@ STALE=$(find src VERSION Cargo.toml Cargo.lock -type f \( -newer "$BIN" -o -newe
 # them up to the build duration apart (~13 min cold here), so the gap that
 # still proves "never one build" is an hour, not 5 minutes
 # 300 s vetoed a legit 13-min build with a 315 s link gap.
+# STALE check above already vetoes any binary older
+# input — a >1 h gap with BOTH newer than all sources is a legitimate
+# single-target rebuild, not staleness. Downgraded FATAL -> warning.
 BIN_T=$(stat -c %Y "$BIN"); BLD_T=$(stat -c %Y "$BLD")
-[ $(( BIN_T > BLD_T ? BIN_T - BLD_T : BLD_T - BIN_T )) -le 3600 ] || { echo "FATAL: $BIN and $BLD mtime differ by more than 1 h — not one build; run cargo build --release" >&2; exit 1; }
+if [ $(( BIN_T > BLD_T ? BIN_T - BLD_T : BLD_T - BIN_T )) -gt 3600 ]; then
+  echo "warning: $BIN and $BLD built more than 1 h apart — both still newer than all sources, installing anyway" >&2
+fi
 
 install -Dm 755 "$BIN" /usr/local/bin/t2center
 install -d /usr/local/lib/t2center/helpers

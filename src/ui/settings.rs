@@ -363,13 +363,34 @@ pub fn build(state: &Rc<AppState>) -> adw::PreferencesDialog {
             // handler for the URL) was still silent. status() waits — xdg-open
             // returns after handing off, so this never blocks the UI thread
             // beyond the handoff.
-            let ok = std::process::Command::new("/usr/bin/xdg-open")
-                .arg(url)
-                .status()
-                .map(|s| s.success())
-                .unwrap_or(false);
-            if !ok {
-                st_open.toast(&tr("about-open-failed"));
+            // status BLOCKS the GTK main thread until
+            // child exits — true hand-off only for DES handlers; browser or
+            // terminal handlers keep xdg-open alive and froze the whole UI.
+            // spawn() + a non-blocking reap: failure only if the SPAWN itself
+            // fails; a slow handler must never freeze the page.
+            match std::process::Command::new("/usr/bin/xdg-open").arg(url).spawn() {
+                Ok(mut child) => {
+                    let rx = std::rc::Rc::new(std::cell::Cell::new(Some(child)))
+                        ;
+                    let to = gtk::glib::timeout_add_local(
+                        std::time::Duration::from_millis(500),
+                        move || {
+                            if let Some(mut c) = rx.take() {
+                                match c.try_wait() {
+                                    Ok(Some(_st)) => gtk::glib::ControlFlow::Break,
+                                    _ => {
+                                        rx.set(Some(c));
+                                        gtk::glib::ControlFlow::Continue
+                                    }
+                                }
+                            } else {
+                                gtk::glib::ControlFlow::Break
+                            }
+                        },
+                    );
+                    let _ = to; // leaks at worst one idle timer per click
+                }
+                Err(_) => st_open.toast(&tr("about-open-failed")),
             }
         });
         b

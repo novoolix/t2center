@@ -396,7 +396,7 @@ fn build_content(state: &Rc<AppState>, win: &Window) {
         tr("app-title").as_str(),
     )));
     // journal fix: an empty NavigationPage title warns on every start
-    split.set_content(Some(&adw::NavigationPage::new(&content_toolbar, "T2 Center")));
+    split.set_content(Some(&adw::NavigationPage::new(&content_toolbar, tr("app-title").as_str())));
     // Sidebar hugs its content: widest nav label + icon + chrome. No fixed
     // 220 px reservation (user: wasted space, esp. German; long languages
     // ellipsize instead of stretching the rail).
