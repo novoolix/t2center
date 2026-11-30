@@ -111,12 +111,17 @@ else
     # failed enable here is a hard fact the operator must see.
     systemctl enable t2center-backlightd \
         || echo "warning: t2center-backlightd enable failed — enable it manually or apply a profile in the Beleuchtung page" >&2
-    # enable alone only creates the symlinks
-    # restart/start branches above exist precisely to bring the daemon up
-    # NOW, so first install must start it too (no config yet = the daemon
-    # sits in its documented boot wait-loop, harmless).
-    systemctl start t2center-backlightd \
-        || echo "warning: t2center-backlightd start after first-install enable failed" >&2
+    # starting on first install WITHOUT a profile put
+    # a root daemon into the boot wait-loop forever — one journal line per
+    # minute (~525k lines/year) on machines that never use Beleuchtung.
+    # enable stays (opt-in survives), start only when a profile exists;
+    # the GUI apply verb starts the unit itself the moment one is set.
+    if [ -f /etc/t2center/backlight.json ]; then
+      systemctl start t2center-backlightd \
+          || echo "warning: t2center-backlightd start after first-install enable failed" >&2
+    else
+      echo "note: no lighting profile yet — daemon enabled but not started; it starts when you apply one in the Beleuchtung page"
+    fi
     fi
 fi
 install -Dm 644 factory/10-t2_161_speakers.conf /usr/local/lib/t2center/factory/10-t2_161_speakers.conf

@@ -117,6 +117,10 @@ case "$CMD" in
     exit 0
     ;;
   reset)
+    # preset and set got the dirs_root_owned gate
+    # wave but reset shared write_conf without it — backup copy and temp
+    # rename still ran against a potentially compromised /etc/fancon.
+    dirs_root_owned || exit 3
     # t2fanrd factory defaults (src/config.rs Default): 55/75 linear false
     write_conf 55 75 linear false 55 75 linear false
     echo "RESET factory defaults (55/75 linear)"
