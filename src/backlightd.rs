@@ -1410,7 +1410,11 @@ fn apply_tb_level(
             }
             for l in t.lines() {
                 let l = l.trim();
-                if l.starts_with("#") {
+                // blank lines reached the "not a key line" arm and the whole
+                // rewrite failed forever — factory/touchbar.toml CONTAINS
+                // blank lines, so a Factory Reset + ALS silently killed all
+                // touch-bar level updates. PYREV (4th writer) skips them.
+                if l.is_empty() || l.starts_with("#") {
                     continue;
                 }
                 if l.starts_with("[[") {
@@ -1440,7 +1444,13 @@ fn apply_tb_level(
                 if l.starts_with('{') && !(l.ends_with('}') || l.ends_with("},")) {
                     return Err(std::io::Error::new(std::io::ErrorKind::InvalidData, "unbalanced inline table"));
                 }
-                if !l.starts_with(['}', ']', '"', '{', '[']) && !l.contains('=') {
+                // multi-line array continuations ("100,", "1,")
+                // have no '=' and no bracket — PYREV accepts them via
+                // isdigit(); the daemon gate must agree (KEEP IN SYNC).
+                if !l.starts_with(['}', ']', '"', '{', '['])
+                    && !l.starts_with(|c: char| c.is_ascii_digit())
+                    && !l.contains('=')
+                {
                     return Err(std::io::Error::new(std::io::ErrorKind::InvalidData, "not a key line"));
                 }
             }
@@ -2025,6 +2035,37 @@ mod tests {
                 assert!(clamped.ac.dim_after <= 3600 && clamped.battery.dim_after <= 3600);
                 assert!(clamped.ac.kbd_max <= 100 && clamped.ac.tb_max <= 255);
             }
+        }
+    }
+
+    #[test]
+    fn factory_touchbar_layout_survives_daemon_validator() {
+        // daemon validator rejected BLANK lines
+        // and digit-only array continuations that PYREV accepts. The shipped
+        // factory layout has real blank lines — after a Factory Reset the
+        // daemon's apply_tb_level rewrite failed forever (ALS dead, only a
+        // journal line). Pin the actual factory file through the same rules.
+        let src = std::fs::read_to_string(concat!(
+            env!("CARGO_MANIFEST_DIR"), "/factory/touchbar.toml"))
+            .expect("factory layout must ship with the crate");
+        for (ln, raw) in src.trim().lines().enumerate() {
+            let l = raw.trim();
+            if l.is_empty() || l.starts_with("#") {
+                continue;
+            }
+            if l.starts_with("[[") {
+                assert!(l.ends_with("]]"), "factory line {ln}: table header");
+            } else if l.starts_with('[') {
+                assert!(l.ends_with(']'), "factory line {ln}: section header");
+            }
+            assert_eq!(unescaped_quote_parity(l) % 2, 0, "factory line {ln}: quotes");
+            if l.starts_with('{') {
+                assert!(l.ends_with('}') || l.ends_with("},"), "factory line {ln}: inline table");
+            }
+            let key_like = l.starts_with(['}', ']', '"', '{', '['])
+                || l.starts_with(|c: char| c.is_ascii_digit())
+                || l.contains('=');
+            assert!(key_like, "factory line {ln} would fail the daemon validator: {l}");
         }
     }
 
