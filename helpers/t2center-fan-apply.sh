@@ -49,6 +49,13 @@ write_conf() {
     return 4
   fi
   if [ -f "$CONF" ] && [ ! -e "$CONF.t2center-bak" ]; then
+    # cp -a follows a symlink at the BACKUP destination too
+    # a planted bak-link writes through to its target. Refuse like the
+    # main target is refused.
+    if [ -L "$CONF.t2center-bak" ]; then
+      echo "REFUSED: $CONF.t2center-bak is a symlink" >&2
+      return 4
+    fi
     cp -a "$CONF" "$CONF.t2center-bak"
   fi
   # L "$CONF" ] cat > in place still leaves a plant
@@ -122,6 +129,14 @@ case "$CMD" in
     for n in "$5" "$9"; do [ "$n" = true ] || [ "$n" = false ] || { echo "bad bool: $n" >&2; exit 2; }; done
     for n in "$2" "$3" "$6" "$7"; do
       case "$n" in ''|*[!0-9]*) echo "bad number: $n" >&2; exit 2 ;; esac
+    done
+    # digits alone let nonsense through > 9000 degC
+    # -> t2fand mis-throttles the fans of a hot machine). sane bounds and
+    # low<high ordering, mirroring the strict input discipline everywhere.
+    for pair in "$2:$3" "$6:$7"; do
+      lo=${pair%%:*}; hi=${pair##*:}
+      [ "$lo" -le 150 ] && [ "$hi" -le 150 ] || { echo "temp out of range (0-150 C): $lo/$hi" >&2; exit 2; }
+      [ "$lo" -lt "$hi" ] || { echo "low_temp must be < high_temp: $lo/$hi" >&2; exit 2; }
     done
     write_conf "$2" "$3" "$4" "$5" "$6" "$7" "$8" "$9"
     exit 0

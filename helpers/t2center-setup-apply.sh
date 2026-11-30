@@ -31,8 +31,30 @@ case "$CMD" in
       *" $codename "*) ;;
       *) echo "unsupported Ubuntu release: ${codename:-unknown}" >&2; exit 2 ;;
     esac
-    curl -fsS --compressed https://adityagarg8.github.io/t2-ubuntu-repo/KEY.gpg \
-      | gpg --dearmor -o /etc/apt/trusted.gpg.d/t2-ubuntu-repo.gpg
+    # key landed in the APT trust store unchecked
+    # and curl ran without the hardening update.rs documents in the same
+    # diff (no caps/proto pin). Fetch capped, dearmor, verify the key
+    # FINGERPRINT against the upstream t2-ubuntu-repo identity BEFORE
+    # installing; the fpr matches the key this project has always shipped
+    # (live-verified on this box), so rotation upstream = deliberate stop.
+    KTMP=$(mktemp) || { echo "temp create failed" >&2; exit 4; }
+    if ! curl -fsS --compressed --proto =https --max-time 20 --max-filesize 65536 \
+         https://adityagarg8.github.io/t2-ubuntu-repo/KEY.gpg -o "$KTMP"; then
+      rm -f "$KTMP"; echo "repo key fetch failed" >&2; exit 4
+    fi
+    DRTMP=$(mktemp) || { rm -f "$KTMP"; echo "temp create failed" >&2; exit 4; }
+    if ! gpg --dearmor -o "$DRTMP" "$KTMP"; then
+      rm -f "$KTMP" "$DRTMP"; echo "repo key dearmor failed" >&2; exit 4
+    fi
+    rm -f "$KTMP"
+    fpr=$(gpg --show-keys --with-colons "$DRTMP" 2>/dev/null | awk -F: '/^fpr:/{print $10; exit}')
+    if [ "$fpr" != "9F9873A566A73E27CFF0294FE2E496114ACDBFD4" ]; then
+      rm -f "$DRTMP"
+      echo "REFUSED: repo key fingerprint unexpected (got: ${fpr:-none}) — key rotation upstream needs an explicit update" >&2
+      exit 4
+    fi
+    install -m 644 "$DRTMP" /etc/apt/trusted.gpg.d/t2-ubuntu-repo.gpg
+    rm -f "$DRTMP"
     {
       echo "deb [signed-by=/etc/apt/trusted.gpg.d/t2-ubuntu-repo.gpg] https://adityagarg8.github.io/t2-ubuntu-repo ./"
       echo "deb [signed-by=/etc/apt/trusted.gpg.d/t2-ubuntu-repo.gpg] https://github.com/AdityaGarg8/t2-ubuntu-repo/releases/download/$codename ./"

@@ -96,6 +96,15 @@ elif [ -f /etc/t2center/user-disabled ]; then
     # opt-ins — remove it. Only a never-configured machine auto-enables.
     echo "note: t2center-backlightd stays disabled — user opt-out marker present (apply a profile in the Beleuchtung page to re-enable)" >&2
 else
+    # operator who disabled via plain `systemctl
+    # disable` (never through the GUI) wrote no user-disabled marker, and
+    # this branch silently re-armed them on the next reinstall. is-enabled
+    # tells a KNOWN-but-disabled unit ("disabled") from a never-installed
+    # one ("not-found"): only the latter is a true first install.
+    st=$(systemctl is-enabled t2center-backlightd 2>/dev/null || true)
+    if [ -n "$st" ] && [ "$st" != "not-found" ]; then
+      echo "note: t2center-backlightd was disabled outside the GUI (state=$st) — staying disabled; run systemctl enable to opt back in" >&2
+    else
     # first install had NO enable branch at all
     # freshly installed unit stayed disabled+stopped until the user opened
     # the Beleuchtung page. The unit file was just installed above, so a
@@ -108,6 +117,7 @@ else
     # sits in its documented boot wait-loop, harmless).
     systemctl start t2center-backlightd \
         || echo "warning: t2center-backlightd start after first-install enable failed" >&2
+    fi
 fi
 install -Dm 644 factory/10-t2_161_speakers.conf /usr/local/lib/t2center/factory/10-t2_161_speakers.conf
 install -Dm 644 factory/11-t2_161_mic.conf /usr/local/lib/t2center/factory/11-t2_161_mic.conf

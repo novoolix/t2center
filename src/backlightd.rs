@@ -938,7 +938,12 @@ fn tb_max_cached() -> i64 {
         }
         _ => {
             let c = TB_MAX_CACHE.load(Ordering::Relaxed);
-            if c > 0 { c } else { 2 }
+            // subagent: the cold "2" fallback dimmed
+            // the bar near-black for up to a minute on a transient sysfs
+            // read failure. appletb's max_brightness is 255 on every T2
+            // model this targets; a too-high write is clamped by the kernel
+            // parser, a too-low one visibly blacked the bar. Prefer high.
+            if c > 0 { c } else { 255 }
         }
     }
 }

@@ -407,6 +407,12 @@ JSONCHK
     install -d -m 755 /etc/tiny-dfr /etc/t2center
     systemctl daemon-reload >/dev/null 2>&1 || true
     systemctl enable "$SVC" >/dev/null 2>&1 || true
+    # enable ran '|| true' with NO is-enabled readback
+    # while is-active got the readback gate in 5 places. If persistence
+    # failed, APPLIED lied about a reboot-surviving opt-in. Config install
+    # + live restart are verified below; persistence gets its own honest
+    # marker instead of silence.
+    systemctl is-enabled --quiet "$SVC" 2>/dev/null || echo "warning: unit enabled persistently FAILED — daemon runs now but will NOT autostart after reboot (journalctl -u $SVC; then systemctl enable $SVC)" >&2
     # applying a profile starting = explicit opt-in
     rm -f /etc/t2center/user-disabled 2>/dev/null || true
     # state-truthful failure: the config IS installed
@@ -427,6 +433,8 @@ JSONCHK
     [ -f "$CONF" ] || { echo "reject: no saved profile ($CONF missing) — use the Beleuchtung page first" >&2; exit 2; }
     config_schema_ok "$CONF" || { echo "reject: saved profile fails schema check ($CONF edited by hand?) — apply a valid profile in the Beleuchtung page" >&2; exit 2; }
     systemctl enable "$SVC" >/dev/null 2>&1 || true
+    # same persistence readback for the start verb.
+    systemctl is-enabled --quiet "$SVC" 2>/dev/null || echo "warning: enable FAILED — start works but autostart after reboot does not (systemctl enable $SVC)" >&2
     # applying a profile starting = explicit opt-in
     rm -f /etc/t2center/user-disabled 2>/dev/null || true
     # StartLimitBurst flap (10/300 s) start/restart
