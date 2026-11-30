@@ -156,7 +156,6 @@ pub fn build(state: &Rc<AppState>) -> gtk::Widget {
     outer.set_margin_bottom(18);
     outer.set_margin_start(18);
     outer.set_margin_end(18);
-    outer.append(&crate::ui::page_head("nav-touchid", "dialog-password-symbolic"));
 
     let user = std::process::Command::new("whoami")
         .output()

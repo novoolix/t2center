@@ -17,6 +17,8 @@ pub struct AppState {
     /// Live labels of the power page (weak: die on page rebuild).
     power_labels: RefCell<Vec<(String, gtk::glib::WeakRef<gtk::Label>)>>,
     power_draw: RefCell<Option<gtk::glib::WeakRef<gtk::Label>>>,
+    /// Setup nav icon+label (weak): recoloured by the async setup self-check.
+    setup_refs: RefCell<Option<(gtk::glib::WeakRef<gtk::Image>, gtk::glib::WeakRef<gtk::Label>)>>,
 }
 
 impl AppState {
@@ -55,6 +57,28 @@ impl AppState {
         self.power_draw.borrow().as_ref().and_then(|w| w.upgrade())
     }
 
+    /// Register the sidebar "Einrichtung" icon+label for the setup self-check.
+    pub fn set_setup_refs(&self, img: &gtk::Image, lbl: &gtk::Label) {
+        self.setup_refs.replace(Some((img.downgrade(), lbl.downgrade())));
+    }
+
+    /// Recolour the setup nav entry: red = something missing, grey = all ok.
+    pub fn set_setup_status(&self, missing: bool) {
+        let refs = match self.setup_refs.borrow().as_ref() {
+            Some((a, b)) => (a.upgrade(), b.upgrade()),
+            None => return,
+        };
+        let (take, give) = if missing { ("t2-nav-ok", "t2-nav-missing") } else { ("t2-nav-missing", "t2-nav-ok") };
+        if let Some(img) = refs.0 {
+            img.remove_css_class(take);
+            img.add_css_class(give);
+        }
+        if let Some(lbl) = refs.1 {
+            lbl.remove_css_class(take);
+            lbl.add_css_class(give);
+        }
+    }
+
     pub fn refresh_power_rows(self: &Rc<Self>) {
         power::refresh_from_state(self);
     }
@@ -75,8 +99,8 @@ fn page_wrap(child: &impl IsA<gtk::Widget>) -> gtk::ScrolledWindow {
     sc
 }
 
-/// (row, label, inner box): rail mode hides the label and centres the icon.
-fn nav_row(title: &str, icon_name: &str) -> (gtk::ListBoxRow, gtk::Label, gtk::Box) {
+/// (row, label, inner box, icon): rail mode hides the label and centres the icon.
+fn nav_row(title: &str, icon_name: &str) -> (gtk::ListBoxRow, gtk::Label, gtk::Box, gtk::Image) {
     let row = gtk::ListBoxRow::new();
     let box_ = gtk::Box::new(gtk::Orientation::Horizontal, 10);
     box_.set_margin_start(4);
@@ -95,18 +119,23 @@ fn nav_row(title: &str, icon_name: &str) -> (gtk::ListBoxRow, gtk::Label, gtk::B
         .build();
     box_.append(&lbl);
     row.set_child(Some(&box_));
-    (row, lbl, box_)
+    (row, lbl, box_, img)
 }
 
 /// (re)build the window content: header, sidebar, stacked pages.
 fn build_content(state: &Rc<AppState>, win: &Window) {
     let header = adw::HeaderBar::new();
-    // name once; the version moved to the sidebar top (user ask)
-    let title_lbl = gtk::Label::builder().label(tr("app-title")).build();
-    title_lbl.add_css_class("title-3");
-    title_lbl.add_css_class("t2-app-title");
-    // left-aligned at the sidebar edge (user ask), not centered
-    header.pack_start(&title_lbl);
+    // content header shows the CURRENT PAGE title + icon (user ask); the app
+    // name moved to the sidebar title (orange, collapses to "T2C")
+    let head_box = gtk::Box::new(gtk::Orientation::Horizontal, 8);
+    let head_icon = gtk::Image::from_icon_name("view-grid-symbolic");
+    head_icon.add_css_class("t2-head-icon");
+    head_icon.set_valign(gtk::Align::Center);
+    let page_title_lbl = gtk::Label::builder().label(tr("nav-overview")).build();
+    page_title_lbl.add_css_class("title-4");
+    head_box.append(&head_icon);
+    head_box.append(&page_title_lbl);
+    header.pack_start(&head_box);
 
     // Quick light/dark/auto button (cycles) + settings button.
     let theme_btn = gtk::Button::builder()
@@ -173,7 +202,7 @@ fn build_content(state: &Rc<AppState>, win: &Window) {
         ("touchid", "nav-touchid", "dialog-password-symbolic"),
         ("touchpad", "nav-touchpad", "input-touchpad-symbolic"),
         ("audio", "nav-audio", "audio-speakers-symbolic"),
-        ("setup", "nav-setup", "applications-system-symbolic"),
+        ("setup", "nav-setup", "selection-mode-symbolic"),
     ] {
         let page: gtk::Widget = match id {
             // M3: real touchpad page (gsettings only, no root).
@@ -223,10 +252,15 @@ fn build_content(state: &Rc<AppState>, win: &Window) {
     let icon_names: Vec<String> = stack_pages.iter().map(|(_, _, i)| i.clone()).collect();
     // keep label/box refs so the <840sp rail breakpoint can collapse to icons
     let mut nav_widgets: Vec<(gtk::Label, gtk::Box)> = Vec::new();
-    for (title, icon) in page_names.iter().zip(icon_names.iter()) {
-        let (row, lbl, box_) = nav_row(title, icon);
+
+    for (sp, (title, icon)) in stack_pages.iter().zip(page_names.iter().zip(icon_names.iter())) {
+        let (row, lbl, box_, img) = nav_row(title, icon);
         // rail mode hides labels; the title stays available as hover info
         row.set_tooltip_text(Some(title));
+        // setup entry: remember icon+label for the async self-check colouring
+        if sp.0 == "setup" {
+            state.set_setup_refs(&img, &lbl);
+        }
         nav_widgets.push((lbl, box_));
         sidebar_list.append(&row);
     }
@@ -243,10 +277,13 @@ fn build_content(state: &Rc<AppState>, win: &Window) {
             }
         });
     }
-    // card clicks switch the stack directly — mirror that in the sidebar
+    // mirror: stack -> sidebar selection AND the content-header title/icon
     {
         let list = sidebar_list.clone();
         let names = stack_names.clone();
+        let pages2 = stack_pages.clone();
+        let tl = page_title_lbl.clone();
+        let ic = head_icon.clone();
         stack.connect_visible_child_notify(move |st| {
             let cur = st.visible_child_name().unwrap_or_default();
             if let Some(i) = names.iter().position(|n| *n == cur) {
@@ -255,6 +292,10 @@ fn build_content(state: &Rc<AppState>, win: &Window) {
                         list.select_row(Some(&row));
                     }
                 }
+                if let Some((_, title, icon)) = pages2.get(i) {
+                    tl.set_label(title);
+                    ic.set_icon_name(Some(icon));
+                }
             }
         });
     }
@@ -262,34 +303,33 @@ fn build_content(state: &Rc<AppState>, win: &Window) {
     scroller.set_policy(gtk::PolicyType::Never, gtk::PolicyType::Automatic);
     scroller.set_child(Some(&sidebar_list));
     // App logo pinned at the bottom of the sidebar (user pick): icon +
-    // product name, centered, below the scrolling nav list.
-    let logo_box = gtk::Box::new(gtk::Orientation::Vertical, 6);
+    // version, centered, below the scrolling nav list. The logo image
+    // vanishes under a low-height breakpoint; the version line stays.
+    let logo_box = gtk::Box::new(gtk::Orientation::Vertical, 4);
     logo_box.set_halign(gtk::Align::Center);
-    logo_box.set_margin_top(10);
-    logo_box.set_margin_bottom(12);
+    logo_box.set_margin_top(8);
+    logo_box.set_margin_bottom(10);
     let logo_img = gtk::Image::from_icon_name("de.t2center.App");
-    logo_img.set_pixel_size(56);
+    logo_img.set_pixel_size(48);
     logo_box.append(&logo_img);
-    let logo_lbl = gtk::Label::builder().label("T2 Center").build();
-    logo_lbl.add_css_class("caption");
-    logo_lbl.add_css_class("dim-label");
-    logo_box.append(&logo_lbl);
-    let sidebar_body = gtk::Box::new(gtk::Orientation::Vertical, 0);
-    scroller.set_vexpand(true);
-    sidebar_body.append(&scroller);
-    sidebar_body.append(&logo_box);
-    let sidebar_toolbar = ToolbarView::new();
-    // empty bar only for height alignment with the content header —
-    // the app name lives in the content header ALONE (was duplicated)
-    let sidebar_header = adw::HeaderBar::new();
-    // version sits above the menu: thin, grey, smaller than before
     let ver_lbl = gtk::Label::builder()
         .label(concat!("v", env!("CARGO_PKG_VERSION")))
         .build();
     ver_lbl.add_css_class("dim-label");
     ver_lbl.add_css_class("caption");
-    ver_lbl.set_halign(gtk::Align::Start);
-    sidebar_header.set_title_widget(Some(&ver_lbl));
+    logo_box.append(&ver_lbl);
+    let sidebar_body = gtk::Box::new(gtk::Orientation::Vertical, 0);
+    scroller.set_vexpand(true);
+    sidebar_body.append(&scroller);
+    sidebar_body.append(&logo_box);
+    let sidebar_toolbar = ToolbarView::new();
+    // sidebar header = the orange wordmark (user ask); collapses to "T2C"
+    // in icon-rail mode via the width breakpoint
+    let sidebar_header = adw::HeaderBar::new();
+    let brand_lbl = gtk::Label::builder().label(tr("app-title")).build();
+    brand_lbl.add_css_class("title-4");
+    brand_lbl.add_css_class("t2-app-title");
+    sidebar_header.set_title_widget(Some(&brand_lbl));
     sidebar_toolbar.add_top_bar(&sidebar_header);
     sidebar_toolbar.set_content(Some(&sidebar_body));
 
@@ -354,13 +394,86 @@ fn build_content(state: &Rc<AppState>, win: &Window) {
         bp_rail.add_setter(lbl, "visible", Some(&false.to_value()));
         bp_rail.add_setter(box_, "halign", Some(&gtk::Align::Center.to_value()));
     }
-    // narrow rail: drop the wordmark, keep just the logo glyph
-    bp_rail.add_setter(&logo_lbl, "visible", Some(&false.to_value()));
+    // narrow rail: wordmark shortens to "T2C" (user ask)
+    bp_rail.add_setter(&brand_lbl, "label", Some(&"T2C".to_value()));
     bpbin.add_breakpoint(bp_rail);
+
+    // low window height: drop the logo image, keep logo box (version line)
+    let bp_short = adw::Breakpoint::new(adw::BreakpointCondition::new_length(
+        adw::BreakpointConditionLengthType::MaxHeight,
+        540.0,
+        adw::LengthUnit::Sp,
+    ));
+    bp_short.add_setter(&logo_img, "visible", Some(&false.to_value()));
+    bpbin.add_breakpoint(bp_short);
 
     bpbin.set_child(Some(&split));
     win.set_content(Some(&bpbin));
     *state.toast_overlay.borrow_mut() = Some(toast_overlay);
+
+    // async setup self-check -> recolour the sidebar "Einrichtung" entry
+    spawn_setup_check(state.clone());
+    // optional startup update check (config switch, silent failures)
+    if state.config.borrow().update_on_start {
+        spawn_update_check(state.clone(), false);
+    }
+}
+
+/// Check the setup components off the UI thread and recolour the nav entry
+/// (red = something missing, grey = complete). mpsc + poll: glib 0.20 has
+/// no MainContext::channel anymore.
+pub fn spawn_setup_check(state: Rc<AppState>) {
+    let (tx, rx) = std::sync::mpsc::channel::<bool>();
+    std::thread::spawn(move || {
+        let missing = crate::ui::setup::any_missing();
+        let _ = tx.send(missing);
+    });
+    gtk::glib::timeout_add_local(std::time::Duration::from_millis(300), {
+        let st = state.clone();
+        move || match rx.try_recv() {
+            Ok(missing) => {
+                st.set_setup_status(missing);
+                gtk::glib::ControlFlow::Break
+            }
+            Err(std::sync::mpsc::TryRecvError::Disconnected) => gtk::glib::ControlFlow::Break,
+            Err(std::sync::mpsc::TryRecvError::Empty) => gtk::glib::ControlFlow::Continue,
+        }
+    });
+}
+
+/// Fetch the repo VERSION off the UI thread; toast result. manual=true always
+/// toasts, automatic mode only announces when an update exists.
+pub fn spawn_update_check(state: Rc<AppState>, manual: bool) {
+    let (tx, rx) = std::sync::mpsc::channel::<Option<String>>();
+    std::thread::spawn(move || {
+        let res = crate::update::fetch_latest();
+        let _ = tx.send(res);
+    });
+    gtk::glib::timeout_add_local(std::time::Duration::from_millis(300), {
+        let st = state.clone();
+        move || match rx.try_recv() {
+            Ok(res) => {
+                match res {
+                    None => {
+                        if manual {
+                            st.toast(&tr("update-unreachable"));
+                        }
+                    }
+                    Some(latest) => match crate::update::is_update(crate::update::current(), &latest) {
+                        Some(true) => st.toast(&format!("{}: v{}", tr("update-found"), latest)),
+                        _ => {
+                            if manual {
+                                st.toast(&format!("{}: v{}", tr("update-current"), crate::update::current()));
+                            }
+                        }
+                    },
+                }
+                gtk::glib::ControlFlow::Break
+            }
+            Err(std::sync::mpsc::TryRecvError::Disconnected) => gtk::glib::ControlFlow::Break,
+            Err(std::sync::mpsc::TryRecvError::Empty) => gtk::glib::ControlFlow::Continue,
+        }
+    });
 }
 
 /// Make the app icon findable: dev = assets/ next to the binary,

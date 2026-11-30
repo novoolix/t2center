@@ -13,6 +13,8 @@ pub struct AppConfig {
     pub language: String,
     /// Diagnostic log level: "off" | "errors" | "verbose" (default errors).
     pub log_level: String,
+    /// Check GitHub VERSION file for a newer release at startup (default off).
+    pub update_on_start: bool,
 }
 
 impl AppConfig {
@@ -50,6 +52,7 @@ mod tests {
             accent: "#ff8800".into(),
             language: "de".into(),
             log_level: "verbose".into(),
+            update_on_start: true,
         };
         let s = serde_json::to_string(&c).unwrap();
         let d: AppConfig = serde_json::from_str(&s).unwrap();

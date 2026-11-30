@@ -4,6 +4,7 @@ use crate::ui::info;
 use adw::prelude::*;
 use gtk::gdk;
 use crate::i18n::tr;
+use gtk::glib;
 use std::rc::Rc;
 
 /// Accent swatches offered in Settings. Name key is i18n-safe (color words kept).
@@ -308,5 +309,70 @@ pub fn build(state: &Rc<AppState>) -> adw::PreferencesDialog {
 
     dpage.add(&dgroup);
     dlg.add(&dpage);
+
+    // ---------- About page (user wish: author, license, repo, updates) ----------
+    let apage = adw::PreferencesPage::new();
+    apage.set_visible(true);
+    apage.set_name(Some("about"));
+    apage.set_title(&tr("about-page"));
+    apage.set_icon_name(Some("help-about-symbolic"));
+
+    let ugroup = adw::PreferencesGroup::new();
+    ugroup.set_title(&tr("update-group"));
+
+    let usw_row = adw::ActionRow::builder()
+        .title(tr("update-on-start"))
+        .subtitle(tr("update-on-start-body"))
+        .build();
+    let usw = gtk::Switch::builder().active(state.config.borrow().update_on_start).valign(gtk::Align::Center).build();
+    {
+        let st = state.clone();
+        usw.connect_state_set(move |_sw, on| {
+            let st2 = st.clone();
+            apply_and_save(&st, move |cfg| cfg.update_on_start = on);
+            if on {
+                crate::app::spawn_update_check(st2, false);
+            }
+            glib::Propagation::Proceed
+        });
+    }
+    usw_row.add_suffix(&usw);
+    ugroup.add(&usw_row);
+
+    let uc_row = adw::ActionRow::builder()
+        .title(tr("update-check"))
+        .subtitle(crate::update::current())
+        .build();
+    let uc_btn = gtk::Button::builder().label(tr("update-check-btn")).valign(gtk::Align::Center).build();
+    {
+        let st = state.clone();
+        uc_btn.connect_clicked(move |_| crate::app::spawn_update_check(st.clone(), true));
+    }
+    uc_row.add_suffix(&uc_btn);
+    ugroup.add(&uc_row);
+    apage.add(&ugroup);
+
+    let agroup = adw::PreferencesGroup::new();
+    agroup.set_title(&tr("about-group"));
+    let open_url = |url: &'static str| -> gtk::Button {
+        let b = gtk::Button::builder().label(tr("about-open")).valign(gtk::Align::Center).build();
+        b.connect_clicked(move |_| {
+            let _ = std::process::Command::new("xdg-open").arg(url).spawn();
+        });
+        b
+    };
+    let a_ver = adw::ActionRow::builder().title(tr("about-version")).subtitle(crate::update::current()).build();
+    agroup.add(&a_ver);
+    let a_auth = adw::ActionRow::builder().title(tr("about-author")).subtitle("novoolix").build();
+    a_auth.add_suffix(&open_url(crate::update::AUTHOR_URL));
+    agroup.add(&a_auth);
+    let a_lic = adw::ActionRow::builder().title(tr("about-license")).subtitle("MIT").build();
+    agroup.add(&a_lic);
+    let a_repo = adw::ActionRow::builder().title(tr("about-repo")).subtitle("github.com/novoolix/t2center").build();
+    a_repo.add_suffix(&open_url(crate::update::REPO));
+    agroup.add(&a_repo);
+    apage.add(&agroup);
+
+    dlg.add(&apage);
     dlg
 }

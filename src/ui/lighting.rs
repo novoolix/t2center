@@ -225,7 +225,6 @@ fn prof_json(c: &Config) -> String {
 
 pub fn build(state: &Rc<AppState>) -> gtk::Widget {
     let outer = gtk::Box::new(gtk::Orientation::Vertical, 18);
-    outer.append(&crate::ui::page_head("nav-lighting", "display-brightness-symbolic"));
 
     let (kv, profs) = read_status();
     let (ac, batt) = profs.unwrap_or((default_profile(), default_profile()));

@@ -9,6 +9,7 @@ pub mod i18n;
 pub mod privexec;
 pub mod sensors;
 pub mod theme;
+pub mod update;
 pub mod ui;
 
 pub use app::run;

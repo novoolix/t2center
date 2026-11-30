@@ -116,6 +116,18 @@ list.navigation-sidebar row:selected image.t2-nav-icon {
     font-weight: 800;
 }
 
+/* ---------- sidebar "Einrichtung" self-check status ---------- */
+/* all set up: grey (calm); something missing: red (attention) */
+image.t2-nav-ok, label.t2-nav-ok {
+    opacity: 0.55;
+}
+image.t2-nav-missing {
+    color: @error_color;
+}
+label.t2-nav-missing {
+    color: @error_color;
+}
+
 /* disabled device: whole card grey (GPU/dGPU off etc.).
    selectors must match the classes the widgets ACTUALLY carry (t2-value/
    t2-unit/caption) — the old .t2-big/.t2-card-title names existed nowhere,

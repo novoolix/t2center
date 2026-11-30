@@ -333,7 +333,6 @@ pub fn build(_state: &Rc<AppState>) -> gtk::Widget {
     outer.set_margin_bottom(18);
     outer.set_margin_start(18);
     outer.set_margin_end(18);
-    outer.append(&crate::ui::page_head("nav-specs", "computer-symbolic"));
 
     let g = adw::PreferencesGroup::builder()
         .title(tr("sp-group"))

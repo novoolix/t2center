@@ -206,7 +206,6 @@ pub fn build(nav: Box<dyn Fn(&str)>) -> gtk::Widget {
     outer.set_margin_start(18);
     outer.set_margin_end(18);
 
-    outer.append(&crate::ui::page_head("nav-overview", "view-grid-symbolic"));
     // one single "live" concept: green pill INLINE in front of the caption
     // text on the SAME row (user: "(live) Sensorwerte ..."), no second badge
     let head_row = gtk::Box::new(gtk::Orientation::Horizontal, 8);

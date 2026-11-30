@@ -209,6 +209,13 @@ fn check(c: &Component) -> Verdict {
     }
 }
 
+/// True when at least one setup component is not fully OK (drives the
+/// sidebar "Einrichtung" status colour). Runs ~10 subprocesses: call off
+/// the UI thread.
+pub fn any_missing() -> bool {
+    components().iter().any(|c| !matches!(check(c), Verdict::Ok))
+}
+
 fn concrete_pkg(c: &Component) -> Option<&'static str> {
     match c.pkg {
         // Prefer whichever t2 kernel flavour is present; plain linux-t2 otherwise.
@@ -239,7 +246,6 @@ pub fn build(state: &Rc<AppState>) -> gtk::Widget {
     outer.set_margin_start(18);
     outer.set_margin_end(18);
 
-    outer.append(&crate::ui::page_head("nav-setup", "applications-system-symbolic"));
     let sub = gtk::Label::builder()
         .label(tr("setup-sub"))
         .halign(gtk::Align::Start)

@@ -1,0 +1,69 @@
+//! Update checker: compares CARGO_PKG_VERSION against the repo VERSION file.
+//! Uses curl (system) with a short timeout so a dead network never blocks
+//! the UI; all failures are silent (checked on a worker thread).
+use std::process::Command;
+
+pub const REPO: &str = "https://github.com/novoolix/t2center";
+pub const AUTHOR_URL: &str = "https://github.com/novoolix";
+pub const VERSION_URL: &str = "https://raw.githubusercontent.com/novoolix/t2center/main/VERSION";
+
+pub fn current() -> &'static str {
+    env!("CARGO_PKG_VERSION")
+}
+
+/// semver triple parse (x.y.z, ignores pre-release suffixes)
+pub fn parse(s: &str) -> Option<(u32, u32, u32)> {
+    let s = s.trim().trim_start_matches('v');
+    let core = s.split('-').next()?;
+    let mut it = core.split('.');
+    let a = it.next()?.parse().ok()?;
+    let b = it.next()?.parse().ok()?;
+    let c = it.next().unwrap_or("0").parse().ok()?;
+    Some((a, b, c))
+}
+
+/// Some(true) = an update exists (latest > current). Some(false) = current.
+/// None = either side unparsable.
+pub fn is_update(cur: &str, latest: &str) -> Option<bool> {
+    let c = parse(cur)?;
+    let l = parse(latest)?;
+    Some(l > c)
+}
+
+/// fetch the VERSION file (curl, 4 s cap); None on any network/parse failure
+pub fn fetch_latest() -> Option<String> {
+    let out = Command::new("curl")
+        .args(["-fsSL", "--max-time", "4", VERSION_URL])
+        .output()
+        .ok()?;
+    if !out.status.success() {
+        return None;
+    }
+    let s = String::from_utf8_lossy(&out.stdout).trim().to_string();
+    parse(&s)?;
+    Some(s)
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn parse_and_compare() {
+        assert_eq!(parse("0.6.1"), Some((0, 6, 1)));
+        assert_eq!(parse("v1.2.3-rc1"), Some((1, 2, 3)));
+        assert_eq!(parse("1.2"), Some((1, 2, 0)));
+        assert_eq!(parse("junk"), None);
+        assert_eq!(is_update("0.6.1", "0.6.2"), Some(true));
+        // numeric compare, NOT lexical (0.10 > 0.6)
+        assert_eq!(is_update("0.6.1", "0.10.0"), Some(true));
+        assert_eq!(is_update("0.6.1", "0.6.1"), Some(false));
+        assert_eq!(is_update("0.7.0", "0.6.9"), Some(false));
+        assert_eq!(is_update("x", "0.6.0"), None);
+    }
+
+    #[test]
+    fn current_parses() {
+        assert!(parse(current()).is_some());
+    }
+}
