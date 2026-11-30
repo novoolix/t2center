@@ -27,9 +27,15 @@ case "${1:-}" in
     # the authorising user. pkexec exports PKEXEC_UID (NOT SUDO_UID); sudo
     # exports SUDO_UID. Refuse if neither is present .
     case "$SRC" in
-      /tmp/t2center-backlight-[0-9]*.json) ;;
+      /tmp/t2center-backlight-[-0-9]*.json) ;;
       *) echo "reject: unexpected source path" >&2; exit 2 ;;
     esac
+    # bash case '*' matches '/', so re-check the basename alone
+    case "$(basename -- "$SRC")" in
+      t2center-backlight-[-0-9]*.json) ;;
+      *) echo "reject: path traversal in source name" >&2; exit 2 ;;
+    esac
+    [ "$SRC" = "/tmp/$(basename -- "$SRC")" ] || { echo "reject: not a flat /tmp path" >&2; exit 2; }
     [ -f "$SRC" ] || { echo "source json missing" >&2; exit 2; }
     [ -L "$SRC" ] && { echo "reject: symlink" >&2; exit 2; }
     UID_OK=${PKEXEC_UID:-${SUDO_UID:-}}
@@ -37,8 +43,17 @@ case "${1:-}" in
     [ "$(stat -c %u "$SRC")" = "$UID_OK" ] || { echo "reject: wrong owner" >&2; exit 2; }
     # path goes through argv, NEVER interpolated into the program string
     python3 -c 'import json,sys; json.load(open(sys.argv[1]))' "$SRC" || { echo "invalid json" >&2; exit 2; }
+    # fd-based install open validate the inode ONCE
+    # then copy through /proc/self/fd — install never re-resolves the path,
+    # so a swap between check and read cannot point root at another file
+    exec 9<"$SRC" || { echo "reject: cannot open source" >&2; exit 2; }
+    case "$(readlink /proc/self/fd/9)" in
+      "$SRC") ;;
+      *) echo "reject: source moved between checks" >&2; exit 2 ;;
+    esac
+    [ "$(stat -c %u /proc/self/fd/9)" = "$UID_OK" ] || { echo "reject: fd owner changed" >&2; exit 2; }
     install -d /etc/t2center
-    install -m 644 "$SRC" "$CONF.t2center.tmp" && mv -f "$CONF.t2center.tmp" "$CONF"
+    install -m 600 /proc/self/fd/9 "$CONF.t2center.tmp" && chmod 644 "$CONF.t2center.tmp" && mv -f "$CONF.t2center.tmp" "$CONF" || { echo "reject: config install failed" >&2; exit 1; }
     systemctl enable "$SVC" >/dev/null 2>&1 || true
     systemctl restart "$SVC" || { echo "service restart failed" >&2; exit 1; }
     echo "APPLIED service=$(systemctl is-active $SVC 2>/dev/null)"
@@ -57,7 +72,7 @@ case "${1:-}" in
     # the hid_appletb_kbd params on start), and make sure the config parses;
     # prints what it checked.
     ERR=0
-    python3 -c "import json; json.load(open('$CONF'))" 2>/dev/null || { echo "repair: config unreadable/invalid (leaving defaults in effect)" >&2; ERR=1; }
+    python3 -c 'import json,sys; json.load(open(sys.argv[1]))' "$CONF" 2>/dev/null || { echo "repair: config unreadable/invalid (leaving defaults in effect)" >&2; ERR=1; }
     systemctl reset-failed "$SVC" >/dev/null 2>&1 || true
     systemctl restart "$SVC" && echo "service=$(systemctl is-active $SVC 2>/dev/null)" || { echo "repair: service failed to start" >&2; ERR=1; }
     # touch bar display stack: if tiny-dfr is wedged, restart it too
@@ -67,6 +82,13 @@ case "${1:-}" in
     [ $ERR -eq 0 ] && echo "REPAIRED ok" || echo "REPAIRED with warnings (see stderr)"
     ;;
   stop)
+    # daemon permanently flips tiny-dfr's config while
+    # stopping restores the pre-daemon backup it made (opt-out has a way back)
+    TBCONF=/etc/tiny-dfr/config.toml
+    if [ -f "$TBCONF.t2center-daemon-bak" ]; then
+      mv -f "$TBCONF.t2center-daemon-bak" "$TBCONF"
+      systemctl restart tiny-dfr 2>/dev/null || true
+    fi
     systemctl disable "$SVC" >/dev/null 2>&1 || true
     systemctl stop "$SVC" 2>/dev/null || true
     # leave kernel touchbar autodim in its stock state

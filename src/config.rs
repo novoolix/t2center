@@ -48,6 +48,10 @@ impl AppConfig {
                     }
                     i += 1;
                     if i > 5 {
+                        eprintln!(
+                            "t2center: corrupt config, no free backup slot; kept at {}",
+                            p.display()
+                        );
                         break;
                     }
                 }

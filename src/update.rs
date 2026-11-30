@@ -11,7 +11,9 @@ pub fn current() -> &'static str {
     env!("CARGO_PKG_VERSION")
 }
 
-/// semver triple parse (x.y.z, ignores pre-release suffixes)
+/// semver triple parse (x.y.z, ignores pre-release suffixes). Pre-release
+/// builds compare equal to their stable release; we publish no -rc channels,
+/// prerelease users are expected to use the manual check .
 pub fn parse(s: &str) -> Option<(u32, u32, u32)> {
     let s = s.trim().trim_start_matches('v');
     let core = s.split('-').next()?;

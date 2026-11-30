@@ -21,9 +21,32 @@ case "${1:-}" in
     ;;
   set)
     SRC="${2:?missing src file}"
-    [ -r "$SRC" ] || { echo "cannot read $SRC" >&2; exit 3; }
+    # root must not copy arbitrary files — same hardening
+    # as the backlight helper: fixed staging shape, no symlink, owner check,
+    # fd-based copy (no path re-resolution between check and install)
+    case "$SRC" in
+      /tmp/t2center-touchbar-[-0-9]*.toml) ;;
+      *) echo "reject: unexpected source path" >&2; exit 2 ;;
+    esac
+    # bash case '*' matches '/' — basename alone must be flat
+    case "$(basename -- "$SRC")" in
+      t2center-touchbar-[-0-9]*.toml) ;;
+      *) echo "reject: path traversal in source name" >&2; exit 2 ;;
+    esac
+    [ "$SRC" = "/tmp/$(basename -- "$SRC")" ] || { echo "reject: not a flat /tmp path" >&2; exit 2; }
+    [ -f "$SRC" ] || { echo "cannot read $SRC" >&2; exit 3; }
+    [ -L "$SRC" ] && { echo "reject: symlink" >&2; exit 2; }
+    UID_OK=${PKEXEC_UID:-${SUDO_UID:-}}
+    [ -n "$UID_OK" ] || { echo "reject: no invoking uid available" >&2; exit 2; }
+    [ "$(stat -c %u "$SRC")" = "$UID_OK" ] || { echo "reject: wrong owner" >&2; exit 2; }
+    exec 9<"$SRC" || { echo "reject: cannot open source" >&2; exit 2; }
+    case "$(readlink /proc/self/fd/9)" in
+      "$SRC") ;;
+      *) echo "reject: source moved between checks" >&2; exit 2 ;;
+    esac
+    [ "$(stat -c %u /proc/self/fd/9)" = "$UID_OK" ] || { echo "reject: fd owner changed" >&2; exit 2; }
     [ -f "$CONF" ] && cp "$CONF" "$CONF.t2center-bak"
-    install -m 644 "$SRC" "$CONF.t2center.tmp" && mv -f "$CONF.t2center.tmp" "$CONF"
+    install -m 600 /proc/self/fd/9 "$CONF.t2center.tmp" && chmod 644 "$CONF.t2center.tmp" && mv -f "$CONF.t2center.tmp" "$CONF" || { echo "install failed" >&2; exit 1; }
     systemctl restart tiny-dfr 2>/dev/null || true
     echo "APPLIED service=$(systemctl is-active tiny-dfr 2>/dev/null)"
     ;;

@@ -125,7 +125,7 @@ fn nav_row(title: &str, icon_name: &str) -> (gtk::ListBoxRow, gtk::Label, gtk::B
 /// (re)build the window content: header, sidebar, stacked pages.
 fn build_content(state: &Rc<AppState>, win: &Window) {
     let header = adw::HeaderBar::new();
-    // content header shows the CURRENT PAGE title + icon (user ask); the app
+    // content header shows the CURRENT PAGE title icon (user ask); the app
     // name moved to the sidebar title (orange, collapses to "T2C")
     let head_box = gtk::Box::new(gtk::Orientation::Horizontal, 8);
     let head_icon = gtk::Image::from_icon_name("view-grid-symbolic");
@@ -340,7 +340,7 @@ fn build_content(state: &Rc<AppState>, win: &Window) {
     sidebar_body.append(&scroller);
     sidebar_body.append(&logo_box);
     let sidebar_toolbar = ToolbarView::new();
-    // sidebar header = the orange wordmark (user ask): full size when the
+    // sidebar header = the orange wordmark (user ask): full size when
     // menu is open; in icon-rail mode a separate compact "T2C" label takes
     // over (breakpoint setters swap visibility, sizes stay independent)
     let sidebar_header = adw::HeaderBar::new();
@@ -438,11 +438,16 @@ fn build_content(state: &Rc<AppState>, win: &Window) {
     win.set_content(Some(&bpbin));
     *state.toast_overlay.borrow_mut() = Some(toast_overlay);
 
-    // async setup self-check -> recolour the sidebar "Einrichtung" entry
-    spawn_setup_check(state.clone());
-    // optional startup update check (config switch, silent failures)
-    if state.config.borrow().update_on_start {
-        spawn_update_check(state.clone(), false);
+    // async setup self-check -> recolour the sidebar "Einrichtung" entry.
+    // once per process: rebuild_ui() re-enters build_content() after every
+    // Apply, and re-spawning worker+timer each time leaks
+    static AUTO_CHECKS: std::sync::atomic::AtomicBool = std::sync::atomic::AtomicBool::new(false);
+    if !AUTO_CHECKS.swap(true, std::sync::atomic::Ordering::SeqCst) {
+        spawn_setup_check(state.clone());
+        // optional startup update check (config switch, silent failures)
+        if state.config.borrow().update_on_start {
+            spawn_update_check(state.clone(), false);
+        }
     }
 }
 

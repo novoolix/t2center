@@ -823,13 +823,37 @@ pub fn build(state: &Rc<AppState>) -> gtk::Widget {
             if let Ok(d) = std::env::var("T2CENTER_TB_DUMP") {
                 let _ = std::fs::write(d, &cfg);
             }
-            let tmp = match std::env::temp_dir().canonicalize() {
-                Ok(d) => d.join(format!("t2center-touchbar-{}.toml", std::process::id())),
-                Err(_) => std::env::temp_dir().join(format!("t2center-touchbar-{}.toml", std::process::id())),
-            };
-            if let Err(e) = std::fs::write(&tmp, &cfg) {
-                st2.toast(&format!("{}: {e}", tr("pw-apply-failed")));
-                return;
+            // at the fixed /tmp shape the helper accepts — never fs::write
+            // (world-readable, follows pre-planted symlinks)
+            let nanos = std::time::SystemTime::now()
+                .duration_since(std::time::UNIX_EPOCH)
+                .map(|d| d.subsec_nanos())
+                .unwrap_or(0);
+            let tmp = std::path::Path::new("/tmp")
+                .join(format!("t2center-touchbar-{}-{}.toml", std::process::id(), nanos));
+            {
+                use std::fs::OpenOptions;
+                use std::os::unix::fs::OpenOptionsExt;
+                let _ = std::fs::remove_file(&tmp);
+                match OpenOptions::new()
+                    .write(true)
+                    .create_new(true)
+                    .mode(0o600)
+                    .custom_flags(libc::O_NOFOLLOW)
+                    .open(&tmp)
+                {
+                    Ok(mut f) => {
+                        use std::io::Write;
+                        if let Err(e) = f.write_all(cfg.as_bytes()) {
+                            st2.toast(&format!("{}: {e}", tr("pw-apply-failed")));
+                            return;
+                        }
+                    }
+                    Err(e) => {
+                        st2.toast(&format!("{}: {e}", tr("pw-apply-failed")));
+                        return;
+                    }
+                }
             }
             let res = privexec::run_helper(
                 "t2center-touchbar-apply.sh",

@@ -8,6 +8,11 @@ use std::path::Path;
 use std::sync::OnceLock;
 
 /// Every feature page the app can offer, keyed by detected hardware.
+impl Feature {
+    /// number of variants; feature_list() must stay in sync (used by tests)
+    pub const ALL_LEN: usize = 8;
+}
+
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum Feature {
     /// Touch Bar display + control (appletbdrm / 05ac:8302).
@@ -107,7 +112,8 @@ fn dgpu_present() -> bool {
             let vendor = fs::read_to_string(e.path().join("vendor"))
                 .map(|s| s.trim().to_ascii_lowercase())
                 .unwrap_or_default();
-            if vendor != "0x8086" {
+            // 0x1af4 = virtio-gpu in VMs: a virtual display is no dGPU
+            if vendor != "0x8086" && vendor != "0x1af4" {
                 return true;
             }
         }
@@ -117,12 +123,17 @@ fn dgpu_present() -> bool {
 
 /// T2 bridge / NVMe controller vendor (Apple 0x106b) — audio probe only.
 fn apple_bridge_pci() -> bool {
+    // 0x106b alone also matches NVMe/SMC/TB bridges
+    // require an Apple-class PCI *audio* function (class 0x04) for BridgeAudio
     if let Ok(rd) = fs::read_dir("/sys/bus/pci/devices") {
         for e in rd.flatten() {
-            if let Ok(s) = fs::read_to_string(e.path().join("vendor")) {
-                if s.trim().eq_ignore_ascii_case("0x106b") {
-                    return true;
-                }
+            let dir = e.path();
+            let vendor = fs::read_to_string(dir.join("vendor")).unwrap_or_default();
+            let class = fs::read_to_string(dir.join("class")).unwrap_or_default();
+            if vendor.trim().eq_ignore_ascii_case("0x106b")
+                && class.trim().starts_with("0x04")
+            {
+                return true;
             }
         }
     }
@@ -276,7 +287,8 @@ mod tests {
         let b = probe();
         assert!(std::ptr::eq(a, b));
         // this app runs on a T2 mac in CI/dev: at least one feature set exists
-        assert_eq!(a.feature_list().len(), 8); // full matrix row per machine
+        // one row per Feature variant (update alongside the enum)
+        assert_eq!(a.feature_list().len(), crate::hwprobe::Feature::ALL_LEN);
         assert!(std::ptr::eq(a, crate::hwprobe::probe())); // OnceLock cache
     }
 

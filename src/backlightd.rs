@@ -146,8 +146,24 @@ pub fn als_scale(raw: i64) -> f64 {
 }
 
 /// keyboard level given state: idle phase (0 active, 1 dimmed, 2 off) and scale
+/// hardware ceiling of the keyboard LED; read once at daemon start,
+/// 14660 is only the MacBookPro16,1 fallback (multi-model M17)
+static KBD_HW_MAX: std::sync::atomic::AtomicU64 = std::sync::atomic::AtomicU64::new(14660);
+
+pub fn kbd_hw_max() -> u64 {
+    KBD_HW_MAX.load(std::sync::atomic::Ordering::Relaxed)
+}
+
+pub fn init_kbd_hw_max() {
+    if let Some(m) = read_sys("/sys/class/leds/:white:kbd_backlight/max_brightness") {
+        if m > 0 {
+            KBD_HW_MAX.store(m as u64, std::sync::atomic::Ordering::Relaxed);
+        }
+    }
+}
+
 pub fn kbd_level(max_pct: u32, scale: f64, phase: u8) -> u32 {
-    let max = (max_pct.min(100) as f64 / 100.0 * 14660.0) as u32;
+    let max = (max_pct.min(100) as f64 / 100.0 * kbd_hw_max() as f64) as u32;
     if max == 0 {
         return 0; // user said 0%: the dim announcement must not light it up
     }
@@ -512,7 +528,7 @@ fn set_kbd_idle(prof: &Profile, scale: f64, phase: u8) {
         let lvl = if phase == 2 {
             0
         } else {
-            (prof.kbd_max.min(100) as f64 / 100.0 * 14660.0 * scale) as u32
+            (prof.kbd_max.min(100) as f64 / 100.0 * kbd_hw_max() as f64 * scale) as u32
         };
         set_kbd_led(lvl);
     }
@@ -546,6 +562,12 @@ fn apply_tb_level(prof: &Profile, scale: f64, last_restart: &mut std::time::Inst
         return; // small change within 5 min: skip (bar restart flickers)
     }
     let conf = "/etc/tiny-dfr/config.toml";
+    // one-time backup so Deaktivieren/factory paths can restore
+    // the user's original tiny-dfr config (we permanently set Adaptive=false)
+    let bak = format!("{conf}.t2center-daemon-bak");
+    if !std::path::Path::new(&bak).exists() {
+        let _ = std::fs::copy(conf, &bak);
+    }
     // never rewrite tiny-dfr's config when nothing changed (install-safe)
     if want == current_active_brightness() {
         // file already holds the level (covers als mode too): no I/O, no restart
@@ -582,7 +604,9 @@ fn apply_tb_level(prof: &Profile, scale: f64, last_restart: &mut std::time::Inst
         }
         // rename (not mv of a fixed shared name): the dir is root-owned so a
         // symlink race is impossible, but rename is atomic and dep-free
-        let tmp = format!("{conf}.tmp");
+        // unique per writer (pid): crash debris or a second writer cannot
+        // collide on a fixed shared name
+        let tmp = format!("{conf}.{}.tmp", std::process::id());
         let wrote = std::fs::write(&tmp, &out)
             .and_then(|_| {
                 // optimistic concurrency: if the touchbar helper installed a
@@ -599,14 +623,23 @@ fn apply_tb_level(prof: &Profile, scale: f64, last_restart: &mut std::time::Inst
         // only restart tiny-dfr and remember the level once the new config
         // really landed (failed write must not look applied)
         if wrote {
-            let _ = std::process::Command::new("systemctl").args(["restart", "tiny-dfr"]).status();
-            *last_tb = want;
-            *last_restart = std::time::Instant::now();
+            // failed restart must not record the level as applied
+            // otherwise the value short-circuits forever and the bar stays stale
+            let ok = std::process::Command::new("systemctl")
+                .args(["restart", "tiny-dfr"])
+                .status()
+                .map(|s| s.success())
+                .unwrap_or(false);
+            if ok {
+                *last_tb = want;
+                *last_restart = std::time::Instant::now();
+            }
         }
     }
 }
 
 pub fn run() {
+    init_kbd_hw_max();
     let cfg0 = load_config(CONFIG_PATH);
     let mut watcher = InputWatcher::new();
     let mut mtime: Option<std::time::SystemTime> =
@@ -636,8 +669,11 @@ pub fn run() {
         }
         let prof = if ac_online() { cfg.ac } else { cfg.battery };
         let active = watcher.poll();
-        if active {
-            // key/touchpad press: restore keyboard instantly (no ramp wait)
+        let screen_off = prof.screen_off_blanks && !screen_on();
+        if active && !screen_off {
+            // key/touchpad press: restore keyboard instantly (no ramp wait).
+            // suppressed while screen_off_blanks has the panel off
+            // a keystroke must not re-light the kbd into a dark room)
             if prof.link_kbd {
                 let lvl = kbd_level(prof.kbd_max, if prof.als { cur_scale } else { 1.0 }, 0);
                 const P: &str = "/sys/class/leds/:white:kbd_backlight/brightness";
@@ -666,7 +702,7 @@ pub fn run() {
         };
 
         // idle phase: 0 active, 1 dimmed (announcement), 2 off
-        let phase = if prof.screen_off_blanks && !screen_on() {
+        let phase = if screen_off {
             // screen off = blank everything immediately (no announcement:
             // nobody can see it in the dark)
             2
@@ -687,7 +723,7 @@ pub fn run() {
         // screen_off_blanks promises the bar goes dark with the screen; the
         // kernel autodim timeouts are far too slow
         if prof.screen_off_blanks {
-            let blanked = !screen_on();
+            let blanked = screen_off;
             if tb_blank != Some(blanked) {
                 tb_blank = Some(blanked);
                 write_sys(
@@ -700,7 +736,12 @@ pub fn run() {
             write_sys("/sys/class/backlight/appletb_backlight/brightness", "2");
         }
         set_tb_idle(prof.dim_after, &mut last_tb_idle);
-        apply_tb_level(&prof, scale, &mut last_restart, &mut last_tb);
+        // bar is blanked by screen_off_blanks, a tiny-dfr
+        // restart would re-apply the config brightness and un-blank the bar —
+        // skip the level machinery until the panel is back
+        if !(prof.screen_off_blanks && screen_off) {
+            apply_tb_level(&prof, scale, &mut last_restart, &mut last_tb);
+        }
         display_tick(&prof, scale, &mut disp);
 
         // event-driven: short tick keeps keyboard wake at <=~0.2 s
@@ -725,7 +766,8 @@ mod tests {
 
     #[test]
     fn kbd_levels() {
-        // 100 % at scale 1.0, active phase = full max
+        // 100 % at scale 1.0, active phase = full max (fallback hw max 14660)
+        assert_eq!(kbd_hw_max(), 14660);
         assert_eq!(kbd_level(100, 1.0, 0), 14660);
         // announcement phase = 20 % with a floor
         assert_eq!(kbd_level(100, 1.0, 1), (14660.0 * 0.2) as u32);

@@ -40,7 +40,7 @@ fn default_profile() -> Profile {
 
 /// GNOME's own ambient brightness (user-level, no root needed)
 fn set_gnome_ambient(enable: bool) {
-    let _ = std::process::Command::new("gsettings")
+    let r = std::process::Command::new("gsettings")
         .args([
             "set",
             "org.gnome.settings-daemon.plugins.power",
@@ -48,6 +48,11 @@ fn set_gnome_ambient(enable: bool) {
             if enable { "true" } else { "false" },
         ])
         .status();
+    // failed flip means GNOME keeps its ambient control
+    // can fight our ALS — surface it (non-GNOME sessions, locked schema)
+    if !matches!(r, Ok(s) if s.success()) {
+        eprintln!("t2center: gsettings ambient-enabled={enable} failed (not a GNOME session?)");
+    }
 }
 
 /// parse helper `status` output: kv lines + optional trailing config JSON
@@ -94,7 +99,11 @@ struct Cap {
 impl Cap {
     fn snapshot(&self, base: &RefCell<Profile>) -> Profile {
         let mut p = *base.borrow();
-        p.dim_after = if self.sw_dim.is_active() { TIMES[self.dd.selected() as usize].0 } else { 0 };
+        p.dim_after = if self.sw_dim.is_active() {
+            TIMES.get(self.dd.selected() as usize).map(|(v, _)| *v).unwrap_or(0)
+        } else {
+            0
+        };
         p.link_kbd = self.sw_kbd.is_active();
         p.screen_off_blanks = self.sw_screen.is_active();
         p.als = self.sw_als.is_active();
@@ -222,7 +231,17 @@ fn profile_group(title_key: &str, body_key: &str, p: Profile, base: Rc<RefCell<P
 // fixed staging dir: TMPDIR (user-influenced) must NEVER shape the path the
 // root helper later reads (CLI finding)
 fn tmp_path() -> std::path::PathBuf {
-    std::path::Path::new("/tmp").join(format!("t2center-backlight-{}.json", std::process::id()))
+    // pid + nanos: a local squatter cannot pre-create a name we cannot
+    // reclaim under the sticky bit (DoS)
+    let nanos = std::time::SystemTime::now()
+        .duration_since(std::time::UNIX_EPOCH)
+        .map(|d| d.subsec_nanos())
+        .unwrap_or(0);
+    std::path::Path::new("/tmp").join(format!(
+        "t2center-backlight-{}-{}.json",
+        std::process::id(),
+        nanos
+    ))
 }
 
 /// Write the staged JSON exclusive (O_EXCL) and owner-only (0600): a
