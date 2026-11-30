@@ -34,7 +34,8 @@ pub fn is_update(cur: &str, latest: &str) -> Option<bool> {
 
 /// fetch the VERSION file (curl, 4 s cap); None on any network/parse failure
 pub fn fetch_latest() -> Option<String> {
-    let out = Command::new("curl")
+    // absolute path: no PATH search in a GUI-launched process
+    let out = Command::new("/usr/bin/curl")
         .args(["-fsSL", "--max-time", "4", VERSION_URL])
         .output()
         .ok()?;

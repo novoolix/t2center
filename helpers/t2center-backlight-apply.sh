@@ -51,6 +51,8 @@ case "${1:-}" in
       *) echo "reject: source moved between checks" >&2; exit 2 ;;
     esac
     [ "$(stat -c %u /proc/self/fd/9)" = "$UID_OK" ] || { echo "reject: fd owner changed" >&2; exit 2; }
+    [ "$(stat -c %F /proc/self/fd/9)" = "regular file" ] || { echo "reject: fd not a regular file" >&2; exit 2; }
+    [ "$(stat -c %s /proc/self/fd/9)" -le 65536 ] || { echo "reject: source too large" >&2; exit 2; }
     python3 -c 'import json,sys; json.load(open(sys.argv[1]))' /proc/self/fd/9 || { echo "invalid json" >&2; exit 2; }
     install -d /etc/t2center
     install -m 600 /proc/self/fd/9 "$CONF.t2center.tmp" && chmod 644 "$CONF.t2center.tmp" && mv -f "$CONF.t2center.tmp" "$CONF" || { echo "reject: config install failed" >&2; exit 1; }
@@ -86,7 +88,43 @@ case "${1:-}" in
     # stopping restores the pre-daemon backup it made (opt-out has a way back)
     TBCONF=/etc/tiny-dfr/config.toml
     if [ -f "$TBCONF.t2center-daemon-bak" ]; then
-      mv -f "$TBCONF.t2center-daemon-bak" "$TBCONF"
+      # revert ONLY the two keys the daemon owns; user layout edits made after
+      # backup stay intact whole-file mv
+      # silently destroyed newer touchbar layouts)
+      python3 - "$TBCONF" "$TBCONF.t2center-daemon-bak" <<'PYREV'
+import re, sys, os
+conf, bak = sys.argv[1], sys.argv[2]
+keys = ("AdaptiveBrightness", "ActiveBrightness")
+orig = {}
+try:
+    for line in open(bak, encoding="utf-8"):
+        m = re.match(r"\s*(\w+)\s*=\s*(.+?)\s*$", line)
+        if m and m.group(1) in keys:
+            orig[m.group(1)] = m.group(2)
+except OSError:
+    sys.exit(0)
+try:
+    text = open(conf, encoding="utf-8").read()
+except OSError:
+    sys.exit(0)
+out, seen = [], set()
+for line in text.splitlines():
+    m = re.match(r"\s*(\w+)\s*=", line)
+    if m and m.group(1) in keys:
+        k = m.group(1)
+        if k in orig:
+            out.append(f"{k} = {orig[k]}")
+            seen.add(k)
+        continue
+    out.append(line)
+for k, v in orig.items():
+    if k not in seen:
+        out.append(f"{k} = {v}")
+tmp = conf + ".t2center.stop.tmp"
+open(tmp, "w", encoding="utf-8").write("\n".join(out) + "\n")
+os.replace(tmp, conf)
+PYREV
+      rm -f "$TBCONF.t2center-daemon-bak"
       systemctl restart tiny-dfr 2>/dev/null || true
     fi
     systemctl disable "$SVC" >/dev/null 2>&1 || true

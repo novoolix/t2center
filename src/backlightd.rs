@@ -733,7 +733,9 @@ pub fn run() {
             }
         } else if tb_blank.take().is_some() {
             // feature switched off mid-way: give the bar backlight back
-            write_sys("/sys/class/backlight/appletb_backlight/brightness", "2");
+            let back = read_sys("/sys/class/backlight/appletb_backlight/max_brightness")
+                .unwrap_or(2);
+            write_sys("/sys/class/backlight/appletb_backlight/brightness", &back.to_string());
         }
         set_tb_idle(prof.dim_after, &mut last_tb_idle);
         // bar is blanked by screen_off_blanks, a tiny-dfr

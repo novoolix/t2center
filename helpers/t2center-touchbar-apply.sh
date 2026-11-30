@@ -45,6 +45,8 @@ case "${1:-}" in
       *) echo "reject: source moved between checks" >&2; exit 2 ;;
     esac
     [ "$(stat -c %u /proc/self/fd/9)" = "$UID_OK" ] || { echo "reject: fd owner changed" >&2; exit 2; }
+    [ "$(stat -c %F /proc/self/fd/9)" = "regular file" ] || { echo "reject: fd not a regular file" >&2; exit 2; }
+    [ "$(stat -c %s /proc/self/fd/9)" -le 262144 ] || { echo "reject: source too large" >&2; exit 2; }
     [ -f "$CONF" ] && cp "$CONF" "$CONF.t2center-bak"
     install -m 600 /proc/self/fd/9 "$CONF.t2center.tmp" && chmod 644 "$CONF.t2center.tmp" && mv -f "$CONF.t2center.tmp" "$CONF" || { echo "install failed" >&2; exit 1; }
     systemctl restart tiny-dfr 2>/dev/null || true

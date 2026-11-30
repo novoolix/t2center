@@ -11,6 +11,11 @@ ProtectKernelModules=true
 ProtectControlGroups=true
 RestrictSUIDSGID=true
 LockPersonality=true
+# whole FS read-only except the one file the daemon manages.
+# /sys writes (LED, gmux, module params) stay open by design and
+# PrivateDevices stays OFF because we read /dev/input/by-id.
+ProtectSystem=strict
+ReadWritePaths=/etc/tiny-dfr
 ExecStart=/usr/local/bin/t2center-backlightd
 Restart=always
 RestartSec=3
