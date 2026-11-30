@@ -845,6 +845,7 @@ pub fn build(state: &Rc<AppState>) -> gtk::Widget {
                     Ok(mut f) => {
                         use std::io::Write;
                         if let Err(e) = f.write_all(cfg.as_bytes()) {
+                            let _ = std::fs::remove_file(&tmp);
                             st2.toast(&format!("{}: {e}", tr("pw-apply-failed")));
                             return;
                         }

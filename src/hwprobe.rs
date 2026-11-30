@@ -112,8 +112,10 @@ fn dgpu_present() -> bool {
             let vendor = fs::read_to_string(e.path().join("vendor"))
                 .map(|s| s.trim().to_ascii_lowercase())
                 .unwrap_or_default();
-            // 0x1af4 = virtio-gpu in VMs: a virtual display is no dGPU
-            if vendor != "0x8086" && vendor != "0x1af4" {
+            // allow-list real discrete vendors: exclusions (Intel iGPU, virtio)
+            // still matched the T2 chip's own display function (0x106b,
+            // class 0x03) — on 13" non-dGPU models that falsely enabled the
+            if matches!(vendor.as_str(), "0x10de" | "0x1002") {
                 return true;
             }
         }

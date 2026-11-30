@@ -3,6 +3,9 @@
 # Usage: t2center-power-apply.sh <cool|balanced|performance>
 # Writes: TLP drop-in keys, intel_pstate no_turbo/max_perf_pct, RAPL PL1/PL2.
 set -eu
+# pkexec inherits the caller's env incl. PATH — as root
+# here, never resolve commands through it
+PATH=/usr/sbin:/usr/bin:/sbin:/bin
 
 PRESET="${1:-}"
 TLP_CONF="/etc/tlp.d/99-t2-mac.conf"

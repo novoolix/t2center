@@ -6,6 +6,9 @@
 #   t2center-fan-apply.sh set <low1> <high1> <curve1> <full1> <low2> <high2> <curve2> <full2>
 # curve: linear|exponential|logarithmic ; full: true|false
 set -eu
+# pkexec inherits the caller's env incl. PATH — as root
+# here, never resolve commands through it
+PATH=/usr/sbin:/usr/bin:/sbin:/bin
 CONF=/etc/t2fand.conf
 CMD="${1:-}"
 

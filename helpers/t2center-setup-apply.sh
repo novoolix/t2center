@@ -3,6 +3,9 @@
 # from the t2-ubuntu-repo and starts their services. Only allowlisted
 # package/service names pass — never arbitrary apt/systemd argv.
 set -eu
+# pkexec inherits the caller's env incl. PATH — as root
+# here, never resolve commands through it
+PATH=/usr/sbin:/usr/bin:/sbin:/bin
 
 usage() { echo "usage: $0 <add-repo|install <pkg...>|enable <service...>>" >&2; exit 2; }
 

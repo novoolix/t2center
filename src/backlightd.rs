@@ -425,7 +425,9 @@ fn set_gmux(v: i64) -> i64 {
         let d = if x < v { step.min(v - x) } else { step.min(x - v) };
         x = if x < v { x + d } else { x - d };
         write_sys(GMUX_PATH, &x.to_string());
-        std::thread::sleep(std::time::Duration::from_millis(25));
+        // pi/ this runs in the control loop — 25 ms x 40 stalled
+        // key-wake ~1 s; 10 ms keeps the fade smooth and the stall bounded
+        std::thread::sleep(std::time::Duration::from_millis(10));
     }
     // report what sysfs actually holds now caller must not treat
     // ineffective write as a user override)
@@ -522,7 +524,6 @@ fn set_tb_idle(dim_after: u64, last: &mut (u64, bool)) {
     if *last == want {
         return;
     }
-    *last = want;
     write_sys("/sys/module/hid_appletb_kbd/parameters/autodim", if want.1 { "Y" } else { "N" });
     if dim_after > 0 {
         write_sys("/sys/module/hid_appletb_kbd/parameters/dim_timeout", &dim_after.to_string());
@@ -530,6 +531,18 @@ fn set_tb_idle(dim_after: u64, last: &mut (u64, bool)) {
             "/sys/module/hid_appletb_kbd/parameters/idle_timeout",
             &(dim_after + OFF_DELAY_S).to_string(),
         );
+    }
+    // remember the state once the kernel actually accepted
+    // it; a rejected write must not pin `last` and hide the failure forever
+    let ok_ad = std::fs::read_to_string("/sys/module/hid_appletb_kbd/parameters/autodim")
+        .map(|s| s.trim() == if want.1 { "Y" } else { "N" })
+        .unwrap_or(false);
+    let ok_t = dim_after == 0
+        || (read_sys("/sys/module/hid_appletb_kbd/parameters/dim_timeout") == Some(dim_after as i64)
+            && read_sys("/sys/module/hid_appletb_kbd/parameters/idle_timeout")
+                == Some((dim_after + OFF_DELAY_S) as i64));
+    if ok_ad && ok_t {
+        *last = want;
     }
 }
 
@@ -576,8 +589,23 @@ fn current_tiny_state() -> Option<(u32, bool)> {
     Some((ab?, ad?))
 }
 
-fn current_active_brightness() -> u32 {
-    current_tiny_state().map(|(a, _)| a).unwrap_or(128) // tiny-dfr default
+/// snapshot the kernel touch-bar params at daemon start — BEFORE
+/// the first tick rewrites them. The pkexec helper could not do this reliably:
+/// if the enabled service already started at boot, its capture saw the
+/// daemon's own values instead of the kernel baseline. stop restores them.
+fn capture_tb_baseline() {
+    const BAK: &str = "/etc/t2center/tb-kernel.bak";
+    if std::path::Path::new(BAK).exists() {
+        return; // one-time baseline
+    }
+    let rd = |p: &str| std::fs::read_to_string(p).ok().map(|s| s.trim().to_string());
+    let a = rd("/sys/module/hid_appletb_kbd/parameters/autodim");
+    let d = rd("/sys/module/hid_appletb_kbd/parameters/dim_timeout");
+    let i = rd("/sys/module/hid_appletb_kbd/parameters/idle_timeout");
+    if let (Some(a), Some(d), Some(i)) = (a, d, i) {
+        let _ = std::fs::create_dir_all("/etc/t2center");
+        let _ = std::fs::write(BAK, format!("{a} {d} {i}\n"));
+    }
 }
 
 /// set tiny-dfr ActiveBrightness (+ AdaptiveBrightness=false) and restart it,
@@ -585,7 +613,14 @@ fn current_active_brightness() -> u32 {
 fn apply_tb_level(prof: &Profile, scale: f64, last_restart: &mut std::time::Instant, last_tb: &mut u32) {
     let want = if prof.als { (255.0 * scale.max(0.2) * (prof.tb_max as f64 / 255.0)) as u32 } else { prof.tb_max };
     if want == *last_tb {
-        return;
+        // touchbar helper may have mv'd over level since we
+        // recorded it — outside the flicker window, re-verify the file rather
+        // than trusting last_tb forever
+        if last_restart.elapsed().as_secs() < 300
+            || current_tiny_state() == Some((want, false))
+        {
+            return;
+        }
     }
     // hard throttle: never restart the bar twice within 60 s (TV/light
     // flicker must not machine-gun tiny-dfr, finding
@@ -661,7 +696,7 @@ fn apply_tb_level(prof: &Profile, scale: f64, last_restart: &mut std::time::Inst
         if wrote {
             // failed restart must not record the level as applied
             // otherwise the value short-circuits forever and the bar stays stale
-            let ok = std::process::Command::new("systemctl")
+            let ok = std::process::Command::new("/usr/bin/systemctl")
                 .args(["restart", "tiny-dfr"])
                 .status()
                 .map(|s| s.success())
@@ -676,6 +711,7 @@ fn apply_tb_level(prof: &Profile, scale: f64, last_restart: &mut std::time::Inst
 
 pub fn run() {
     init_kbd_hw_max();
+    capture_tb_baseline();
     let cfg0 = load_config(CONFIG_PATH);
     let mut watcher = InputWatcher::new();
     let mut mtime: Option<std::time::SystemTime> =
@@ -701,6 +737,10 @@ pub fn run() {
                     mtime = Some(t);
                     cfg = reload_config(CONFIG_PATH, &cfg);
                     last_tb = u32::MAX;
+                    // reload is user intent — leave the restart
+                    // throttle window or the new value waits 60 s unseen
+                    last_restart = std::time::Instant::now()
+                        - std::time::Duration::from_secs(600);
                 }
             }
         }
@@ -771,9 +811,16 @@ pub fn run() {
             let blanked = screen_off;
             if tb_blank != Some(blanked) {
                 tb_blank = Some(blanked);
+                let back = if blanked {
+                    0
+                } else {
+                    // max_brightness, not hardcoded 2 models may
+                    // differ; the feature-off branch below already does this)
+                    read_sys("/sys/class/backlight/appletb_backlight/max_brightness").unwrap_or(2)
+                };
                 write_sys(
                     "/sys/class/backlight/appletb_backlight/brightness",
-                    if blanked { "0" } else { "2" },
+                    &back.to_string(),
                 );
             }
         } else if tb_blank.take().is_some() {
@@ -800,7 +847,6 @@ pub fn run() {
 mod tests {
     use super::*;
 
-    #[test]
     #[test]
     fn parse_tiny_value_strips_inline_comments() {
         assert_eq!(parse_tiny_value("128"), Some(128));

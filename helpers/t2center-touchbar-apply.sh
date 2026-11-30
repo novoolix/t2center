@@ -4,7 +4,10 @@
 # set    : $1=src file (world-readable tmp file streamed by the app holding the
 #          full new config.toml). Backs up the old conf, installs, restarts.
 # tiny-dfr's unit is STATIC: restart, never enable.
+# pkexec inherits the caller's env incl. PATH — as root
+# here, never resolve commands through it
 set -u
+PATH=/usr/sbin:/usr/bin:/sbin:/bin
 CONF=/etc/tiny-dfr/config.toml
 
 case "${1:-}" in
@@ -44,9 +47,9 @@ case "${1:-}" in
       "$SRC") ;;
       *) echo "reject: source moved between checks" >&2; exit 2 ;;
     esac
-    [ "$(stat -c %u /proc/self/fd/9)" = "$UID_OK" ] || { echo "reject: fd owner changed" >&2; exit 2; }
-    [ "$(stat -c %F /proc/self/fd/9)" = "regular file" ] || { echo "reject: fd not a regular file" >&2; exit 2; }
-    [ "$(stat -c %s /proc/self/fd/9)" -le 262144 ] || { echo "reject: source too large" >&2; exit 2; }
+    [ "$(stat -L -c %u /proc/self/fd/9)" = "$UID_OK" ] || { echo "reject: fd owner changed" >&2; exit 2; }
+    [ -f /proc/self/fd/9 ] || { echo "reject: fd not a regular file" >&2; exit 2; }
+    [ "$(stat -L -c %s /proc/self/fd/9)" -le 262144 ] || { echo "reject: source too large" >&2; exit 2; }
     # content validation is the boundary here
     # malformed TOML bricks tiny-dfr for every later start
     python3 -c 'import tomllib,sys; tomllib.load(open(sys.argv[1],"rb"))' /proc/self/fd/9 || { echo "invalid toml" >&2; exit 2; }

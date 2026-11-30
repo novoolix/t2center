@@ -5,6 +5,9 @@
 # The real power state change needs a reboot (T2 gmux does POST in firmware)
 # — this helper NEVER reboots; the app tells the user to do it manually.
 set -eu
+# pkexec inherits the caller's env incl. PATH — as root
+# here, never resolve commands through it
+PATH=/usr/sbin:/usr/bin:/sbin:/bin
 BL="/etc/modprobe.d/blacklist-amdgpu.conf"
 ACT="${1:-}"
 

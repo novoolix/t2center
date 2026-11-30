@@ -437,6 +437,14 @@ pub fn build(state: &Rc<AppState>) -> gtk::Widget {
 /// Install (if missing) then enable (if inactive) one component. Privileged:
 /// every call goes through the pkexec allowlist helper behind a confirm.
 fn apply_component(st: &AppState, c: &Component) -> bool {
+    let done = run_apply_component(st, c);
+    // one-shot auto check left the sidebar red/green stale
+    // until restart — re-evaluate right after any apply
+    st.set_setup_status(any_missing());
+    done
+}
+
+fn run_apply_component(st: &AppState, c: &Component) -> bool {
     if let Some("mmap") = c.fix {
         return match apply_mmap_fix() {
             Ok(()) => {

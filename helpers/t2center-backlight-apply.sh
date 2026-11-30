@@ -5,22 +5,11 @@
 #                  enable+restart t2center-backlightd
 # stop           : disable+stop the daemon, reset kernel autodim to defaults
 set -u
+# pkexec inherits the caller's env incl. PATH — as root
+# here, never resolve commands through it
+PATH=/usr/sbin:/usr/bin:/sbin:/bin
 CONF=/etc/t2center/backlight.json
 SVC=t2center-backlightd
-
-# capture kernel touch-bar params BEFORE the daemon first rewrites them;
-# stop restores them hard-coded 60/15 are mainline defaults
-# this t2 kernel ships 300/330 — "Deaktivieren" made the bar switch off MORE
-# aggressively than the state the user had before enabling us)
-save_tb_params() {
-    local B=/etc/t2center/tb-kernel.bak a d i
-    [ -f "$B" ] && return 0
-    a=$(cat /sys/module/hid_appletb_kbd/parameters/autodim 2>/dev/null) || return 0
-    d=$(cat /sys/module/hid_appletb_kbd/parameters/dim_timeout 2>/dev/null) || return 0
-    i=$(cat /sys/module/hid_appletb_kbd/parameters/idle_timeout 2>/dev/null) || return 0
-    install -d /etc/t2center
-    printf '%s %s %s\n' "$a" "$d" "$i" > "$B"
-}
 
 case "${1:-}" in
   status)
@@ -64,13 +53,12 @@ case "${1:-}" in
       "$SRC") ;;
       *) echo "reject: source moved between checks" >&2; exit 2 ;;
     esac
-    [ "$(stat -c %u /proc/self/fd/9)" = "$UID_OK" ] || { echo "reject: fd owner changed" >&2; exit 2; }
-    [ "$(stat -c %F /proc/self/fd/9)" = "regular file" ] || { echo "reject: fd not a regular file" >&2; exit 2; }
-    [ "$(stat -c %s /proc/self/fd/9)" -le 65536 ] || { echo "reject: source too large" >&2; exit 2; }
+    [ "$(stat -L -c %u /proc/self/fd/9)" = "$UID_OK" ] || { echo "reject: fd owner changed" >&2; exit 2; }
+    [ -f /proc/self/fd/9 ] || { echo "reject: fd not a regular file" >&2; exit 2; }
+    [ "$(stat -L -c %s /proc/self/fd/9)" -le 65536 ] || { echo "reject: source too large" >&2; exit 2; }
     python3 -c 'import json,sys; json.load(open(sys.argv[1]))' /proc/self/fd/9 || { echo "invalid json" >&2; exit 2; }
     install -d /etc/t2center
     install -m 600 /proc/self/fd/9 "$CONF.t2center.tmp" && chmod 644 "$CONF.t2center.tmp" && mv -f "$CONF.t2center.tmp" "$CONF" || { echo "reject: config install failed" >&2; exit 1; }
-    save_tb_params
     systemctl enable "$SVC" >/dev/null 2>&1 || true
     # state-truthful failure: the config IS installed
     # running daemon hot-reloads it; only the service restart failed
@@ -78,7 +66,6 @@ case "${1:-}" in
     echo "APPLIED service=$(systemctl is-active $SVC 2>/dev/null)"
     ;;
   start)
-    save_tb_params
     systemctl enable "$SVC" >/dev/null 2>&1 || true
     systemctl start "$SVC"
     echo "STARTED service=$(systemctl is-active $SVC 2>/dev/null)"
