@@ -284,9 +284,13 @@ fn profile_group(title_key: &str, body_key: &str, p: Profile) -> (adw::Preferenc
             dd_nto: dnt,
             raw_dim: p.dim_after,
             dd_touched,
-            als_dark: p.als_dark,
-            als_mid: p.als_mid,
-            als_full: p.als_full,
+            // last non-normalized roundtrip path
+            // status-JSON scalars go through the same bounds the sliders
+            // enforce (daemon clamps() regardless; belt and braces).
+            als_dark: p.als_dark.clamp(0, 1_000_000),
+            als_mid: p.als_mid.clamp(0, 1_000_000),
+            als_full: p.als_full.clamp(0, 1_000_000),
+
         },
     )
 }
@@ -526,6 +530,20 @@ pub fn build(state: &Rc<AppState>) -> gtk::Widget {
     {
         let st2 = state.clone();
         b_off.connect_clicked(move |_| {
+            // user who NEVER applied pref never captured
+            // gsettings deliberately OFF) used to get GNOME ambient forced
+            // to the default pref (true) by Disable. Capture the live state
+            // first whenever we are NOT in a takeover — same rule as Apply.
+            let in_takeover = running && ac.als_display && batt.als_display;
+            if !in_takeover {
+                if let Some(cur) = gnome_ambient_get() {
+                    let mut acf = st2.config.borrow_mut();
+                    if acf.ambient_user_pref != cur {
+                        acf.ambient_user_pref = cur;
+                        let _ = acf.save();
+                    }
+                }
+            }
             let res = privexec::run_helper("t2center-backlight-apply.sh", &["stop"]);
             if res.ok {
                 // hand back what the user actually had before

@@ -582,7 +582,9 @@ pub fn display_target_pct(scale: f64, prof: &Profile, h: u32) -> f64 {
     let mut floor = (prof.disp_floor as f64 / 100.0).clamp(0.0, 0.5);
     let mut cap = (prof.disp_cap as f64 / 100.0).clamp(0.2, 1.0);
     if prof.night_cap > 0 && in_night(h, prof.night_from, prof.night_to) {
-        cap = cap.min(prof.night_cap as f64 / 100.0);
+        // clamp caps night_cap at every config input, but
+        // this function must not trust its caller — re-clamp locally.
+        cap = cap.min((prof.night_cap.min(100)) as f64 / 100.0);
         // inside the night window the floor must not silently
         // undo an explicit night cap (night_cap=5 + floor=15 -> stayed 15 %).
         if floor > cap {
@@ -730,7 +732,13 @@ fn display_tick(prof: &Profile, scale: f64, dc: &mut DisplayCtl) {
     let progress = dc.last_want == i64::MIN
         || (after as i128 - want as i128).unsigned_abs()
             < (dc.last_want as i128 - want as i128).unsigned_abs();
-    dc.last_want = after;
+    // Ehrenmann: after a failed sysfs read `after`
+    // i64::MIN sentinel; storing it looked like "first tick" and re-armed
+    // the exempt rule every round, disabling no-progress wedge detection.
+    // Keep the last real baseline instead (the stalled leg still covers it).
+    if after != i64::MIN {
+        dc.last_want = after;
+    }
     if stalled || (!progress && after != want) {
         // our write never took effect (locked driver, wedged I2C): track the
         // real value and back off 30 s — never claim a user override that
@@ -762,6 +770,7 @@ fn set_kbd_led(v: u32) {
         let step = 3000u32;
         let mut x = cur;
         let mut steps = 0u32;
+        let mut wedged = false;
         while x != v && steps < 20 {
             steps += 1;
             let d = if x < v { step.min(v - x) } else { step.min(x - v) };
@@ -772,10 +781,14 @@ fn set_kbd_led(v: u32) {
             // mirror set_gmux's early abort — a wedged
             // LED burned all 20 steps (~200 ms) at every phase change
             if steps == 3 && read_sys(P).map(|x| x as u32).unwrap_or(cur) == cur {
+                // remember WHY the ramp ended — a wedged LED
+                // gets no unconditional follow-up write (that was the last
+                // un-backed-off write on this path).
+                wedged = true;
                 break;
             }
         }
-        if x != v {
+        if x != v && !wedged {
             write_sys(P, &v.to_string());
         }
     } else {

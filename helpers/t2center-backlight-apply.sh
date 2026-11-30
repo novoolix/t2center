@@ -322,6 +322,13 @@ JSONCHK
           CFG_LV=$(profile_level "$NODE" 2>/dev/null)
           if [ -n "$CFG_LV" ]; then
             printf '%s' "$CFG_LV" > "$NODE/brightness" 2>/dev/null || LED_ERR=1
+            # read-verify is the authority everywhere else
+            # this codebase; a write that "succeeds" but never sticks
+            # (write-gated driver, wedged I2C) used to look like a clean
+            # hand-back while the LED stayed dark.
+            if [ "$(cat "$NODE/brightness" 2>/dev/null)" != "$CFG_LV" ]; then
+              LED_ERR=1
+            fi
           else
             # max_brightness > brightness — a full-blast that breaks the
             # "never the raw hardware max" rule stated above. On an
@@ -343,7 +350,10 @@ JSONCHK
       case "$ki" in ""|*[!0-9]*) ki="" ;; esac
       if [ -z "$ka" ] || [ -z "$kd" ] || [ -z "$ki" ]; then
         # invalid backup used to skip the restore SILENTLY
+        # skipping the restore silently while the verb reports
+        # clean STOPPED hides that the kernel params stay daemon-tuned.
         echo "warning: kernel-param backup invalid, restore skipped (kept: $KBAK)" >&2
+        RESTORE_ERR=1
       fi
       [ -n "$ka" ] && [ -n "$kd" ] && [ -n "$ki" ] && {
         echo "$ka" > /sys/module/hid_appletb_kbd/parameters/autodim 2>/dev/null || RESTORE_ERR=1
@@ -429,8 +439,17 @@ open(tmp, "w", encoding="utf-8").write("\n".join(out) + "\n")
 os.replace(tmp, conf)
 PYREV
       if [ $? -eq 0 ]; then
-        rm -f "$TBCONF.t2center-daemon-bak"
-        systemctl restart tiny-dfr 2>/dev/null || true
+        # rm used to run BEFORE the restart and `|| true`
+        # swallowed a failing restart — the user had reverted the file but
+        # lost the only backup and never saw the failure (tiny-dfr kept
+        # running the daemon-injected config). Restart FIRST; drop the
+        # backup only once the service actually came back.
+        if systemctl restart tiny-dfr 2>/dev/null; then
+          rm -f "$TBCONF.t2center-daemon-bak"
+        else
+          RESTORE_ERR=1
+          echo "warning: reverted touchbar config, but tiny-dfr restart failed (backup kept)" >&2
+        fi
       else
         # never delete the only backup after a failed
         # service is already stopped — say so, the app re-arms

@@ -23,18 +23,27 @@ pub fn helper_path(name: &str) -> Option<String> {
     if p.exists() {
         return Some(p.to_string_lossy().into_owned());
     }
-    // dev: helpers/ next to the crate root (cwd during cargo run / tests).
-    // MUST be absolute: pkexec refuses relative program paths.
-    let dev = std::path::Path::new("helpers").join(name);
-    if dev.exists() {
-        if let Ok(abs) = std::fs::canonicalize(&dev) {
-            return Some(abs.to_string_lossy().into_owned());
+    // CWD fallback used to be LIVE in installed production
+    // (exe-relative paths never resolve for /usr/local/bin) — a missing
+    // installed helper dir plus an attacker-placed ./helpers/<name> in the
+    // admin's CWD fed arbitrary code to pkexec. Only trust CWD when the
+    // executable itself demonstrably lives under a /target/ dev build.
+    let dev_build = std::env::current_exe()
+        .ok()
+        .map(|e| e.to_string_lossy().contains("/target/"))
+        .unwrap_or(false);
+    if dev_build {
+        let dev = std::path::Path::new("helpers").join(name);
+        if dev.exists() {
+            // MUST be absolute: pkexec refuses relative program paths.
+            if let Ok(abs) = std::fs::canonicalize(&dev) {
+                return Some(abs.to_string_lossy().into_owned());
+            }
         }
     }
-    // dev: relative to the executable (target/debug -> ../../helpers)
-    if let Some(dev) = from_exe.as_ref().filter(|p| p.exists()) {
-        return Some(dev.to_string_lossy().into_owned());
-    }
+    // "path leakage": the ungated from_exe
+    // tail here duplicated the /target/-gated branch at the top of this
+    // function — removed, production now resolves ONLY the INSTALLED path.
     None
 }
 

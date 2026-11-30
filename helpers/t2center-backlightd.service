@@ -1,6 +1,13 @@
 [Unit]
 Description=T2 Center — keyboard/touchbar auto-dim + ambient light daemon
 After=systemd-user-sessions.service
+# 226/NAMESPACE flap (268 restarts in 15 min)
+# documented reason this unit got RuntimeDirectory — cap the NEXT class of
+# flap instead of hammering journald forever. 10 starts in a 300 s window,
+# then the unit stays failed until reset-failed (the interactive restart
+# verb clears it). NOTE: these are UNIT-level keys, not [Service].
+StartLimitIntervalSec=300
+StartLimitBurst=10
 
 [Service]
 # least privilege for a root daemon that only touches

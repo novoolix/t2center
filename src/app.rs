@@ -484,16 +484,25 @@ pub fn spawn_setup_check(state: Rc<AppState>) -> bool {
     if AUTO_CHECKS.swap(true, std::sync::atomic::Ordering::SeqCst) {
         return false;
     }
+    // on the 30 s timeout we stopped LISTENING but the worker
+    // and its ~10 dpkg/apt subprocesses kept running; every rebuild stacked
+    // another frozen batch (unbounded accumulation). Keep the receiving end
+    // alive on timeout: the orphan finally sends into it and dies. The
+    // single-flight gate stays armed meanwhile, so at most ONE such worker
+    // exists per process; the next explicit check runs once it lands.
     let (tx, rx) = std::sync::mpsc::channel::<bool>();
+    let started = std::time::Instant::now();
     std::thread::spawn(move || {
         let missing = crate::ui::setup::any_missing();
         let _ = tx.send(missing);
     });
-    let started = std::time::Instant::now();
+    // FnMut closure cannot MOVE rx into the orphan thread
+    // so hold it in an Option and .take() it exactly once (timeout branch).
+    let mut rx_opt = Some(rx);
     gtk::glib::timeout_add_local(std::time::Duration::from_millis(300), {
         let st = state.clone();
-        move || match rx.try_recv() {
-            Ok(missing) => {
+        move || match rx_opt.as_ref().map(|rx| rx.try_recv()) {
+            Some(Ok(missing)) => {
                 st.set_setup_status(missing);
                 // success path must un-arm too — with the gate
                 // inside spawn_setup_check, leaving it armed blocked every
@@ -504,18 +513,34 @@ pub fn spawn_setup_check(state: Rc<AppState>) -> bool {
             // panicking worker used to leave AUTO_CHECKS true
             // forever (nav colour never recomputed again) — un-arm exactly
             // like the timeout branch below so the next rebuild_ui() retries.
-            Err(std::sync::mpsc::TryRecvError::Disconnected) => {
+            Some(Err(std::sync::mpsc::TryRecvError::Disconnected)) => {
                 AUTO_CHECKS.store(false, std::sync::atomic::Ordering::SeqCst);
                 gtk::glib::ControlFlow::Break
             }
             // a wedged dpkg/apt lock must not keep this timer alive forever
-            Err(std::sync::mpsc::TryRecvError::Empty) if started.elapsed().as_secs() > 30 => {
+            Some(Err(std::sync::mpsc::TryRecvError::Empty)) if started.elapsed().as_secs() > 30 => {
                 // un-arm so the next rebuild_ui retries
-                // a busy apt/dpkg lock is transient, the status is not
+                // a busy apt/dpkg lock is transient, the status is not.
+                // worker is NOT abandoned — hand
+                // receiver to an orphan thread so the eventual result lands
+                // and the worker ends instead of leaking per rebuild. The
+                // orphan self-caps at 5 min so it can never leak either.
                 AUTO_CHECKS.store(false, std::sync::atomic::Ordering::SeqCst);
+                if let Some(rx) = rx_opt.take() {
+                    std::thread::spawn(move || {
+                        let deadline = std::time::Instant::now() + std::time::Duration::from_secs(300);
+                        while rx.recv().is_ok() && std::time::Instant::now() < deadline {
+                            // first value (or disconnect) ends us; the
+                            // condition only keeps the deadline check
+                            break;
+                        }
+                    });
+                }
                 gtk::glib::ControlFlow::Break
             }
-            Err(std::sync::mpsc::TryRecvError::Empty) => gtk::glib::ControlFlow::Continue,
+            // rx already taken cannot happen (we Break in that same arm),
+            // but keep the arm total: treat it like the empty-continue.
+            Some(Err(std::sync::mpsc::TryRecvError::Empty)) | None => gtk::glib::ControlFlow::Continue,
         }
     });
     true

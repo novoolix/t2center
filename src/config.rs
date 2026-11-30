@@ -2,7 +2,7 @@
 use serde::{Deserialize, Serialize};
 use std::path::PathBuf;
 
-#[derive(Debug, Clone, Serialize, Deserialize, Default)]
+#[derive(Debug, Clone, Serialize, Deserialize)]
 #[serde(default)]
 pub struct AppConfig {
     /// "auto" | "light" | "dark"
@@ -25,6 +25,22 @@ fn default_ambient_pref() -> bool {
     true
 }
 
+// #[derive(Default)] the Rust default said false while serde
+// said true — the oversized/Err load paths (Self::default()) silently lost
+// the ambient pref. Hand-written Default: ONE default everywhere.
+impl Default for AppConfig {
+    fn default() -> Self {
+        Self {
+            theme: String::new(),
+            accent: String::new(),
+            language: String::new(),
+            log_level: String::new(),
+            update_on_start: false,
+            ambient_user_pref: default_ambient_pref(),
+        }
+    }
+}
+
 impl AppConfig {
     pub fn config_dir() -> PathBuf {
         dirs::config_dir().unwrap_or_else(|| PathBuf::from(".")).join("t2center")
@@ -34,54 +50,56 @@ impl AppConfig {
         Self::config_dir().join("config.json")
     }
 
+    /// Move a broken config.json out of the way WITHOUT overwriting
+    /// anything: 5 rotation slots, then a timestamp park (save() never
+    /// touches the parked name. the oversized path
+    /// used to skip ALL of this and the next save() clobbered the file.
+    fn park_broken_config(reason: &str) {
+        let p = Self::config_path();
+        let mut i = 0;
+        loop {
+            let bak = if i == 0 {
+                p.with_file_name("config.json.bak")
+            } else {
+                p.with_file_name(format!("config.json.bak{i}"))
+            };
+            if !bak.exists() {
+                if let Err(e) = std::fs::rename(&p, &bak) {
+                    eprintln!("t2center: {reason}-config backup failed: {e}");
+                }
+                break;
+            }
+            i += 1;
+            if i >= 5 {
+                // all slots full -> park under a timestamp.
+                let stamp = std::time::SystemTime::now()
+                    .duration_since(std::time::UNIX_EPOCH)
+                    .map(|d| d.as_secs())
+                    .unwrap_or(0);
+                let park = p.with_file_name(format!("config.json.corrupt.{stamp}"));
+                if let Err(e) = std::fs::rename(&p, &park) {
+                    eprintln!("t2center: {reason} config, no free backup slot and park failed: {e}");
+                } else {
+                    eprintln!("t2center: {reason} config parked at {}", park.display());
+                }
+                break;
+            }
+        }
+    }
+
     pub fn load() -> Self {
-        // >2 MiB config.json is junk, but renaming
-        // .bak treats a hostile/accidental size like a parse accident.
-        // Use defaults and LEAVE the file (the UI's corrupt warning shows it).
+        // >2 MiB config.json is junk.
+        // Treat it exactly like a parse failure: PARK it (forensics kept,
+        // next save() cannot clobber it), then use the single Default.
         if std::fs::metadata(Self::config_path()).map(|m| m.len() > 2_000_000).unwrap_or(false) {
-            eprintln!("t2center: config.json oversized, using defaults without touching it");
+            Self::park_broken_config("oversized");
             return Self::default();
         }
         match std::fs::read_to_string(Self::config_path()) {
             Ok(s) => serde_json::from_str(&s).unwrap_or_else(|_| {
                 // corrupt config: keep a forensic copy instead of silently
                 // clobbering it on the next save (finding)
-                // never overwrite an older backup (rename clobbers)
-                let p = Self::config_path();
-                let mut i = 0;
-                loop {
-                    let bak = if i == 0 {
-                        p.with_file_name("config.json.bak")
-                    } else {
-                        p.with_file_name(format!("config.json.bak{i}"))
-                    };
-                    if !bak.exists() {
-                        if let Err(e) = std::fs::rename(&p, &bak) {
-                            eprintln!("t2center: corrupt-config backup failed: {e}");
-                        }
-                        break;
-                    }
-                    i += 1;
-                    // the comment once claimed 6 — corrected, code unchanged
-                    if i >= 5 {
-                        // ALL 5 slots taken, the corrupt
-                        // file used to stay at config.json and the very next
-                        // save() clobbered it — the forensic promise silently
-                        // failed. Park it under a timestamp instead: save()
-                        // never touches that name, and nothing gets overwritten.
-                        let stamp = std::time::SystemTime::now()
-                            .duration_since(std::time::UNIX_EPOCH)
-                            .map(|d| d.as_secs())
-                            .unwrap_or(0);
-                        let park = p.with_file_name(format!("config.json.corrupt.{stamp}"));
-                        if let Err(e) = std::fs::rename(&p, &park) {
-                            eprintln!("t2center: corrupt config, no free backup slot and park failed: {e}");
-                        } else {
-                            eprintln!("t2center: corrupt config parked at {}", park.display());
-                        }
-                        break;
-                    }
-                }
+                Self::park_broken_config("corrupt");
                 Self::default()
             }),
             Err(_) => Self::default(),
