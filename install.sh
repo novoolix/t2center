@@ -59,7 +59,7 @@ STALE=$( { find src build.rs Cargo.toml Cargo.lock -type f -newer "$BLD" -print 
 # the STALE check above already vetoes any binary older than an
 # input — a >1 h gap with BOTH newer than all sources is a legitimate
 # single-target rebuild, not staleness. Downgraded FATAL -> warning.
-BIN_T=$(stat -c %Y "$BIN"); BLD_T=$(stat -c %Y "$BLD"); CTL_T=$(stat -c %Y "$CTL" 2>/dev/null || echo "$BLD_T")
+BIN_T=$(stat -c %Y "$BIN"); BLD_T=$(stat -c %Y "$BLD"); CTL_T=$(stat -c %Y "$CTL")
 GAP=0
 [ $(( BIN_T > BLD_T ? BIN_T - BLD_T : BLD_T - BIN_T )) -gt 3600 ] && GAP=1
 [ $(( CTL_T > BLD_T ? CTL_T - BLD_T : BLD_T - CTL_T )) -gt 3600 ] && GAP=1
@@ -397,10 +397,13 @@ done
 # operator who masked it explicitly stays respected (mask re-armed below).
 CTL_STATE=up
 if [ "$CTL_RUNTIME_MASK" = 1 ]; then
-# FIRST arm: a runtime mask must survive this install exactly as long as
-# the operator intended (until reboot) — promoting it to a persistent
-# /etc mask would overreach, so do not enable or start, and leave the
-# /run symlink (untouched by install -Dm) in charge.
+# /etc outranks /run in systemd, so the real unit installed above would
+# shadow the operator's runtime mask. Drop it again and re-arm the /run
+# symlink (which install -Dm never touched): the mask stays effective
+# this boot and clears at reboot exactly as the operator intended.
+  rm -f /etc/systemd/system/t2centerd.service
+  ln -sf /dev/null /run/systemd/system/t2centerd.service
+  systemctl daemon-reload || true
   CTL_STATE=masked
 elif [ "$CTL_PREV_MASK" = 1 ]; then
 # same discipline as the backlightd opt-out: an explicit mask survives
@@ -409,7 +412,13 @@ elif [ "$CTL_PREV_MASK" = 1 ]; then
   systemctl daemon-reload || echo "warning: daemon-reload after ctl mask re-arm failed" >&2
   CTL_STATE=masked
 else
-  if ! systemctl enable t2centerd >/dev/null 2>&1; then
+  if [ -n "$CTL_PREV_EN" ] && [ "$CTL_PREV_EN" != "not-found" ] && [ "$CTL_PREV_EN" != "static" ]; then
+# a plain `systemctl disable` is an explicit operator opt-out just like
+# a mask — re-enabling it on every reinstall silently undoes that
+# decision. Same discipline the backlightd block follows.
+    CTL_STATE=disabled
+    echo "note: t2centerd was disabled outside the GUI (pre-install state=$CTL_PREV_EN) — staying disabled; run systemctl enable to opt back in" >&2
+  elif ! systemctl enable t2centerd >/dev/null 2>&1; then
     CTL_STATE=down
     echo "warning: systemctl enable t2centerd failed — skipping start, verbs stay on polkit" >&2
   else
