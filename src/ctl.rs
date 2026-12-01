@@ -24,7 +24,7 @@ pub struct CtlReply {
     pub stderr: String,
 }
 
-pub fn set_sock_timeout(fd: i32, opt: i32, d: Duration) {
+pub fn set_sock_timeout(fd: i32, opt: i32, d: Duration) -> std::io::Result<()> {
     let tv = libc::timeval {
         tv_sec: d.as_secs() as libc::time_t,
         // subsec_micros() is ALREADY microseconds and so is timeval.tv_usec:
@@ -32,15 +32,24 @@ pub fn set_sock_timeout(fd: i32, opt: i32, d: Duration) {
         // (return ignored) and sub-second timeouts silently had NO limit.
         tv_usec: d.subsec_micros() as libc::suseconds_t,
     };
-    unsafe {
+    let rc = unsafe {
         libc::setsockopt(
             fd,
             libc::SOL_SOCKET,
             opt,
             &tv as *const libc::timeval as *const libc::c_void,
             std::mem::size_of::<libc::timeval>() as libc::socklen_t,
-        );
+        )
+    };
+    // the timeout IS part of the transport contract: both ends only make
+    // their fallback/rejection decisions under the assumption that no
+    // socket op blocks forever. A silently missing timeout turns a stuck
+    // peer into a permanently wedged thread — so a failed setsockopt must
+    // be visible, never swallowed.
+    if rc != 0 {
+        return Err(std::io::Error::last_os_error());
     }
+    Ok(())
 }
 
 /// Staged-rollout gate: a command is daemon-routed only when listed in
@@ -56,7 +65,16 @@ pub fn rollout_lists(cmd: &str) -> bool {
             .lines()
             .map(str::trim)
             .any(|l| l == cmd && !l.is_empty()),
-        Err(_) => false,
+        // absent is the legitimate pre-migration default; a marker that
+        // EXISTS but cannot be read is a deployment error and must be
+        // visible, not silently equal to "no rollout".
+        Err(e) if e.kind() == std::io::ErrorKind::NotFound => false,
+        Err(e) => {
+            crate::diag::log_error(&format!(
+                "rollout marker {path} unreadable ({e}) — verbs stay on polkit"
+            ));
+            false
+        }
     }
 }
 
@@ -70,8 +88,15 @@ pub fn request(req: &CtlReq, timeout: Duration) -> Result<CtlReply, String> {
     };
     let mut stream = std::os::unix::net::UnixStream::connect(&path)
         .map_err(|e| format!("connect {path}: {e}"))?;
-    set_sock_timeout(stream.as_raw_fd(), libc::SO_RCVTIMEO, timeout);
-    set_sock_timeout(stream.as_raw_fd(), libc::SO_SNDTIMEO, timeout);
+    // the timeouts are part of the transport contract, not a nicety: if
+    // either one fails to apply, every later wait on this socket could
+    // hang forever. Classify as a connect-phase failure (nothing sent
+    // yet) so the safe pkexec fallback still applies.
+    if let Err(e) = set_sock_timeout(stream.as_raw_fd(), libc::SO_RCVTIMEO, timeout)
+        .and_then(|_| set_sock_timeout(stream.as_raw_fd(), libc::SO_SNDTIMEO, timeout))
+    {
+        return Err(format!("connect {path}: timeout setup: {e}"));
+    }
     let line = serde_json::to_string(req).map_err(|e| e.to_string())? + "\n";
     use std::io::{Read, Write};
     stream

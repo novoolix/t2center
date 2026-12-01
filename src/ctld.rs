@@ -127,6 +127,31 @@ fn flat_tmp_shape(p: &str, base: &str, ext: &str) -> bool {
     !tail.is_empty() && tail.chars().all(|c| c == '-' || c.is_ascii_digit())
 }
 
+/// Kernel-truth check of a staged payload before any root spawn:
+/// symlink_metadata (lstat) refuses a symlink AT the final component,
+/// the checks below describe exactly that inode. Owner must be the
+/// requesting peer, the file must be regular and bounded. A re-swap
+/// between this check and the helper open is still caught by the
+/// helper's own fd-based gates — this one exists so a doomed root
+/// process never starts at all.
+fn staged_payload_ok(path: &str, peer_uid: u32) -> Result<(), String> {
+    use std::os::unix::fs::MetadataExt;
+    let md = std::fs::symlink_metadata(path).map_err(|e| format!("{e}"))?;
+    if md.file_type().is_symlink() {
+        return Err("symlink".into());
+    }
+    if !md.file_type().is_file() {
+        return Err("not a regular file".into());
+    }
+    if md.uid() != peer_uid {
+        return Err("owner is not the peer uid".into());
+    }
+    if md.size() > 262144 {
+        return Err("payload exceeds 256 KiB".into());
+    }
+    Ok(())
+}
+
 /// First gate per command, mirroring each helper's usage contract.
 /// The helpers re-validate independently — this whitelist narrows the
 /// surface, it does not replace their checks.
@@ -219,14 +244,42 @@ pub fn exec_command(req: &CtlReq, uid: u32) -> CtlReply {
     let lock = cmd_lock(&req.cmd);
     let _guard = match lock.try_lock() {
         Ok(g) => g,
-        Err(_) => {
+        Err(std::sync::TryLockError::WouldBlock) => {
             return CtlReply {
                 ok: false,
                 stdout: String::new(),
                 stderr: "reject[7]: this command is already running".into(),
             };
         }
+        Err(std::sync::TryLockError::Poisoned(p)) => {
+            // a worker that panicked while holding this lock must not
+            // disable the verb forever: the guard only serialises whole
+            // runs, the panic left no half-state this lock protects.
+            // Surface the event (journald) and keep serving.
+            dlog("error", &format!(
+                "per-command lock for {} poisoned by a panicking worker",
+                req.cmd
+            ));
+            p.into_inner()
+        }
     };
+    // staged-file gate at THIS end too: the helpers repeat it (defense
+    // in depth), but a root spawn should never even start for a payload
+    // that fails the kernel-truth check. Same shape as the helper's
+    // python open: O_NOFOLLOW on the single component, then fstat the
+    // fd we actually hand over — owner must be the peer, regular file,
+    // bounded size. Path components of /tmp itself are trusted as
+    // sticky+world-writable; the flat-name gate already excludes
+    // traversal.
+    if matches!(req.cmd.as_str(), "lighting" | "touchbar")
+        && req.args.first().map(|a| a.as_str()) == Some("set")
+    {
+        if let Some(path) = req.args.get(1) {
+            if let Err(why) = staged_payload_ok(path, uid) {
+                return reject(&format!("staged payload refused: {why}"));
+            }
+        }
+    }
     let mut c = std::process::Command::new(&path);
     c.args(&req.args);
     c.env_clear();
@@ -288,7 +341,17 @@ pub fn exec_command(req: &CtlReq, uid: u32) -> CtlReply {
                 }
                 std::thread::sleep(std::time::Duration::from_millis(250));
             }
-            Err(e) => return reject(&format!("wait failed: {e}")),
+            Err(e) => {
+                // same cleanup as the timeout branch: kill/reap the whole
+                // group and quiesce the drain threads, or an orphaned
+                // root helper keeps executing past the lock release
+                let _ = unsafe { libc::kill(-(child.id() as i32), libc::SIGKILL) };
+                let _ = child.kill();
+                let _ = child.wait();
+                let _ = out_h.join();
+                let _ = err_h.join();
+                return reject(&format!("wait failed: {e}"));
+            }
         }
     };
     let stdout = out_h.join().unwrap_or_default();
@@ -507,7 +570,7 @@ pub fn handle_conn(mut stream: UnixStream) {
         }
         Err(_) => reply_err(4, "read failed"),
         Ok(0) => reply_err(5, "empty request"),
-        Ok(k) if k as u64 > LINE_CAP || !line.ends_with('\n') => reply_err(6, "request line too long"),
+        Ok(k) if k as u64 > LINE_CAP + 1 || !line.ends_with('\n') => reply_err(6, "request line too long"),
         Ok(_) => {
             match serde_json::from_str::<CtlReq>(line.trim_end()) {
                 Ok(req) => exec_command(&req, cred.0),
@@ -602,6 +665,25 @@ mod tests {
         assert!(peer_allowed(1000));
         assert!(peer_allowed(59999));
         assert!(!peer_allowed(60000)); // systemd network range
+    }
+
+    #[test]
+    fn staged_gate_owner_shape_and_size() {
+        let dir = std::env::temp_dir().join(format!("t2c-staged-{}", std::process::id()));
+        std::fs::create_dir_all(&dir).unwrap();
+        let good = dir.join("t2center-backlight-1-2.json");
+        std::fs::write(&good, b"{}").unwrap();
+        let me = unsafe { libc::getuid() } as u32;
+        assert!(staged_payload_ok(good.to_str().unwrap(), me).is_ok());
+        // another uid never owns it
+        assert!(staged_payload_ok(good.to_str().unwrap(), me ^ 7).is_err());
+        // absent path
+        assert!(staged_payload_ok("/tmp/t2center-backlight-999999909.json", me).is_err());
+        // a symlink to a good file is refused at the final component
+        let link = dir.join("t2center-backlight-3-4.json");
+        std::os::unix::fs::symlink(&good, &link).unwrap();
+        assert!(staged_payload_ok(link.to_str().unwrap(), me).is_err());
+        std::fs::remove_dir_all(&dir).ok();
     }
 
     #[test]

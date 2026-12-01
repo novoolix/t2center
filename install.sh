@@ -59,9 +59,13 @@ STALE=$( { find src build.rs Cargo.toml Cargo.lock -type f -newer "$BLD" -print 
 # the STALE check above already vetoes any binary older than an
 # input — a >1 h gap with BOTH newer than all sources is a legitimate
 # single-target rebuild, not staleness. Downgraded FATAL -> warning.
-BIN_T=$(stat -c %Y "$BIN"); BLD_T=$(stat -c %Y "$BLD")
-if [ $(( BIN_T > BLD_T ? BIN_T - BLD_T : BLD_T - BIN_T )) -gt 3600 ]; then
-  echo "warning: $BIN and $BLD built more than 1 h apart — both still newer than all sources, installing anyway" >&2
+BIN_T=$(stat -c %Y "$BIN"); BLD_T=$(stat -c %Y "$BLD"); CTL_T=$(stat -c %Y "$CTL" 2>/dev/null || echo "$BLD_T")
+GAP=0
+[ $(( BIN_T > BLD_T ? BIN_T - BLD_T : BLD_T - BIN_T )) -gt 3600 ] && GAP=1
+[ $(( CTL_T > BLD_T ? CTL_T - BLD_T : BLD_T - CTL_T )) -gt 3600 ] && GAP=1
+[ $(( BIN_T > CTL_T ? BIN_T - CTL_T : CTL_T - BIN_T )) -gt 3600 ] && GAP=1
+if [ "$GAP" = 1 ]; then
+  echo "warning: the three binaries were built more than 1 h apart — all still newer than all sources, installing anyway" >&2
 fi
 
 install -Dm 755 "$BIN" /usr/local/bin/t2center
@@ -82,7 +86,12 @@ PREV_EN=$(systemctl is-enabled t2center-backlightd 2>/dev/null || true)
 # same before/after discipline for the control daemon: `install -Dm`
 # UNLINKS a masked unit's /dev/null symlink, so the operator's explicit
 # opt-out must be detected BEFORE the unit lands or it is never seen.
+# is-enabled speaks for EVERY mask location (/etc, /run runtime, vendor
+# /usr/lib) at once — a bare symlink probe on /etc would miss a vendor
+# mask that install -Dm then shadows with a real unit.
+CTL_PREV_EN=$(systemctl is-enabled t2centerd 2>/dev/null || true)
 CTL_PREV_MASK=0
+case "$CTL_PREV_EN" in masked*) CTL_PREV_MASK=1 ;; esac
 if [ -L /etc/systemd/system/t2centerd.service ] && \
    [ "$(readlink /etc/systemd/system/t2centerd.service)" = /dev/null ]; then
   CTL_PREV_MASK=1
@@ -387,15 +396,17 @@ done
 # socket and only acts when the GUI asks. Enabling it is always safe; an
 # operator who masked it explicitly stays respected (mask re-armed below).
 CTL_STATE=up
-if [ "$CTL_PREV_MASK" = 1 ]; then
+if [ "$CTL_RUNTIME_MASK" = 1 ]; then
+# FIRST arm: a runtime mask must survive this install exactly as long as
+# the operator intended (until reboot) — promoting it to a persistent
+# /etc mask would overreach, so do not enable or start, and leave the
+# /run symlink (untouched by install -Dm) in charge.
+  CTL_STATE=masked
+elif [ "$CTL_PREV_MASK" = 1 ]; then
 # same discipline as the backlightd opt-out: an explicit mask survives
 # reinstalls — re-arm it (install -Dm unlinked it) and keep it masked.
   ln -sf /dev/null /etc/systemd/system/t2centerd.service
   systemctl daemon-reload || echo "warning: daemon-reload after ctl mask re-arm failed" >&2
-  CTL_STATE=masked
-elif [ "$CTL_RUNTIME_MASK" = 1 ]; then
-# a runtime mask must survive this install until the reboot: do not
-# enable or start, the /run symlink was not touched by install -Dm.
   CTL_STATE=masked
 else
   if ! systemctl enable t2centerd >/dev/null 2>&1; then
@@ -406,7 +417,7 @@ else
     systemctl restart t2centerd 2>/dev/null || echo "warning: t2centerd start reported failure" >&2
     # the exit code alone is not proof: Restart=always can mask a
     # crash-looping unit that "restarted" fine. Trust only the read-back.
-    if [ "$(systemctl is-active --quiet t2centerd; echo $?)" != "0" ]; then
+    if ! systemctl is-active --quiet t2centerd; then
       CTL_STATE=down
       echo "warning: t2centerd not active after start — apply verbs fall back to polkit prompts" >&2
     fi
