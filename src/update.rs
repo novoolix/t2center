@@ -245,9 +245,17 @@ mod tests {
 // every pair, independent of argument order. A shape-dependent
 // compare silently makes sort_by input-order dependent, i.e. the
 // "newest release" answer would depend on the fetch order.
+        fn same_key(a: &Ident<'_>, b: &Ident<'_>) -> bool {
+            match (a, b) {
+                (Ident::Num(m), Ident::Num(n)) => m == n,
+                (Ident::Tag(pa, na), Ident::Tag(pb, nb)) => pa == pb && na == nb,
+                (Ident::Alpha(sa), Ident::Alpha(sb)) => sa == sb,
+                _ => false,
+            }
+        }
         let names = [
             "rc", "rc1", "rc2", "rc9", "rc10", "a1b", "a2b", "b", "1", "42",
-            "alpha", "beta2", "x", "0", "rc0", "beta10",
+            "alpha", "beta2", "x", "0", "rc0", "rc00", "beta02", "beta10",
         ];
         use std::cmp::Ordering::*;
         for x in names {
@@ -256,7 +264,10 @@ mod tests {
                 let f = ident_cmp(&cx, &cy);
                 let r = ident_cmp(&cy, &cx);
                 assert_eq!(f.reverse(), r, "antisymmetry {x} vs {y}");
-                assert_eq!(f == Equal, x == y, "equality {x} vs {y}");
+                // Equal means the SAME sort key, not the same bytes:
+                // beta2 and beta02 are distinct strings but one numeric
+                // identifier, exactly how semver precedence compares them.
+                assert_eq!(f == Equal, same_key(&cx, &cy), "equality {x} vs {y}");
                 for z in names {
                     let g = ident_cmp(&classify(y), &classify(z));
                     if f == g {

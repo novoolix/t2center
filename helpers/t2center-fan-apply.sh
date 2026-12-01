@@ -6,6 +6,17 @@
 # t2center-fan-apply.sh set <low1> <high1> <curve1> <full1> <low2> <high2> <curve2> <full2>
 # curve: linear|exponential|logarithmic; full: true|false
 set -eu
+# A synchronous restart job can still leave a unit briefly "activating"
+# (crash-loop backoff under Restart=always), and a single is-active read
+# would then report a false hard failure and roll back a good config.
+# Poll the state for a bounded window instead of trusting one read.
+unit_active() {
+  for _ in 1 2 3 4 5 6 7 8 9 10; do
+    systemctl is-active --quiet "$1" && return 0
+    sleep 0.5
+  done
+  return 1
+}
 # pkexec inherits the caller's env incl. PATH — as root
 # here, never resolve commands through it
 PATH=/usr/sbin:/usr/bin:/sbin:/bin
@@ -127,7 +138,7 @@ with os.fdopen(os.open(dst, os.O_WRONLY | os.O_TRUNC | os.O_NOFOLLOW), 'wb') as 
       fi
       systemctl restart t2fanrd.service || true
       RT_OK=1
-      systemctl is-active --quiet t2fanrd.service || RT_OK=0
+      unit_active t2fanrd.service || RT_OK=0
 # $CONF.t2center-bak is FIRST-TOUCH never
 # refreshed, so this restores the PRISTINE pre-t2center config, not
 # the last working profile — say exactly that.

@@ -5,6 +5,17 @@
 # enable+restart t2center-backlightd
 # stop: disable+stop the daemon, reset kernel autodim to defaults
 set -u
+# A synchronous restart job can still leave a unit briefly "activating"
+# (crash-loop backoff under Restart=always), and a single is-active read
+# would then report a false hard failure and roll back a good config.
+# Poll the state for a bounded window instead of trusting one read.
+unit_active() {
+  for _ in 1 2 3 4 5 6 7 8 9 10; do
+    systemctl is-active --quiet "$1" && return 0
+    sleep 0.5
+  done
+  return 1
+}
 # pkexec inherits the caller's env incl. PATH — as root
 # here, never resolve commands through it
 PATH=/usr/sbin:/usr/bin:/sbin:/bin
@@ -370,6 +381,14 @@ case "${1:-}" in
       python3 -I -c '
 import json,os,stat,sys
 try:
+# config_schema_ok lstats the config DIRECTORY (symlink at the dir name,
+# uid, mode) on the same fd discipline; this dump path must apply the
+# same check at open time. The shell path_no_symlink ran earlier and
+# cannot be atomic with the read; the dir lstat here makes the read
+# itself refuse a swapped-out parent instead of trusting the past check.
+    _pd=os.lstat(os.path.dirname("/etc/t2center/backlight.json"))
+    if not stat.S_ISDIR(_pd.st_mode) or _pd.st_uid!=0 or (_pd.st_mode & 0o022):
+        print("config_unreadable=1"); sys.exit(0)
     fd=os.open("/etc/t2center/backlight.json",os.O_RDONLY|os.O_NOFOLLOW|os.O_NONBLOCK)
     if not stat.S_ISREG(os.fstat(fd).st_mode): sys.exit(1)
 # the 262144 parity check below was
@@ -599,7 +618,7 @@ JSONCHK
 # `set` was the ONLY verb without the is-active gate
 # a systemd job can return 0 while the unit then dies ExecStartPre
 # burst. Readback is the authority, same as start/restart.
-    systemctl is-active --quiet "$SVC" || { echo "error: unit not active after restart (service=$(systemctl is-active $SVC 2>/dev/null))" >&2; exit 7; }
+    unit_active "$SVC" || { echo "error: unit not active after restart (service=$(systemctl is-active $SVC 2>/dev/null))" >&2; exit 7; }
     echo "APPLIED service=$(systemctl is-active $SVC 2>/dev/null)"
     ;;
   start)
@@ -641,7 +660,7 @@ JSONCHK
 # toasted "STARTED service=failed" as success. Job exit code + the
 # is-active readback are the authority now.
     systemctl start "$SVC" || { echo "error: service failed to start (service=$(systemctl is-active $SVC 2>/dev/null))" >&2; exit 7; }
-    systemctl is-active --quiet "$SVC" || { echo "error: unit not active after start (service=$(systemctl is-active $SVC 2>/dev/null))" >&2; exit 7; }
+    unit_active "$SVC" || { echo "error: unit not active after start (service=$(systemctl is-active $SVC 2>/dev/null))" >&2; exit 7; }
     echo "STARTED service=$(systemctl is-active $SVC 2>/dev/null)"
     ;;
   restart)
@@ -667,7 +686,7 @@ JSONCHK
     systemctl reset-failed "$SVC" >/dev/null 2>&1 || true
 # same class as start — verify, never toast success on a dead unit.
     systemctl restart "$SVC" || { echo "error: service failed to restart (service=$(systemctl is-active $SVC 2>/dev/null))" >&2; exit 7; }
-    systemctl is-active --quiet "$SVC" || { echo "error: unit not active after restart (service=$(systemctl is-active $SVC 2>/dev/null))" >&2; exit 7; }
+    unit_active "$SVC" || { echo "error: unit not active after restart (service=$(systemctl is-active $SVC 2>/dev/null))" >&2; exit 7; }
     echo "RESTARTED service=$(systemctl is-active $SVC 2>/dev/null)"
     ;;
   repair)
