@@ -146,6 +146,12 @@ with os.fdopen(os.open(dst, os.O_WRONLY | os.O_TRUNC | os.O_NOFOLLOW), 'wb') as 
 
 case "$CMD" in
   status)
+    # every other verb gates the dir invariant, but
+    # status read opened $CONF with O_NOFOLLOW alone — the parent dir
+    # (/etc) was never checked, so a world-writable /etc with a planted
+    # chain still streamed its content into the GUI. Same rc=3 refusal as
+    # the write verbs (/etc non-root-owned is system breakage anyway).
+    dirs_root_owned || exit 3
     # plain cat follows a planted symlink at $CONF
     # streams any root-readable file into the GUI — same guard as the
     # backlight/touchbar status verbs.

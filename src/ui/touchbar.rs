@@ -825,13 +825,19 @@ pub fn build(state: &Rc<AppState>) -> gtk::Widget {
             }
             // at the fixed /tmp shape the helper accepts — never fs::write
             // (world-readable, follows pre-planted symlinks)
-            let nanos = std::time::SystemTime::now()
-                .duration_since(std::time::UNIX_EPOCH)
-                .map(|d| d.as_nanos()) // parity: distinct name per retry attempt
-                .unwrap_or(0);
-            let tmp = std::path::Path::new("/tmp")
-                .join(format!("t2center-touchbar-{}-{}.toml", std::process::id(), nanos));
-            {
+            // touchbar staged ONE create_new — an EEXIST at
+            // the predicted name (planted or racing) killed the Apply, while
+            // lighting.rs drew a fresh name up to 3x. Same bounded retry here
+            // (nanos changes per attempt, helper glob accepts PID+nanos).
+            let mut staged: Option<std::path::PathBuf> = None;
+            let mut stage_err: Option<std::io::Error> = None;
+            for _ in 0u8..3 {
+                let nanos = std::time::SystemTime::now()
+                    .duration_since(std::time::UNIX_EPOCH)
+                    .map(|d| d.as_nanos()) // parity: distinct name per retry attempt
+                    .unwrap_or(0);
+                let tmp = std::path::Path::new("/tmp")
+                    .join(format!("t2center-touchbar-{}-{}.toml", std::process::id(), nanos));
                 use std::fs::OpenOptions;
                 use std::os::unix::fs::OpenOptionsExt;
                 // no pre-open unlink (squat window)
@@ -844,18 +850,28 @@ pub fn build(state: &Rc<AppState>) -> gtk::Widget {
                 {
                     Ok(mut f) => {
                         use std::io::Write;
-                        if let Err(e) = f.write_all(cfg.as_bytes()) {
-                            let _ = std::fs::remove_file(&tmp);
-                            st2.toast(&format!("{}: {e}", tr("pw-apply-failed")));
-                            return;
+                        match f.write_all(cfg.as_bytes()) {
+                            Ok(()) => {
+                                staged = Some(tmp);
+                                break;
+                            }
+                            Err(e) => {
+                                let _ = std::fs::remove_file(&tmp);
+                                stage_err = Some(e);
+                            }
                         }
                     }
-                    Err(e) => {
-                        st2.toast(&format!("{}: {e}", tr("pw-apply-failed")));
-                        return;
-                    }
+                    Err(e) => stage_err = Some(e),
                 }
             }
+            let tmp = match staged {
+                Some(t) => t,
+                None => {
+                    let e = stage_err.map(|e| e.to_string()).unwrap_or_else(|| "no attempt".into());
+                    st2.toast(&format!("{}: {e}", tr("pw-apply-failed")));
+                    return;
+                }
+            };
             // Drop guard reaps the staged file on EVERY exit
             // path between staging and helper completion (early returns
             // used to leak it; a planted symlink at the name is unlinked,

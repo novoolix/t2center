@@ -848,7 +848,18 @@ try:
     # must never masquerade as the original top-level value (phantom adaptive
     # mode after Disable — the exact lesson applied to the bak reader.
     in_sec = False
-    for line in open(bak, encoding="utf-8"):
+    # plain open(bak) followed symlinks — the one
+    # Root-Read on the revert path that broke the diff-wide O_NOFOLLOW +
+    # S_ISREG rule (the live-conf read right below already obeys it).
+    try:
+        import stat as _bst
+        _bfd = os.open(bak, os.O_RDONLY | getattr(os, "O_NOFOLLOW", 0))
+        if not _bst.S_ISREG(os.fstat(_bfd).st_mode):
+            sys.exit(1)
+        _bfh = os.fdopen(_bfd, encoding="utf-8")
+    except OSError:
+        sys.exit(1)
+    for line in _bfh:
         if line.strip().startswith("["):
             in_sec = True
             continue

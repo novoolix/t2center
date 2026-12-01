@@ -12,7 +12,9 @@ TLP_CONF="/etc/tlp.d/99-t2-mac.conf"
 # every other helper has the dir-integrity invariant; power
 # writes /etc/tlp.d via cp -a backups and mv, so it needs it too.
 dirs_root_owned() {
-  for d in /etc/tlp.d; do
+  # parity: /etc above the leaf was the unguarded link
+  # the chain — include it (fan/gpu already guard /etc itself).
+  for d in /etc /etc/tlp.d; do
     # DEAD symlink fails -e so the -L gate
     # below never saw it — the dir slipped through the invariant. Catch
     # every symlink BEFORE the existence skip.
@@ -39,6 +41,34 @@ bak_guard() {
 RAPL="/sys/class/powercap/intel-rapl:0"
 PSTATE="/sys/devices/system/cpu/intel_pstate"
 
+# form `[ -w X ] && echo v >X || true` swallowed EVERYTHING — as root
+# -w is almost always true, the kernel write then fails (EINVAL/EROFS/
+# firmware), and the script still printed APPLIED. The client's success
+# toast comes from rc=0 alone (ui/power.rs), so a masked write error =
+# guaranteed false success. One helper decides the three cases:
+#   absent node            -> note + skip (foreign kernel, driver off)
+#   write rejected         -> real failure (counted)
+#   readback != wanted     -> real failure (counted)
+# WRERR is checked before the APPLIED line; a counted failure exits 1.
+WRERR=0
+write_sysfs() {
+  ws_node="$1"; ws_want="$2"
+  if [ ! -e "$ws_node" ]; then
+    echo "note: $ws_node absent (driver inactive?) — skipped" >&2
+    return 0
+  fi
+  if ! echo "$ws_want" >"$ws_node" 2>/dev/null; then
+    echo "error: write rejected by $ws_node" >&2
+    WRERR=$((WRERR + 1)); return 1
+  fi
+  ws_got=$(cat "$ws_node" 2>/dev/null)
+  if [ "$ws_got" != "$ws_want" ]; then
+    echo "error: $ws_node readback '$ws_got' != '$ws_want'" >&2
+    WRERR=$((WRERR + 1)); return 1
+  fi
+  return 0
+}
+
 case "$PRESET" in
   status)
     # Print current live values as key=value lines for the app to display.
@@ -56,7 +86,12 @@ case "$PRESET" in
     # marker (status is parsed from stdout).
     if ! command -v python3 >/dev/null 2>&1; then
         echo "tlp_conf_unreadable=1"
-    elif python3 - "$TLP_CONF" <<'PSTAT'
+    # heredoc ran WITHOUT - while every other
+    # root-side python in the diff uses -I. Under pkexec we are root and
+    # PYTHONPATH/PYTHONSTARTUP come from the CALLER's environment -> a
+    # trivially reachable root-code-execution vector. -I ignores env-derived
+    # sys.path entirely (same pin as the fan status read).
+    elif python3 -I - "$TLP_CONF" <<'PSTAT'
 import os, sys
 try:
     fd = os.open(sys.argv[1], os.O_RDONLY | os.O_NOFOLLOW)
@@ -88,11 +123,16 @@ PSTAT
     BOOST=1; BOOST_BAT=0; GOV=powersave; GOV_BAT=powersave
     EPP_AC=performance; EPP_BAT=balance_power
     NO_TURBO=0
+    # empty/failed cat produced PL1='' which the write
+    # then pushed as an empty line into the RAPL node (rejected silently by
+    # the old || true). Only a numeric HW max is accepted, else uncap (0).
     if [ -f "$RAPL/constraint_0_max_power_uw" ]; then
-      PL1=$(cat "$RAPL/constraint_0_max_power_uw"); PL2=$PL1
+      PL1=$(cat "$RAPL/constraint_0_max_power_uw" 2>/dev/null || true)
+      case "$PL1" in ''|*[!0-9]*) echo "note: unreadable RAPL max_power_uw — performance preset leaves PL uncapped" >&2; PL1=0 ;; esac
     else
-      PL1=0; PL2=0
+      PL1=0
     fi
+    PL2=$PL1
     MAXPCT=100
     ;;
   reset)
@@ -107,12 +147,14 @@ PSTAT
     # under set -eu a missing/no_turbo node (driver inactive, other T2
     # model) aborted the whole factory reset at this line with NO
     # diagnostic, after the guards above had already run (half state).
-    # Mirror the preset discipline; || true because each node is
-    # best-effort on foreign kernels (RAPL lines below already do).
-    [ -w "$PSTATE/no_turbo" ] && echo 0 >"$PSTATE/no_turbo" || true
-    [ -w "$PSTATE/max_perf_pct" ] && echo 100 >"$PSTATE/max_perf_pct" || true
-    echo 0 > "$RAPL/constraint_0_power_limit_uw" 2>/dev/null || true
-    echo 0 > "$RAPL/constraint_1_power_limit_uw" 2>/dev/null || true
+    # Mirror the preset discipline; write_sysfs distinguishes absent node
+    # (skip + note) from a rejected/failed write (WRERR -> exit 1 before
+    # success line. /pi_r45b/ the old `|| true`
+    # swallowed real kernel errors and still printed RESET/APPLIED.
+    write_sysfs "$PSTATE/no_turbo" 0 || true
+    write_sysfs "$PSTATE/max_perf_pct" 100 || true
+    write_sysfs "$RAPL/constraint_0_power_limit_uw" 0 || true
+    write_sysfs "$RAPL/constraint_1_power_limit_uw" 0 || true
     if [ -f "$TLP_CONF" ]; then
       # unconditional cp -a overwrote the pristine backup
       # already-tuned state on every apply
@@ -124,6 +166,12 @@ PSTAT
       rm -f "$TLP_CONF"
     fi
     systemctl is-active --quiet tlp && tlp start >/dev/null 2>&1 || true
+    # pi_r45b/ do not announce a completed factory reset
+    # when kernel writes actually failed — the client toast comes from rc.
+    if [ "$WRERR" -gt 0 ]; then
+      echo "error: factory reset incomplete — $WRERR sysfs write(s) failed (see above)" >&2
+      exit 1
+    fi
     echo "RESET factory defaults (uncapped, drop-in removed)"
     exit 0
     ;;
@@ -193,18 +241,24 @@ if [ -n "$TLPTMP" ]; then
 fi
 
 # --- intel_pstate (turbo + perf cap) ---
-# standalone `[ -w ] && echo` AND-list returns NON-ZERO when the node is
-# missing -> set -eu kills preset right there. Same best-effort || true.
-[ -w "$PSTATE/no_turbo" ] && echo "$NO_TURBO" >"$PSTATE/no_turbo" || true
-[ -w "$PSTATE/max_perf_pct" ] && echo "$MAXPCT" >"$PSTATE/max_perf_pct" || true
+# `[ -w ] && echo ... || true` form masked EVERY real write failure
+# (root: -w nearly always true, kernel can still reject EINVAL/EROFS)
+# and the script printed APPLIED anyway. write_sysfs keeps the
+# foreign-kernel skip but counts rejected writes; WRERR gates APPLIED.
+write_sysfs "$PSTATE/no_turbo" "$NO_TURBO" || true
+write_sysfs "$PSTATE/max_perf_pct" "$MAXPCT" || true
 
 # --- RAPL package PL1/PL2 (t2 kernel: files named *_power_limit_uw) ---
-[ -w "$RAPL/constraint_0_power_limit_uw" ] && echo "$PL1" >"$RAPL/constraint_0_power_limit_uw" || true
-[ -w "$RAPL/constraint_1_power_limit_uw" ] && echo "$PL2" >"$RAPL/constraint_1_power_limit_uw" || true
+write_sysfs "$RAPL/constraint_0_power_limit_uw" "$PL1" || true
+write_sysfs "$RAPL/constraint_1_power_limit_uw" "$PL2" || true
 
 # --- apply TLP immediately if present ---
 if command -v tlp >/dev/null 2>&1; then
   tlp start >/dev/null 2>&1 || true
 fi
 
+if [ "$WRERR" -gt 0 ]; then
+  echo "error: preset NOT fully applied — $WRERR sysfs write(s) failed (see above)" >&2
+  exit 1
+fi
 echo "APPLIED $PRESET"

@@ -37,8 +37,6 @@ pub enum Feature {
 pub struct Hw {
     /// DMI product name, e.g. "MacBookPro16,1" (empty = not readable).
     pub product: String,
-    /// true = some Apple T2 Mac was recognised at all.
-    pub t2_mac: bool,
     /// Ubuntu codename ("noble") or distro id; empty = unknown.
     pub os: String,
     pub os_supported: bool,
@@ -245,7 +243,12 @@ fn read_os_release() -> (String, String) {
 /// T2 peripheral is on the bus).
 fn t2_model(product: &str) -> bool {
     [
-        "MacBookPro15,", "MacBookPro16,", "MacBookAir8,", "Macmini8,",
+        // MacBookAir9,1 = MacBook Air Retina 13" 2020
+        // (A2179, Ice Lake) — a T2 machine missing from this list: Fans,
+        // Touch ID and BridgeAudio were phantom-suppressed on it. Touch
+        // Bar stays correct: tb_model gates on MacBookPro only, and the
+        // Air 9,x has no Touch Bar (ALS missing too, per).
+        "MacBookPro15,", "MacBookPro16,", "MacBookAir8,", "MacBookAir9,", "Macmini8,",
     ]
     .iter()
     .any(|p| product.starts_with(p))
@@ -362,17 +365,10 @@ fn detect() -> Hw {
     ];
 
     Hw {
-        // bare Apple USB device (iPhone on any PC) must NOT
-        // classify the machine as a T2 Mac — DMI product is authoritative,
-        // USB presence only corroborates it
-        // usb.is_empty at autostart probe cached forever
-        // OnceLock) used to cache t2_mac=false for the whole session — the
-        // exact USB-enumeration race already fixed for KbdBacklight/Trackpad
-        // DMI product is authoritative: no non-Mac ships a "Mac*"
-        // product string without root, so 's iPhone worry is already
-        // answered by the product gate alone.
-        t2_mac: product.starts_with("Mac")
-            || Path::new("/sys/module/t2bce_core").exists(),
+        // ): the t2_mac field had ZERO consumers (feature
+        // probing all goes through the per-feature product gates above), so
+        // removed — the comment below documents why the DMI
+        // product gate is authoritative; the features list carries it.
         product,
         os,
         os_supported: os_is_supported(&os_id, &os_ver),
@@ -424,6 +420,12 @@ mod tests {
         assert!(t2_model("MacBookPro16,4"));
         assert!(!tb_model("MacBookPro16,4"));
         assert!(tb_model("MacBookPro15,2"));
+        // MacBook Air Retina 13" 2020 (A2179) is a T2 Touch ID
+        // machine but has NO Touch Bar and NO ALS — every gate in one line.
+        assert!(t2_model("MacBookAir9,1"));
+        assert!(touchid_model("MacBookAir9,1"));
+        assert!(!tb_model("MacBookAir9,1"));
+        assert!(!dmi_macbookpro_2016_plus("MacBookAir9,1"));
     }
 
     #[test]

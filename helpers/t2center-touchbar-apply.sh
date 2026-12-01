@@ -17,9 +17,13 @@ CONF=/etc/tiny-dfr/config.toml
 dirs_root_owned() {
   local d u m
   # set/reset write the tiny-dfr lock under
-  # /var/lib/t2center (exec 8> follows a planted dir symlink) — guard it
-  # with the same invariant as the config dir.
-  for d in /etc/tiny-dfr /var/lib/t2center; do
+  # /var/lib/t2center, but only the LEAF was guarded — a symlinked or
+  # world-writable /var or /var/lib re-opens the plant path one level up
+  # same chain walk the backlight dir_lock_ok gained in .
+  # /var/lib/t2center stays unconditional here (unlike backlight where it
+  # is guarded only where its lock opens) — this list was already
+  # verb-wide since the chain just closes the gap above the leaf.
+  for d in /var /var/lib /etc/tiny-dfr /var/lib/t2center; do
     # DEAD symlink fails -e so the -L gate
     # below never saw it — the dir slipped through the invariant. Catch
     # every symlink BEFORE the existence skip.

@@ -114,7 +114,11 @@ case "$CMD" in
       echo "deb [signed-by=/etc/apt/trusted.gpg.d/t2-ubuntu-repo.gpg] https://github.com/AdityaGarg8/t2-ubuntu-repo/releases/download/$codename ./"
     } > "$LSTTMP"
     mv -f "$LSTTMP" /etc/apt/sources.list.d/t2.list || { rm -f "$LSTTMP"; echo "t2.list install failed" >&2; exit 4; }
-    apt-get update -qq
+    # under set -eu a failing apt-get update offline, DNS
+    # another apt lock holder) aborted with apt's raw stderr but no
+    # t2center context — the operator could not tell repo-add failure from
+    # "helper broken". Explicit diagnostic + rc=4.
+    apt-get update -qq || { echo "error: apt-get update failed after adding the t2 repo — network or apt lock? (repo file installed; retry later)" >&2; exit 4; }
     echo "REPO-ADDED $codename"
     ;;
   install)
