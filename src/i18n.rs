@@ -8,7 +8,7 @@ pub fn tr(key: &str) -> String {
 // hoisted out of detect_language — the completeness test below
 // iterates THE SAME list, so a 17th language cannot silently skip its
 // key-parity check (the gettext-fallback bug guard was locale-list local).
-pub const SUPPORTED: [&str; 16] = [
+pub(crate) const SUPPORTED: [&str; 16] = [
     "en", "de", "fr", "es", "it", "pt", "nl", "pl", "ru", "uk", "tr", "hi", "ar", "zh", "ko", "ja",
 ];
 

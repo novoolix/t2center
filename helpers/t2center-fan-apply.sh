@@ -125,16 +125,22 @@ with os.fdopen(os.open(dst, os.O_WRONLY | os.O_TRUNC | os.O_NOFOLLOW), 'wb') as 
         rm -f "$RTMP"
         echo "error: restore rename failed — config stays as written" >&2
       fi
-      systemctl restart t2fanrd.service || true
+      systemctl restart t2fanrd.service
+      RT_OK=1
+      systemctl is-active --quiet t2fanrd.service || RT_OK=0
 # $CONF.t2center-bak is FIRST-TOUCH never
 # refreshed, so this restores the PRISTINE pre-t2center config, not
 # the last working profile — say exactly that.
 # this echo ran UNCONDITIONALLY — the restore
 # branches above can all fail ("config stays as written") yet the
 # message still claimed the pristine backup was restored. Report the
-# actual on-disk outcome, not the intended one.
-      if [ "$RTMP_OK" = 1 ]; then
-        echo "error: t2fanrd restart failed — pristine (first-touch) backup restored, earlier applied profiles are gone from the config" >&2
+# actual on-disk AND daemon outcome, not the intended one:
+# the restart above was retried AFTER the restore and its active state
+# read back, so "restored" never masks a daemon that stayed down.
+      if [ "$RTMP_OK" = 1 ] && [ "$RT_OK" = 1 ]; then
+        echo "note: t2fanrd restart failed with the new profile — pristine (first-touch) backup restored, daemon active again; earlier applied profiles are gone from the config" >&2
+      elif [ "$RTMP_OK" = 1 ]; then
+        echo "error: pristine (first-touch) backup restored BUT t2fanrd still not active — fan control is at kernel defaults, investigate" >&2
       else
         echo "error: t2fanrd restart failed AND restore incomplete — config left as written, investigate" >&2
       fi

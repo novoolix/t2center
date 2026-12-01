@@ -18,7 +18,16 @@ pub fn qa_hook(name: &str) -> Result<String, std::env::VarError> {
 // longer ship live hooks; QA scripts set both.
     #[cfg(debug_assertions)]
     {
-        std::env::var(name)
+// the master switch guards EVERY branch: debug-assertions is a
+// compile-time flag a profile edit or a plain `cargo build` flips, and a
+// build carrying it would otherwise re-arm every T2CENTER_TEST_* hook
+// (including the sudo-broker switch) on the env vector alone. The feature
+// stays the release opt-in; the switch stays mandatory in every mode.
+        if std::env::var("T2CENTER_QA_ENABLE").map(|v| v == "1").unwrap_or(false) {
+            std::env::var(name)
+        } else {
+            Err(std::env::VarError::NotPresent)
+        }
     }
     #[cfg(all(feature = "qa-hooks", not(debug_assertions)))]
     {

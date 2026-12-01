@@ -1235,7 +1235,27 @@ fn set_tb_idle(dim_after: u64, last: &mut (u64, bool), skip_until: &mut Option<s
                 ) {
                     write_sys("/sys/module/hid_appletb_kbd/parameters/dim_timeout", d);
                     write_sys("/sys/module/hid_appletb_kbd/parameters/idle_timeout", i);
+// readback is the authority here too: the params we just pushed
+// decide what a later autodim re-enable inherits, so a write that the
+// driver clamped or dropped must not look like a clean restore. The
+// helper stop verb flags this as RESTORE_ERR; the journal gets the same
+// verdict. No invented fallback values — writing defaults over an
+// unknown kernel state is the blast this guard exists to avoid.
+                    if read_sys("/sys/module/hid_appletb_kbd/parameters/dim_timeout")
+                        != Some(d.parse().unwrap_or(-1))
+                        || read_sys("/sys/module/hid_appletb_kbd/parameters/idle_timeout")
+                            != Some(i.parse().unwrap_or(-1))
+                    {
+                        eprintln!(
+                            "t2center-backlightd: kernel dim/idle restore did not land (wanted {d}/{i}) — params may stay daemon-tuned"
+                        );
+                    }
                 }
+            } else {
+// no readable baseline: autodim is OFF so the stale timeouts are
+// inert, but a later manual re-enable would inherit them. Say so once
+// instead of leaving the drift invisible.
+                eprintln!("t2center-backlightd: autodim off but no kernel-param baseline at /etc/t2center/tb-kernel.bak — dim/idle params left as-is");
             }
         }
         *last = want;

@@ -11,11 +11,11 @@ use adw::prelude::*;
 use gtk::glib;
 use std::rc::Rc;
 
-// every external here resolves through the
-// caller-influenced PATH. The GUI never runs as root, so this is not an
-// escalation path, but an attacker who can shape PATH of the desktop
-// session hijacks enroll/connect/reset UX. Absolute paths all verified
-// present: /usr/bin/nmcli, /usr/sbin/ip, /usr/bin/fprintd-*.
+// External commands run by absolute path: a caller-influenced
+// PATH could otherwise hijack enroll/connect/reset UX (the GUI never
+// runs as root, so none of these is an escalation path, but a shaped
+// desktop-session PATH used to be able to). Absolute paths all
+// verified present: /usr/bin/nmcli, /usr/sbin/ip, /usr/bin/fprintd-*.
 fn svc(name: &str) -> String {
     std::process::Command::new("/usr/bin/systemctl")
         .args(["is-active", "--quiet", name])

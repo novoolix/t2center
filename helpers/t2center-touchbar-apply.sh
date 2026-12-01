@@ -73,7 +73,7 @@ tb_rollback() {
   RB=$(mktemp "$CONF.t2c.rollback.XXXXXX") || { echo "rollback: temp create failed - new config stays installed" >&2; return 1; }
   if ! python3 -I -c "
 import os,stat,sys
-src,dst = sys.argv[1], sys.argv[2]
+src,dst = sys.argv[1],sys.argv[2]
 fd = os.open(src, os.O_RDONLY | os.O_NOFOLLOW)
 if not stat.S_ISREG(os.fstat(fd).st_mode): sys.exit(3)
 data = b''
@@ -95,8 +95,17 @@ with os.fdopen(os.open(dst, os.O_WRONLY | os.O_TRUNC | os.O_NOFOLLOW), 'wb') as 
     return 1
   fi
   if chmod 644 "$RB" && mv -f "$RB" "$CONF"; then
+# the rollback's whole purpose is a WORKING daemon again. The restart is
+# best-effort here (we are already inside a failure arm), but its result
+# must not be silently folded into a success return: the caller's exit
+# code stays non-zero, yet the message tells the operator whether the
+# restored config actually brought tiny-dfr back up.
     systemctl restart tiny-dfr >/dev/null 2>&1 || true
-    echo "rollback: previous config restored from $RB_SRC" >&2
+    if systemctl is-active --quiet tiny-dfr; then
+      echo "rollback: previous config restored from $RB_SRC (tiny-dfr active)" >&2
+    else
+      echo "rollback: config restored from $RB_SRC BUT tiny-dfr is not active — inspect the unit before retrying" >&2
+    fi
     return 0
   fi
   rm -f "$RB"
@@ -200,7 +209,7 @@ except OSError as e:
     install -d -m 755 /etc/tiny-dfr
     TTMP="$CONF.$$.t2center.tmp"
     python3 -I - "$TTMP" "$SRC" "$UID_OK" <<'TOMCHK' || { rm -f "$TTMP"; echo "invalid toml" >&2; exit 2; }
-import os, stat, sys
+import os, stat, sys, time
 tmp, src, uid = sys.argv[1], sys.argv[2], int(sys.argv[3])
 
 def _legal_cont(s):
@@ -315,12 +324,31 @@ try:
     fd = os.open(tmp, flags, 0o600)
 except FileExistsError:
 # the old unlink+reopen was the TOCTOU this gate is supposed to close:
-# a local attacker who guesses the PID-based name can re-plant a
-# symlink between the unlink and the reopen (then ELOOP, or a write
-# through whatever they plant in the window). The name is PID-unique,
-# so EEXIST means race or attack - refuse loudly, never unlink what we
-# did not create (crashed runs leave a DIFFERENT PID name behind).
-    sys.exit("refusing: staged temp already exists (planted or stale): " + tmp)
+# reopen WITHOUT O_EXCL followed a re-planted symlink (root write-
+# through). But refusing on every EEXIST had its own failure mode:
+# PIDs are recycled, so a leftover from a crashed run can block the
+# very same name forever once a later process inherits that PID -
+# a permanent self-DoS of this verb by its own old debris.
+# Safe middle: reap only a provably dead leftover - regular file, our
+# uid, older than any plausible live run - and keep O_EXCL on the
+# reopen. unlink never follows links, and a re-plant in the window
+# makes the reopen EEXIST again and refuse. Never write through
+# anything we did not create.
+    import time as _t
+    try:
+        _st = os.lstat(tmp)
+    except FileNotFoundError:
+        _st = None
+    if _st is not None and (not __import__("stat").S_ISREG(_st.st_mode)
+                            or _st.st_uid != os.getuid()
+                            or _t.time() - _st.st_mtime < 3600):
+        sys.exit("refusing: staged temp already exists (planted, foreign or live): " + tmp)
+    if _st is not None:
+        os.unlink(tmp)
+    try:
+        fd = os.open(tmp, flags, 0o600)
+    except FileExistsError:
+        sys.exit("refusing: staged temp reappeared after reaping a stale leftover: " + tmp)
 with os.fdopen(fd, "wb") as f:
     f.write(data)
 TOMCHK
@@ -378,7 +406,31 @@ TOMCHK
 # contact = snapshot mandatory.
     if [ -f "$CONF" ] && [ ! -L "$CONF" ]; then
       [ -L "$CONF.t2center-rollback-bak" ] && { echo "REFUSED: $CONF.t2center-rollback-bak is a symlink" >&2; rm -f "$CONF.$$.t2center.tmp"; exit 4; }
-      cp "$CONF" "$CONF.t2center-rollback-bak" && chmod 644 "$CONF.t2center-rollback-bak" || { echo "REFUSED: cannot snapshot pre-apply config — refusing to install (rollback would restore the pristine first-touch copy)" >&2; rm -f "$CONF.$$.t2center.tmp"; exit 4; }
+# plain cp writes THROUGH a symlink planted at the target name after the
+# -L guard (root write-through) and leaves a half-written backup if it
+# dies mid-copy. Same discipline as every other root write here: read
+# the source via O_NOFOLLOW, write a private O_EXCL temp, rename onto
+# the target. rename does not follow a planted link; the link is
+# replaced by our regular file instead of being fed through it.
+      python3 -I -c "
+import os,stat,sys
+src,dst,tmp=sys.argv[1],sys.argv[2],sys.argv[3]
+fd=os.open(src,os.O_RDONLY|os.O_NOFOLLOW)
+if not stat.S_ISREG(os.fstat(fd).st_mode): sys.exit(3)
+data=b''
+while True:
+    chunk=os.read(fd,262145-len(data))
+    if not chunk: break
+    data+=chunk
+    if len(data)>262144: sys.exit(4)
+os.close(fd)
+fd=os.open(tmp,os.O_WRONLY|os.O_CREAT|os.O_EXCL|os.O_NOFOLLOW,0o600)
+while data:
+    data=data[os.write(fd,data):]
+os.chmod(fd,0o644)
+os.close(fd)
+os.replace(tmp,dst)
+" "$CONF" "$CONF.t2center-rollback-bak" "$CONF.t2center-rollback-bak.$$.snap" || { echo "REFUSED: cannot snapshot pre-apply config — refusing to install (rollback would restore the pristine first-touch copy)" >&2; rm -f "$CONF.t2center-rollback-bak.$$.snap" "$CONF.$$.t2center.tmp"; exit 4; }
     fi
     chmod 644 "$TTMP" && mv -f "$TTMP" "$CONF" || { rm -f "$TTMP"; echo "install failed" >&2; exit 1; }
 # never report success when the restart failed — the config
@@ -441,7 +493,7 @@ TOMCHK
 # FileNotFoundError masked as factory-TOML-invalid.
     install -d -m 755 /etc/tiny-dfr
     python3 -I - "$CONF.$$.t2center.tmp" "$FACTORY" <<'FACTCHK' || { rm -f "$CONF.$$.t2center.tmp"; echo "reject: factory TOML invalid" >&2; exit 2; }
-import os, stat, sys
+import os, stat, sys, time
 tmp, src = sys.argv[1], sys.argv[2]
 
 def _legal_cont(s):
@@ -553,12 +605,31 @@ try:
     fd = os.open(tmp, flags, 0o600)
 except FileExistsError:
 # the old unlink+reopen was the TOCTOU this gate is supposed to close:
-# a local attacker who guesses the PID-based name can re-plant a
-# symlink between the unlink and the reopen (then ELOOP, or a write
-# through whatever they plant in the window). The name is PID-unique,
-# so EEXIST means race or attack - refuse loudly, never unlink what we
-# did not create (crashed runs leave a DIFFERENT PID name behind).
-    sys.exit("refusing: staged temp already exists (planted or stale): " + tmp)
+# reopen WITHOUT O_EXCL followed a re-planted symlink (root write-
+# through). But refusing on every EEXIST had its own failure mode:
+# PIDs are recycled, so a leftover from a crashed run can block the
+# very same name forever once a later process inherits that PID -
+# a permanent self-DoS of this verb by its own old debris.
+# Safe middle: reap only a provably dead leftover - regular file, our
+# uid, older than any plausible live run - and keep O_EXCL on the
+# reopen. unlink never follows links, and a re-plant in the window
+# makes the reopen EEXIST again and refuse. Never write through
+# anything we did not create.
+    import time as _t
+    try:
+        _st = os.lstat(tmp)
+    except FileNotFoundError:
+        _st = None
+    if _st is not None and (not __import__("stat").S_ISREG(_st.st_mode)
+                            or _st.st_uid != os.getuid()
+                            or _t.time() - _st.st_mtime < 3600):
+        sys.exit("refusing: staged temp already exists (planted, foreign or live): " + tmp)
+    if _st is not None:
+        os.unlink(tmp)
+    try:
+        fd = os.open(tmp, flags, 0o600)
+    except FileExistsError:
+        sys.exit("refusing: staged temp reappeared after reaping a stale leftover: " + tmp)
 with os.fdopen(fd, "wb") as f:
     f.write(data)
 FACTCHK
@@ -581,7 +652,31 @@ FACTCHK
 # contact = snapshot mandatory.
     if [ -f "$CONF" ] && [ ! -L "$CONF" ]; then
       [ -L "$CONF.t2center-rollback-bak" ] && { echo "REFUSED: $CONF.t2center-rollback-bak is a symlink" >&2; rm -f "$CONF.$$.t2center.tmp"; exit 4; }
-      cp "$CONF" "$CONF.t2center-rollback-bak" && chmod 644 "$CONF.t2center-rollback-bak" || { echo "REFUSED: cannot snapshot pre-apply config — refusing to install (rollback would restore the pristine first-touch copy)" >&2; rm -f "$CONF.$$.t2center.tmp"; exit 4; }
+# plain cp writes THROUGH a symlink planted at the target name after the
+# -L guard (root write-through) and leaves a half-written backup if it
+# dies mid-copy. Same discipline as every other root write here: read
+# the source via O_NOFOLLOW, write a private O_EXCL temp, rename onto
+# the target. rename does not follow a planted link; the link is
+# replaced by our regular file instead of being fed through it.
+      python3 -I -c "
+import os,stat,sys
+src,dst,tmp=sys.argv[1],sys.argv[2],sys.argv[3]
+fd=os.open(src,os.O_RDONLY|os.O_NOFOLLOW)
+if not stat.S_ISREG(os.fstat(fd).st_mode): sys.exit(3)
+data=b''
+while True:
+    chunk=os.read(fd,262145-len(data))
+    if not chunk: break
+    data+=chunk
+    if len(data)>262144: sys.exit(4)
+os.close(fd)
+fd=os.open(tmp,os.O_WRONLY|os.O_CREAT|os.O_EXCL|os.O_NOFOLLOW,0o600)
+while data:
+    data=data[os.write(fd,data):]
+os.chmod(fd,0o644)
+os.close(fd)
+os.replace(tmp,dst)
+" "$CONF" "$CONF.t2center-rollback-bak" "$CONF.t2center-rollback-bak.$$.snap" || { echo "REFUSED: cannot snapshot pre-apply config — refusing to install (rollback would restore the pristine first-touch copy)" >&2; rm -f "$CONF.t2center-rollback-bak.$$.snap" "$CONF.$$.t2center.tmp"; exit 4; }
     fi
     chmod 644 "$CONF.$$.t2center.tmp" && mv -f "$CONF.$$.t2center.tmp" "$CONF" || { rm -f "$CONF.$$.t2center.tmp"; echo "reject: factory install failed" >&2; exit 1; }
 # reset was the last success-lying path under pkexec
@@ -620,7 +715,8 @@ FACTCHK
     if [ -f "$BL/brightness" ] && [ -f "$BL/max_brightness" ]; then
       cat "$BL/max_brightness" > "$BL/brightness" || true
     fi
-    systemctl restart tiny-dfr
+    systemctl restart tiny-dfr || { echo "error: tiny-dfr failed to restart (service=$(systemctl is-active tiny-dfr 2>/dev/null))" >&2; exit 7; }
+    systemctl is-active --quiet tiny-dfr || { echo "error: tiny-dfr not active after repair (service=$(systemctl is-active tiny-dfr 2>/dev/null))" >&2; exit 7; }
     echo "REPAIRED usb=re-enumerated service=$(systemctl is-active tiny-dfr 2>/dev/null)"
     ;;
   *)
