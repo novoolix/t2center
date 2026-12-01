@@ -596,10 +596,21 @@ pub fn spawn_setup_check(state: Rc<AppState>) -> bool {
     let started = std::time::Instant::now();
     // stamp this check's epoch (see LATE_SETUP_EPOCH).
     let my_epoch = LATE_SETUP_EPOCH.fetch_add(1, std::sync::atomic::Ordering::SeqCst) + 1;
-    std::thread::spawn(move || {
+    // panicking spawn variant. On thread/PID
+    // exhaustion this aborted on the MAIN THREAD (spawn_setup_check runs
+    // from build_content/setup actions) and left AUTO_CHECKS armed
+    // forever with no worker and no timer to release it — exactly the
+    // failure the orphan path already guards . Builder,spawn
+    // returns the error: release the gate and report "not started" so the
+    // retry chain / next rebuild_ui re-arms instead.
+    if let Err(e) = std::thread::Builder::new().spawn(move || {
         let missing = crate::ui::setup::any_missing();
         let _ = tx.send(missing);
-    });
+    }) {
+        eprintln!("t2center: setup check worker spawn failed: {e}");
+        AUTO_CHECKS.store(false, std::sync::atomic::Ordering::SeqCst);
+        return false;
+    }
     // FnMut closure cannot MOVE rx into the orphan thread
     // so hold it in an Option and .take() it exactly once (timeout branch).
     let mut rx_opt = Some(rx);
@@ -835,7 +846,12 @@ pub fn spawn_update_check(state: Rc<AppState>, manual: bool) {
     }
     let (tx, rx) = std::sync::mpsc::channel::<Option<String>>();
     let started = std::time::Instant::now();
-    std::thread::spawn(move || {
+    // same class as the setup worker above
+    // spawn panic escapes BEFORE the 300 ms poller below is installed, and
+    // that poller is the only other releaser of our INFLIGHT generation:
+    // every later update check would silently no-op (my_gen == 0) for the
+    // rest of the process. Builder::spawn hands us the error instead.
+    if let Err(e) = std::thread::Builder::new().spawn(move || {
         // panicking worker used to strand INFLIGHT=true forever
         // (auto-checks dead until restart); guard resets it on any exit path
         // panicking worker used to strand the gate forever
@@ -882,7 +898,30 @@ pub fn spawn_update_check(state: Rc<AppState>, manual: bool) {
         // Removed for clarity.
         let res = crate::update::fetch_latest();
         let _ = tx.send(res);
-    });
+    }) {
+        eprintln!("t2center: update check worker spawn failed: {e}");
+        // release our generation (odd -> even) with the same rule the
+        // worker and the timeout arm use, so no newer check is dis-armed.
+        loop {
+            let cur = INFLIGHT.load(std::sync::atomic::Ordering::SeqCst);
+            if cur != my_gen {
+                break;
+            }
+            match INFLIGHT.compare_exchange_weak(
+                cur,
+                cur + 1,
+                std::sync::atomic::Ordering::SeqCst,
+                std::sync::atomic::Ordering::SeqCst,
+            ) {
+                Ok(_) => break,
+                Err(_) => continue,
+            }
+        }
+        if manual {
+            state.toast(&tr("update-unreachable"));
+        }
+        return;
+    }
     gtk::glib::timeout_add_local(std::time::Duration::from_millis(300), {
         let st = state.clone();
         move || match rx.try_recv() {

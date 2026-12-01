@@ -89,19 +89,11 @@ pub fn helper_path(name: &str) -> Option<String> {
     // installed helper dir plus an attacker-placed ./helpers/<name> in the
     // admin's CWD fed arbitrary code to pkexec. Only trust CWD when the
     // executable itself demonstrably lives under a /target/ dev build.
-    let dev_build = std::env::current_exe()
-        .ok()
-        .map(|exe| {
-            // old check ran contains("/target/")
-            // the DERIVED helpers dir (from_exe.parent()), which for
-            // <repo>/target/debug/t2center is <repo>/helpers — NEVER under
-            // /target/, so dev detection was logically dead and dev builds
-            // silently used the INSTALLED helper. Test the EXECUTABLE path's
-            // own ancestors for a real cargo profile dir instead.
-            let s = exe.to_string_lossy();
-            s.contains("/target/debug/") || s.contains("/target/release/")
-        })
-        .unwrap_or(false);
+    // re-derived the dev-build flag from
+    // current_exe a SECOND time — byte-identical predicate, two copies
+    // that could drift. exe_is_dev above (tested against the EXECUTABLE
+    // path per is the single source of truth.
+    let dev_build = exe_is_dev;
     if dev_build {
         // resolve the dev helpers from the EXECUTABLE path
         // (repo root = ancestor before /target/<profile>/), never from the
@@ -164,7 +156,10 @@ pub fn run_helper(name: &str, args: &[&str]) -> PrivResult {
     // trust is re-asserted at exec time
     // production path (dev/repo paths are user-owned by design — that trust
     // boundary is the developer's build tree, see helper_path above).
-    if path.starts_with(INSTALLED_HELPERS) {
+    // raw STRING prefix test — it would
+    // also accept a sibling like <helpers>_evil/x.sh and skip the
+    // re-check. Path::starts_with compares whole components.
+    if std::path::Path::new(&path).starts_with(INSTALLED_HELPERS) {
         let hp = std::path::Path::new(&path);
         // same parent-of-file discipline at the exec-time re-check.
         if !file_trusted(hp) || !chain_trusted(hp.parent().unwrap_or_else(|| std::path::Path::new(INSTALLED_HELPERS))) {
