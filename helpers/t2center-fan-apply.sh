@@ -23,14 +23,8 @@ dirs_root_owned() {
     # every symlink BEFORE the existence skip.
     if [ -L "$d" ]; then echo "reject: $d is a symlink — remove it before applying" >&2; return 1; fi
     [ -e "$d" ] || continue
-    # stat -c %u FOLLOWS a symlink reports
-    # target owner) and find -perm lstat's the link itself — a symlinked
-    # config dir can pass both checks while every downstream O_NOFOLLOW /
-    # install / mktemp assumption is void behind the link. Refuse outright.
-    if [ -L "$d" ]; then
-      echo "reject: $d is a symlink — remove it before applying" >&2
-      return 1
-    fi
+    # old duplicate -L block lived here
+    # unreachable behind the gate above; removed as dead code.
     u=$(stat -c '%u' "$d" 2>/dev/null)
     if [ "$u" != "0" ]; then
       echo "reject: $d is not root-owned (uid=$u) — fix ownership before applying" >&2
@@ -123,8 +117,19 @@ case "$CMD" in
     # plain cat follows a planted symlink at $CONF
     # streams any root-readable file into the GUI — same guard as the
     # backlight/touchbar status verbs.
-    if [ -L "$CONF" ]; then echo "[symlink $CONF — fix before reading]" >&2; exit 4; fi
-    cat "$CONF" 2>/dev/null || echo "[missing $CONF]"
+    # L ] test then cat re-resolves the path — a symlink
+    # planted between test and open still leaks. One open, O_NOFOLLOW
+    # (ELOOP = the planted-link refusal, same rc=4 contract as before).
+    python3 -I -c "
+import os,stat,sys
+try:
+    fd=os.open('$CONF',os.O_RDONLY|os.O_NOFOLLOW)
+    if not stat.S_ISREG(os.fstat(fd).st_mode): sys.exit(4)
+    with os.fdopen(fd,'rb') as f: sys.stdout.buffer.write(f.read(262145))
+except OSError as e:
+    if e.errno==40: print('[symlink $CONF — fix before reading]',file=sys.stderr); sys.exit(4)
+    print('[missing $CONF]')
+" || exit $?
     echo "t2fanrd=$(systemctl is-active --quiet t2fanrd && echo active || echo inactive)"
     exit 0
     ;;

@@ -28,14 +28,8 @@ dirs_root_owned() {
     # every symlink BEFORE the existence skip.
     if [ -L "$d" ]; then echo "reject: $d is a symlink — remove it before applying" >&2; return 1; fi
     [ -e "$d" ] || continue
-    # stat -c %u FOLLOWS a symlink reports
-    # target owner) and find -perm lstat's the link itself — a symlinked
-    # config dir can pass both checks while every downstream O_NOFOLLOW /
-    # install / mktemp assumption is void behind the link. Refuse outright.
-    if [ -L "$d" ]; then
-      echo "reject: $d is a symlink — remove it before applying" >&2
-      return 1
-    fi
+    # old duplicate -L block lived here
+    # unreachable behind the gate above; removed as dead code.
     u=$(stat -c '%u' "$d" 2>/dev/null)
     if [ "$u" != "0" ]; then
       echo "reject: $d is not root-owned (uid=$u) — fix ownership (chown root:root $d) before applying" >&2
@@ -252,7 +246,10 @@ import json,os,stat,sys
 try:
     fd=os.open("/etc/t2center/backlight.json",os.O_RDONLY|os.O_NOFOLLOW|os.O_NONBLOCK)
     if not stat.S_ISREG(os.fstat(fd).st_mode): sys.exit(1)
-    with os.fdopen(fd,"rb") as f: raw=f.read(65537)
+    # dead because the read stayed capped at 65537 — a valid 64-256 KiB
+    # profile was truncated, failed json.loads and reported bogus
+    # config_invalid. Read cap+1 so the parity check can actually fire.
+    with os.fdopen(fd,"rb") as f: raw=f.read(262145)
 except OSError:
     # absent/unreadable stays distinguishable from parse failure
     # emit the marker and an empty body, never a bogus size verdict
@@ -350,7 +347,11 @@ try:
     # installed bytes — a grown-after-stat file can never be installed.
     data = b""
     while True:
-        chunk = os.read(fd, 65537 - len(data))
+        # companion: with the 65537 request
+        # budget, os.read(fd, 0) at len==65537 returned EOF and silently
+        # truncated valid 64-256 KiB configs before the JSON gate. The
+        # budget must be cap+1 to match the 262144 check below.
+        chunk = os.read(fd, 262145 - len(data))
         if not chunk:
             break
         data += chunk
@@ -671,6 +672,12 @@ JSONCHK
       # after any crash between write and capture. Per-param ceilings.
       [ -n "$kd" ] && [ "$kd" -gt 3600 ] && kd=""
       [ -n "$ki" ] && [ "$ki" -gt 3630 ] && ki=""
+      # hand-edited backup like "060" wrote fine but
+      # kernel reads back canonical "60" — the compare then faked
+      # "restore incomplete" on a CORRECT restore. Canonise decimal-only
+      # (no arithmetic: $((060)) would read octal).
+      case "$kd" in 0|[1-9]*) : ;; ?*) kd=$(printf %s "$kd" | sed 's/^0*//') ;; esac
+      case "$ki" in 0|[1-9]*) : ;; ?*) ki=$(printf %s "$ki" | sed 's/^0*//') ;; esac
       if [ -z "$ka" ] || [ -z "$kd" ] || [ -z "$ki" ]; then
         # invalid backup used to skip the restore SILENTLY
         # skipping the restore silently while the verb reports

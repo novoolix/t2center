@@ -11,11 +11,24 @@ pub fn qa_hook(name: &str) -> Result<String, std::env::VarError> {
     // hooks live behind an explicit feature OR a debug build
     // a lone `debug-assertions = true` profile edit can no longer be the whole
     // story — the feature is the opt-in, the pin in Cargo.toml is defense #2.
-    #[cfg(any(debug_assertions, feature = "qa-hooks"))]
+    // half-: a bare `--features qa-hooks` or
+    // --all-features release build (routine in packaging pipelines) used to
+    // silently re-arm every T2CENTER_TEST_* hook. The feature stays, but now
+    // ALSO demands a runtime master switch — one stray cargo flag can no
+    // longer ship live hooks; QA scripts set both.
+    #[cfg(debug_assertions)]
     {
         std::env::var(name)
     }
-    #[cfg(not(any(debug_assertions, feature = "qa-hooks")))]
+    #[cfg(all(feature = "qa-hooks", not(debug_assertions)))]
+    {
+        if std::env::var("T2CENTER_QA_ENABLE").map(|v| v == "1").unwrap_or(false) {
+            std::env::var(name)
+        } else {
+            Err(std::env::VarError::NotPresent)
+        }
+    }
+    #[cfg(all(not(feature = "qa-hooks"), not(debug_assertions)))]
     {
         let _ = name;
         Err(std::env::VarError::NotPresent)

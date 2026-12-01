@@ -21,14 +21,8 @@ dirs_root_owned() {
     # every symlink BEFORE the existence skip.
     if [ -L "$d" ]; then echo "reject: $d is a symlink — remove it before applying" >&2; return 1; fi
     [ -e "$d" ] || continue
-    # stat -c %u FOLLOWS a symlink reports
-    # target owner) and find -perm lstat's the link itself — a symlinked
-    # config dir can pass both checks while every downstream O_NOFOLLOW /
-    # install / mktemp assumption is void behind the link. Refuse outright.
-    if [ -L "$d" ]; then
-      echo "reject: $d is a symlink — remove it before applying" >&2
-      return 1
-    fi
+    # old duplicate -L block lived here
+    # unreachable behind the gate above; removed as dead code.
     u=$(stat -c '%u' "$d" 2>/dev/null)
     if [ "$u" != "0" ]; then
       echo "reject: $d is not root-owned (uid=$u) — fix ownership before applying" >&2

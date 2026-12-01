@@ -110,6 +110,7 @@ elif systemctl is-enabled t2center-backlightd 2>/dev/null | grep -qx masked; the
     # MASKED unit is an explicit operator opt-out
     # (stronger than disabled). is-enabled --quiet reports non-zero for it,
     # which used to fall into the enable branch and silently unmask+start.
+    DAEMON_STATE=masked # pi/ an explicit opt-out is NOT "up"
     echo "note: t2center-backlightd is masked — staying untouched (unmask manually to use it)" >&2
 elif [ -f /etc/t2center/user-disabled ]; then
     # USER-DISABLED daemon must never be re-armed by

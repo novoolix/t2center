@@ -429,6 +429,13 @@ struct Ev {
     value: i32,
 }
 
+// mirrors the kernel input_event ONLY on 64-bit
+// 32-bit build timeval shrinks to 8 bytes and every evdev read would
+// misparse silently. Fail at compile time instead.
+const _: () = assert!(
+    std::mem::size_of::<Ev>() == std::mem::size_of::<libc::input_event>(),
+    "Ev must match the kernel input_event layout of THIS target");
+
 fn open_evdev(p: &str) -> Option<OwnedFd> {
     use std::fs::File;
     use std::os::fd::IntoRawFd;
