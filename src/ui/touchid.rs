@@ -11,8 +11,13 @@ use adw::prelude::*;
 use gtk::glib;
 use std::rc::Rc;
 
+// every external here resolves through
+// caller-influenced PATH. The GUI never runs as root, so this is not an
+// escalation path, but an attacker who can shape PATH of the desktop
+// session hijacks enroll/connect/reset UX. Absolute paths (all verified
+// present: /usr/bin/nmcli, /usr/sbin/ip, /usr/bin/fprintd-*).
 fn svc(name: &str) -> String {
-    std::process::Command::new("systemctl")
+    std::process::Command::new("/usr/bin/systemctl")
         .args(["is-active", "--quiet", name])
         .output()
         .map(|o| if o.status.success() { "active" } else { "inactive" })
@@ -22,7 +27,7 @@ fn svc(name: &str) -> String {
 
 /// Enrolled finger names for `user` from fprintd-list (user-level).
 pub fn enrolled_fingers(user: &str) -> Vec<String> {
-    let out = match std::process::Command::new("fprintd-list")
+    let out = match std::process::Command::new("/usr/bin/fprintd-list")
         .arg(user)
         .output()
     {
@@ -67,7 +72,7 @@ fn bind_user_matches(txt: &str, user: &str) -> bool {
 /// (t2_ncm). No link-local IPv6 there means enroll/verify WILL time out —
 /// the exact failure users hit silently. None if the iface does not exist.
 pub fn bridge_ready() -> Option<bool> {
-    let ok = std::process::Command::new("ip")
+    let ok = std::process::Command::new("/usr/sbin/ip")
         .args(["-o", "link", "show", "t2_ncm"])
         .output()
         .map(|o| o.status.success())
@@ -75,7 +80,7 @@ pub fn bridge_ready() -> Option<bool> {
     if !ok {
         return None;
     }
-    std::process::Command::new("ip")
+    std::process::Command::new("/usr/sbin/ip")
         .args(["-6", "addr", "show", "dev", "t2_ncm", "scope", "link"])
         .output()
         .ok()
@@ -102,7 +107,7 @@ pub fn daemon_variant() -> &'static str {
 /// exactly what to do while it runs (single touch of an enrolled finger).
 fn start_enroll(st: &Rc<AppState>) {
     st.toast(&tr("ti-enroll-touch"));
-    let child = std::process::Command::new("fprintd-enroll").spawn();
+    let child = std::process::Command::new("/usr/bin/fprintd-enroll").spawn();
     let child = Rc::new(std::cell::RefCell::new(child.ok()));
     let started = std::time::Instant::now();
     let killed = Rc::new(std::cell::Cell::new(false));
@@ -221,7 +226,7 @@ pub fn build(state: &Rc<AppState>) -> gtk::Widget {
         b_conn.add_css_class("suggested-action");
         let stb = state.clone();
         b_conn.connect_clicked(move |_| {
-            match std::process::Command::new("nmcli").args(["device", "connect", "t2_ncm"]).output() {
+            match std::process::Command::new("/usr/bin/nmcli").args(["device", "connect", "t2_ncm"]).output() {
                 Ok(o) if o.status.success() => {
                     stb.rebuild_ui();
                     stb.toast(&tr("ti-bridge-connected"));
@@ -379,7 +384,7 @@ pub fn build(state: &Rc<AppState>) -> gtk::Widget {
                 if resp != "apply" {
                     return;
                 }
-                let r = std::process::Command::new("fprintd-delete").arg(&uu).output();
+                let r = std::process::Command::new("/usr/bin/fprintd-delete").arg(&uu).output();
                 match r {
                     Ok(o) if o.status.success() => {
                         st4.rebuild_ui();

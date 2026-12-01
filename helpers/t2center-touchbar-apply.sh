@@ -340,7 +340,11 @@ TOMCHK
     fi
     # rolling pre-apply snapshot this verb's undo point
     # first-touch backup below stays the explicit-undo anchor untouched).
-    if [ -f "$CONF" ] && [ ! -L "$CONF" ]; then
+    # SOURCE was guarded, the TARGET was not — cp writes
+    # THROUGH a symlink planted at the rollback-bak name (root write-through)
+    # and tb_rollback's own -L guard then refuses the restore it just poisoned.
+    # Guard both ends; a planted link skips the snapshot, never a blind write.
+    if [ -f "$CONF" ] && [ ! -L "$CONF" ] && [ ! -L "$CONF.t2center-rollback-bak" ]; then
         cp "$CONF" "$CONF.t2center-rollback-bak" 2>/dev/null && chmod 644 "$CONF.t2center-rollback-bak" || true
     fi
     chmod 644 "$TTMP" && mv -f "$TTMP" "$CONF" || { rm -f "$TTMP"; echo "install failed" >&2; exit 1; }
@@ -523,7 +527,11 @@ FACTCHK
     # os.open mode is umask-clamped (pkexec root shell can run 0077)
     # — make the 0644 design explicit like `set` does.
     # same rolling snapshot before `reset` overwrites the live layout.
-    if [ -f "$CONF" ] && [ ! -L "$CONF" ]; then
+    # SOURCE was guarded, the TARGET was not — cp writes
+    # THROUGH a symlink planted at the rollback-bak name (root write-through)
+    # and tb_rollback's own -L guard then refuses the restore it just poisoned.
+    # Guard both ends; a planted link skips the snapshot, never a blind write.
+    if [ -f "$CONF" ] && [ ! -L "$CONF" ] && [ ! -L "$CONF.t2center-rollback-bak" ]; then
         cp "$CONF" "$CONF.t2center-rollback-bak" 2>/dev/null && chmod 644 "$CONF.t2center-rollback-bak" || true
     fi
     chmod 644 "$CONF.$$.t2center.tmp" && mv -f "$CONF.$$.t2center.tmp" "$CONF" || { rm -f "$CONF.$$.t2center.tmp"; echo "reject: factory install failed" >&2; exit 1; }

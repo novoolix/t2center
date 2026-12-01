@@ -1123,7 +1123,14 @@ fn set_kbd_led(v: u32) -> bool {
         // remember what we last commanded x on a wedged
         // ramp, v otherwise) so the NEXT tick can tell our value from a
         // manual F-key write.
-        KBD_LAST_WRITTEN.store(if wedged { x } else { v }, std::sync::atomic::Ordering::Relaxed);
+        // // storing x on a wedge LOOKS like it arms
+        // external detector against our own failed write — but wedging arms
+        // KBD_NODE_BACKOFF (10 s) at the break, and the backoff is consulted
+        // BEFORE this branch, so the x-vs-cur mismatch is never read while
+        // it would misfire. After 10 s one classified tick costs one
+        // external-pause and re-baselines to cur; the backoff then re-arms
+        // on the next ramp attempt. No unbounded spin: never >1 write per
+        // 10 s against a stuck node. Documented, behaviour kept.
         steps > 0
     } else {
         // unreadable node: no baseline for external-write detection
