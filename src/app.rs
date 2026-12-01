@@ -313,10 +313,10 @@ fn build_content(state: &Rc<AppState>, win: &Window) {
 // so single pages can be screenshot-verified without GUI clicking.
 // compile-gated to debug — QA drives DEBUG builds; the
 // release artifact must not carry a debug navigation behaviour at all.
-// wave: routed through qa_hook like every other T2CENTER_* read
+// routed through qa_hook like every other T2CENTER_* read
 // the release binary must not consult ANY T2CENTER_* env name the
 // cfg attribute and qa_hook's gate are the same fact, but one
-// // greppable choke point is the invariant
+// greppable choke point is the invariant this must stay enforceable by.
     if let Ok(pg) = crate::qa_hook("T2CENTER_PAGE") {
         if let Some(i) = stack_names.iter().position(|n| n == &pg) {
 // select the NAV ROW, not just the stack child: the initial

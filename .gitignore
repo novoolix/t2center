@@ -1,6 +1,4 @@
 /target
 *.bkp
-iterations/
 *.orig
-.review_diff_*.diff
 *.deb

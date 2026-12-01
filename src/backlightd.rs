@@ -308,8 +308,8 @@ pub fn reload_config(path: &str, cur: &Config) -> Config {
 }
 
 /// Root daemon trust boundary: whatever ends up in the JSON gets hard
-/// clamped before it can reach sysfs or the tiny-dfr config pool
-/// review — JSON syntax was validated, value ranges were not.
+/// clamped before it can reach sysfs or the tiny-dfr config pool:
+/// JSON syntax was validated, value ranges were not.
 pub fn clamp(mut c: Config) -> Config {
     for p in [&mut c.ac, &mut c.battery] {
         p.kbd_max = p.kbd_max.min(100);
