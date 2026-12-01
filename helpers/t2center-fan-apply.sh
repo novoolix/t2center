@@ -25,7 +25,7 @@ unit_active() {
   # bash-ism and this helper may run under dash, where an unset SECONDS under
   # set -u aborts the verb outright. The 2s confirm costs every success path
   # two seconds; verification is the point.
-  local _end _p1
+  local _end _p1 _t
   _end=$(( $(cut -d. -f1 /proc/uptime) + 15 ))
   while [ "$(cut -d. -f1 /proc/uptime)" -lt "$_end" ]; do
     if systemctl is-active --quiet "$1"; then
@@ -43,11 +43,24 @@ unit_active() {
           return 0
         fi
       else
-        # no main PID by design: the strongest signal left is active,
-        # 2s apart. A restart of such a unit is invisible to any PID
-        # check anyway.
-        sleep 2
-        systemctl is-active --quiet "$1" && return 0
+        # ExecMainPID empty/0 has TWO causes: a by-design main-PID-less
+        # unit (oneshot + RemainAfterExit), or a persistent-type daemon
+        # caught in its restart gap (PID momentarily 0 while the unit
+        # still reports active). Only the first may take the weaker
+        # active-pair path; for a persistent type (simple/forking/exec/
+        # notify/dbus) PID=0 is transient, so keep polling instead of
+        # false-confirming a crash-loop.
+        _t=$(systemctl show "$1" -p Type --value) || _t=FAIL
+        if [ "$_t" = oneshot ]; then
+          sleep 2
+          systemctl is-active --quiet "$1" && return 0
+        else
+          # persistent type (or a Type query that failed / came back
+          # empty): transient state, retry at the same 0.5s cadence as
+          # every other path. Falling through without a sleep would
+          # spin is-active+show back-to-back for the whole window.
+          sleep 0.5
+        fi
       fi
     else
       sleep 0.5
@@ -266,9 +279,9 @@ except OSError as e:
     exit 0
     ;;
   reset)
-# preset and set got the dirs_root_owned gate in this
-# wave but reset shared write_conf without it — backup copy and temp
-# rename still ran against a potentially compromised /etc/fancon.
+# dirs_root_owned must gate EVERY writer against /etc/fancon,
+# including reset: backup copy and temp rename against a
+# potentially compromised directory must never run.
     dirs_root_owned || exit 3
 # t2fanrd factory defaults (src/config.rs Default): 55/75 linear false
     write_conf 55 75 linear false 55 75 linear false

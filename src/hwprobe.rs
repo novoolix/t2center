@@ -316,7 +316,7 @@ fn detect() -> Hw {
         (
             Feature::TouchBar,
 // tb_model replaces the over-broad "MacBookPro" prefix
-// wave; still race-proof: the MODEL fact never depends on
+// cached; still race-proof: the MODEL fact never depends on
 // USB timing.
             tb_model(&product)
                 || usb.contains(&"8302".to_string())

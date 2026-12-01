@@ -204,7 +204,7 @@ if [ -f "$TLP_CONF" ]; then
 # atomic rename at the end — same pattern as gpu/backlight/touchbar.
 # power was the LAST writer on a PID-predictable
 # temp + check-then-rm (squat window) while gpu/fan/backlight/touchbar all
-# moved to mktemp (atomic O_EXCL, random name) in this wave.
+# temp files here use mktemp (atomic O_EXCL, unpredictable name).
   TLPTMP=$(mktemp "$TLP_CONF.t2c.XXXXXX") || { echo "temp create failed" >&2; exit 4; }
 # defense-in-depth: -P never dereferences a source swapped
 # for a symlink between the guard and this copy.
