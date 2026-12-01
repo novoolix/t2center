@@ -172,7 +172,7 @@ pub fn gather() -> Vec<(&'static str, String, &'static str)> {
         .lines()
         .find(|l| l.contains("VGA") && l.contains("Intel"))
 // keep the full product description ("Navi 14 [Radeon...] [1002:7340]")
-// cutting at the first " [" left only the vendor (/ regression)
+// cutting at the first " [" left only the vendor token
         .map(|l| l.split(": ").nth(1).unwrap_or("").trim().to_string())
         .unwrap_or_else(|| "?".into());
     out.push(("sp-igpu", igpu, "sp-igpu-body"));
@@ -187,7 +187,7 @@ pub fn gather() -> Vec<(&'static str, String, &'static str)> {
         .filter(|l| l.contains("[0300]") || l.contains("VGA") || l.contains("Display controller"))
         .find(|l| l.contains("[1002:"))
 // keep the full product description ("Navi 14 [Radeon...] [1002:7340]")
-// cutting at the first " [" left only the vendor (/ regression)
+// cutting at the first " [" left only the vendor token
         .map(|l| l.split(": ").nth(1).unwrap_or("").trim().to_string())
         .filter(|n| !n.is_empty())
         .unwrap_or_default();
@@ -407,7 +407,7 @@ mod tests {
         ))
         .expect("locales/en.toml readable");
         for (key, _, body) in gather() {
-// substring `contains` s when some
+// substring `contains` over-matches when some
 // value embeds "<key> ="; compare exact key lines instead.
             assert!(
                 en.lines().any(|l| l.trim_start().starts_with(&format!("{key} ="))),
