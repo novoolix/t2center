@@ -1,0 +1,89 @@
+//! Control-daemon end-to-end: client half (src/ctl.rs) against the server
+//! half (src/ctld.rs) over a real unix socket in the target tmpdir, then
+//! the real power helper spawned through the daemon's exec path. QA hooks
+//! are armed here (debug build + master switch) so the socket and the
+//! rollout file never touch system paths during the test.
+use std::os::unix::net::UnixListener;
+
+#[test]
+fn daemon_roundtrip_through_the_whole_chain() {
+    let dir = std::path::Path::new(env!("CARGO_TARGET_TMPDIR")).join("ctl-e2e");
+    std::fs::create_dir_all(&dir).unwrap();
+    let sock = dir.join("ctl.sock");
+    // a socket left by a crashed earlier test run would EADDRINUSE the bind
+    let _ = std::fs::remove_file(&sock);
+    let rollout = dir.join("rollout");
+    // master switch plus the two dev hooks: socket path and rollout path
+    std::env::set_var("T2CENTER_QA_ENABLE", "1");
+    std::env::set_var("T2CENTER_TEST_SOCKET", &sock);
+    std::env::set_var("T2CENTER_TEST_ROLLOUT", &rollout);
+
+    // phase A: rollout file absent -> routing OFF, pkexec route kept
+    let _ = std::fs::remove_file(&rollout);
+    assert!(t2center::ctl::try_daemon("t2center-power-apply.sh", &["status"]).is_none());
+
+    // server: one thread accepting connections until the binary exits
+    let listener = UnixListener::bind(&sock).unwrap();
+    std::thread::spawn(move || {
+        for stream in listener.incoming().flatten() {
+            t2center::ctld::handle_conn(stream);
+        }
+    });
+
+    // phase B: power listed -> routed through the daemon.
+    // `status` is read-only: safe for any user, answers live kernel values.
+    std::fs::write(&rollout, "power\n").unwrap();
+    let res = t2center::ctl::try_daemon("t2center-power-apply.sh", &["status"])
+        .expect("daemon answer expected once listed");
+    assert!(res.ok, "power status failed: {}", res.stderr);
+    assert!(res.stdout.contains("no_turbo="), "stdout: {}", res.stdout);
+    assert!(res.stdout.contains("max_perf_pct="), "stdout: {}", res.stdout);
+
+    // fan is NOT in the rollout file -> never reaches the daemon
+    assert!(t2center::ctl::try_daemon("t2center-fan-apply.sh", &["status"]).is_none());
+
+    // wire-level refusals (bypassing the routing gate on purpose)
+    let bad = t2center::ctl::request(
+        &t2center::ctl::CtlReq { cmd: "setup".into(), args: vec![] },
+        std::time::Duration::from_secs(5),
+    )
+    .unwrap();
+    assert!(!bad.ok && bad.stderr.contains("unknown command"));
+
+    let rej = t2center::ctl::request(
+        &t2center::ctl::CtlReq {
+            cmd: "fan".into(),
+            args: vec!["set".into(), "70".into(), "-1".into()],
+        },
+        std::time::Duration::from_secs(5),
+    )
+    .unwrap();
+    assert!(!rej.ok && rej.stderr.contains("whitelist"));
+
+    let ping = t2center::ctl::request(
+        &t2center::ctl::CtlReq { cmd: "ping".into(), args: vec![] },
+        std::time::Duration::from_secs(5),
+    )
+    .unwrap();
+    assert!(ping.ok && ping.stdout == "pong");
+}
+
+/// Live-system probe against the INSTALLED daemon and the default socket.
+/// Only meaningful after the control daemon is deployed; run explicitly
+/// with: cargo test --test live_probe -- --ignored
+#[test]
+#[ignore]
+fn live_daemon_answers_power_status() {
+    let res = t2center::ctl::request(
+        &t2center::ctl::CtlReq { cmd: "ping".into(), args: vec![] },
+        std::time::Duration::from_secs(5),
+    )
+    .expect("installed daemon unreachable");
+    assert!(res.ok && res.stdout == "pong");
+    let st = t2center::ctl::request(
+        &t2center::ctl::CtlReq { cmd: "power".into(), args: vec!["status".into()] },
+        std::time::Duration::from_secs(30),
+    )
+    .expect("power status transport failed");
+    assert!(st.ok && st.stdout.contains("no_turbo="), "stderr: {}", st.stderr);
+}

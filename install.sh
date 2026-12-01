@@ -12,8 +12,10 @@ cd "$(dirname "$0")"
 BIN=target/release/t2center
 [ -x "$BIN" ] || { echo "build first: cargo build --release" >&2; exit 1; }
 BLD="$(dirname "$BIN")/backlightd"
+CTL="$(dirname "$BIN")/t2centerd"
 # validate before ANY filesystem write: no unit without its binary
 [ -x "$BLD" ] || { echo "FATAL: $BLD not built or not executable — refusing to install the daemon unit" >&2; exit 1; }
+[ -x "$CTL" ] || { echo "FATAL: $CTL not built or not executable — refusing to install the control daemon unit" >&2; exit 1; }
 # a leftover release binary older than the sources would be
 # installed and started as root. Refuse when any input is newer than either.
 # helpers/ + factory/ ship verbatim (never compiled) — their
@@ -32,6 +34,7 @@ BLD="$(dirname "$BIN")/backlightd"
 # Per-binary input sets + full listing. App embeds styles.css/VERSION; the
 # daemon (src/bin/backlightd.rs) shares build.rs/Cargo but not those two.
 STALE=$( { find src build.rs Cargo.toml Cargo.lock -type f -newer "$BLD" -print 2>/dev/null;
+           find src build.rs Cargo.toml Cargo.lock -type f -newer "$CTL" -print 2>/dev/null;
            find src build.rs assets/styles.css VERSION Cargo.toml Cargo.lock -type f -newer "$BIN" -print 2>/dev/null; } | sort -u | tr "\n" " ")
 [ -z "$STALE" ] || {
 # the gate is CORRECT installing a
@@ -99,6 +102,8 @@ fi
 DAEMON_STATE=up
 install -Dm 644 helpers/t2center-backlightd.service /etc/systemd/system/t2center-backlightd.service
 install -Dm 755 "$BLD" /usr/local/bin/t2center-backlightd
+install -Dm 644 helpers/t2centerd.service /etc/systemd/system/t2centerd.service
+install -Dm 755 "$CTL" /usr/local/bin/t2centerd
 # install.sh:40: a failed reload on an invalid unit used to pass
 # silently while every later is-active read speaks for the STALE unit.
 systemctl daemon-reload || echo "warning: systemctl daemon-reload failed — unit may be stale" >&2
@@ -361,7 +366,39 @@ for svg in assets/hicolor/scalable/actions/*.svg; do
     install -Dm 644 "$svg" "/usr/share/icons/hicolor/scalable/actions/$(basename "$svg")"
 done
 
+# --- privileged control daemon -------------------------------------------------
+# the control daemon needs no profile and no opt-in marker: it idles on a
+# socket and only acts when the GUI asks. Enabling it is always safe; an
+# operator who masked it explicitly stays respected (mask re-armed below).
+CTL_MASKED=0
+if [ -L /etc/systemd/system/t2centerd.service ] && \
+   [ "$(readlink /etc/systemd/system/t2centerd.service)" = /dev/null ]; then
+  CTL_MASKED=1
+fi
+CTL_STATE=up
+if [ "$CTL_MASKED" = 1 ]; then
+# same discipline as the backlightd opt-out: an explicit mask survives
+# reinstalls — re-arm it (install -Dm unlinked it) and keep it masked.
+  ln -sf /dev/null /etc/systemd/system/t2centerd.service
+  CTL_STATE=masked
+else
+  systemctl enable t2centerd >/dev/null 2>&1 || { CTL_STATE=down; echo "warning: systemctl enable t2centerd failed" >&2; }
+  systemctl reset-failed t2centerd 2>/dev/null || true
+  systemctl restart t2centerd 2>/dev/null || { CTL_STATE=down; echo "warning: t2centerd start failed — apply verbs fall back to polkit prompts" >&2; }
+fi
+# rollout marker: the GUI routes a helper's verbs to the daemon only while
+# both the daemon is proven running AND the verb is listed here. One file,
+# one line per migrated verb — P0 ships power only.
+if [ "$CTL_STATE" = up ]; then
+  install -Dm 644 helpers/t2centerd-rollout /etc/t2center/daemon-rollout
+else
+# masked or failed to start: a stale marker would keep the GUI probing a
+# dead socket on every click (instant refusal + log noise) — withdraw it
+# so all verbs take the proven pkexec route until the daemon is healthy.
+  rm -f /etc/t2center/daemon-rollout
+fi
+
 update-desktop-database /usr/share/applications 2>/dev/null || true
 gtk-update-icon-cache -q /usr/share/icons/hicolor 2>/dev/null || true
 # honorable: the counter lied — six helpers are installed.
-echo "INSTALLED bin=/usr/local/bin/t2center helpers=6 daemon=$DAEMON_STATE service=1 policy=1 desktop=1 icon=1 actions=custom"
+echo "INSTALLED bin=/usr/local/bin/t2center helpers=6 daemon=$DAEMON_STATE ctld=$CTL_STATE service=2 policy=1 desktop=1 icon=1 actions=custom"
