@@ -55,8 +55,15 @@ dirs_root_owned() {
 # rename. First-touch semantics: the undo reaches the state that predates
 # our writes - same contract as the backup itself.
 tb_rollback() {
-  if [ ! -f "$CONF.t2center-bak" ] || [ -L "$CONF.t2center-bak" ]; then
-    echo "rollback skipped (no usable $CONF.t2center-bak) - new config stays installed" >&2
+  # of rollback: a LATER apply
+  # failed restart used to restore the PRISTINE first-touch copy — silently
+  # destroying every layout the user built since first contact. Both verbs
+  # now snapshot the pre-apply config; prefer that, keep first-touch only as
+  # the fallback for the very first apply.
+  RB_SRC="$CONF.t2center-rollback-bak"
+  [ -f "$RB_SRC" ] || RB_SRC="$CONF.t2center-bak"
+  if [ ! -f "$RB_SRC" ] || [ -L "$RB_SRC" ]; then
+    echo "rollback skipped (no usable $RB_SRC) - new config stays installed" >&2
     return 1
   fi
   RB=$(mktemp "$CONF.t2c.rollback.XXXXXX") || { echo "rollback: temp create failed - new config stays installed" >&2; return 1; }
@@ -70,14 +77,14 @@ if len(data) > 262144: sys.exit(4)
 os.close(fd)
 with os.fdopen(os.open(dst, os.O_WRONLY | os.O_TRUNC | os.O_NOFOLLOW), 'wb') as f:
     f.write(data)
-" "$CONF.t2center-bak" "$RB"; then
+" "$RB_SRC" "$RB"; then
     rm -f "$RB"
     echo "rollback refused (backup unreadable/symlinked) - new config stays installed" >&2
     return 1
   fi
   if chmod 644 "$RB" && mv -f "$RB" "$CONF"; then
     systemctl restart tiny-dfr >/dev/null 2>&1 || true
-    echo "rollback: previous config restored from $CONF.t2center-bak (first-touch)" >&2
+    echo "rollback: previous config restored from $RB_SRC" >&2
     return 0
   fi
   rm -f "$RB"
@@ -315,11 +322,14 @@ TOMCHK
     # fan/gpu/power refuse a symlink at the backup
     # name before the first-touch copy class - [ ! -f ] follows
     # links AND cp writes THROUGH a planted target). touchbar had neither.
+    # of the guards: TOMCHK already created
+    # $CONF.$$.t2center.tmp by here — these exits left that root-owned temp
+    # orphaned in /etc/tiny-dfr (the flock path cleans up; symmetry now).
     if [ -L "$CONF.t2center-bak" ]; then
-        echo "REFUSED: $CONF.t2center-bak is a symlink - remove it before applying" >&2; exit 4
+        echo "REFUSED: $CONF.t2center-bak is a symlink - remove it before applying" >&2; rm -f "$CONF.$$.t2center.tmp"; exit 4
     fi
     if [ -L "$CONF.t2center-daemon-bak" ]; then
-        echo "REFUSED: $CONF.t2center-daemon-bak is a symlink - remove it before applying" >&2; exit 4
+        echo "REFUSED: $CONF.t2center-daemon-bak is a symlink - remove it before applying" >&2; rm -f "$CONF.$$.t2center.tmp"; exit 4
     fi
     if [ -f "$CONF" ] && [ ! -f "$CONF.t2center-bak" ]; then
         if [ -f "$CONF.t2center-daemon-bak" ]; then
@@ -327,6 +337,11 @@ TOMCHK
         else
             cp "$CONF" "$CONF.t2center-bak"
         fi
+    fi
+    # rolling pre-apply snapshot this verb's undo point
+    # first-touch backup below stays the explicit-undo anchor untouched).
+    if [ -f "$CONF" ] && [ ! -L "$CONF" ]; then
+        cp "$CONF" "$CONF.t2center-rollback-bak" 2>/dev/null && chmod 644 "$CONF.t2center-rollback-bak" || true
     fi
     chmod 644 "$TTMP" && mv -f "$TTMP" "$CONF" || { rm -f "$TTMP"; echo "install failed" >&2; exit 1; }
     # never report success when the restart failed — the config
@@ -363,11 +378,14 @@ TOMCHK
     # fan/gpu/power refuse a symlink at the backup
     # name before the first-touch copy class - [ ! -f ] follows
     # links AND cp writes THROUGH a planted target). touchbar had neither.
+    # of the guards: TOMCHK already created
+    # $CONF.$$.t2center.tmp by here — these exits left that root-owned temp
+    # orphaned in /etc/tiny-dfr (the flock path cleans up; symmetry now).
     if [ -L "$CONF.t2center-bak" ]; then
-        echo "REFUSED: $CONF.t2center-bak is a symlink - remove it before applying" >&2; exit 4
+        echo "REFUSED: $CONF.t2center-bak is a symlink - remove it before applying" >&2; rm -f "$CONF.$$.t2center.tmp"; exit 4
     fi
     if [ -L "$CONF.t2center-daemon-bak" ]; then
-        echo "REFUSED: $CONF.t2center-daemon-bak is a symlink - remove it before applying" >&2; exit 4
+        echo "REFUSED: $CONF.t2center-daemon-bak is a symlink - remove it before applying" >&2; rm -f "$CONF.$$.t2center.tmp"; exit 4
     fi
     if [ -f "$CONF" ] && [ ! -f "$CONF.t2center-bak" ]; then
         if [ -f "$CONF.t2center-daemon-bak" ]; then
@@ -504,6 +522,10 @@ with os.fdopen(fd, "wb") as f:
 FACTCHK
     # os.open mode is umask-clamped (pkexec root shell can run 0077)
     # — make the 0644 design explicit like `set` does.
+    # same rolling snapshot before `reset` overwrites the live layout.
+    if [ -f "$CONF" ] && [ ! -L "$CONF" ]; then
+        cp "$CONF" "$CONF.t2center-rollback-bak" 2>/dev/null && chmod 644 "$CONF.t2center-rollback-bak" || true
+    fi
     chmod 644 "$CONF.$$.t2center.tmp" && mv -f "$CONF.$$.t2center.tmp" "$CONF" || { rm -f "$CONF.$$.t2center.tmp"; echo "reject: factory install failed" >&2; exit 1; }
     # reset was the last success-lying path under pkexec
     # same rollback as `set` when the restart dies.

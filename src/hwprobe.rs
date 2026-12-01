@@ -335,7 +335,12 @@ fn detect() -> Hw {
         // DMI fact: every 2016+ MacBook Pro/Air ships an ambient sensor.
         (Feature::AlsSensor, als_present() || dmi_macbookpro_2016_plus(&product)),
         (Feature::Dgpu, dgpu_present()),
-        (Feature::Fans, fan_count() > 0),
+        // Fans was the ONLY pure runtime probe left
+        // list — an autostart before the SMC hwmon registers fan*_input
+        // cached false in the OnceLock for the whole session and hid the
+        // fan page with no re-probe. Every T2 model we support ships fans:
+        // OR the DMI fact like every sibling feature does.
+        (Feature::Fans, fan_count() > 0 || t2_model(&product)),
         // 8104 is a generic T2/SEP USB device
         // an unconditional OR let a T2 Mac mini exposing it regain a
         // phantom Touch ID, exactly the bug touchid_model fixed. Known

@@ -509,7 +509,16 @@ impl InputWatcher {
             self.paths = candidate_paths();
             self.last_scan = std::time::Instant::now();
         }
-        self.fds.retain(|(p, _)| self.paths.iter().any(|q| q == p));
+        // ): a transient empty udev window (device
+        // re-enumeration) made candidate_paths() return nothing for one scan
+        // and retain closed EVERY open keyboard fd; open failures leave no fd
+        // entry, so the next non-empty scan could not resurrect them via the
+        // push path either — idle detection silently died until the manual
+        // 30 s re-init. Keep fds through an EMPTY scan; they are dropped by
+        // the next non-empty scan that genuinely lacks the device.
+        if !self.paths.is_empty() {
+            self.fds.retain(|(p, _)| self.paths.iter().any(|q| q == p));
+        }
         for p in &self.paths {
             if !self.fds.iter().any(|(q, _)| q == p) {
                 if let Some(fd) = open_evdev(p.to_str().unwrap_or("")) {
@@ -584,7 +593,22 @@ fn write_sys(path: &str, val: &str) {
 }
 
 fn read_sys(path: &str) -> Option<i64> {
-    std::fs::read_to_string(path).ok()?.trim().parse().ok()
+    // in HEAD: read_sys was the only root
+    // read path left on plain fs::read_to_string while every other read in
+    // this file uses O_NOFOLLOW (read_config_text, sysfs writers' readback).
+    // sysfs itself is not user-writable, so this is defence-in-depth for the
+    // file-wide invariant, not an exploitable hole. Small take-cap: sysfs
+    // scalars are tiny; the cap doubles as a read-bound (same "validated
+    // bytes" discipline as read_config_text).
+    use std::os::unix::fs::OpenOptionsExt;
+    let f = std::fs::OpenOptions::new()
+        .read(true)
+        .custom_flags(libc::O_NOFOLLOW)
+        .open(path)
+        .ok()?;
+    let mut s = String::new();
+    std::io::Read::read_to_string(&mut std::io::Read::take(&f, 64), &mut s).ok()?;
+    s.trim().parse().ok()
 }
 
 /// hardcoded to macsmc-ac and failed OPEN
@@ -874,8 +898,12 @@ fn set_gmux(v: i64) -> (i64, bool) {
     (read_sys(GMUX_PATH).unwrap_or(x), false)
 }
 
-fn display_tick(prof: &Profile, scale: f64, dc: &mut DisplayCtl) {
+fn display_tick(prof: &Profile, scale: f64, dc: &mut DisplayCtl, kbd_ramped: bool) {
     if !prof.als_display {
+        return;
+    }
+    // one state-carrying ramp per 100 ms tick (see set_kbd_led)
+    if kbd_ramped {
         return;
     }
     if !std::path::Path::new(GMUX_PATH).exists() {
@@ -999,10 +1027,22 @@ fn tb_max_cached() -> i64 {
 // one stateful write bypassing this backoff (wedged node = unverified
 // write per keystroke). Wake now consults AND arms it after a failed
 // readback.
+// display (DisplayCtl,paused_until) and the touch
+// bar (apply_tb_level reverify) both protect against manual/external writes;
+// the kbd LED had no such guard — an F-key dimmed level was ramped back to
+// profile within ~100 ms. Node reads a value we did NOT last write => manual
+// change: pause profile normalization for 30 s (same shape as the display rule).
+static KBD_LAST_WRITTEN: std::sync::atomic::AtomicU32 = std::sync::atomic::AtomicU32::new(u32::MAX);
+static KBD_EXTERNAL_UNTIL: std::sync::Mutex<Option<std::time::Instant>> = std::sync::Mutex::new(None);
 static KBD_NODE_BACKOFF: std::sync::Mutex<Option<std::time::Instant>> =
     std::sync::Mutex::new(None);
 
-fn set_kbd_led(v: u32) {
+fn set_kbd_led(v: u32) -> bool {
+    // returns true if this call consumed the bounded
+    // write-ramp (up to 20x5 ms of blocking sleep). The caller chain feeds
+    // that into display_tick so the gmux ramp (up to 8x10 ms) yields the
+    // same 100 ms tick — both ramps in one tick starve the evdev poll and
+    // push the documented <=0.2 s key-wake past its budget.
     const P: &str = "/sys/class/leds/:white:kbd_backlight/brightness";
     // consult the armed backoff BEFORE branching. A node
     // READABLE but write-gated cleared the backoff at the top of the
@@ -1011,15 +1051,33 @@ fn set_kbd_led(v: u32) {
     // Armed = no writes on ANY path for 10 s.
     if let Some(t) = *KBD_NODE_BACKOFF.lock().unwrap_or_else(|p| p.into_inner()) {
         if t.elapsed() < std::time::Duration::from_secs(10) {
-            return;
+            return false;
         }
     }
     if let Some(cur) = read_sys(P) {
         let cur = cur as u32;
+        // external-write detection u32,MAX = we never
+        // wrote, no baseline to compare against yet).
+        {
+            let mut ext = KBD_EXTERNAL_UNTIL.lock().unwrap_or_else(|p| p.into_inner());
+            let last = KBD_LAST_WRITTEN.load(std::sync::atomic::Ordering::Relaxed);
+            if last != u32::MAX && last != cur {
+                *ext = Some(std::time::Instant::now());
+                KBD_LAST_WRITTEN.store(cur, std::sync::atomic::Ordering::Relaxed);
+                return false;
+            }
+            if let Some(u) = *ext {
+                if u.elapsed() < std::time::Duration::from_secs(30) {
+                    return false;
+                }
+                *ext = None;
+            }
+        }
         if cur == v {
             // healthy node already at target: an expired backoff is done
             *KBD_NODE_BACKOFF.lock().unwrap_or_else(|p| p.into_inner()) = None;
-            return;
+            KBD_LAST_WRITTEN.store(cur, std::sync::atomic::Ordering::Relaxed);
+            return false;
         }
         // ramp gently (max ~0.3 s) so changes are not a hard flicker;
         // bounded: a wedged/locked LED must not spin the loop
@@ -1062,7 +1120,14 @@ fn set_kbd_led(v: u32) {
                 *KBD_NODE_BACKOFF.lock().unwrap_or_else(|p| p.into_inner()) = Some(std::time::Instant::now());
             }
         }
+        // remember what we last commanded x on a wedged
+        // ramp, v otherwise) so the NEXT tick can tell our value from a
+        // manual F-key write.
+        KBD_LAST_WRITTEN.store(if wedged { x } else { v }, std::sync::atomic::Ordering::Relaxed);
+        steps > 0
     } else {
+        // unreadable node: no baseline for external-write detection
+        KBD_LAST_WRITTEN.store(u32::MAX, std::sync::atomic::Ordering::Relaxed);
         let mut back = KBD_NODE_BACKOFF.lock().unwrap_or_else(|p| p.into_inner());
         match *back {
             Some(t) if t.elapsed() < std::time::Duration::from_secs(10) => {}
@@ -1072,6 +1137,7 @@ fn set_kbd_led(v: u32) {
                 *back = Some(std::time::Instant::now());
             }
         }
+        false
     }
 }
 
@@ -1160,9 +1226,9 @@ fn set_tb_idle(dim_after: u64, last: &mut (u64, bool), skip_until: &mut Option<s
     }
 }
 
-fn set_kbd_idle(prof: &Profile, scale: f64, phase: u8, screen_off: bool) {
+fn set_kbd_idle(prof: &Profile, scale: f64, phase: u8, screen_off: bool) -> bool {
     if prof.link_kbd {
-        set_kbd_led(kbd_level(prof.kbd_max, scale, phase));
+        set_kbd_led(kbd_level(prof.kbd_max, scale, phase))
     } else {
         // UI promises "Aus = Tastaturbeleuchtung bleibt
         // immer an, nur die Touch Bar dimmt" — idle-off must NOT kill the
@@ -1175,7 +1241,7 @@ fn set_kbd_idle(prof: &Profile, scale: f64, phase: u8, screen_off: bool) {
             // ALS scale dimmed it anyway whenever als=true. Fixed level now.
             (prof.kbd_max.min(100) as f64 / 100.0 * kbd_hw_max() as f64) as u32
         };
-        set_kbd_led(lvl);
+        set_kbd_led(lvl)
     }
 }
 
@@ -1757,9 +1823,17 @@ pub fn run() {
                 .filter(|t| t.elapsed().as_secs() > 60)
                 .map(|_| {
                     // guard: a box whose power nodes never
-                    // enumerate must not sit dark forever — log, default AC.
-                    eprintln!("t2center-backlightd: no power_supply node after 60 s, assuming AC");
-                    true
+                    // enumerate must not sit dark forever — log, default.
+                    // default used to be AC, which
+                    // pinned the BRIGHTEST profile forever on a battery machine
+                    // whose node vanished mid-session — the exact error class
+                    // this file avoids elsewhere ("battery is darker/safer").
+                    // Unknown state now takes the darker battery branch: a dim
+                    // screen is recoverable via the GUI, a permanent full-blast
+                    // drain is not. Still a stored decision no log
+                    // spam) and a late-enumerating node overrides via `ac`.
+                    eprintln!("t2center-backlightd: no power_supply node after 60 s, assuming battery (darker fallback)");
+                    false
                 })
         });
         let Some(ac_flag) = decided else {
@@ -1887,7 +1961,7 @@ pub fn run() {
         // the ALS toggle for the DISPLAY (als_display) must not dim the
         // keyboard: keyboard follows ALS only via prof.als
         let kbd_scale = if prof.als { scale } else { 1.0 };
-        set_kbd_idle(&prof, kbd_scale, phase, screen_off);
+        let kbd_ramped = set_kbd_idle(&prof, kbd_scale, phase, screen_off);
         // screen_off_blanks promises the bar goes dark with the screen; the
         // kernel autodim timeouts are far too slow
         if prof.screen_off_blanks {
@@ -1900,13 +1974,18 @@ pub fn run() {
                     // return to the CONFIGURED bar level
                     // max_brightness flashed 100 % until the next throttled
                     // apply_tb_level tick (up to 60 s)
+                    // prof.tb_max is the tiny-dfr
+                    // 0..255 scale, appletb brightness is ABSOLUTE (max 2
+                    // live) — lvl.min(mx) pinned full blast at any level >0.
+                    // Convert proportionally (ceil keeps a configured low
+                    // level visible), mirroring tiny-dfr's own mapping.
                     let mx = tb_max_cached();
                     let lvl = if prof.als {
                         (255.0 * scale.max(0.2) * (prof.tb_max as f64 / 255.0)) as i64
                     } else {
                         prof.tb_max as i64
                     };
-                    lvl.min(mx).max(0)
+                    (lvl.max(0) as f64 * mx as f64 / 255.0).ceil() as i64
                 };
                 write_sys(
                     "/sys/class/backlight/appletb_backlight/brightness",
@@ -1925,7 +2004,7 @@ pub fn run() {
             };
             write_sys(
                 "/sys/class/backlight/appletb_backlight/brightness",
-                &lvl.min(mx).max(0).to_string(),
+                &((lvl.max(0) as f64 * mx as f64 / 255.0).ceil() as i64).to_string(),
             );
         }
         // trace: the baseline retry runs every 10 s, but
@@ -1943,7 +2022,10 @@ pub fn run() {
         if !(prof.screen_off_blanks && screen_off) {
             apply_tb_level(&prof, scale, &mut last_restart, &mut last_tb, &mut last_tb_reverify, &mut tb_pending, &mut tb_fail_streak);
         }
-        display_tick(&prof, scale, &mut disp);
+        // if the keyboard already burned its bounded ramp
+        // tick, the display ramp holds one tick (100 ms) — invisible for ALS,
+        // and the documented wake latency stops being starved.
+        display_tick(&prof, scale, &mut disp, kbd_ramped);
 
         // event-driven: short tick keeps keyboard wake at <=~0.2 s
         std::thread::sleep(std::time::Duration::from_millis(100));

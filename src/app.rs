@@ -695,8 +695,12 @@ pub fn spawn_setup_check(state: Rc<AppState>) -> bool {
                 // pick the parked late result back up
                 // main thread and repaint. Bounded to the orphan's own cap
                 // (5 min / 2 s = 150 polls) so nothing can leak a timer.
+                // the orphan's cap is exactly 300 s — a dpkg that lands at
+                // the last moment parks its verdict after the poller's 150th
+                // budget tick consumed the deadline. 165 polls (330 s) keep
+                // a 30 s margin so a verdict parked at the cap is still read.
                 let poll_state = st.clone();
-                let mut poll_budget: u32 = 150;
+                let mut poll_budget: u32 = 165;
                 gtk::glib::timeout_add_local(std::time::Duration::from_secs(2), move || {
                     // check got SUPERSEDED must die immediately. It used to
                     // swap-consume parked verdicts and `Continue` on the
@@ -772,12 +776,23 @@ pub fn spawn_setup_check_retry(state: Rc<AppState>) {
         if RETRY_GEN.load(std::sync::atomic::Ordering::SeqCst) != token {
             return gtk::glib::ControlFlow::Break; // superseded: another chain owns the gate
         }
+        // ending ORPHAN clears RETRY_ARMED
+        // while this closure may still tick, so another caller can arm chain
+        // B (bumping RETRY_GEN => this chain retires via the token check and
+        // never releases). But if this chain's own success/exhaustion release
+        // lands while B holds the gate, it clears B's arm and a chain C can
+        // double-arm. Release ONLY while we are still the current generation.
+        let release = |token: u64| {
+            if RETRY_GEN.load(std::sync::atomic::Ordering::SeqCst) == token {
+                RETRY_ARMED.store(false, std::sync::atomic::Ordering::SeqCst);
+            }
+        };
         if spawn_setup_check(state.clone()) {
-            RETRY_ARMED.store(false, std::sync::atomic::Ordering::SeqCst);
+            release(token);
             return gtk::glib::ControlFlow::Break;
         }
         if attempts.get() >= 4 {
-            RETRY_ARMED.store(false, std::sync::atomic::Ordering::SeqCst);
+            release(token);
             return gtk::glib::ControlFlow::Break;
         }
         attempts.set(attempts.get() + 1);
