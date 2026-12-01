@@ -160,9 +160,13 @@ EOF
         cp -a /etc/default/grub /etc/default/grub.t2center-bak
       fi
       GRTMP=$(mktemp /etc/default/grub.t2c.XXXXXX) || { echo "grub temp create failed" >&2; exit 4; }
-      cp -p /etc/default/grub "$GRTMP" || { rm -f "$GRTMP"; echo "grub temp copy failed" >&2; exit 4; }
+      cp -P -p /etc/default/grub "$GRTMP" || { rm -f "$GRTMP"; echo "grub temp copy failed" >&2; exit 4; }
+      # blind chmod 644 would weaken a hardened
+      # (640/600) grub to world-readable. Preserve the source mode.
+      GMODE=$(stat -c '%a' /etc/default/grub 2>/dev/null || echo 644)
+      case "$GMODE" in ''|*[!0-7]*) GMODE=644 ;; esac
       sed -i '/^GRUB_CMDLINE_LINUX_DEFAULT=/ s/"$/ video=eDP-2:d"/' "$GRTMP"
-      chmod 644 "$GRTMP" && mv -f "$GRTMP" /etc/default/grub || { rm -f "$GRTMP"; echo "grub write failed" >&2; exit 4; }
+      chmod "$GMODE" "$GRTMP" && mv -f "$GRTMP" /etc/default/grub || { rm -f "$GRTMP"; echo "grub write failed" >&2; exit 4; }
       # set -e let a failing update-grub abort with NO message
       # after /etc/default/grub was already renamed — config edited, boot
       # loader stale, nobody told. Actionable error instead.

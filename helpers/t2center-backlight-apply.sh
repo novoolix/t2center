@@ -66,6 +66,17 @@ try:
     # last two plain opens on the root config — every other
     # root-side read here uses O_NOFOLLOW; keep the invariant (the
     # O_NOFOLLOW discipline is what makes the root-owned dir load-bearing).
+    # dirs_root_owned is load-bearing for the WRITE
+    # verbs; the daemon read_config_text refuses a foreign-owned or
+    # group/world-writable /etc/t2center — this read path must apply the
+    # same invariant or a planted regular config shows config_ok=1 while
+    # the daemon fails closed on it.
+    try:
+        _pd = os.stat(os.path.dirname(os.path.realpath(sys.argv[1])))
+        if _pd.st_uid != 0 or (_pd.st_mode & 0o022):
+            sys.exit(1)
+    except OSError:
+        sys.exit(1)
     _fd = os.open(sys.argv[1], os.O_RDONLY | os.O_NOFOLLOW | os.O_NONBLOCK)
     if not _stat.S_ISREG(os.fstat(_fd).st_mode):
         sys.exit(1)
@@ -401,6 +412,12 @@ for side in ("ac", "battery"):
             bad(side + "." + k + "=" + str(p.get(k)) + " above " + str(hi))
     if p.get("disp_cap", 100) < 20:
         bad("disp_cap below 20")
+    # UI warns but apply installed it anyway
+    # daemon reads from==to as "no window" (policy). cap>0
+    # dead window is nonsense -> reject at apply. Legacy saved configs stay
+    # readable (config_schema_ok deliberately untouched).
+    if p.get("night_cap", 0) > 0 and p.get("night_from", 0) == p.get("night_to", 0):
+        bad("night_from == night_to with night_cap>0 (dead window)")
 # project invariant is predictable-name -> O_EXCL
 # leftover from a crashed run must be refused-and-replaced, not silently
 # truncated under a reused PID.
@@ -818,7 +835,17 @@ for ln, line in enumerate("\n".join(out).splitlines(), 1):
     # ("100,", "1,") which have no "=" and no bracket — the old gate called
     # them non-key lines and refused a legitimate revert (fail-safe
     # direction, but a false failure on non-factory layouts).
-    if "=" not in st and st[0] not in ("]", "}", '"') and not st[0].isdigit():
+    # of touchbar parity patch: the header
+    # gate above was widened but this key gate was not — "[1,2]," fell
+    # through the header branch and died here anyway. Same accept-set as
+    # the touchbar validators now.
+    # tightening: only exact continuation shapes quoted
+    # (negative) number, balanced "[..]," array, "{..}," inline table).
+    if "=" not in st and st not in ("]", "}") \
+            and not (st[0] in ('"', "'") or st[0].isdigit()
+                     or (st[0] == "-" and len(st) > 1 and st[1].isdigit())
+                     or (st[0] == "[" and st.rstrip(",").endswith("]"))
+                     or (st[0] == "{" and st.rstrip(",").endswith("}"))):
         sys.exit("line %d: not a toml key line: %s" % (ln, st[:40]))
     # parity: the daemon and both touchbar validators count
     # UNESCAPED quotes outside inline comments; this fourth writer (the stop

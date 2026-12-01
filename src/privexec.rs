@@ -30,9 +30,15 @@ fn chain_trusted(dir: &std::path::Path) -> bool {
     }
 }
 
+/// Module-level so run_helper() can re-verify the SAME directory it is
+/// about to pkexec from helper_path checked trust, then
+/// path travelled as a string to a later exec — a swap in between is root
+/// code exec; re-checking shrinks the window from UI-build to microseconds).
+pub const INSTALLED_HELPERS: &str = "/usr/local/lib/t2center/helpers";
+
 /// Where helpers live (installed location; dev fallback to the repo copy).
 pub fn helper_path(name: &str) -> Option<String> {
-    const INSTALLED: &str = "/usr/local/lib/t2center/helpers";
+    const INSTALLED: &str = INSTALLED_HELPERS;
     // dev builds (run from target/) MUST prefer the repo helper: the installed
     // one may predate the feature being tested (e.g. the touchbar restart verb).
     let from_exe = std::env::current_exe()
@@ -151,6 +157,20 @@ pub fn run_helper(name: &str, args: &[&str]) -> PrivResult {
             error: Some(format!("helper not found: {name}")),
         };
     };
+    // trust is re-asserted at exec time
+    // production path (dev/repo paths are user-owned by design — that trust
+    // boundary is the developer's build tree, see helper_path above).
+    if path.starts_with(INSTALLED_HELPERS) {
+        let hp = std::path::Path::new(&path);
+        if !file_trusted(hp) || !chain_trusted(std::path::Path::new(INSTALLED_HELPERS)) {
+            return PrivResult {
+                ok: false,
+                stdout: String::new(),
+                stderr: String::new(),
+                error: Some(format!("refusing untrusted helper at exec time: {path}")),
+            };
+        }
+    }
     let use_sudo = crate::qa_hook("T2CENTER_TEST_SUDO").is_ok();
     // resolve the privilege broker ABSOLUTELY — pkexec/sudo
     // inherit the caller's PATH and this diff hardened every other call site

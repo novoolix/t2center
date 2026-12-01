@@ -642,7 +642,12 @@ pub fn spawn_setup_check(state: Rc<AppState>) -> bool {
                 // time, and is still served — the gate DOES
                 // open again, just only once the old probe is really done.
                 if let Some(rx) = rx_opt.take() {
-                    std::thread::spawn(move || {
+                    // thread,spawn panics when the OS
+                    // refuses a thread; the orphan is the SOLE releaser of
+                    // AUTO_CHECKS, so a failed spawn would keep the
+                    // single-flight gate armed forever with no recovery.
+                    // Builder::spawn returns the error -> release the gate.
+                    if let Err(e) = std::thread::Builder::new().spawn(move || {
                         // bare recv never returns
                         // for a fully wedged worker, so the deadline was
                         // never re-evaluated and the orphan became permanent.
@@ -682,7 +687,10 @@ pub fn spawn_setup_check(state: Rc<AppState>) -> bool {
                         // start; the retry chain picks it up on its next
                         // 45 s tick, or the next rebuild_ui() does.
                         AUTO_CHECKS.store(false, std::sync::atomic::Ordering::SeqCst);
-                    });
+                    }) {
+                        eprintln!("t2center: setup orphan spawn failed: {e}");
+                        AUTO_CHECKS.store(false, std::sync::atomic::Ordering::SeqCst);
+                    }
                 }
                 // pick the parked late result back up
                 // main thread and repaint. Bounded to the orphan's own cap

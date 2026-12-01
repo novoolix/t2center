@@ -92,7 +92,27 @@ EOF
   if ! systemctl restart t2fanrd.service; then
     if [ -f "$CONF.t2center-bak" ] && [ ! -L "$CONF.t2center-bak" ]; then
       # restore source got the same no-symlink guard
-      cp -a "$CONF.t2center-bak" "$CONF"
+      # guard and cp were decoupled — cp -a COPIES a link
+      # planted in between (as a link) onto $CONF. Single O_NOFOLLOW read into
+      # a temp, atomic rename: a swapped link dies with ELOOP, never lands.
+      if ! RTMP=$(mktemp "$CONF.t2c.restore.XXXXXX"); then
+        echo "error: restore temp create failed — config stays as written" >&2
+      elif ! python3 -I -c "
+import os,sys,stat
+src,dst = sys.argv[1], sys.argv[2]
+fd = os.open(src, os.O_RDONLY | os.O_NOFOLLOW)
+if not stat.S_ISREG(os.fstat(fd).st_mode): sys.exit(3)
+data = os.read(fd, 262145)
+if len(data) > 262144: sys.exit(4)
+os.close(fd)
+with os.fdopen(os.open(dst, os.O_WRONLY | os.O_TRUNC | os.O_NOFOLLOW), 'wb') as f:
+    f.write(data)
+" "$CONF.t2center-bak" "$RTMP"; then
+        rm -f "$RTMP"
+        echo "error: restore refused (symlink swapped in at backup name) — config stays as written" >&2
+      else
+        chmod 644 "$RTMP" && mv -f "$RTMP" "$CONF" || rm -f "$RTMP"
+      fi
       systemctl restart t2fanrd.service || true
       # $CONF.t2center-bak is FIRST-TOUCH never
       # refreshed), so this restores the PRISTINE pre-t2center config, not
@@ -120,16 +140,23 @@ case "$CMD" in
     # L ] test then cat re-resolves the path — a symlink
     # planted between test and open still leaks. One open, O_NOFOLLOW
     # (ELOOP = the planted-link refusal, same rc=4 contract as before).
+    # of read: path via argv, never
+    # interpolated into the -c payload. cap parity
+    # set verbs — over-262144 streams nothing, reports honestly on stderr.
     python3 -I -c "
 import os,stat,sys
 try:
-    fd=os.open('$CONF',os.O_RDONLY|os.O_NOFOLLOW)
+    fd=os.open(sys.argv[1],os.O_RDONLY|os.O_NOFOLLOW)
     if not stat.S_ISREG(os.fstat(fd).st_mode): sys.exit(4)
-    with os.fdopen(fd,'rb') as f: sys.stdout.buffer.write(f.read(262145))
+    d=os.read(fd,262145)
+    os.close(fd)
+    if len(d)>262144:
+        print('[config over 262144 bytes — refusing to stream]',file=sys.stderr); sys.exit(5)
+    sys.stdout.buffer.write(d)
 except OSError as e:
-    if e.errno==40: print('[symlink $CONF — fix before reading]',file=sys.stderr); sys.exit(4)
-    print('[missing $CONF]')
-" || exit $?
+    if e.errno==40: print('[symlink %s — fix before reading]' % sys.argv[1],file=sys.stderr); sys.exit(4)
+    print('[missing %s]' % sys.argv[1])
+" "$CONF" || exit $?
     echo "t2fanrd=$(systemctl is-active --quiet t2fanrd && echo active || echo inactive)"
     exit 0
     ;;
