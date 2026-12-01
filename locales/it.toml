@@ -613,3 +613,4 @@ hw-feat-trackpad = "Trackpad Force Touch"
 
 sp-tested-env = "Ambiente testato"
 lig-config-corrupt = "Il profilo salvato è corrotto e illeggibile. L'applicazione lo sovrascriverà con i valori sottostanti."
+lig-config-untestable = "Impossibile verificare il profilo salvato (python3 mancante o illeggibile). Nessun difetto dimostrato."

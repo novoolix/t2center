@@ -613,3 +613,4 @@ hw-feat-trackpad = "Trackpad Force Touch"
 
 sp-tested-env = "Ambiente testado"
 lig-config-corrupt = "O perfil salvo está corrompido e não pode ser lido. Aplicar o substituirá pelos valores abaixo."
+lig-config-untestable = "Não foi possível verificar o perfil salvo (python3 ausente ou ilegível). Nada foi comprovado como inválido."

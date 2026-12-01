@@ -102,8 +102,25 @@ impl AppConfig {
 // 0-byte bak file behind on src-open failure — the
 // park-slot twin already drop+remove_file'd; burned a
 // rotation name with an empty forensic file.
-                        let src = match std::fs::File::open(&p) {
-                            Ok(f) => f,
+// forensic copy open src: plain File::open BLOCKED forever on a
+// FIFO at p (no writer) and FOLLOWED a symlink planted between the
+// earlier symlink_metadata guard and this open - the exact blocking
+// the regular-file gate above exists to prevent, reintroduced on the
+// rename-failure branch. O_NOFOLLOW refuses links at open time,
+// O_NONBLOCK makes a FIFO open return immediately; both close the
+// check-then-act window because the decision IS the open.
+                        let src = match std::fs::OpenOptions::new()
+                            .read(true)
+                            .custom_flags(libc::O_NOFOLLOW | libc::O_NONBLOCK)
+                            .open(&p)
+                        {
+                            Ok(f) if f.metadata().map(|m| m.is_file()).unwrap_or(false) => f,
+                            Ok(_) => {
+                                drop(dst);
+                                let _ = std::fs::remove_file(&bak);
+                                eprintln!("t2center: forensic copy refused non-regular source {}", p.display());
+                                break;
+                            }
                             Err(e) => {
                                 drop(dst);
                                 let _ = std::fs::remove_file(&bak);

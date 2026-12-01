@@ -613,3 +613,4 @@ hw-feat-trackpad = "Force Touch trackpad"
 
 sp-tested-env = "Geteste omgeving"
 lig-config-corrupt = "Het opgeslagen profiel is beschadigd en onleesbaar. Toepassen overschrijft het met de onderstaande waarden."
+lig-config-untestable = "Opgeslagen profiel kan niet worden gecontroleerd (python3 ontbreekt of onleesbaar). Er is niets fout bewezen."

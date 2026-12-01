@@ -613,3 +613,4 @@ hw-feat-trackpad = "Trackpad Force Touch"
 
 sp-tested-env = "Environnement testé"
 lig-config-corrupt = "Le profil enregistré est corrompu et illisible. Appliquer le remplacera par les valeurs ci-dessous."
+lig-config-untestable = "Le profil enregistré n'a pas pu être vérifié (python3 manquant ou illisible). Rien n'a été jugé invalide."

@@ -117,12 +117,20 @@ EOF
     ;;
   on)
     dirs_root_owned || exit 3
-# grub mitigation FIRST: every grub failure exits 4, so it runs while the
-# blacklist is untouched a refusal stays a clean no-op instead of an
-# un-blacklisted card without the phantom-connector mitigation.
-# the guard must precede the grep: grep followed a planted link and
-# only refused the WRITE, so a symlinked grub was read for the decision.
+# EVERY refusal check of BOTH mutations runs before the FIRST mutation.
+# A refusal at any point now leaves the system exactly as it was:
+# no grub rewrite, no bootloader regeneration, no blacklist touch.
     [ ! -L /etc/default/grub ] || { echo "REFUSED: /etc/default/grub is a symlink" >&2; exit 4; }
+    if [ -f "$BL" ]; then
+      [ ! -L "$BL" ] || { echo "REFUSED: $BL is a symlink" >&2; exit 4; }
+      [ ! -L "$BL.t2center-bak" ] || { echo "REFUSED: $BL.t2center-bak is a symlink — remove it before applying" >&2; exit 4; }
+    fi
+    [ ! -L /etc/default/grub.t2center-bak ] || { echo "REFUSED: /etc/default/grub.t2center-bak is a symlink" >&2; exit 4; }
+# grub mitigation FIRST among the MUTATIONS: with the blacklist guards
+# hoisted above, every grub failure still exits 4 while the blacklist
+# is untouched — and now no grub work happens if the blacklist state
+# would be refused at all (the old order committed grub, then refused
+# on the symlinked blacklist = half-applied 'on').
 # Phantom connector guard: after the gmux routes eDP to Intel, amdgpu
 # still reports a connected eDP-2 with no EDID (commit-fail spam).
     if ! grep -q 'video=eDP-2:d' /etc/default/grub; then
@@ -151,6 +159,13 @@ EOF
       GMODE=$(stat -c '%a' /etc/default/grub 2>/dev/null || echo 644)
       case "$GMODE" in ''|*[!0-7]*) GMODE=644 ;; esac
       sed -i '/^GRUB_CMDLINE_LINUX_DEFAULT=/ s/"$/ video=eDP-2:d"/' "$GRTMP"
+# a sed with no match exits 0: if the GRUB_CMDLINE_LINUX_DEFAULT line
+# is missing or does not end in a quote, the mitigation was NEVER
+# written yet the verb reported APPLIED and un-blacklisted the card
+# (the exact phantom-connector commit-fail the mitigation exists for).
+# Verify the mitigation is actually IN the staged file before
+# committing it and before update-grub.
+      grep -q 'video=eDP-2:d' "$GRTMP" || { rm -f "$GRTMP"; echo "error: GRUB_CMDLINE_LINUX_DEFAULT line missing or unquoted in /etc/default/grub — refusing to un-blacklist without the mitigation" >&2; exit 4; }
       chmod "$GMODE" "$GRTMP" && mv -f "$GRTMP" /etc/default/grub || { rm -f "$GRTMP"; echo "grub write failed" >&2; exit 4; }
 # set -e let a failing update-grub abort with NO message
 # after /etc/default/grub was already renamed — config edited, boot

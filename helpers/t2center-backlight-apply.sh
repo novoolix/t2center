@@ -138,8 +138,12 @@ try:
 # could READ must not trigger the permanent disable+opt-out that only a
 # proven schema defect earns.
     cfg=json.loads(raw)
-except OSError:
-    sys.exit(2)
+except OSError as _e:
+# ELOOP (O_NOFOLLOW refusal at the config itself) is PROVEN tampering
+# with a file at the config path — same class as a schema defect, not
+# transient IO. It must keep the fail-closed repair response (disable +
+# opt-out marker); only EACCES/ENOENT/IO stay exit 2 (untestable).
+    sys.exit(1 if _e.errno==40 else 2)
 except Exception:
     sys.exit(1)
 if not isinstance(cfg,dict):
@@ -278,10 +282,18 @@ case "${1:-}" in
 # boot wait-loop while the unit stays "active" — the GUI showed a healthy
 # switch for a daemon doing NOTHING. Surface the schema verdict; the
 # lighting page turns it into a visible warning + Repair hint.
-    if [ -f "$CONF" ] && config_schema_ok "$CONF" >/dev/null 2>&1; then
+    if [ ! -f "$CONF" ]; then
+      : # absent -> config_ok=0 below is the legit bootstrap state; GUI excludes it via config_absent
+    elif { config_schema_ok "$CONF" 2>/dev/null; SC=$?; }; [ "$SC" = 0 ]; then
       echo "config_ok=1"
     else
       echo "config_ok=0"
+# python3 missing (127) or an untestable file (2) must not read as
+# "proven schema defect": same fail-closed pill, but the GUI shows the
+# honest cause instead of accusing the profile of corruption.
+      if [ "$SC" = 2 ] || [ "$SC" = 127 ]; then
+        echo "config_untestable=1"
+      fi
     fi
 # do not hardcode iio:device0 — hwprobe finds the ALS
 # attribute; mirror that here so non-device0 models show real values
@@ -313,6 +325,17 @@ case "${1:-}" in
     if [ -L "$CONF" ]; then
       echo "config_symlink=1"
     elif [ -f "$CONF" ]; then
+# python3 ABSENT is not unreadable: without the fd-reading validator we
+# cannot examine the file at all. The old bare `|| echo
+# config_unreadable=1` then emitted config_present=1 AND
+# config_unreadable=1 together — the GUI read that as a corrupt profile
+# for a file it never examined. Untestable gets its own marker; the GUI
+# must treat it as neither healthy nor proven-corrupt (Apply stays
+# blocked, Repair does not disable).
+      echo "config_present=1"
+      if ! command -v python3 >/dev/null 2>&1; then
+        echo "config_untestable=1"
+      else
 # bound the dump — sysfs nodes cap themselves, $CONF is
 # the only unbounded file in this verb; never stream an oversized
 # root-owned file into the GUI.
@@ -348,6 +371,7 @@ except Exception:
 print("---config---")
 sys.stdout.write(raw.decode("utf-8","replace"))
 ' || echo "config_unreadable=1"
+      fi
     else
       echo "config_absent=1"
     fi
@@ -497,8 +521,13 @@ flags = os.O_WRONLY | os.O_CREAT | os.O_EXCL | os.O_NOFOLLOW
 try:
     fd = os.open(tmp, flags, 0o600)
 except FileExistsError:
-    os.unlink(tmp)
-    fd = os.open(tmp, flags, 0o600)
+# the old unlink+reopen was the TOCTOU this gate is supposed to close:
+# a local attacker who guesses the PID-based name can re-plant a
+# symlink between the unlink and the reopen (then ELOOP, or a write
+# through whatever they plant in the window). The name is PID-unique,
+# so EEXIST means race or attack - refuse loudly, never unlink what we
+# did not create (crashed runs leave a DIFFERENT PID name behind).
+    sys.exit("refusing: staged temp already exists (planted or stale): " + tmp)
 with os.fdopen(fd, "wb") as f:
     f.write(data)
 JSONCHK
@@ -546,7 +575,19 @@ JSONCHK
 # Config::default and silently rewrites tiny-dfr + kernel dim params
 # an unattended "Start" must not do that; use the Beleuchtung page
     [ -f "$CONF" ] || { echo "reject: no saved profile ($CONF missing) — use the Beleuchtung page first" >&2; exit 2; }
-    config_schema_ok "$CONF" || { echo "reject: saved profile fails schema check ($CONF edited by hand?) — apply a valid profile in the Beleuchtung page" >&2; exit 2; }
+    if [ -L "$CONF" ]; then
+# an ELOOP at the config path is proven tampering (schema-class defect
+# per config_schema_ok's own errno split) — refuse with exit 2 like an
+# invalid profile, not an IO excuse.
+      echo "reject: $CONF is a symlink — config tampered?" >&2; exit 2
+    elif { config_schema_ok "$CONF" 2>/dev/null; SC=$?; }; [ "$SC" != 0 ]; then
+      if [ "$SC" = 2 ] || [ "$SC" = 127 ]; then
+        echo "reject: saved profile unreadable/untestable ($CONF permissions or IO) — fix access, then retry" >&2
+      else
+        echo "reject: saved profile fails schema check ($CONF edited by hand?) — apply a valid profile in the Beleuchtung page" >&2
+      fi
+      exit 2
+    fi
     systemctl enable "$SVC" >/dev/null 2>&1 || true
 # same persistence readback for the start verb.
     systemctl is-enabled --quiet "$SVC" 2>/dev/null || echo "warning: enable FAILED — start works but autostart after reboot does not (systemctl enable $SVC)" >&2
@@ -571,7 +612,19 @@ JSONCHK
 # dirs make restart die 226/NAMESPACE and Restart=always flap.
     install -d -m 755 /etc/tiny-dfr /etc/t2center
     [ -f "$CONF" ] || { echo "reject: no saved profile ($CONF missing) — use the Beleuchtung page first" >&2; exit 2; }
-    config_schema_ok "$CONF" || { echo "reject: saved profile fails schema check ($CONF edited by hand?) — apply a valid profile in the Beleuchtung page" >&2; exit 2; }
+    if [ -L "$CONF" ]; then
+# an ELOOP at the config path is proven tampering (schema-class defect
+# per config_schema_ok's own errno split) — refuse with exit 2 like an
+# invalid profile, not an IO excuse.
+      echo "reject: $CONF is a symlink — config tampered?" >&2; exit 2
+    elif { config_schema_ok "$CONF" 2>/dev/null; SC=$?; }; [ "$SC" != 0 ]; then
+      if [ "$SC" = 2 ] || [ "$SC" = 127 ]; then
+        echo "reject: saved profile unreadable/untestable ($CONF permissions or IO) — fix access, then retry" >&2
+      else
+        echo "reject: saved profile fails schema check ($CONF edited by hand?) — apply a valid profile in the Beleuchtung page" >&2
+      fi
+      exit 2
+    fi
     systemctl reset-failed "$SVC" >/dev/null 2>&1 || true
 # same class as start — verify, never toast success on a dead unit.
     systemctl restart "$SVC" || { echo "error: service failed to restart (service=$(systemctl is-active $SVC 2>/dev/null))" >&2; exit 7; }
@@ -751,6 +804,13 @@ JSONCHK
         if [ -n "$CURB" ] && [ "$CURB" = 0 ]; then
           CFG_LV=$(profile_level "$NODE" 2>/dev/null)
           if [ -n "$CFG_LV" ]; then
+# every other write in this file refuses a planted link; this shell
+# redirect re-resolved the node at write time. The kernel never links
+# its own class nodes, so -L only fires on tampering - refuse it here
+# rather than write a level through someone else's target.
+            if [ -L "$NODE/brightness" ]; then
+              LED_ERR=1
+            else
             printf '%s' "$CFG_LV" > "$NODE/brightness" 2>/dev/null || LED_ERR=1
 # read-verify is the authority everywhere else in
 # this codebase; a write that "succeeds" but never sticks
@@ -758,6 +818,7 @@ JSONCHK
 # hand-back while the LED stayed dark.
             if [ "$(cat "$NODE/brightness" 2>/dev/null)" != "$CFG_LV" ]; then
               LED_ERR=1
+            fi
             fi
           else
 # this used to cat
@@ -1004,8 +1065,13 @@ flags = os.O_WRONLY | os.O_CREAT | os.O_EXCL | os.O_NOFOLLOW
 try:
     fd = os.open(tmp, flags, 0o600)
 except FileExistsError:
-    os.unlink(tmp)
-    fd = os.open(tmp, flags, 0o600)
+# the old unlink+reopen was the TOCTOU this gate is supposed to close:
+# a local attacker who guesses the PID-based name can re-plant a
+# symlink between the unlink and the reopen (then ELOOP, or a write
+# through whatever they plant in the window). The name is PID-unique,
+# so EEXIST means race or attack - refuse loudly, never unlink what we
+# did not create (crashed runs leave a DIFFERENT PID name behind).
+    sys.exit("refusing: staged temp already exists (planted or stale): " + tmp)
 with os.fdopen(fd, "w", encoding="utf-8") as f:
     f.write("\n".join(out) + "\n")
 # os.replace inherits the TMP mode — 0600 here silently made
