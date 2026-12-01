@@ -70,11 +70,27 @@ install -m 755 helpers/t2center-backlight-apply.sh /usr/local/lib/t2center/helpe
 # arm always swallowed a true first install. Capture the state BEFORE the
 # unit lands: only then do not-found/empty mean "never installed".
 PREV_EN=$(systemctl is-enabled t2center-backlightd 2>/dev/null || true)
+# follow-up (source-): `install -Dm` UNLINKS a masked
+# unit's /dev/null symlink — the operator's explicit opt-out died silently.
+# Detect the mask BEFORE the unit lands, re-arm it right after.
+MASKED_WAS=0
+if [ -L /etc/systemd/system/t2center-backlightd.service ] && \
+   [ "$(readlink /etc/systemd/system/t2center-backlightd.service)" = /dev/null ]; then
+  MASKED_WAS=1
+fi
+# every systemd arm below is non-fatal, yet the script
+# always ended with daemon=1 — a failed enable/start looked like success.
+DAEMON_STATE=up
 install -Dm 644 helpers/t2center-backlightd.service /etc/systemd/system/t2center-backlightd.service
 install -Dm 755 "$BLD" /usr/local/bin/t2center-backlightd
 # install.sh:40: a failed reload on an invalid unit used to pass
 # silently while every later is-active read speaks for the STALE unit.
 systemctl daemon-reload || echo "warning: systemctl daemon-reload failed — unit may be stale" >&2
+if [ "$MASKED_WAS" = 1 ]; then
+  ln -sf /dev/null /etc/systemd/system/t2center-backlightd.service
+  systemctl daemon-reload || true
+  echo "note: t2center-backlightd was masked — mask re-armed (unmask manually to use it)" >&2
+fi
 # new StartLimitBurst cap a flapped unit stays
 # failed across reinstalls — clear the counter so restart below works.
 systemctl reset-failed t2center-backlightd 2>/dev/null || true
@@ -83,13 +99,13 @@ if systemctl is-active --quiet t2center-backlightd 2>/dev/null; then
     # silent failure kept the OLD binary loaded until reboot.
     # no 2>/dev/null here — a systemd error must be visible.
     systemctl restart t2center-backlightd \
-        || echo "warning: t2center-backlightd restart failed — old binary stays loaded until reboot" >&2
+        || { DAEMON_STATE=down; echo "warning: t2center-backlightd restart failed — old binary stays loaded until reboot" >&2; }
 elif systemctl is-enabled --quiet t2center-backlightd 2>/dev/null; then
     # ENABLED unit that was failed/inactive got its counter
     # cleared above but stayed down — reinstall with a fixed binary must
     # bring an enabled service back up, not leave it off until manual start.
     systemctl start t2center-backlightd \
-        || echo "warning: t2center-backlightd start failed after reinstall" >&2
+        || { DAEMON_STATE=down; echo "warning: t2center-backlightd start failed after reinstall" >&2; }
 elif systemctl is-enabled t2center-backlightd 2>/dev/null | grep -qx masked; then
     # MASKED unit is an explicit operator opt-out
     # (stronger than disabled). is-enabled --quiet reports non-zero for it,
@@ -118,7 +134,7 @@ else
     # the Beleuchtung page. The unit file was just installed above, so a
     # failed enable here is a hard fact the operator must see.
     systemctl enable t2center-backlightd \
-        || echo "warning: t2center-backlightd enable failed — enable it manually or apply a profile in the Beleuchtung page" >&2
+        || { DAEMON_STATE=down; echo "warning: t2center-backlightd enable failed — enable it manually or apply a profile in the Beleuchtung page" >&2; }
     # starting on first install WITHOUT a profile put
     # a root daemon into the boot wait-loop forever — one journal line per
     # minute (~525k lines/year) on machines that never use Beleuchtung.
@@ -126,8 +142,9 @@ else
     # the GUI apply verb starts the unit itself the moment one is set.
     if [ -f /etc/t2center/backlight.json ]; then
       systemctl start t2center-backlightd \
-          || echo "warning: t2center-backlightd start after first-install enable failed" >&2
+          || { DAEMON_STATE=down; echo "warning: t2center-backlightd start after first-install enable failed" >&2; }
     else
+      DAEMON_STATE=armed  # enabled, intentionally not started yet
       echo "note: no lighting profile yet — daemon enabled but not started; it starts when you apply one in the Beleuchtung page"
     fi
     fi
@@ -149,4 +166,4 @@ done
 update-desktop-database /usr/share/applications 2>/dev/null || true
 gtk-update-icon-cache -q /usr/share/icons/hicolor 2>/dev/null || true
 # honorable: the counter lied — six helpers are installed.
-echo "INSTALLED bin=/usr/local/bin/t2center helpers=6 daemon=1 service=1 policy=1 desktop=1 icon=1 actions=custom"
+echo "INSTALLED bin=/usr/local/bin/t2center helpers=6 daemon=$DAEMON_STATE service=1 policy=1 desktop=1 icon=1 actions=custom"

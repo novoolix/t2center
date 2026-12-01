@@ -17,6 +17,10 @@ CONF=/etc/tiny-dfr/config.toml
 dirs_root_owned() {
   local d u m
   for d in /etc/tiny-dfr; do
+    # DEAD symlink fails -e so the -L gate
+    # below never saw it — the dir slipped through the invariant. Catch
+    # every symlink BEFORE the existence skip.
+    if [ -L "$d" ]; then echo "reject: $d is a symlink — remove it before applying" >&2; return 1; fi
     [ -e "$d" ] || continue
     # stat -c %u FOLLOWS a symlink reports
     # target owner) and find -perm lstat's the link itself — a symlinked

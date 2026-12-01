@@ -407,8 +407,16 @@ mod tests {
         ))
         .expect("locales/en.toml readable");
         for (key, _, body) in gather() {
-            assert!(en.contains(&format!("{key} =")), "missing en locale key {key}");
-            assert!(en.contains(&format!("{body} =")), "missing en locale body {body}");
+            // substring `contains` s when some
+            // value embeds "<key> ="; compare exact key lines instead.
+            assert!(
+                en.lines().any(|l| l.trim_start().starts_with(&format!("{key} ="))),
+                "missing en locale key {key}"
+            );
+            assert!(
+                en.lines().any(|l| l.trim_start().starts_with(&format!("{body} ="))),
+                "missing en locale body {body}"
+            );
         }
     }
 }

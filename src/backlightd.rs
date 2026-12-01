@@ -268,6 +268,10 @@ fn read_config_text(path: &str) -> Option<String> {
             let md = std::fs::symlink_metadata(dir).ok()?;
             use std::os::unix::fs::MetadataExt;
             if !md.file_type().is_dir() || md.uid() != 0 || (md.mode() & 0o022) != 0 {
+                // silent None made "config dir
+                // rejected" indistinguishable from "no config" — the daemon
+                // sat idle with zero evidence. Say it.
+                eprintln!("t2center-backlightd: config dir {} fails the root-owned/not-writable invariant — config read refused", dir.display());
                 return None;
             }
         }
@@ -1328,7 +1332,11 @@ fn apply_tb_level(
                 // success ends the backoff streak
                 *fail_streak = 0;
             } else {
-                eprintln!("t2center-backlightd: tiny-dfr restart job queued but unit not active — level {} will be retried", pw);
+                // MAIN failure mode job queued
+                // unit dead) and it used to reset nothing — the backoff only
+                // grew on exec failures. Count it too.
+                *fail_streak = fail_streak.saturating_add(1);
+                eprintln!("t2center-backlightd: tiny-dfr restart job queued but unit not active — level {} will be retried (backoff streak {})", pw, *fail_streak);
                 *last_tb = u32::MAX;
             }
         }
@@ -1705,7 +1713,12 @@ pub fn run() {
         if !tb_bak {
             // attempt every tick, not every 10 s — narrows
             // window in which a param write could poison the baseline
-            if tb_try.elapsed().as_millis() >= 500 {
+            // on TB-less T2 machines (mini/Air)
+            // module NEVER appears — the 500 ms retry burned ~6 doomed sysfs
+            // reads per second for the whole session. Absent module -> slow.
+            let tb_mod_present = std::path::Path::new("/sys/module/hid_appletb_kbd").exists();
+            let tb_interval_ms: u128 = if tb_mod_present { 500 } else { 30_000 };
+            if tb_try.elapsed().as_millis() >= tb_interval_ms {
                 capture_tb_baseline();
                 tb_try = std::time::Instant::now();
                 tb_bak = std::path::Path::new("/etc/t2center/tb-kernel.bak").exists();

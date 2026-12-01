@@ -827,7 +827,7 @@ pub fn build(state: &Rc<AppState>) -> gtk::Widget {
             // (world-readable, follows pre-planted symlinks)
             let nanos = std::time::SystemTime::now()
                 .duration_since(std::time::UNIX_EPOCH)
-                .map(|d| d.subsec_nanos())
+                .map(|d| d.as_nanos()) // parity: distinct name per retry attempt
                 .unwrap_or(0);
             let tmp = std::path::Path::new("/tmp")
                 .join(format!("t2center-touchbar-{}-{}.toml", std::process::id(), nanos));

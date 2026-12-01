@@ -468,7 +468,7 @@ fn tmp_path() -> std::path::PathBuf {
     // reclaim under the sticky bit (DoS)
     let nanos = std::time::SystemTime::now()
         .duration_since(std::time::UNIX_EPOCH)
-        .map(|d| d.subsec_nanos())
+        .map(|d| d.as_nanos()) // subsec-only repeated the SAME name inside the retry loop
         .unwrap_or(0);
     std::path::Path::new("/tmp").join(format!(
         "t2center-backlight-{}-{}.json",

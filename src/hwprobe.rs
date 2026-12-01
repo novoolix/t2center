@@ -256,6 +256,12 @@ fn t2_model(product: &str) -> bool {
 /// but NO Touch Bar — an unqualified T2-model gate would hand those machines
 /// a phantom Touch Bar page. Corroboration terms (USB 8302 / appletb LED)
 /// stay on the feature line for everything outside this list.
+/// "T2" != "Touch ID" — Mac mini 8,x has the T2 chip but
+/// no fingerprint sensor at all. Only T2 MacBooks (Pro/Air) ship Touch ID.
+fn touchid_model(product: &str) -> bool {
+    product.starts_with("MacBook") && t2_model(product)
+}
+
 fn tb_model(product: &str) -> bool {
     product.starts_with("MacBookPro")
         && t2_model(product)
@@ -311,7 +317,7 @@ fn detect() -> Hw {
         (Feature::AlsSensor, als_present()),
         (Feature::Dgpu, dgpu_present()),
         (Feature::Fans, fan_count() > 0),
-        (Feature::TouchId, t2_model(&product)
+        (Feature::TouchId, touchid_model(&product)
             || usb.contains(&"8104".to_string())),
         (Feature::BridgeAudio, bridge_audio_present()),
         // same model gate — every MacBook (Pro/Air) has a trackpad
@@ -362,8 +368,13 @@ mod tests {
         assert!(t2_model("MacBookPro16,1")); // the reference machine
         assert!(tb_model("MacBookPro16,1"));
         assert!(t2_model("MacBookAir8,2"));
-        assert!(t2_model("Macmini8,1")); // T2 mini: Touch ID, no Touch Bar
+        assert!(t2_model("Macmini8,1")); // T2 mini: NO Touch ID, NO Touch Bar
         assert!(!tb_model("Macmini8,1"));
+        // mini has no fingerprint sensor — Touch ID is a MacBook fact
+        assert!(touchid_model("MacBookPro16,1"));
+        assert!(touchid_model("MacBookAir8,1"));
+        assert!(!touchid_model("Macmini8,1"));
+        assert!(!touchid_model("MacBookPro13,3"));
         // function-key T2 MBPs: Touch ID yes, Touch Bar no
         assert!(t2_model("MacBookPro15,4"));
         assert!(!tb_model("MacBookPro15,4"));

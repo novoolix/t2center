@@ -16,6 +16,10 @@ ACT="${1:-}"
 dirs_root_owned() {
   local d u m
   for d in /etc/modprobe.d /etc/default; do
+    # DEAD symlink fails -e so the -L gate
+    # below never saw it — the dir slipped through the invariant. Catch
+    # every symlink BEFORE the existence skip.
+    if [ -L "$d" ]; then echo "reject: $d is a symlink — remove it before applying" >&2; return 1; fi
     [ -e "$d" ] || continue
     # stat -c %u FOLLOWS a symlink reports
     # target owner) and find -perm lstat's the link itself — a symlinked
@@ -165,7 +169,10 @@ EOF
       cp -p /etc/default/grub "$GRTMP" || { rm -f "$GRTMP"; echo "grub temp copy failed" >&2; exit 4; }
       sed -i '/^GRUB_CMDLINE_LINUX_DEFAULT=/ s/"$/ video=eDP-2:d"/' "$GRTMP"
       chmod 644 "$GRTMP" && mv -f "$GRTMP" /etc/default/grub || { rm -f "$GRTMP"; echo "grub write failed" >&2; exit 4; }
-      update-grub
+      # set -e let a failing update-grub abort with NO message
+      # after /etc/default/grub was already renamed — config edited, boot
+      # loader stale, nobody told. Actionable error instead.
+      update-grub || { echo "error: update-grub failed — /etc/default/grub written but bootloader NOT regenerated" >&2; exit 4; }
     fi
     ;;
   *)
@@ -174,5 +181,7 @@ EOF
     ;;
 esac
 
-update-initramfs -u
+# same for the trailing initramfs rebuild — a bare set -e abort
+# after the verb succeeded would look like a silent success/failure mix.
+update-initramfs -u || { echo "error: update-initramfs failed (config applied; regenerate manually)" >&2; exit 4; }
 echo "APPLIED $ACT (reboot required)"

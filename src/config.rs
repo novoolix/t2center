@@ -183,7 +183,13 @@ impl AppConfig {
                                     kept = true;
                                     eprintln!("t2center: {reason} config COPIED to {} after rename failed", park.display())
                                 }
-                                Err(e2) => eprintln!("t2center: {reason} config, no free backup slot and park failed: {e} / copy: {e2}"),
+                                Err(e2) => {
+                                    // 0-byte park behind and burned the stamp
+                                    // name — mirror the src-open arm's cleanup.
+                                    eprintln!("t2center: {reason} config, no free backup slot and park failed: {e} / copy: {e2}");
+                                    drop(dst);
+                                    let _ = std::fs::remove_file(&park);
+                                }
                             }
                         }
                     }

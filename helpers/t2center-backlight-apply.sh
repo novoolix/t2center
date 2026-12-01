@@ -23,6 +23,10 @@ dirs_root_owned() {
   # not group/world-writable is the load-bearing invariant.
   local d u m
   for d in /etc/t2center /etc/tiny-dfr; do
+    # DEAD symlink fails -e so the -L gate
+    # below never saw it — the dir slipped through the invariant. Catch
+    # every symlink BEFORE the existence skip.
+    if [ -L "$d" ]; then echo "reject: $d is a symlink — remove it before applying" >&2; return 1; fi
     [ -e "$d" ] || continue
     # stat -c %u FOLLOWS a symlink reports
     # target owner) and find -perm lstat's the link itself — a symlinked
@@ -72,8 +76,8 @@ try:
     if not _stat.S_ISREG(os.fstat(_fd).st_mode):
         sys.exit(1)
     with os.fdopen(_fd, "rb") as _f:
-        raw = _f.read(65537)
-    if len(raw) > 65536:
+        raw = _f.read(262145)
+    if len(raw) > 262144: # parity with daemon CONFIG_MAX_BYTES
         sys.exit(1)
     cfg=json.loads(raw)
 except Exception:
@@ -147,8 +151,8 @@ try:
     if not _stat.S_ISREG(os.fstat(_fd).st_mode):
         sys.exit(1)
     with os.fdopen(_fd, "rb") as _f:
-        raw = _f.read(65537)
-    if len(raw)>65536: sys.exit(1)
+        raw = _f.read(262145)
+    if len(raw)>262144: sys.exit(1)
     cfg=json.loads(raw)
     # pick the profile that was ACTUALLY live
     # source lookup as the daemon (macsmc-ac first, then any online node).
@@ -253,7 +257,7 @@ except OSError:
     # absent/unreadable stays distinguishable from parse failure
     # emit the marker and an empty body, never a bogus size verdict
     print("config_unreadable=1"); sys.exit(0)
-if len(raw)>65536:
+if len(raw)>262144:
     print("config_too_large=%d"%len(raw)); sys.exit(0)
 try:
     json.loads(raw)
@@ -350,7 +354,7 @@ try:
         if not chunk:
             break
         data += chunk
-        if len(data) > 65536:
+        if len(data) > 262144:
             sys.stderr.write("open: source too large\n")
             sys.exit(2)
 finally:

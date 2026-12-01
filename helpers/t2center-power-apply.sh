@@ -13,6 +13,10 @@ TLP_CONF="/etc/tlp.d/99-t2-mac.conf"
 # writes /etc/tlp.d via cp -a backups and mv, so it needs it too.
 dirs_root_owned() {
   for d in /etc/tlp.d; do
+    # DEAD symlink fails -e so the -L gate
+    # below never saw it — the dir slipped through the invariant. Catch
+    # every symlink BEFORE the existence skip.
+    if [ -L "$d" ]; then echo "reject: $d is a symlink — remove it before applying" >&2; return 1; fi
     [ -e "$d" ] || continue
     # stat -c %u FOLLOWS a symlink reports
     # target owner) and find -perm lstat's the link itself — a symlinked
@@ -50,7 +54,10 @@ case "$PRESET" in
     echo "pl1_uw=$(cat "$RAPL/constraint_0_power_limit_uw" 2>/dev/null)"
     echo "pl2_uw=$(cat "$RAPL/constraint_1_power_limit_uw" 2>/dev/null)"
     echo "tlp=$(systemctl is-active --quiet tlp && echo active || echo inactive)"
-    grep -E '^(CPU_BOOST|CPU_SCALING_GOVERNOR|CPU_ENERGY_PERF_POLICY)_' "$TLP_CONF" 2>/dev/null || true
+    # grep follows a planted symlink at $TLP_CONF — refuse
+    # the leak instead (sysfs reads above are kernel-owned and stay).
+    if [ -L "$TLP_CONF" ]; then echo "tlp_conf_symlink=1" >&2
+    else grep -E '^(CPU_BOOST|CPU_SCALING_GOVERNOR|CPU_ENERGY_PERF_POLICY)_' "$TLP_CONF" 2>/dev/null || true; fi
     exit 0
     ;;
   cool)

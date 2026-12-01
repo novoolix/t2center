@@ -384,12 +384,13 @@ pub fn build(state: &Rc<AppState>) -> adw::PreferencesDialog {
             // the browser/terminal window it opened.
             if let Some((_prev_id, prev_rx)) = slot.borrow_mut().take() {
                 if let Some(mut c) = prev_rx.take() {
-                    // wait BLOCKS the GTK thread until
-                    // child actually dies — a child stuck in D-state
-                    // (wedged FUSE/NFS handler) froze the whole UI right
-                    // here. std keeps SIGCHLD ignored so the kernel reaps
-                    // on exit: kill + drop is sufficient and never blocks.
-                    let _ = c.kill();
+                    // wait BLOCKS the GTK thread — never block.
+                    // kill could terminate a browser
+                    // terminal window the user is actively using (handlers
+                    // that exec the app in-place). Reap-if-already-dead only;
+                    // a still-running launcher is dropped and the ignored
+                    // SIGCHLD reaps it whenever it exits on its own.
+                    let _ = c.try_wait();
                 }
             }
             match std::process::Command::new("/usr/bin/xdg-open").arg(url).spawn() {

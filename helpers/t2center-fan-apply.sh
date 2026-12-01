@@ -18,6 +18,10 @@ CMD="${1:-}"
 dirs_root_owned() {
   local d u m
   for d in /etc; do
+    # DEAD symlink fails -e so the -L gate
+    # below never saw it — the dir slipped through the invariant. Catch
+    # every symlink BEFORE the existence skip.
+    if [ -L "$d" ]; then echo "reject: $d is a symlink — remove it before applying" >&2; return 1; fi
     [ -e "$d" ] || continue
     # stat -c %u FOLLOWS a symlink reports
     # target owner) and find -perm lstat's the link itself — a symlinked
@@ -96,7 +100,10 @@ EOF
       # restore source got the same no-symlink guard
       cp -a "$CONF.t2center-bak" "$CONF"
       systemctl restart t2fanrd.service || true
-      echo "error: t2fanrd restart failed — previous config restored" >&2
+      # $CONF.t2center-bak is FIRST-TOUCH never
+      # refreshed), so this restores the PRISTINE pre-t2center config, not
+      # the last working profile — say exactly that.
+      echo "error: t2fanrd restart failed — pristine (first-touch) backup restored, earlier applied profiles are gone from the config" >&2
     elif [ ! -f "$CONF.t2center-bak" ]; then
       # first-ever apply has no backup — then the honest
       # rollback is removing OUR config entirely (t2fand defaults return).
@@ -113,6 +120,10 @@ EOF
 
 case "$CMD" in
   status)
+    # plain cat follows a planted symlink at $CONF
+    # streams any root-readable file into the GUI — same guard as the
+    # backlight/touchbar status verbs.
+    if [ -L "$CONF" ]; then echo "[symlink $CONF — fix before reading]" >&2; exit 4; fi
     cat "$CONF" 2>/dev/null || echo "[missing $CONF]"
     echo "t2fanrd=$(systemctl is-active --quiet t2fanrd && echo active || echo inactive)"
     exit 0

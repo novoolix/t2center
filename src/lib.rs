@@ -8,11 +8,14 @@ rust_i18n::i18n!("locales", fallback = "en");
 /// in debug builds; a release build treats every T2CENTER_TEST_* as absent.
 #[inline]
 pub fn qa_hook(name: &str) -> Result<String, std::env::VarError> {
-    #[cfg(debug_assertions)]
+    // hooks live behind an explicit feature OR a debug build
+    // a lone `debug-assertions = true` profile edit can no longer be the whole
+    // story — the feature is the opt-in, the pin in Cargo.toml is defense #2.
+    #[cfg(any(debug_assertions, feature = "qa-hooks"))]
     {
         std::env::var(name)
     }
-    #[cfg(not(debug_assertions))]
+    #[cfg(not(any(debug_assertions, feature = "qa-hooks")))]
     {
         let _ = name;
         Err(std::env::VarError::NotPresent)
