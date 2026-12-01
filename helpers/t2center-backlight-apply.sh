@@ -24,6 +24,14 @@ dirs_root_owned() {
   local d u m
   for d in /etc/t2center /etc/tiny-dfr; do
     [ -e "$d" ] || continue
+    # stat -c %u FOLLOWS a symlink reports
+    # target owner) and find -perm lstat's the link itself — a symlinked
+    # config dir can pass both checks while every downstream O_NOFOLLOW /
+    # install / mktemp assumption is void behind the link. Refuse outright.
+    if [ -L "$d" ]; then
+      echo "reject: $d is a symlink — remove it before applying" >&2
+      return 1
+    fi
     u=$(stat -c '%u' "$d" 2>/dev/null)
     if [ "$u" != "0" ]; then
       echo "reject: $d is not root-owned (uid=$u) — fix ownership (chown root:root $d) before applying" >&2
@@ -219,7 +227,12 @@ case "${1:-}" in
     echo "tb_idle_timeout=$(cat /sys/module/hid_appletb_kbd/parameters/idle_timeout 2>/dev/null)"
     # distinguish 'config absent' (bootstrap OK) from 'read/parse
     # failed' (data-loss hazard) — the app gates Apply only on the latter
-    if [ -f "$CONF" ]; then
+    # f follows a symlink, python O_NOFOLLOW refuses
+    # the verb used to emit config_present=1 AND config_unreadable=1 in one
+    # run. Report the symlink coherently (GUI treats it as unreadable).
+    if [ -L "$CONF" ]; then
+      echo "config_symlink=1"
+    elif [ -f "$CONF" ]; then
       # bound the dump — sysfs nodes cap themselves, $CONF
       # the only unbounded file in this verb; never stream an oversized
       # root-owned file into the GUI (16 KB = way above any real profile).
@@ -459,6 +472,10 @@ JSONCHK
     ;;
   restart)
     dirs_root_owned || exit 3
+    # last unit-starting verb without
+    # ReadWritePaths dir bootstrap (set/start/repair all have it): absent
+    # dirs make restart die 226/NAMESPACE and Restart=always flap.
+    install -d -m 755 /etc/tiny-dfr /etc/t2center
     [ -f "$CONF" ] || { echo "reject: no saved profile ($CONF missing) — use the Beleuchtung page first" >&2; exit 2; }
     config_schema_ok "$CONF" || { echo "reject: saved profile fails schema check ($CONF edited by hand?) — apply a valid profile in the Beleuchtung page" >&2; exit 2; }
     systemctl reset-failed "$SVC" >/dev/null 2>&1 || true
@@ -563,6 +580,11 @@ JSONCHK
     # explicit opt-out marker — install.sh must not
     # re-enable a daemon the user disabled on a machine that never had a
     # profile written either.
+    # on a machine where /etc/t2center never existed
+    # (daemon disabled before any profile), the marker write FAILED silently
+    # and install.sh re-armed the daemon — the user opt-out was lost. Create
+    # the dir (explicit 755, gate already refuses symlinked/foreign /etc/t2center).
+    install -d -m 755 /etc/t2center
     : > /etc/t2center/user-disabled || echo "warning: could not write user-disabled marker — a later reinstall may re-enable the daemon" >&2
     echo "daemon_stopped=1"
     # kernel-restore FIRST — a failing tiny-dfr below

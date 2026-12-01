@@ -313,8 +313,11 @@ fn build_content(state: &Rc<AppState>, win: &Window) {
     // so single pages can be screenshot-verified without GUI clicking.
     // compile-gated to debug — QA drives DEBUG builds
     // release artifact must not carry a debug navigation behaviour at all.
-    #[cfg(debug_assertions)]
-    if let Ok(pg) = std::env::var("T2CENTER_PAGE") {
+    // wave: routed through qa_hook like every other T2CENTER_* read
+    // the release binary must not consult ANY T2CENTER_* env name (the
+    // cfg attribute and qa_hook's gate are the same fact, but one
+    // // greppable choke point is the invariant )
+    if let Ok(pg) = crate::qa_hook("T2CENTER_PAGE") {
         if let Some(i) = stack_names.iter().position(|n| n == &pg) {
             // select the NAV ROW, not just the stack child: the initial
             // row-selected event fires after build and would flip a bare
@@ -687,6 +690,13 @@ pub fn spawn_setup_check(state: Rc<AppState>) -> bool {
                 let poll_state = st.clone();
                 let mut poll_budget: u32 = 150;
                 gtk::glib::timeout_add_local(std::time::Duration::from_secs(2), move || {
+                    // check got SUPERSEDED must die immediately. It used to
+                    // swap-consume parked verdicts and `Continue` on the
+                    // epoch mismatch — destroying the author's verdict and
+                    // then idling for the whole 150-tick budget.
+                    if LATE_SETUP_EPOCH.load(std::sync::atomic::Ordering::SeqCst) != my_epoch {
+                        return gtk::glib::ControlFlow::Break;
+                    }
                     match LATE_SETUP_STATUS.swap(u8::MAX, std::sync::atomic::Ordering::SeqCst) {
                         u8::MAX => {
                             poll_budget -= 1;
@@ -696,22 +706,21 @@ pub fn spawn_setup_check(state: Rc<AppState>) -> bool {
                             gtk::glib::ControlFlow::Continue
                         }
                         v => {
-                            // second half: between the orphan's
-                            // park and this 2 s poll a newer check may have
-                            // started (its own timer/poll is authoritative) —
-                            // dropping the stale value keeps nav colour sane.
-                            // AUTHORITATIVE test is the epoch
-                            // stamped on the parked VALUE itself — a value
-                            // written by another check must never be painted
-                            // as this check's verdict.
-                            if LATE_SETUP_VALUE_EPOCH.load(std::sync::atomic::Ordering::SeqCst) != my_epoch {
-                                return gtk::glib::ControlFlow::Continue;
-                            }
-                            if LATE_SETUP_EPOCH.load(std::sync::atomic::Ordering::SeqCst) != my_epoch {
+                            // paint a value THIS check wrote.
+                            if LATE_SETUP_VALUE_EPOCH.load(std::sync::atomic::Ordering::SeqCst) == my_epoch {
+                                poll_state.set_setup_status(v == 1);
                                 return gtk::glib::ControlFlow::Break;
                             }
-                            poll_state.set_setup_status(v == 1);
-                            gtk::glib::ControlFlow::Break
+                            // epoch gate ABOVE, a value
+                            // of foreign stamp here can only be a park whose
+                            // author got superseded AFTER its own poller died
+                            // — nobody can ever consume it, so dropping is
+                            // correct (restoring would poison later checks).
+                            poll_budget -= 1;
+                            if poll_budget == 0 {
+                                return gtk::glib::ControlFlow::Break;
+                            }
+                            gtk::glib::ControlFlow::Continue
                         }
                     }
                 });

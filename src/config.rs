@@ -108,7 +108,11 @@ impl AppConfig {
                                 drop(dst);
                                 let _ = std::fs::remove_file(&bak);
                                 eprintln!("t2center: forensic copy open src failed: {e}");
-                                continue;
+                                // slot forever — remove_file made bak absent
+                                // again, rename failed the same way, src-open
+                                // failed the same way = startup spin loop.
+                                // Give up: the config stays where it is.
+                                break;
                             }
                         };
                         match std::io::copy(&mut &src, &mut dst) {

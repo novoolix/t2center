@@ -1,6 +1,6 @@
 [package]
 name = "t2center"
-version = "0.8.9"
+version = "0.8.10"
 edition = "2021"
 description = "T2 Center — control center for Linux on Apple T2 Macs"
 license = "MIT"
@@ -17,3 +17,8 @@ libc = "0.2"
 [profile.release]
 lto = true
 strip = true
+# every T2CENTER_* QA hook is gated on debug_assertions.
+# Pin it OFF explicitly so a later profile edit (debug-assertions = true for
+# panic backtraces) can never silently re-arm the env-driven factory-reset
+# hooks in a shipped binary.
+debug-assertions = false

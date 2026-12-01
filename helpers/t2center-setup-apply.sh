@@ -47,10 +47,20 @@ case "$CMD" in
       rm -f "$KTMP" "$DRTMP"; echo "repo key dearmor failed" >&2; exit 4
     fi
     rm -f "$KTMP"
-    fpr=$(gpg --show-keys --with-colons "$DRTMP" 2>/dev/null | awk -F: '/^fpr:/{print $10; exit}')
-    if [ "$fpr" != "9F9873A566A73E27CFF0294FE2E496114ACDBFD4" ]; then
+    # top finding: the old gate checked only the FIRST
+    # fingerprint, then installed the WHOLE keyring — a mirror prefixing the
+    # genuine key with one attacker key passed the gate and got that key
+    # into APT's trust store (apt honours every key in a .gpg file). Now
+    # EVERY fingerprint in the file must be one of the two pinned upstream
+    # ones (pub 9F98...BFD4 + sub 7C22...3FAF, live-verified against the
+    # upstream KEY.gpg on 01.12), and the keyring must contain at least one
+    # key (an empty/garbage ring must not pass vacuously).
+    kf=$(gpg --show-keys --with-colons "$DRTMP" 2>/dev/null | awk -F: '
+      $1=="fpr"{n++; if($10!="9F9873A566A73E27CFF0294FE2E496114ACDBFD4" && $10!="7C22844512DAEA8E8B44D85348DC9F9CC66D3FAF") c++}
+      END{printf "%d,%d", n+0, c+0}')
+    if [ "${kf%%,*}" = "0" ] || [ "${kf##*,}" != "0" ]; then
       rm -f "$DRTMP"
-      echo "REFUSED: repo key fingerprint unexpected (got: ${fpr:-none}) — key rotation upstream needs an explicit update" >&2
+      echo "REFUSED: repo keyring fingerprints unexpected ($kf = total,unpinned) — key rotation upstream needs an explicit update" >&2
       exit 4
     fi
     # every other helper got

@@ -20,6 +20,20 @@ pub fn qa_hook(name: &str) -> Result<String, std::env::VarError> {
 }
 
 pub mod app;
+
+/// pages stage a 0600 config under /tmp, hand the path
+/// their privileged helper, and used to unlink it only on the success arm —
+/// every cancel/early-return leaked the staged file forever (~600 B per
+/// cancelled Apply, never reaped: the helper refuses to reap foreign
+/// staging names). This Drop guard cleans the staged path on EVERY exit
+/// path; remove_file unlinks a planted symlink itself instead of following
+/// it, so a tampered staging path is also reaped, not chased.
+pub struct StagedTmp(pub std::path::PathBuf);
+impl Drop for StagedTmp {
+    fn drop(&mut self) {
+        let _ = std::fs::remove_file(&self.0);
+    }
+}
 pub mod backlightd;
 pub mod config;
 pub mod diag;

@@ -233,6 +233,36 @@ fn read_os_release() -> (String, String) {
     (id, ver)
 }
 
+/// "MacBookPro" DMI prefix is NOT the T2 fact the old comment assumed —
+/// every pre-2016 Intel MacBookPro (MacBookPro11,x, 12,x, 13,x, 14,x) also
+/// starts with it and has NEITHER a Touch Bar NOR Touch ID, and is not a T2
+/// machine at all. Those models got the TouchBar/TouchID pages plus their
+/// privileged helper and fprintd enroll flows for hardware that cannot
+/// exist ("phantom features"). The T2 generation is identified by its
+/// MODEL NUMBER: MacBookPro15,x (2018), MacBookPro16,x (2019, ours),
+/// MacBookAir8,x (2018/19). USB/LED terms below stay as corroboration for
+/// models outside this list (and cover a spoofed DMI only when the actual
+/// T2 peripheral is on the bus).
+fn t2_model(product: &str) -> bool {
+    [
+        "MacBookPro15,", "MacBookPro16,", "MacBookAir8,", "Macmini8,",
+    ]
+    .iter()
+    .any(|p| product.starts_with(p))
+}
+
+/// The Touch Bar variant set is NARROWER than the T2 set: the function-key
+/// models MacBookPro15,4 (13" 2019) and MacBookPro16,4 (13" 2020) have a T2
+/// but NO Touch Bar — an unqualified T2-model gate would hand those machines
+/// a phantom Touch Bar page. Corroboration terms (USB 8302 / appletb LED)
+/// stay on the feature line for everything outside this list.
+fn tb_model(product: &str) -> bool {
+    product.starts_with("MacBookPro")
+        && t2_model(product)
+        && !product.starts_with("MacBookPro15,4")
+        && !product.starts_with("MacBookPro16,4")
+}
+
 fn detect() -> Hw {
     let product = fs::read_to_string("/sys/devices/virtual/dmi/id/product_name")
         .or_else(|_| fs::read_to_string("/sys/class/dmi/id/product_name"))
@@ -259,7 +289,10 @@ fn detect() -> Hw {
         // the usb term plus the bridge-audio hw that only T2 hosts show).
         (
             Feature::TouchBar,
-            product.starts_with("MacBookPro")
+            // tb_model replaces the over-broad "MacBookPro" prefix
+            // wave); still race-proof: the MODEL fact never depends on
+            // USB timing.
+            tb_model(&product)
                 || usb.contains(&"8302".to_string())
                 || Path::new("/sys/class/backlight/appletb_backlight").exists(),
         ),
@@ -278,7 +311,7 @@ fn detect() -> Hw {
         (Feature::AlsSensor, als_present()),
         (Feature::Dgpu, dgpu_present()),
         (Feature::Fans, fan_count() > 0),
-        (Feature::TouchId, product.starts_with("MacBookPro")
+        (Feature::TouchId, t2_model(&product)
             || usb.contains(&"8104".to_string())),
         (Feature::BridgeAudio, bridge_audio_present()),
         // same model gate — every MacBook (Pro/Air) has a trackpad
@@ -317,6 +350,27 @@ fn uname_release() -> String {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn t2_model_matrix() {
+        // pi/ pre-2016 Intel MacBookPros are NOT T2
+        for p in ["MacBookPro11,1", "MacBookPro12,1", "MacBookPro13,3", "MacBookPro14,3"] {
+            assert!(!t2_model(p), "{p} must not read as T2");
+            assert!(!tb_model(p), "{p} must not read as Touch Bar");
+        }
+        // T2 generation
+        assert!(t2_model("MacBookPro16,1")); // the reference machine
+        assert!(tb_model("MacBookPro16,1"));
+        assert!(t2_model("MacBookAir8,2"));
+        assert!(t2_model("Macmini8,1")); // T2 mini: Touch ID, no Touch Bar
+        assert!(!tb_model("Macmini8,1"));
+        // function-key T2 MBPs: Touch ID yes, Touch Bar no
+        assert!(t2_model("MacBookPro15,4"));
+        assert!(!tb_model("MacBookPro15,4"));
+        assert!(t2_model("MacBookPro16,4"));
+        assert!(!tb_model("MacBookPro16,4"));
+        assert!(tb_model("MacBookPro15,2"));
+    }
 
     #[test]
     fn kernel_t2_marker_detection() {

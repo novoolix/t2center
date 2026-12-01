@@ -701,8 +701,10 @@ pub fn build(state: &Rc<AppState>) -> gtk::Widget {
                     }
                 }
             }
+            // guard cleans the staged tmp on EVERY exit path
+            // (the cancel arms returned early and leaked it before).
+            let _staged = crate::StagedTmp(tmp.clone());
             let res = privexec::run_helper("t2center-backlight-apply.sh", &["set", tmp.to_str().unwrap_or("")]);
-            let _ = std::fs::remove_file(&tmp);
             if res.ok {
                 // T2 owns display ALS -> GNOME ambient must step aside; only
                 // flip AFTER the privileged apply succeeded (cancel-safe)

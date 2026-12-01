@@ -18,6 +18,14 @@ dirs_root_owned() {
   local d u m
   for d in /etc/tiny-dfr; do
     [ -e "$d" ] || continue
+    # stat -c %u FOLLOWS a symlink reports
+    # target owner) and find -perm lstat's the link itself — a symlinked
+    # config dir can pass both checks while every downstream O_NOFOLLOW /
+    # install / mktemp assumption is void behind the link. Refuse outright.
+    if [ -L "$d" ]; then
+      echo "reject: $d is a symlink — remove it before applying" >&2
+      return 1
+    fi
     u=$(stat -c '%u' "$d" 2>/dev/null)
     if [ "$u" != "0" ]; then
       echo "reject: $d is not root-owned (uid=$u) — fix ownership (chown root:root $d) before applying" >&2

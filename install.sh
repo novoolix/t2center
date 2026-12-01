@@ -63,6 +63,13 @@ install -m 755 helpers/t2center-touchbar-apply.sh /usr/local/lib/t2center/helper
 install -m 755 helpers/t2center-gpu-apply.sh /usr/local/lib/t2center/helpers/
 install -m 755 helpers/t2center-setup-apply.sh /usr/local/lib/t2center/helpers/
 install -m 755 helpers/t2center-backlight-apply.sh /usr/local/lib/t2center/helpers/
+# enable decision below queried is-enabled
+# AFTER this line placed the unit file — a brand-new unit then reports
+# "disabled", never "not-found", so the else-branch (first-install
+# auto-enable) could never fire and its own "note: disabled outside the GUI"
+# arm always swallowed a true first install. Capture the state BEFORE the
+# unit lands: only then do not-found/empty mean "never installed".
+PREV_EN=$(systemctl is-enabled t2center-backlightd 2>/dev/null || true)
 install -Dm 644 helpers/t2center-backlightd.service /etc/systemd/system/t2center-backlightd.service
 install -Dm 755 "$BLD" /usr/local/bin/t2center-backlightd
 # install.sh:40: a failed reload on an invalid unit used to pass
@@ -101,9 +108,10 @@ else
     # this branch silently re-armed them on the next reinstall. is-enabled
     # tells a KNOWN-but-disabled unit ("disabled") from a never-installed
     # one ("not-found"): only the latter is a true first install.
-    st=$(systemctl is-enabled t2center-backlightd 2>/dev/null || true)
-    if [ -n "$st" ] && [ "$st" != "not-found" ]; then
-      echo "note: t2center-backlightd was disabled outside the GUI (state=$st) — staying disabled; run systemctl enable to opt back in" >&2
+    # decision uses the PRE-install state (PREV_EN)
+    # is-enabled NOW always says "disabled" for a unit we just installed.
+    if [ -n "$PREV_EN" ] && [ "$PREV_EN" != "not-found" ]; then
+      echo "note: t2center-backlightd was disabled outside the GUI (pre-install state=$PREV_EN) — staying disabled; run systemctl enable to opt back in" >&2
     else
     # first install had NO enable branch at all
     # freshly installed unit stayed disabled+stopped until the user opened

@@ -14,6 +14,14 @@ TLP_CONF="/etc/tlp.d/99-t2-mac.conf"
 dirs_root_owned() {
   for d in /etc/tlp.d; do
     [ -e "$d" ] || continue
+    # stat -c %u FOLLOWS a symlink reports
+    # target owner) and find -perm lstat's the link itself — a symlinked
+    # config dir can pass both checks while every downstream O_NOFOLLOW /
+    # install / mktemp assumption is void behind the link. Refuse outright.
+    if [ -L "$d" ]; then
+      echo "reject: $d is a symlink — remove it before applying" >&2
+      return 1
+    fi
     u=$(stat -c '%u' "$d" 2>/dev/null)
     [ "$u" = "0" ] || { echo "reject: $d not root-owned (uid=$u)" >&2; return 1; }
     if find "$d" -maxdepth 0 -perm /g+w,o+w 2>/dev/null | grep -Fxq "$d"; then

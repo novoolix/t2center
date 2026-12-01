@@ -254,6 +254,24 @@ fn unescaped_quote_parity(l: &str) -> u32 {
 pub const CONFIG_MAX_BYTES: u64 = 262_144;
 fn read_config_text(path: &str) -> Option<String> {
     use std::os::unix::fs::OpenOptionsExt;
+    // defense-in-depth: every HELPER write-verb
+    // enforces dirs_root_owned (root-owned AND not group/world-writable),
+    // but the root daemon read its config with O_NOFOLLOW alone — a
+    // world-writable /etc/t2center (package bug, hand-chmod) lets a local
+    // user plant a REGULAR backlight.json that O_NOFOLLOW cannot catch, and
+    // the daemon would apply it as root. Same invariant, same file shape:
+    // refuse while the parent dir is foreign-owned or group/world-writable.
+    // Enforced only for the PRIVILEGED reader (geteuid==0, i.e. the daemon):
+    // unit tests read via user-owned temp dirs and must keep working.
+    if unsafe { libc::geteuid() } == 0 {
+        if let Some(dir) = std::path::Path::new(path).parent() {
+            let md = std::fs::symlink_metadata(dir).ok()?;
+            use std::os::unix::fs::MetadataExt;
+            if !md.file_type().is_dir() || md.uid() != 0 || (md.mode() & 0o022) != 0 {
+                return None;
+            }
+        }
+    }
     let f = std::fs::OpenOptions::new()
         .read(true)
         .custom_flags(libc::O_NOFOLLOW)
@@ -1288,6 +1306,8 @@ fn apply_tb_level(
     last_tb: &mut u32,
     last_reverify: &mut std::time::Instant,
     tb_pending: &mut Option<(u32, std::time::Instant)>,
+    // consecutive failed restart attempts -> backoff exponent
+    fail_streak: &mut u32,
 ) {
     // no-block only proves the RESTART JOB
     // queued; tiny-dfr itself can still fail to come up. Readback authority
@@ -1305,6 +1325,8 @@ fn apply_tb_level(
                 .unwrap_or(false);
             if active {
                 *last_tb = pw;
+                // success ends the backoff streak
+                *fail_streak = 0;
             } else {
                 eprintln!("t2center-backlightd: tiny-dfr restart job queued but unit not active — level {} will be retried", pw);
                 *last_tb = u32::MAX;
@@ -1329,8 +1351,13 @@ fn apply_tb_level(
         }
     }
     // hard throttle: never restart the bar twice within 60 s (TV/light
-    // flicker must not machine-gun tiny-dfr, finding
-    if last_restart.elapsed().as_secs() < 60 {
+    // flicker must not machine-gun tiny-dfr, finding.
+    // permanently broken tiny-dfr unit made that 60 s
+    // floor an UNBOUNDED root-restart loop (one systemctl restart per
+    // minute, forever). Every consecutive failure doubles the floor:
+    // 60, 120, 240, 480, 960 s (capped); a verified start resets it.
+    let throttle = 60u64 << (*fail_streak).min(4);
+    if last_restart.elapsed().as_secs() < throttle {
         return;
     }
     if last_restart.elapsed().as_secs() < 300 && (*last_tb as i64 - want as i64).abs() < 60 {
@@ -1558,6 +1585,8 @@ fn apply_tb_level(
                 // above commits it once the unit is provably active.
                 *tb_pending = Some((want, std::time::Instant::now()));
             } else {
+                // arm the backoff for the NEXT attempt
+                *fail_streak = fail_streak.saturating_add(1);
                 // on failure the OLD last_tb let
                 // current_tiny_state() short-circuit claim the level was
                 // applied (the file already holds it) although tiny-dfr was
@@ -1621,6 +1650,7 @@ pub fn run() {
     let mut last_tb: u32 = u32::MAX;
     let mut last_tb_reverify = std::time::Instant::now();
     let mut tb_pending: Option<(u32, std::time::Instant)> = None;
+    let mut tb_fail_streak: u32 = 0;
     let mut last_tb_idle: (u64, bool) = (u64::MAX, false);
     let mut tb_idle_skip: Option<std::time::Instant> = None;
     // start OUT of the throttle window: the first brightness application must
@@ -1876,7 +1906,7 @@ pub fn run() {
         // restart would re-apply the config brightness and un-blank the bar —
         // skip the level machinery until the panel is back
         if !(prof.screen_off_blanks && screen_off) {
-            apply_tb_level(&prof, scale, &mut last_restart, &mut last_tb, &mut last_tb_reverify, &mut tb_pending);
+            apply_tb_level(&prof, scale, &mut last_restart, &mut last_tb, &mut last_tb_reverify, &mut tb_pending, &mut tb_fail_streak);
         }
         display_tick(&prof, scale, &mut disp);
 

@@ -856,11 +856,15 @@ pub fn build(state: &Rc<AppState>) -> gtk::Widget {
                     }
                 }
             }
+            // Drop guard reaps the staged file on EVERY exit
+            // path between staging and helper completion (early returns
+            // used to leak it; a planted symlink at the name is unlinked,
+            // not followed).
+            let _staged = crate::StagedTmp(tmp.clone());
             let res = privexec::run_helper(
                 "t2center-touchbar-apply.sh",
                 &["set", &tmp.to_string_lossy()],
             );
-            let _ = std::fs::remove_file(&tmp);
             if res.ok {
                 st2.rebuild_ui();
                 st2.toast(&tr("tb-applied"));
