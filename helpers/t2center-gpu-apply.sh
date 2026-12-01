@@ -15,7 +15,10 @@ ACT="${1:-}"
 # without the dir-integrity gate the other helpers got.
 dirs_root_owned() {
   local d u m
-  for d in /etc/modprobe.d /etc/default; do
+  # etc itself joined the list — both conf writes go
+  # through it and fan/backlight/touchbar already guard it; a symlinked /etc
+  # made the two dirs' root-ownership check meaningless.
+  for d in /etc /etc/modprobe.d /etc/default; do
     # DEAD symlink fails -e so the -L gate
     # below never saw it — the dir slipped through the invariant. Catch
     # every symlink BEFORE the existence skip.

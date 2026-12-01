@@ -364,6 +364,8 @@ pub fn build(state: &Rc<AppState>) -> adw::PreferencesDialog {
     let open_url = |url: &'static str| -> gtk::Button {
         let st_open = state.clone();
         let slot = xdg_slot.clone();
+        // clone the About group (GObject weak anchor) per button
+        let ag_about = agroup.clone();
         let b = gtk::Button::builder().label(tr("about-open")).valign(gtk::Align::Center).build();
         b.connect_clicked(move |_| {
             // absolute path a failed spawn must not be silent
@@ -376,13 +378,15 @@ pub fn build(state: &Rc<AppState>) -> adw::PreferencesDialog {
             // terminal handlers keep xdg-open alive and froze the whole UI.
             // spawn() + a non-blocking reap: failure only if the SPAWN itself
             // fails; a slow handler must never freeze the page.
-            // teardown of the PREVIOUS in-flight launch. SourceId::destroy
-            // is not available in this glib version, so the old timer is
-            // superseded cooperatively: every poll checks whether the slot
-            // still points at ITS run and Breaks if not (see closure).
+            // teardown of the PREVIOUS in-flight launch.
+            // "SourceId,destroy is not
+            // available" claim below was wrong — glib's SourceId::remove()
+            // is used right here in audio.rs:514. Destroy the old timer
+            // EXPLICITLY instead of waiting for its next cooperative check.
             // The launcher child is only a starter — killing it never closes
             // the browser/terminal window it opened.
-            if let Some((_prev_id, prev_rx)) = slot.borrow_mut().take() {
+            if let Some((prev_id, prev_rx)) = slot.borrow_mut().take() {
+                let _ = prev_id.remove(); // hard-cancel, no idle poll
                 if let Some(mut c) = prev_rx.take() {
                     // wait BLOCKS the GTK thread — never block.
                     // kill could terminate a browser
@@ -402,11 +406,26 @@ pub fn build(state: &Rc<AppState>) -> adw::PreferencesDialog {
                     // uses must not be executed away).
                     let polls = std::rc::Rc::new(std::cell::Cell::new(0u32));
                     let slot2 = slot.clone();
+                    // closing the About dialog while
+                    // slow handler kept xdg-open alive left this timer
+                    // polling a detached page for the full 2-min budget.
+                    // slot_weak could never detect it (the timer itself holds
+                    // slot strong), so the anchor is the About group's GObject
+                    // weak ref: it finalizes with the dialog. upgrade()=None
+                    // => page gone => Break now, not on budget exhaustion.
+                    let group_weak = ag_about.downgrade();
                     let rx2 = rx.clone();
                     let to = gtk::glib::timeout_add_local(
                         std::time::Duration::from_millis(500),
                         move || {
                             // superseded by a newer click? stop quietly.
+                            // distinguish "slot emptied" dialog
+                            // torn down / no owner) from "slot holds another
+                            // run" — both stop, but the comment documents why
+                            // the teardown case must not idle on budget.
+                            if group_weak.upgrade().is_none() {
+                                return gtk::glib::ControlFlow::Break;
+                            }
                             let mine = slot2
                                 .borrow()
                                 .as_ref()

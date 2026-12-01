@@ -26,7 +26,13 @@ BLD="$(dirname "$BIN")/backlightd"
 # post-build version bump that skipped this gate would install a binary
 # reporting the OLD version next to a NEW VERSION file — the gate forcing a
 # rebuild is the correct behaviour, not a false veto.
-STALE=$(find src build.rs assets/styles.css VERSION Cargo.toml Cargo.lock -type f \( -newer "$BIN" -o -newer "$BLD" \) -print 2>/dev/null | head -1)
+# one undivided file set was compared against
+# BOTH binaries (an app-only rebuild FATALed a perfectly current daemon on
+# styles.css/VERSION age), and head -1 named only ONE arbitrary stale file.
+# Per-binary input sets + full listing. App embeds styles.css/VERSION; the
+# daemon (src/bin/backlightd.rs) shares build.rs/Cargo but not those two.
+STALE=$( { find src build.rs Cargo.toml Cargo.lock -type f -newer "$BLD" -print 2>/dev/null;
+           find src build.rs assets/styles.css VERSION Cargo.toml Cargo.lock -type f -newer "$BIN" -print 2>/dev/null; } | sort -u | tr "\n" " ")
 [ -z "$STALE" ] || {
   # partially accepted): the gate is CORRECT (installing
   # binary older than its sources is the bug class it screens) and stays
@@ -91,6 +97,29 @@ systemctl daemon-reload || echo "warning: systemctl daemon-reload failed — uni
 # verb failed with interpreter errors swallowed by 2>/dev/null redirects.
 # Say it plainly once, at install time.
 command -v python3 >/dev/null 2>&1 || echo "warning: python3 is NOT installed — the Beleuchtung/Lüfter helper verbs will fail; install python3" >&2
+# start branches guarded on file EXISTENCE
+# corrupt/truncated backlight.json the very partial-write
+# staging fixes prevent, but a hand-edited or filesystem-damaged file remains)
+# booted the daemon into load_config's default wait-loop: a "running" service
+# regulating nothing. Guard the START on the same schema gate the apply verbs
+# use; a broken profile now reports like the absent-profile case.
+profile_json_ok() {
+  python3 - /etc/t2center/backlight.json <<'PYEOF' 2>/dev/null
+import json, sys
+try:
+    with open(sys.argv[1], "rb") as f:
+        if f.seek(0, 2) > 262144:
+            raise ValueError("too large")
+        f.seek(0)
+        d = json.load(f)
+except Exception:
+    sys.exit(1)
+sys.exit(0 if isinstance(d, dict) and any(
+    isinstance(d.get(k), dict) and (
+        "enabled" in d[k] or "als" in d[k] or "kbd_max" in d[k] or "tb_max" in d[k])
+    for k in ("ac", "battery")) else 1)
+PYEOF
+}
 if [ "$MASKED_WAS" = 1 ]; then
   ln -sf /dev/null /etc/systemd/system/t2center-backlightd.service
   systemctl daemon-reload || true
@@ -100,8 +129,13 @@ fi
 # failed across reinstalls — clear the counter so restart below works.
 systemctl reset-failed t2center-backlightd 2>/dev/null || true
 # RUNNING daemon would keep the old binary until reboot
-if systemctl is-active --quiet t2center-backlightd 2>/dev/null; then
+if systemctl is-active --quiet t2center-backlightd 2>/dev/null \
+   && [ ! -f /etc/t2center/user-disabled ]; then
     # silent failure kept the OLD binary loaded until reboot.
+    # user-disabled marker outranks is-enabled
+    # everywhere else; an active-but-user-disabled unit (stop whose disable
+    # AND stop legs partially failed) must fall through to the opt-out
+    # branch, not get restarted and reported daemon=up.
     # no 2>/dev/null here — a systemd error must be visible.
     systemctl restart t2center-backlightd \
         || { DAEMON_STATE=down; echo "warning: t2center-backlightd restart failed — old binary stays loaded until reboot" >&2; }
@@ -117,14 +151,21 @@ elif systemctl is-enabled --quiet t2center-backlightd 2>/dev/null \
     # enabled WITH the user-disabled marker; consulting the marker only
     # further down re-armed the opt-out. The marker outranks is-enabled —
     # such a machine falls through to the explicit opt-out branch below.
-    if [ -f /etc/t2center/backlight.json ]; then
+    if [ -f /etc/t2center/backlight.json ] && profile_json_ok; then
       systemctl start t2center-backlightd \
           || { DAEMON_STATE=down; echo "warning: t2center-backlightd start failed after reinstall" >&2; }
     else
       DAEMON_STATE=armed  # enabled, intentionally not started (no profile)
-      echo "note: no lighting profile — daemon stays enabled but was not started; apply a profile in the Beleuchtung page" >&2
+      if [ -f /etc/t2center/backlight.json ]; then
+        echo "warning: /etc/t2center/backlight.json exists but fails the schema gate (corrupt?) — daemon stays enabled but was NOT started; re-apply the profile in the Beleuchtung page" >&2
+      else
+        echo "note: no lighting profile — daemon stays enabled but was not started; apply a profile in the Beleuchtung page" >&2
+      fi
     fi
-elif systemctl is-enabled t2center-backlightd 2>/dev/null | grep -qx masked; then
+elif systemctl is-enabled t2center-backlightd 2>/dev/null | grep -qE "^masked"; then
+    # ): masked-runtime (systemctl mask --runtime, state
+    # under /run) reported "masked-runtime" and fell through to the plain
+    # disabled wording — an explicit operator mask must read as masked.
     # MASKED unit is an explicit operator opt-out
     # (stronger than disabled). is-enabled --quiet reports non-zero for it,
     # which used to fall into the enable branch and silently unmask+start.
@@ -174,12 +215,16 @@ else
       # unenabled unit reads as a contradiction . The GUI
       # start/apply verbs bring it up once enable is fixed.
       echo "note: daemon not started (enable failed) — fix enable, then apply a profile" >&2
-    elif [ -f /etc/t2center/backlight.json ]; then
+    elif [ -f /etc/t2center/backlight.json ] && profile_json_ok; then
       systemctl start t2center-backlightd \
           || { DAEMON_STATE=down; echo "warning: t2center-backlightd start after first-install enable failed" >&2; }
     else
       DAEMON_STATE=armed  # enabled, intentionally not started yet
-      echo "note: no lighting profile yet — daemon enabled but not started; it starts when you apply one in the Beleuchtung page"
+      if [ -f /etc/t2center/backlight.json ]; then
+        echo "warning: /etc/t2center/backlight.json exists but fails the schema gate (corrupt?) — daemon enabled but NOT started; re-apply the profile in the Beleuchtung page" >&2
+      else
+        echo "note: no lighting profile yet — daemon enabled but not started; it starts when you apply one in the Beleuchtung page"
+      fi
     fi
     fi
 fi

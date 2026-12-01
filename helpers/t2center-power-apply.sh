@@ -50,8 +50,28 @@ case "$PRESET" in
     echo "tlp=$(systemctl is-active --quiet tlp && echo active || echo inactive)"
     # grep follows a planted symlink at $TLP_CONF — refuse
     # the leak instead (sysfs reads above are kernel-owned and stay).
-    if [ -L "$TLP_CONF" ]; then echo "tlp_conf_symlink=1" # stdout marker, not stderr (status is parsed from stdout)
-    else grep -E '^(CPU_BOOST|CPU_SCALING_GOVERNOR|CPU_ENERGY_PERF_POLICY)_' "$TLP_CONF" 2>/dev/null || true; fi
+    # test -L and the grep were two separate
+    # opens — swapping the file between them swapped contents. One open with
+    # O_NOFOLLOW (fan/backlight pattern); symlink still reports the stdout
+    # marker (status is parsed from stdout).
+    if ! command -v python3 >/dev/null 2>&1; then
+        echo "tlp_conf_unreadable=1"
+    elif python3 - "$TLP_CONF" <<'PSTAT'
+import os, sys
+try:
+    fd = os.open(sys.argv[1], os.O_RDONLY | os.O_NOFOLLOW)
+except FileNotFoundError:
+    sys.exit(0)          # absent drop-in: nothing to show, like the old grep
+except OSError:
+    print("tlp_conf_symlink=1")
+    sys.exit(0)
+with os.fdopen(fd, "r", encoding="utf-8", errors="replace") as fh:
+    for line in fh:
+        if line.startswith(("CPU_BOOST_", "CPU_SCALING_GOVERNOR_", "CPU_ENERGY_PERF_POLICY_")):
+            sys.stdout.write(line)
+PSTAT
+    then :
+    else echo "tlp_conf_unreadable=1"; fi
     exit 0
     ;;
   cool)

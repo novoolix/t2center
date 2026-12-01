@@ -83,6 +83,14 @@ pub fn apply_accent(cfg: &AppConfig) {
     // calling this would stack a second provider and resurrect the v0.8.5
     // leak. Every call site is GTK signal code (main thread); the assert
     // makes any future off-thread call fail loudly in debug instead.
+    // release sets debug-assertions=false, so
+    // debug-only assert compiled the invariant away — an off-thread call in
+    // production would silently stack a second provider (the v0.8.5 leak).
+    // Hard runtime guard instead: bail out (accent just does not re-apply).
+    if !gtk::glib::MainContext::default().is_owner() {
+        eprintln!("t2center: apply_accent called off the GTK main thread — skipped");
+        return;
+    }
     debug_assert!(
         gtk::glib::MainContext::default().is_owner(),
         "apply_accent must run on the GTK main thread"

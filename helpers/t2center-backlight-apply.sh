@@ -22,10 +22,13 @@ dirs_root_owned() {
   # hollow out every O_EXCL/O_NOFOLLOW guard downstream. Root-owned AND
   # not group/world-writable is the load-bearing invariant.
   local d u m
-  # stop does exec 8> on /var/lib/t2center/tinydfr.lock
-  # but the guard list stopped at /etc/tiny-dfr (touchbar guards /var/lib since
-  # foreign/writable /var/lib/t2center let root chmod+flock there.
-  for d in /etc/t2center /etc/tiny-dfr /var/lib/t2center; do
+  # foreign/writable /var/lib/t2center let root
+  # chmod+flock the tiny-dfr writer lock there (stop does exec 8>).
+  # of that fix: the unconditional entry also
+  # broke READ-only verbs (status etc.) on legacy machines with odd /var/lib
+  # perms — the lock dir is now guarded exactly where its lock is opened
+  # (dir_lock_ok below, called before every exec 8>), not everywhere.
+  for d in /etc/t2center /etc/tiny-dfr; do
     # DEAD symlink fails -e so the -L gate
     # below never saw it — the dir slipped through the invariant. Catch
     # every symlink BEFORE the existence skip.
@@ -52,6 +55,26 @@ dirs_root_owned() {
       return 1
     fi
   done
+  return 0
+}
+
+# same invariants as dirs_root_owned but scoped to the verbs
+# actually open /var/lib/t2center/tinydfr.lock (stop). Read verbs stay
+# available on machines with legacy perms there; a repair hint is printed.
+dir_lock_ok() {
+  local d=/var/lib/t2center u m
+  if [ -L "$d" ]; then echo "reject: $d is a symlink — remove it before applying" >&2; return 1; fi
+  [ -e "$d" ] || return 0
+  u=$(stat -c '%u' "$d" 2>/dev/null)
+  if [ "$u" != "0" ]; then
+    echo "reject: $d is not root-owned (uid=$u) — fix ownership (chown root:root $d) before applying" >&2
+    return 1
+  fi
+  if find "$d" -maxdepth 0 -perm /g+w,o+w 2>/dev/null | grep -Fxq "$d"; then
+    m=$(stat -c '%a' "$d" 2>/dev/null)
+    echo "reject: $d mode $m is group/world-writable — chmod go-w $d before applying" >&2
+    return 1
+  fi
   return 0
 }
 
@@ -611,6 +634,7 @@ JSONCHK
     # opt-out). Probe lock availability BEFORE any state change.
     LOCK_HELD=0
     if [ -f /etc/tiny-dfr/config.toml.t2center-daemon-bak ]; then
+      dir_lock_ok || exit 3
       install -d -m 700 /var/lib/t2center
       [ -e /var/lib/t2center/tinydfr.lock ] || install -m 600 /dev/null /var/lib/t2center/tinydfr.lock
       chmod 600 /var/lib/t2center/tinydfr.lock 2>/dev/null || true
@@ -674,6 +698,13 @@ JSONCHK
         # EMPTY CURB means the read failed — not "parked
         # at 0". Only hand back when the daemon was live or the node really
         # sits at 0; a failed read must never blast 100% over an unknown level.
+        # booked ACCEPTED, no change: a daemon that died
+        # mid-ramp leaves an intermediate level this gate ignores. Widening
+        # to "!= configured" cannot tell that leftover from a manual F-key
+        # level the user set on purpose — the "user got flashed" class
+        # protected deliberately through and . A non-zero leftover
+        # is visible and recovered by the next apply/start normalization;
+        # an overwritten user level is silent data loss. 0-only stays.
         if [ -n "$CURB" ] && [ "$CURB" = 0 ]; then
           CFG_LV=$(profile_level "$NODE" 2>/dev/null)
           if [ -n "$CFG_LV" ]; then
@@ -762,6 +793,9 @@ JSONCHK
       # normally already held from the pre-stop probe; re-acquire
       # only in the rare race where the daemon created the bak mid-stop.
       if [ "$LOCK_HELD" != 1 ]; then
+        dir_lock_ok || { echo "warning: touchbar revert skipped (/var/lib/t2center fails the dir invariant; backup kept)" >&2; RESTORE_ERR=1; SKIP_REVERT=1; }
+      fi
+      if [ "$LOCK_HELD" != 1 ] && [ "${SKIP_REVERT:-0}" != 1 ]; then
         install -d -m 700 /var/lib/t2center
         [ -e /var/lib/t2center/tinydfr.lock ] || install -m 600 /dev/null /var/lib/t2center/tinydfr.lock
         chmod 600 /var/lib/t2center/tinydfr.lock 2>/dev/null || true
