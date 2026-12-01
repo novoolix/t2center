@@ -637,7 +637,7 @@ pub fn build(state: &Rc<AppState>) -> gtk::Widget {
         });
         row.add_suffix(&btn);
         g_sw.add(&row);
-        if is_dsp && std::env::var("T2CENTER_TEST_APPLY").as_deref() == Ok("dsp_sink") {
+        if is_dsp && crate::qa_hook("T2CENTER_TEST_APPLY").as_deref() == Ok("dsp_sink") {
             let b = btn.clone();
             glib::timeout_add_local_once(std::time::Duration::from_millis(1200), move || {
                 b.emit_clicked();
@@ -831,7 +831,7 @@ pub fn build(state: &Rc<AppState>) -> gtk::Widget {
     outer.append(&g_apply);
 
     // QA hook: click apply through the real button path
-    if std::env::var("T2CENTER_TEST_APPLY").as_deref() == Ok("audio") {
+    if crate::qa_hook("T2CENTER_TEST_APPLY").as_deref() == Ok("audio") {
         let b = apply_btn.clone();
         glib::timeout_add_local_once(std::time::Duration::from_millis(1500), move || {
             b.emit_clicked();

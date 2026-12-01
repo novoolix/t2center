@@ -862,8 +862,8 @@ pub fn build(state: &Rc<AppState>) -> gtk::Widget {
             );
             let _ = std::fs::remove_file(&tmp);
             if res.ok {
-                st2.toast(&tr("tb-applied"));
                 st2.rebuild_ui();
+                st2.toast(&tr("tb-applied"));
             } else {
                 let detail = res.error.unwrap_or_else(|| res.stderr.trim().to_string());
                 st2.toast(&format!("{}: {}", tr("pw-apply-failed"), detail));
@@ -871,7 +871,7 @@ pub fn build(state: &Rc<AppState>) -> gtk::Widget {
         });
         if let Some(win) = stc.window.borrow().as_ref() {
             alert.present(Some(win));
-            if std::env::var("T2CENTER_TEST_APPLY").as_deref() == Ok("touchbar") {
+            if crate::qa_hook("T2CENTER_TEST_APPLY").as_deref() == Ok("touchbar") {
                 let a2 = alert.clone();
                 let attempts = Rc::new(std::cell::Cell::new(0u32));
                 glib::timeout_add_local(std::time::Duration::from_millis(300), move || {
@@ -900,8 +900,8 @@ pub fn build(state: &Rc<AppState>) -> gtk::Widget {
         b_reset.connect_clicked(move |_| {
             let res = privexec::run_helper("t2center-touchbar-apply.sh", &["reset"]);
             if res.ok {
-                st2.toast(&tr("pw-reset-applied"));
                 st2.rebuild_ui();
+                st2.toast(&tr("pw-reset-applied"));
             } else {
                 let detail = res.error.unwrap_or_else(|| res.stderr.trim().to_string());
                 st2.toast(&format!("{}: {}", tr("pw-apply-failed"), detail));
@@ -923,8 +923,8 @@ pub fn build(state: &Rc<AppState>) -> gtk::Widget {
         b_rs.connect_clicked(move |_| {
             let res = privexec::run_helper("t2center-touchbar-apply.sh", &["restart"]);
             if res.ok {
-                st2.toast(&tr("tb-restart-svc-done"));
                 st2.rebuild_ui();
+                st2.toast(&tr("tb-restart-svc-done"));
             } else {
                 let detail = res.error.unwrap_or_else(|| res.stderr.trim().to_string());
                 st2.toast(&format!("{}: {}", tr("pw-apply-failed"), detail));
@@ -945,8 +945,8 @@ pub fn build(state: &Rc<AppState>) -> gtk::Widget {
         b_rp.connect_clicked(move |_| {
             let res = privexec::run_helper("t2center-touchbar-apply.sh", &["repair"]);
             if res.ok {
-                st2.toast(&tr("tb-repair-done"));
                 st2.rebuild_ui();
+                st2.toast(&tr("tb-repair-done"));
             } else {
                 let detail = res.error.unwrap_or_else(|| res.stderr.trim().to_string());
                 st2.toast(&format!("{}: {}", tr("pw-apply-failed"), detail));
@@ -957,7 +957,7 @@ pub fn build(state: &Rc<AppState>) -> gtk::Widget {
     g_ap.add(&r_rp);
     outer.append(&g_ap);
 
-    if std::env::var("T2CENTER_TEST_APPLY").as_deref() == Ok("touchbar") {
+    if crate::qa_hook("T2CENTER_TEST_APPLY").as_deref() == Ok("touchbar") {
         let b = apply_btn.clone();
         glib::timeout_add_local_once(std::time::Duration::from_millis(1500), move || {
             b.emit_clicked();

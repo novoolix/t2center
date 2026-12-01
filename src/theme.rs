@@ -78,6 +78,15 @@ pub fn apply_accent(cfg: &AppConfig) {
         static PROVIDER: std::cell::RefCell<Option<gtk::CssProvider>> =
             const { std::cell::RefCell::new(None) };
     }
+    // documented invariant, now asserted: the slot
+    // thread-local but the registration is DISPLAY-wide — a second thread
+    // calling this would stack a second provider and resurrect the v0.8.5
+    // leak. Every call site is GTK signal code (main thread); the assert
+    // makes any future off-thread call fail loudly in debug instead.
+    debug_assert!(
+        glib::MainContext::default().is_owner(),
+        "apply_accent must run on the GTK main thread"
+    );
     let display = gdk::Display::default().expect("no display");
     PROVIDER.with(|slot| {
         let mut slot = slot.borrow_mut();

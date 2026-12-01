@@ -98,7 +98,19 @@ impl AppConfig {
                       }
                       Err(e) => eprintln!("t2center: forensic copy open failed: {e}"),
                       Ok(mut dst) => {
-                        let src = match std::fs::File::open(&p) { Ok(f) => f, Err(e) => { eprintln!("t2center: forensic copy open src failed: {e}"); continue; } };
+                        // arm left the just-created
+                        // 0-byte bak file behind on src-open failure — the
+                        // park-slot twin already drop+remove_file'd; burned a
+                        // rotation name with an empty forensic file.
+                        let src = match std::fs::File::open(&p) {
+                            Ok(f) => f,
+                            Err(e) => {
+                                drop(dst);
+                                let _ = std::fs::remove_file(&bak);
+                                eprintln!("t2center: forensic copy open src failed: {e}");
+                                continue;
+                            }
+                        };
                         match std::io::copy(&mut &src, &mut dst) {
                             Ok(_) => {
                                 kept = true;

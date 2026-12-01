@@ -565,6 +565,11 @@ static LATE_SETUP_STATUS: std::sync::atomic::AtomicU8 = std::sync::atomic::Atomi
 // while its own epoch is still the newest, and the poller only accepts a
 // parked value carrying the epoch its orphan would have written.
 static LATE_SETUP_EPOCH: std::sync::atomic::AtomicU64 = std::sync::atomic::AtomicU64::new(0);
+// epoch above guards the POLLER, not the parked VALUE.
+// A value parked by orphan A can be swapped up by check C's poller (C's epoch
+// is current then) and painted as C's verdict. Every parked value now carries
+// the epoch of the check that WROTE it; the poller accepts only its own.
+static LATE_SETUP_VALUE_EPOCH: std::sync::atomic::AtomicU64 = std::sync::atomic::AtomicU64::new(0);
 static RETRY_ARMED: std::sync::atomic::AtomicBool =
     std::sync::atomic::AtomicBool::new(false);
 // generation stamp so a retry chain can tell when the global
@@ -653,6 +658,9 @@ pub fn spawn_setup_check(state: Rc<AppState>) -> bool {
                                 // never overwrite a fresh landed one.
                                 Ok(missing) => {
                                     if LATE_SETUP_EPOCH.load(std::sync::atomic::Ordering::SeqCst) == my_epoch {
+                                        // stamp WHICH check wrote
+                                        // the value, right before parking it
+                                        LATE_SETUP_VALUE_EPOCH.store(my_epoch, std::sync::atomic::Ordering::SeqCst);
                                         LATE_SETUP_STATUS.store(missing as u8, std::sync::atomic::Ordering::SeqCst);
                                     }
                                     break;
@@ -692,6 +700,13 @@ pub fn spawn_setup_check(state: Rc<AppState>) -> bool {
                             // park and this 2 s poll a newer check may have
                             // started (its own timer/poll is authoritative) —
                             // dropping the stale value keeps nav colour sane.
+                            // AUTHORITATIVE test is the epoch
+                            // stamped on the parked VALUE itself — a value
+                            // written by another check must never be painted
+                            // as this check's verdict.
+                            if LATE_SETUP_VALUE_EPOCH.load(std::sync::atomic::Ordering::SeqCst) != my_epoch {
+                                return gtk::glib::ControlFlow::Continue;
+                            }
                             if LATE_SETUP_EPOCH.load(std::sync::atomic::Ordering::SeqCst) != my_epoch {
                                 return gtk::glib::ControlFlow::Break;
                             }
@@ -931,7 +946,7 @@ pub fn build_shell(app: &adw::Application, fullscreen: bool) {
     let win = Window::builder().application(app).build();
     win.set_icon_name(Some("de.t2center.App"));
     // QA hook: T2CENTER_TEST_SIZE=700x600 exercises narrow layouts (icon rail)
-    let (dw, dh) = std::env::var("T2CENTER_TEST_SIZE")
+    let (dw, dh) = crate::qa_hook("T2CENTER_TEST_SIZE")
         .ok()
         .and_then(|s| {
             let mut it = s.split('x');
@@ -958,18 +973,18 @@ pub fn run() {
     app.connect_activate(|app| {
         let mut cfg = AppConfig::load();
         // Test hooks for screenshot QA (env-only; never touch user config).
-        if let Ok(t) = std::env::var("T2CENTER_TEST_THEME") {
+        if let Ok(t) = crate::qa_hook("T2CENTER_TEST_THEME") {
             cfg.theme = t;
         }
-        if let Ok(l) = std::env::var("T2CENTER_TEST_LANG") {
+        if let Ok(l) = crate::qa_hook("T2CENTER_TEST_LANG") {
             cfg.language = l;
         }
-        let fullscreen = std::env::var("T2CENTER_TEST_FULLSCREEN").is_ok();
-        let test_accent = std::env::var("T2CENTER_TEST_ACCENT").ok();
-        let open_settings = std::env::var("T2CENTER_TEST_OPEN_SETTINGS").is_ok();
+        let fullscreen = crate::qa_hook("T2CENTER_TEST_FULLSCREEN").is_ok();
+        let test_accent = crate::qa_hook("T2CENTER_TEST_ACCENT").ok();
+        let open_settings = crate::qa_hook("T2CENTER_TEST_OPEN_SETTINGS").is_ok();
         let lang = crate::i18n::detect_language(&cfg.language);
         rust_i18n::set_locale(lang);
-        let test_page = std::env::var("T2CENTER_TEST_PAGE").ok();
+        let test_page = crate::qa_hook("T2CENTER_TEST_PAGE").ok();
         crate::diag::set_level(crate::diag::level_from_str(&cfg.log_level));
         crate::diag::install_gtk_capture();
         crate::theme::apply_scheme(&cfg);
@@ -1009,7 +1024,7 @@ pub fn run() {
         // after a delay through the very same apply_accent() the Settings
         // button calls, so a screenshot pair can pixel-prove that a reset
         // actually removes the previously registered provider. Test-only.
-        if let Some(ms) = std::env::var("T2CENTER_TEST_ACCENT_RESET_MS")
+        if let Some(ms) = crate::qa_hook("T2CENTER_TEST_ACCENT_RESET_MS")
             .ok()
             .and_then(|s| s.parse::<u64>().ok())
         {
@@ -1020,7 +1035,7 @@ pub fn run() {
         // QA hook (user report 01.12): fire the exact rebuild_ui() an Apply/
         // Reset triggers, after a delay, so a screenshot pair can prove the
         // user STAYS on the page whose sliders were refreshed. Test-only.
-        if let Some(ms) = std::env::var("T2CENTER_TEST_REBUILD_MS")
+        if let Some(ms) = crate::qa_hook("T2CENTER_TEST_REBUILD_MS")
             .ok()
             .and_then(|s| s.parse::<u64>().ok())
         {
@@ -1043,7 +1058,7 @@ pub fn run() {
                             ..Default::default()
                         });
                         let dlg = crate::ui::settings::build(&st);
-                        if let Ok(p) = std::env::var("T2CENTER_TEST_SETTINGS_PAGE") {
+                        if let Ok(p) = crate::qa_hook("T2CENTER_TEST_SETTINGS_PAGE") {
                             dlg.set_visible_page_name(&p);
                         }
                         dlg.present(Some(win));

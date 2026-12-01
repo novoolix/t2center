@@ -12,10 +12,21 @@ pub fn helper_path(name: &str) -> Option<String> {
     let from_exe = std::env::current_exe()
         .ok()
         .and_then(|exe| exe.parent().and_then(|p| p.parent()).and_then(|p| p.parent()).map(|d| d.join("helpers").join(name)));
+    // gate tested the DERIVED helpers dir
+    // /target/ — <repo>/helpers never contains it, so on a dev machine that
+    // once ran install.sh the INSTALLED (possibly stale) helper shadowed the
+    // repo copy, contradicting the doc above. Test the EXECUTABLE path.
+    let exe_is_dev = std::env::current_exe()
+        .ok()
+        .map(|exe| {
+            let s = exe.to_string_lossy();
+            s.contains("/target/debug/") || s.contains("/target/release/")
+        })
+        .unwrap_or(false);
     if let Some(dev) = from_exe.as_ref().filter(|p| p.exists()) {
-        if let Some(devdir) = dev.parent() {
-            if devdir.to_string_lossy().contains("/target/") {
-                return Some(dev.to_string_lossy().into_owned());
+        if exe_is_dev {
+            if let Ok(abs) = std::fs::canonicalize(dev) {
+                return Some(abs.to_string_lossy().into_owned());
             }
         }
     }
@@ -100,7 +111,7 @@ pub fn run_helper(name: &str, args: &[&str]) -> PrivResult {
             error: Some(format!("helper not found: {name}")),
         };
     };
-    let use_sudo = std::env::var("T2CENTER_TEST_SUDO").is_ok();
+    let use_sudo = crate::qa_hook("T2CENTER_TEST_SUDO").is_ok();
     // resolve the privilege broker ABSOLUTELY — pkexec/sudo
     // inherit the caller's PATH and this diff hardened every other call site
     // the same way (a planted ~/.local/bin/pkexec would eat the password prompt)

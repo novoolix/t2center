@@ -64,23 +64,10 @@ pub fn is_update(cur: &str, latest: &str) -> Option<bool> {
 /// so the "beta2 < beta11" class of tags compares numerically too — the
 /// exact case 's rc10-vs-rc9 example demands.
 fn pre_ident_gt(a: &str, b: &str) -> bool {
-    let ia: Vec<(&str, Option<u64>)> = a.split('.').map(split_ident).collect();
-    let ib: Vec<(&str, Option<u64>)> = b.split('.').map(split_ident).collect();
-    for ((px, nx), (py, ny)) in ia.iter().zip(ib.iter()) {
-        // empty prefix = pure numeric identifier: ranks below alphanumeric
-        let ord = match (px.is_empty(), py.is_empty()) {
-            (true, false) => std::cmp::Ordering::Less,
-            (false, true) => std::cmp::Ordering::Greater,
-            _ => match px.cmp(py) {
-                std::cmp::Ordering::Equal => match (nx, ny) {
-                    (Some(m), Some(n)) => m.cmp(&n),
-                    (Some(_), None) => std::cmp::Ordering::Less,
-                    (None, Some(_)) => std::cmp::Ordering::Greater,
-                    (None, None) => std::cmp::Ordering::Equal,
-                },
-                o => o,
-            },
-        };
+    let ia: Vec<Ident<'_>> = a.split('.').map(classify).collect();
+    let ib: Vec<Ident<'_>> = b.split('.').map(classify).collect();
+    for (x, y) in ia.iter().zip(ib.iter()) {
+        let ord = ident_cmp(x, y);
         if ord != std::cmp::Ordering::Equal {
             return ord == std::cmp::Ordering::Greater;
         }
@@ -88,12 +75,57 @@ fn pre_ident_gt(a: &str, b: &str) -> bool {
     ia.len() > ib.len()
 }
 
-/// Split one identifier into (letter prefix, trailing digits). "rc10" ->
-/// ("rc", 10); "10" -> ("", 10); "rc" -> ("rc", None).
-fn split_ident(s: &str) -> (&str, Option<u64>) {
-    let cut = s.find(|c: char| c.is_ascii_digit()).unwrap_or(s.len());
-    let (p, d) = s.split_at(cut);
-    (p, if d.is_empty() { None } else { d.parse().ok() })
+/// One pre-release identifier in one of three shapes.
+/// the old split_ident cut at the FIRST digit run, so "a1b" and "a2b" both
+/// collapsed to prefix-only ("a", None) and compared EQUAL, and bare "rc" vs
+/// "rc2" inverted via the (None, Some) arm. Strict semver is only relaxed
+/// for FULLY canonical letters-then-digits identifiers ("rc10"); everything
+/// else keeps semver's lexical rule over the WHOLE identifier.
+enum Ident<'a> {
+    /// pure digits: compared numerically, ranks below alphanumeric (semver)
+    Num(u64),
+    /// canonical letters+DIGITS, e.g. "rc10": whole, letter prefix, number
+    Tag(&'a str, &'a str, u64),
+    /// everything else ("rc", "a1b"): alphanumeric, strictly lexical
+    Alpha(&'a str),
+}
+
+fn classify(s: &str) -> Ident<'_> {
+    if !s.is_empty() && s.bytes().all(|b| b.is_ascii_digit()) {
+        return Ident::Num(s.parse().unwrap_or(u64::MAX));
+    }
+    if let Some(cut) = s.find(|c: char| c.is_ascii_digit()) {
+        let (p, d) = s.split_at(cut);
+        if !p.is_empty()
+            && p.bytes().all(|b| b.is_ascii_alphabetic())
+            && !d.is_empty()
+            && d.bytes().all(|b| b.is_ascii_digit())
+        {
+            if let Ok(n) = d.parse::<u64>() {
+                return Ident::Tag(s, p, n);
+            }
+        }
+    }
+    Ident::Alpha(s)
+}
+
+fn ident_cmp(x: &Ident<'_>, y: &Ident<'_>) -> std::cmp::Ordering {
+    use std::cmp::Ordering;
+    match (x, y) {
+        (Ident::Num(a), Ident::Num(b)) => a.cmp(b),
+        // semver: numeric identifiers always rank BELOW alphanumeric ones
+        (Ident::Num(_), _) => Ordering::Less,
+        (_, Ident::Num(_)) => Ordering::Greater,
+        // both canonical letters+digits: prefix first, then the NUMBER
+        // rc9 < rc10 — the case demanded
+        (Ident::Tag(_, pa, na), Ident::Tag(_, pb, nb)) => pa.cmp(pb).then(na.cmp(nb)),
+        // any other alphanumeric pair (incl. Tag-vs-Alpha "rc2" vs "rc" and
+        // trap pair "a2b" vs "a1b": strict semver lexical over
+        // the WHOLE identifier — never prefix-truncated
+        (Ident::Tag(sa, ..), Ident::Alpha(sb))
+        | (Ident::Alpha(sa), Ident::Tag(sb, ..))
+        | (Ident::Alpha(sa), Ident::Alpha(sb)) => sa.cmp(sb),
+    }
 }
 
 /// fetch the VERSION file (curl, 4 s cap); None on any network/parse failure
@@ -102,10 +134,16 @@ fn split_ident(s: &str) -> (&str, Option<u64>) {
 /// of dots eat the whole budget and silently collapse the tag
 /// ("0.9.0-................abc" -> "0.9.0"). Redundant round-trips removed.
 pub fn sanitize_pre(t: &str) -> String {
+    // dot RUNS survived ("a..b") and reached the toast
+    // verbatim; an empty identifier also skewed pre_ident_gt. Collapse runs:
+    // the sanitizer now round-trips on dots.
     t.chars()
         .filter(|c| c.is_ascii_alphanumeric() || *c == '.')
         .collect::<String>()
-        .trim_matches('.')
+        .split('.')
+        .filter(|s| !s.is_empty())
+        .collect::<Vec<_>>()
+        .join(".")
         .chars()
         .take(16)
         .collect::<String>()
@@ -184,6 +222,25 @@ mod tests {
         assert!(pre_ident_gt("rc.1.1", "rc.1"));
         assert!(!pre_ident_gt("rc.1", "rc.1.1"));
         assert!(!pre_ident_gt("rc1", "rc1"));
+        // non-canonical identifiers
+        // with an INTERIOR digit must not collapse to their prefix — strict
+        // semver lexical over the whole identifier keeps them apart.
+        assert!(pre_ident_gt("a2b", "a1b"));
+        assert!(!pre_ident_gt("a1b", "a2b"));
+        // bare prefix vs pref+digits — semver lexical
+        // "rc2" > "rc" (NOT inverted by the old (None, Some) arm).
+        assert!(pre_ident_gt("rc2", "rc"));
+        assert!(!pre_ident_gt("rc", "rc2"));
+    }
+
+    #[test]
+    fn sanitize_collapses_dot_runs() {
+        assert_eq!(sanitize_pre("a..b"), "a.b");
+        // NOTE: sanitize_pre only ever sees the tag AFTER the first '-',
+        // and the hyphen filter folds any stray '-' into a dot separator.
+        assert_eq!(sanitize_pre(".....rc2"), "rc2");
+        assert_eq!(sanitize_pre("rc.1..2"), "rc.1.2");
+        assert_eq!(sanitize_pre("...."), "");
     }
 
     #[test]

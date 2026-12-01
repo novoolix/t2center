@@ -71,7 +71,7 @@ fn fan_editor(ed: &Editor, label_key: &str) -> adw::PreferencesGroup {
     r_low.add_suffix(&low_info_btn);
     r_low.add_suffix(&low_val);
     r_low.add_suffix(&ed.low);
-    if std::env::var("T2CENTER_TEST_OPEN_POPOVER").is_ok() {
+    if crate::qa_hook("T2CENTER_TEST_OPEN_POPOVER").is_ok() {
         let roww = r_low.clone();
         glib::timeout_add_local(std::time::Duration::from_millis(1500), move || {
             if let Some(root) = roww.root() {
@@ -319,7 +319,6 @@ pub fn build(state: &Rc<AppState>) -> gtk::Widget {
                         let refs: Vec<&str> = args.iter().map(String::as_str).collect();
                         let res = privexec::run_helper("t2center-fan-apply.sh", &refs);
                         if res.ok {
-                            st2.toast(&tr("fn-applied"));
                             // user report 01.12 (ALL pages): after a
                             // preset/set lands, the sliders/switches must
                             // show the APPLIED values immediately. Rebuild
@@ -328,7 +327,11 @@ pub fn build(state: &Rc<AppState>) -> gtk::Widget {
                             // in build_content keep this from spawning
                             // workers) and the current_page pin keeps the
                             // user ON the fan page instead of overview.
+                            // toast_overlay — a toast queued before it lands
+                            // on the detached old overlay and never shows.
+                            // Rebuild first, toast second (all apply sites).
                             st2.rebuild_ui();
+                            st2.toast(&tr("fn-applied"));
                         } else {
                             let detail = res.error.unwrap_or_else(|| res.stderr.trim().to_string());
                             st2.toast(&format!("{}: {}", tr("fn-apply-failed"), detail));
@@ -397,8 +400,8 @@ pub fn build(state: &Rc<AppState>) -> gtk::Widget {
                         let d = sensors::FanCfg { low_temp: 55, high_temp: 75, speed_curve: "linear".into(), always_full_speed: false };
                         *c1.borrow_mut() = d.clone();
                         *c2.borrow_mut() = d;
-                        st2.toast(&tr("pw-reset-applied"));
                         st2.rebuild_ui();
+                        st2.toast(&tr("pw-reset-applied"));
                     } else {
                         let detail = res.error.unwrap_or_else(|| res.stderr.trim().to_string());
                         st2.toast(&format!("{}: {}", tr("fn-apply-failed"), detail));
@@ -446,7 +449,7 @@ pub fn build(state: &Rc<AppState>) -> gtk::Widget {
     // button; fan-preset -> "standard" preset row. All three walk the real
     // button -> alert -> helper -> rebuild route (user report 01.12 QA).
     {
-        let mode = std::env::var("T2CENTER_TEST_APPLY").unwrap_or_default();
+        let mode = crate::qa_hook("T2CENTER_TEST_APPLY").unwrap_or_default();
         if mode == "fan" || mode == "fan-reset" || mode == "fan-preset" {
             eprintln!("QA: fan apply hook armed ({mode})");
             let b = if mode == "fan" {

@@ -109,6 +109,10 @@ EOF
   on)
     dirs_root_owned || exit 3
     if [ -f "$BL" ]; then
+      # cp -a preserves a planted symlink into the undo
+      # backup, so restoring would recreate the link instead of the real
+      # file. The `off` verb refuses this since `on` lacked the guard.
+      [ ! -L "$BL" ] || { echo "REFUSED: $BL is a symlink" >&2; exit 4; }
       # first-touch the off-verb stores the ORIGINAL blacklist
       # 'on' must not clobber it with the already-blacklisted-turned state)
       if [ -L "$BL.t2center-bak" ]; then
@@ -139,13 +143,17 @@ EOF
       # at a predictable name; sed -i then re-resolved the path). First-
       # touch backup: toggling gpu on/off must not replace the pristine
       # grub backup with the already-tuned file (TLP/fan class).
-      GRTMP=$(mktemp /etc/default/grub.t2c.XXXXXX) || { echo "grub temp create failed" >&2; exit 4; }
+      # mktemp ran BEFORE these guards, so a refused
+      # state (symlinked grub backup) left a stray /etc/default/grub.t2c.*
+      # behind. Every other temp in this diff is created only after all
+      # guards pass — same rule here.
       if [ -L /etc/default/grub.t2center-bak ]; then
         echo "REFUSED: /etc/default/grub.t2center-bak is a symlink" >&2; exit 4
       fi
       if [ ! -e /etc/default/grub.t2center-bak ]; then
         cp -a /etc/default/grub /etc/default/grub.t2center-bak
       fi
+      GRTMP=$(mktemp /etc/default/grub.t2c.XXXXXX) || { echo "grub temp create failed" >&2; exit 4; }
       cp -p /etc/default/grub "$GRTMP" || { rm -f "$GRTMP"; echo "grub temp copy failed" >&2; exit 4; }
       sed -i '/^GRUB_CMDLINE_LINUX_DEFAULT=/ s/"$/ video=eDP-2:d"/' "$GRTMP"
       chmod 644 "$GRTMP" && mv -f "$GRTMP" /etc/default/grub || { rm -f "$GRTMP"; echo "grub write failed" >&2; exit 4; }

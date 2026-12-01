@@ -131,7 +131,7 @@ pub fn build(state: &Rc<AppState>) -> gtk::Widget {
         r.add_suffix(&speed);
         r
     };
-    if std::env::var("T2CENTER_TEST_OPEN_POPOVER").is_ok() {
+    if crate::qa_hook("T2CENTER_TEST_OPEN_POPOVER").is_ok() {
         let w_ref = speed_row.clone();
         gtk::glib::timeout_add_local_once(std::time::Duration::from_millis(2500), move || {
             // bring the window on top first; Wayland only maps grabbing
@@ -290,7 +290,7 @@ pub fn build(state: &Rc<AppState>) -> gtk::Widget {
 
     // QA hook: press the Reset button a moment after show to prove the
     // apply -> gsettings write -> toast path end to end (env-only).
-    if std::env::var("T2CENTER_TEST_APPLY").as_deref() == Ok("touchpad") {
+    if crate::qa_hook("T2CENTER_TEST_APPLY").as_deref() == Ok("touchpad") {
         let btn = def_btn.clone();
         gtk::glib::timeout_add_local_once(std::time::Duration::from_millis(1200), move || {
             btn.emit_clicked();

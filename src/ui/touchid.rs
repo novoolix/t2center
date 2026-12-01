@@ -125,8 +125,8 @@ fn start_enroll(st: &Rc<AppState>) {
         if let Some(res) = done {
             match res {
                 Ok(true) => {
-                    st5.toast(&tr("ti-enroll-done"));
                     st5.rebuild_ui();
+                    st5.toast(&tr("ti-enroll-done"));
                 }
                 Ok(false) => {
                     if !killed.get() {
@@ -223,8 +223,8 @@ pub fn build(state: &Rc<AppState>) -> gtk::Widget {
         b_conn.connect_clicked(move |_| {
             match std::process::Command::new("nmcli").args(["device", "connect", "t2_ncm"]).output() {
                 Ok(o) if o.status.success() => {
-                    stb.toast(&tr("ti-bridge-connected"));
                     stb.rebuild_ui();
+                    stb.toast(&tr("ti-bridge-connected"));
                 }
                 Ok(o) => stb.toast(&format!("{}: {}", tr("pw-apply-failed"), String::from_utf8_lossy(&o.stderr).trim())),
                 Err(e) => stb.toast(&format!("{}: {e}", tr("pw-apply-failed"))),
@@ -382,8 +382,8 @@ pub fn build(state: &Rc<AppState>) -> gtk::Widget {
                 let r = std::process::Command::new("fprintd-delete").arg(&uu).output();
                 match r {
                     Ok(o) if o.status.success() => {
-                        st4.toast(&tr("pw-reset-applied"));
                         st4.rebuild_ui();
+                        st4.toast(&tr("pw-reset-applied"));
                     }
                     Ok(o) => st4.toast(&format!("{}: {}", tr("pw-apply-failed"), String::from_utf8_lossy(&o.stderr).trim())),
                     Err(e) => st4.toast(&format!("{}: {e}", tr("pw-apply-failed"))),

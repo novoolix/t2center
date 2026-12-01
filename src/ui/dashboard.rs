@@ -314,7 +314,7 @@ pub fn build(nav: Box<dyn Fn(&str)>) -> gtk::Widget {
     let (info_btn, info_pop) = info::info_button_ex("dash-source-body", false);
     note.append(&info_btn);
     // test hook: open the popover shortly after show (screenshot QA)
-    if std::env::var("T2CENTER_TEST_OPEN_POPOVER").is_ok() {
+    if crate::qa_hook("T2CENTER_TEST_OPEN_POPOVER").is_ok() {
         gtk::glib::timeout_add_local_once(std::time::Duration::from_millis(900), move || {
             info_pop.popup();
         });

@@ -249,9 +249,19 @@ fn detect() -> Hw {
 
     let usb = apple_usb_ids();
     let features = vec![
+        // TouchBar TouchId still gated ONLY on runtime USB
+        // enumeration — the exact autostart race removed from
+        // KbdBacklight/Trackpad (OnceLock caches false for the whole session
+        // when the probe runs before USB settles). Every T2 MacBookPro ships
+        // a Touch Bar and Touch ID; DMI model is the fact, enumeration is
+        // corroboration. MacBook Air/mini product strings do NOT start with
+        // "MacBookPro" and have no Touch Bar (mini's Touch ID is covered by
+        // the usb term plus the bridge-audio hw that only T2 hosts show).
         (
             Feature::TouchBar,
-            usb.contains(&"8302".to_string()) || Path::new("/sys/class/backlight/appletb_backlight").exists(),
+            product.starts_with("MacBookPro")
+                || usb.contains(&"8302".to_string())
+                || Path::new("/sys/class/backlight/appletb_backlight").exists(),
         ),
         // LED class is driver STATE; a session starting before
         // enumeration hid the lighting page for good (OnceLock cache). Every
@@ -268,7 +278,8 @@ fn detect() -> Hw {
         (Feature::AlsSensor, als_present()),
         (Feature::Dgpu, dgpu_present()),
         (Feature::Fans, fan_count() > 0),
-        (Feature::TouchId, usb.contains(&"8104".to_string())),
+        (Feature::TouchId, product.starts_with("MacBookPro")
+            || usb.contains(&"8104".to_string())),
         (Feature::BridgeAudio, bridge_audio_present()),
         // same model gate — every MacBook (Pro/Air) has a trackpad
         // runtime USB/LED state must not decide feature presence permanently.

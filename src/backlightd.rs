@@ -732,9 +732,8 @@ pub fn als_median(samples: &[i64]) -> Option<i64> {
 // ---------- built-in display ALS (gmux_backlight) ----------
 pub const GMUX_PATH: &str = "/sys/class/backlight/gmux_backlight/brightness";
 
-fn gmux_max() -> i64 {
-    read_sys("/sys/class/backlight/gmux_backlight/max_brightness").unwrap_or(65535)
-}
+// old gmux_max fallback (unwrap_or 65535) is GONE
+// display_tick holds the tick instead of writing against a pseudo-max.
 
 /// local wall-clock hour (0..23)
 fn local_hour() -> u32 {
@@ -868,7 +867,12 @@ fn display_tick(prof: &Profile, scale: f64, dc: &mut DisplayCtl) {
             m
         }
         None if dc.max_cache > 0 => dc.max_cache,
-        None => gmux_max(),
+        // cold-start transient I2C failure used to fall
+        // back to gmux_max()'s 65535 pseudo-max — the exact full-blast-on-
+        // unknown-scale failure the touch-bar side forbids (tb_max_cached).
+        // Hold this tick instead: the loop retries in 100 ms and a real read
+        // fills max_cache before anything is ever written against a guess.
+        None => return,
     };
     let seen = read_sys(GMUX_PATH).unwrap_or(dc.last_written);
     // someone else wrote brightness (F1/F2, slider): pause ALS takeover.

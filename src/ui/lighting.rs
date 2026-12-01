@@ -600,8 +600,8 @@ pub fn build(state: &Rc<AppState>) -> gtk::Widget {
         b.connect_clicked(move |_| {
             let res = privexec::run_helper("t2center-backlight-apply.sh", &[&verb]);
             if res.ok {
-                st2.toast(&tr("lig-svc-done"));
                 st2.rebuild_ui();
+                st2.toast(&tr("lig-svc-done"));
             } else {
                 let detail = res.error.unwrap_or_else(|| res.stderr.trim().to_string());
                 st2.toast(&format!("{}: {}", tr("pw-apply-failed"), detail));
@@ -739,6 +739,8 @@ pub fn build(state: &Rc<AppState>) -> gtk::Widget {
                     st2.config.borrow().ambient_user_pref
                 };
                 let ambient_ok = set_gnome_ambient(ambient_target);
+                // rebuild first — toasts on the old overlay die
+                st2.rebuild_ui();
                 if cfg.ac.als_display != cfg.battery.als_display {
                     st2.toast(&tr("lig-ambient-mixed"));
                 }
@@ -753,7 +755,6 @@ pub fn build(state: &Rc<AppState>) -> gtk::Widget {
                 } else {
                     st2.toast(&format!("{} ⚠ gsettings", tr("lig-applied")));
                 }
-                st2.rebuild_ui();
             } else {
                 let detail = res.error.unwrap_or_else(|| res.stderr.trim().to_string());
                 st2.toast(&format!("{}: {}", tr("pw-apply-failed"), detail));
@@ -815,8 +816,8 @@ pub fn build(state: &Rc<AppState>) -> gtk::Widget {
                 // feature took over, not a forced ON
                 let pref = st2.config.borrow().ambient_user_pref;
                 let _ = set_gnome_ambient(pref);
-                st2.toast(&tr("lig-disabled"));
                 st2.rebuild_ui();
+                st2.toast(&tr("lig-disabled"));
             } else {
                 let detail = res.error.unwrap_or_else(|| res.stderr.trim().to_string());
                 // leg may fail AFTER the daemon
@@ -826,6 +827,8 @@ pub fn build(state: &Rc<AppState>) -> gtk::Widget {
                     // a revert leg failed. Telling the user "Apply failed"
                     // claims a running daemon that no longer exists.
                     let pref = st2.config.borrow().ambient_user_pref;
+                    // rebuild first, toast lands on the new overlay
+                    st2.rebuild_ui();
                     if set_gnome_ambient(pref) {
                         // daemon down + ambient handed back = disabled as far
                         // as the GUI can observe; helper stderr carries detail
@@ -833,7 +836,6 @@ pub fn build(state: &Rc<AppState>) -> gtk::Widget {
                     } else {
                         st2.toast(&tr("lig-disable-partial"));
                     }
-                    st2.rebuild_ui();
                     return;
                 }
                 st2.toast(&format!("{}: {}", tr("pw-apply-failed"), detail));

@@ -175,7 +175,7 @@ fn toggle_row(
         });
         if let Some(win) = st.window.borrow().as_ref() {
             alert.present(Some(win));
-            if std::env::var("T2CENTER_TEST_APPLY").is_ok() {
+            if crate::qa_hook("T2CENTER_TEST_APPLY").is_ok() {
                 let a2 = alert.clone();
                 let attempts = Rc::new(std::cell::Cell::new(0u32));
                 glib::timeout_add_local(
