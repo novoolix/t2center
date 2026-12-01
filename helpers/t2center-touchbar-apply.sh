@@ -12,9 +12,18 @@ set -u
 # would then report a false hard failure and roll back a good config.
 # Poll the state for a bounded window instead of trusting one read.
 unit_active() {
-  for _ in 1 2 3 4 5 6 7 8 9 10; do
-    systemctl is-active --quiet "$1" && return 0
-    sleep 0.5
+  # One "active" sample proves nothing: under Restart=always a crashing
+  # unit cycles active/failed and ANY single hit reads as success.
+  # Require a stable pair instead - active here and still active 2s
+  # later - and keep polling (to 15s total) while it never even
+  # reaches active, so slow cold starts still pass.
+  for _ in 1 2 3 4 5 6 7 8 9 10 11 12 13 14 15 16 17 18 19 20 21 22 23 24 25 26 27 28 29 30; do
+    if systemctl is-active --quiet "$1"; then
+      sleep 2
+      systemctl is-active --quiet "$1" && return 0
+    else
+      sleep 0.5
+    fi
   done
   return 1
 }

@@ -10,9 +10,18 @@ set -u
 # would then report a false hard failure and roll back a good config.
 # Poll the state for a bounded window instead of trusting one read.
 unit_active() {
-  for _ in 1 2 3 4 5 6 7 8 9 10; do
-    systemctl is-active --quiet "$1" && return 0
-    sleep 0.5
+  # One "active" sample proves nothing: under Restart=always a crashing
+  # unit cycles active/failed and ANY single hit reads as success.
+  # Require a stable pair instead - active here and still active 2s
+  # later - and keep polling (to 15s total) while it never even
+  # reaches active, so slow cold starts still pass.
+  for _ in 1 2 3 4 5 6 7 8 9 10 11 12 13 14 15 16 17 18 19 20 21 22 23 24 25 26 27 28 29 30; do
+    if systemctl is-active --quiet "$1"; then
+      sleep 2
+      systemctl is-active --quiet "$1" && return 0
+    else
+      sleep 0.5
+    fi
   done
   return 1
 }
@@ -377,19 +386,22 @@ case "${1:-}" in
 # open(O_NOFOLLOW)+S_ISREG+size-cap read is now the single source
 # same fd discipline as config_schema_ok and the set verb, and the
 # size check happens on the bytes we actually emit.
-      echo "config_present=1"
       python3 -I -c '
 import json,os,stat,sys
+# One fd chain, no check-then-use: open the DIRECTORY first with
+# O_DIRECTORY|O_NOFOLLOW and validate the properties of THAT fd, then
+# resolve the config through the same fd with openat(). A later swap of
+# /etc/t2center cannot repoint the read, because the kernel already
+# pinned the directory for us - the parent-chain guarantee the shell
+# path_no_symlink walk can only promise at check time.
 try:
-# config_schema_ok lstats the config DIRECTORY (symlink at the dir name,
-# uid, mode) on the same fd discipline; this dump path must apply the
-# same check at open time. The shell path_no_symlink ran earlier and
-# cannot be atomic with the read; the dir lstat here makes the read
-# itself refuse a swapped-out parent instead of trusting the past check.
-    _pd=os.lstat(os.path.dirname("/etc/t2center/backlight.json"))
+    dfd=os.open("/etc/t2center",os.O_RDONLY|os.O_DIRECTORY|os.O_NOFOLLOW)
+    _pd=os.fstat(dfd)
     if not stat.S_ISDIR(_pd.st_mode) or _pd.st_uid!=0 or (_pd.st_mode & 0o022):
+        os.close(dfd)
         print("config_unreadable=1"); sys.exit(0)
-    fd=os.open("/etc/t2center/backlight.json",os.O_RDONLY|os.O_NOFOLLOW|os.O_NONBLOCK)
+    fd=os.open("backlight.json",os.O_RDONLY|os.O_NOFOLLOW|os.O_NONBLOCK,dir_fd=dfd)
+    os.close(dfd)
     if not stat.S_ISREG(os.fstat(fd).st_mode): sys.exit(1)
 # the 262144 parity check below was
 # dead because the read stayed capped at 65537 — a valid 64-256 KiB
@@ -400,6 +412,7 @@ except OSError:
 # absent/unreadable stays distinguishable from parse failure
 # emit the marker and an empty body, never a bogus size verdict
     print("config_unreadable=1"); sys.exit(0)
+print("config_present=1")
 if len(raw)>262144: # daemon cap parity
     print("config_too_large=%d"%len(raw)); sys.exit(0)
 try:
