@@ -104,9 +104,25 @@ dir_lock_ok() {
 # link_kbd:"yes" or dim_after:999999 pass serde-shape but not serde.
 # KEEP IN SYNC with the JSONCHK block below types for optional fields only
 # when present: the daemon fills serde defaults for missing ones.
+path_no_symlink() {
+# `-L "$CONF"` sees only the LAST component. O_NOFOLLOW refuses exactly
+# that one, so a symlink anywhere ABOVE it (/etc/t2center -> /attacker)
+# is followed happily and the tamper guard reports a clean config read
+# from an attacker-chosen file. Walk the whole chain — every component,
+# leaf to root. Write verbs get this through dirs_root_owned; this
+# exists for the read-only verbs, which deliberately skip the ownership
+# checks (legacy machines with odd /var perms must still read status).
+  local p=$1
+  while [ -n "$p" ] && [ "$p" != "/" ]; do
+    if [ -L "$p" ]; then echo "reject: $p is a symlink in the path of $1" >&2; return 1; fi
+    p=${p%/*}
+  done
+  return 0
+}
+
 config_schema_ok() {
   python3 -I -c '
-import json,sys,os,stat as _stat
+import json,sys,os,errno,stat as _stat
 try:
 # the last two plain opens on the root config — every other
 # root-side read here uses O_NOFOLLOW; keep the invariant the
@@ -143,7 +159,7 @@ except OSError as _e:
 # with a file at the config path — same class as a schema defect, not
 # transient IO. It must keep the fail-closed repair response (disable +
 # opt-out marker); only EACCES/ENOENT/IO stay exit 2 (untestable).
-    sys.exit(1 if _e.errno==40 else 2)
+    sys.exit(1 if _e.errno==errno.ELOOP else 2)
 except Exception:
     sys.exit(1)
 if not isinstance(cfg,dict):
@@ -215,6 +231,10 @@ import json,sys,os,stat as _stat
 node=sys.argv[1]
 try:
     mx=int(open(node+"/max_brightness").read().strip())
+# some LED drivers report max_brightness=0 during init/failure; that
+# used to make the division below raise ZeroDivisionError, which the
+# blanket handler swallowed -> the hand-back silently never happened.
+    if mx<=0: sys.exit(1)
 # THIS config read drives a root-level brightness write at
 # stop — plain open followed symlinks. O_NOFOLLOW + regular check.
     _fd = os.open("/etc/t2center/backlight.json", os.O_RDONLY | os.O_NOFOLLOW | os.O_NONBLOCK)
@@ -322,7 +342,7 @@ case "${1:-}" in
 # f follows a symlink, python O_NOFOLLOW refuses it
 # the verb used to emit config_present=1 AND config_unreadable=1 in one
 # run. Report the symlink coherently (GUI treats it as unreadable).
-    if [ -L "$CONF" ]; then
+    if [ -L "$CONF" ] || ! path_no_symlink "$CONF"; then
       echo "config_symlink=1"
     elif [ -f "$CONF" ]; then
 # python3 ABSENT is not unreadable: without the fd-reading validator we
@@ -332,7 +352,6 @@ case "${1:-}" in
 # for a file it never examined. Untestable gets its own marker; the GUI
 # must treat it as neither healthy nor proven-corrupt (Apply stays
 # blocked, Repair does not disable).
-      echo "config_present=1"
       if ! command -v python3 >/dev/null 2>&1; then
         echo "config_untestable=1"
       else
@@ -433,7 +452,7 @@ sys.stdout.write(raw.decode("utf-8","replace"))
     install -d -m 755 /etc/t2center
     BTMP="$CONF.$$.t2center.tmp"
     python3 -I - "$BTMP" "$SRC" "$UID_OK" <<'JSONCHK' || { rm -f "$BTMP"; echo "invalid json" >&2; exit 2; }
-import json, os, stat, sys
+import json, os, stat, sys, time
 tmp, src, uid = sys.argv[1], sys.argv[2], int(sys.argv[3])
 # single open of the source (O_NOFOLLOW, NO O_CREAT, O_NONBLOCK)
 # every security check runs on the fd we actually read .
@@ -522,12 +541,30 @@ try:
     fd = os.open(tmp, flags, 0o600)
 except FileExistsError:
 # the old unlink+reopen was the TOCTOU this gate is supposed to close:
-# a local attacker who guesses the PID-based name can re-plant a
-# symlink between the unlink and the reopen (then ELOOP, or a write
-# through whatever they plant in the window). The name is PID-unique,
-# so EEXIST means race or attack - refuse loudly, never unlink what we
-# did not create (crashed runs leave a DIFFERENT PID name behind).
-    sys.exit("refusing: staged temp already exists (planted or stale): " + tmp)
+# reopen WITHOUT O_EXCL followed a re-planted symlink (root write-
+# through). But refusing on every EEXIST had its own failure mode:
+# PIDs are recycled, so a leftover from a crashed run can block the
+# very same name forever once a later process inherits that PID -
+# a permanent self-DoS of this verb by its own old debris.
+# Safe middle: reap only a provably dead leftover - regular file, our
+# uid, older than any plausible live run - and keep O_EXCL on the
+# reopen. unlink never follows links, and a re-plant in the window
+# makes the reopen EEXIST again and refuse. Never write through
+# anything we did not create.
+    try:
+        _st = os.lstat(tmp)
+    except FileNotFoundError:
+        _st = None
+    if _st is not None and (not stat.S_ISREG(_st.st_mode)
+                            or _st.st_uid != os.getuid()
+                            or time.time() - _st.st_mtime < 3600):
+        sys.exit("refusing: staged temp already exists (planted, foreign or live): " + tmp)
+    if _st is not None:
+        os.unlink(tmp)
+    try:
+        fd = os.open(tmp, flags, 0o600)
+    except FileExistsError:
+        sys.exit("refusing: staged temp reappeared after reaping a stale leftover: " + tmp)
 with os.fdopen(fd, "wb") as f:
     f.write(data)
 JSONCHK
@@ -924,7 +961,7 @@ JSONCHK
 # the backup stay intact whole-file mv
 # silently destroyed newer touchbar layouts
       python3 -I - "$TBCONF" "$TBCONF.t2center-daemon-bak" <<'PYREV'
-import re, sys, os
+import re, sys, os, stat, time
 conf, bak = sys.argv[1], sys.argv[2]
 keys = ("AdaptiveBrightness", "ActiveBrightness")
 orig = {}
@@ -1066,12 +1103,30 @@ try:
     fd = os.open(tmp, flags, 0o600)
 except FileExistsError:
 # the old unlink+reopen was the TOCTOU this gate is supposed to close:
-# a local attacker who guesses the PID-based name can re-plant a
-# symlink between the unlink and the reopen (then ELOOP, or a write
-# through whatever they plant in the window). The name is PID-unique,
-# so EEXIST means race or attack - refuse loudly, never unlink what we
-# did not create (crashed runs leave a DIFFERENT PID name behind).
-    sys.exit("refusing: staged temp already exists (planted or stale): " + tmp)
+# reopen WITHOUT O_EXCL followed a re-planted symlink (root write-
+# through). But refusing on every EEXIST had its own failure mode:
+# PIDs are recycled, so a leftover from a crashed run can block the
+# very same name forever once a later process inherits that PID -
+# a permanent self-DoS of this verb by its own old debris.
+# Safe middle: reap only a provably dead leftover - regular file, our
+# uid, older than any plausible live run - and keep O_EXCL on the
+# reopen. unlink never follows links, and a re-plant in the window
+# makes the reopen EEXIST again and refuse. Never write through
+# anything we did not create.
+    try:
+        _st = os.lstat(tmp)
+    except FileNotFoundError:
+        _st = None
+    if _st is not None and (not stat.S_ISREG(_st.st_mode)
+                            or _st.st_uid != os.getuid()
+                            or time.time() - _st.st_mtime < 3600):
+        sys.exit("refusing: staged temp already exists (planted, foreign or live): " + tmp)
+    if _st is not None:
+        os.unlink(tmp)
+    try:
+        fd = os.open(tmp, flags, 0o600)
+    except FileExistsError:
+        sys.exit("refusing: staged temp reappeared after reaping a stale leftover: " + tmp)
 with os.fdopen(fd, "w", encoding="utf-8") as f:
     f.write("\n".join(out) + "\n")
 # os.replace inherits the TMP mode — 0600 here silently made

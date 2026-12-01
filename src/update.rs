@@ -85,7 +85,7 @@ enum Ident<'a> {
 /// pure digits: compared numerically, ranks below alphanumeric (semver)
     Num(u64),
 /// canonical letters+DIGITS, e.g. "rc10": whole, letter prefix, number
-    Tag(&'a str, &'a str, u64),
+    Tag(&'a str, u64),
 /// everything else ("rc", "a1b"): alphanumeric, strictly lexical
     Alpha(&'a str),
 }
@@ -102,7 +102,7 @@ fn classify(s: &str) -> Ident<'_> {
             && d.bytes().all(|b| b.is_ascii_digit())
         {
             if let Ok(n) = d.parse::<u64>() {
-                return Ident::Tag(s, p, n);
+                return Ident::Tag(p, n);
             }
         }
     }
@@ -116,15 +116,17 @@ fn ident_cmp(x: &Ident<'_>, y: &Ident<'_>) -> std::cmp::Ordering {
 // semver: numeric identifiers always rank BELOW alphanumeric ones
         (Ident::Num(_), _) => Ordering::Less,
         (_, Ident::Num(_)) => Ordering::Greater,
-// both canonical letters+digits: prefix first, then the NUMBER
-// rc9 < rc10 — the case demanded
-        (Ident::Tag(_, pa, na), Ident::Tag(_, pb, nb)) => pa.cmp(pb).then(na.cmp(nb)),
-// any other alphanumeric pair incl. Tag-vs-Alpha "rc2" vs "rc" and
-// the trap pair "a2b" vs "a1b": strict semver lexical over
-// the WHOLE identifier — never prefix-truncated
-        (Ident::Tag(sa, ..), Ident::Alpha(sb))
-        | (Ident::Alpha(sa), Ident::Tag(sb, ..))
-        | (Ident::Alpha(sa), Ident::Alpha(sb)) => sa.cmp(sb),
+// every alphanumeric identifier maps to the SAME sort key:
+// (prefix, numeric-part-or-None). Lexicographic key comparison is a
+// total order, which kills the old mixing: Tag-vs-Tag ranked by
+// number while Tag-vs-Alpha ranked by whole string, so
+// a10>a2 and a2>a1b yet a10<a1b — non-transitive, shape-dependent
+// "newer" answers. Now: a bare alpha ranks below every numbered tag
+// of its prefix, alphas compare lexically among themselves.
+        (Ident::Tag(pa, na), Ident::Tag(pb, nb)) => pa.cmp(pb).then(na.cmp(nb)),
+        (Ident::Tag(pa, _), Ident::Alpha(sb)) => pa.cmp(sb).then(Ordering::Greater),
+        (Ident::Alpha(sa), Ident::Tag(pb, _)) => sa.cmp(pb).then(Ordering::Less),
+        (Ident::Alpha(sa), Ident::Alpha(sb)) => sa.cmp(sb),
     }
 }
 

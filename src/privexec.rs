@@ -200,8 +200,14 @@ pub fn run_helper(name: &str, args: &[&str]) -> PrivResult {
 // re-check. Path::starts_with compares whole components.
     if std::path::Path::new(&path).starts_with(INSTALLED_HELPERS) {
         let hp = std::path::Path::new(&path);
-// same parent-of-file discipline at the exec-time re-check.
-        if !file_trusted(hp) || !chain_trusted(hp.parent().unwrap_or_else(|| std::path::Path::new(INSTALLED_HELPERS))) {
+// same parent-of-file discipline at the exec-time re-check, INCLUDING the
+// regular-file invariant helper_path established: file_trusted's lstat gate
+// only rejects symlinks, so a helper swapped to a FIFO or directory
+// between resolution and exec would still be spawned.
+        if !file_trusted(hp)
+            || !hp.symlink_metadata().map(|m| m.is_file()).unwrap_or(false)
+            || !chain_trusted(hp.parent().unwrap_or_else(|| std::path::Path::new(INSTALLED_HELPERS)))
+        {
             return PrivResult {
                 ok: false,
                 stdout: String::new(),
@@ -269,6 +275,7 @@ pub fn run_plain(name: &str, args: &[&str]) -> PrivResult {
     if std::path::Path::new(&path).starts_with(INSTALLED_HELPERS) {
         let hp = std::path::Path::new(&path);
         if !file_trusted(hp)
+            || !hp.symlink_metadata().map(|m| m.is_file()).unwrap_or(false)
             || !chain_trusted(hp.parent().unwrap_or_else(|| std::path::Path::new(INSTALLED_HELPERS)))
         {
             return PrivResult {
