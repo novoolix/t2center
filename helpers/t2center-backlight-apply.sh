@@ -231,9 +231,11 @@ import json,sys,os,stat as _stat
 node=sys.argv[1]
 try:
     mx=int(open(node+"/max_brightness").read().strip())
-# some LED drivers report max_brightness=0 during init/failure; that
-# used to make the division below raise ZeroDivisionError, which the
-# blanket handler swallowed -> the hand-back silently never happened.
+# max_brightness=0 means the driver is mid-init or failed: no configured
+# percentage of it is computable, and writing 0 over an unknown parked
+# level would be a blind blast. Fail closed here — the caller only
+# writes when this returns a number, so the hand-back is skipped and
+# the node keeps its current (visible, recoverable) level.
     if mx<=0: sys.exit(1)
 # THIS config read drives a root-level brightness write at
 # stop — plain open followed symlinks. O_NOFOLLOW + regular check.

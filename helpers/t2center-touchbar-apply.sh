@@ -413,7 +413,7 @@ TOMCHK
 # the target. rename does not follow a planted link; the link is
 # replaced by our regular file instead of being fed through it.
       python3 -I -c "
-import os,stat,sys
+import os,stat,sys,time
 src,dst,tmp=sys.argv[1],sys.argv[2],sys.argv[3]
 fd=os.open(src,os.O_RDONLY|os.O_NOFOLLOW)
 if not stat.S_ISREG(os.fstat(fd).st_mode): sys.exit(3)
@@ -424,7 +424,24 @@ while True:
     data+=chunk
     if len(data)>262144: sys.exit(4)
 os.close(fd)
-fd=os.open(tmp,os.O_WRONLY|os.O_CREAT|os.O_EXCL|os.O_NOFOLLOW,0o600)
+flags=os.O_WRONLY|os.O_CREAT|os.O_EXCL|os.O_NOFOLLOW
+try:
+    fd=os.open(tmp,flags,0o600)
+except FileExistsError:
+    try:
+        _st=os.lstat(tmp)
+    except FileNotFoundError:
+        _st=None
+    if _st is not None and (not stat.S_ISREG(_st.st_mode)
+                            or _st.st_uid!=os.getuid()
+                            or time.time()-_st.st_mtime<3600):
+        sys.exit(5)
+    if _st is not None:
+        os.unlink(tmp)
+    try:
+        fd=os.open(tmp,flags,0o600)
+    except FileExistsError:
+        sys.exit(6)
 while data:
     data=data[os.write(fd,data):]
 os.chmod(fd,0o644)
@@ -659,7 +676,7 @@ FACTCHK
 # the target. rename does not follow a planted link; the link is
 # replaced by our regular file instead of being fed through it.
       python3 -I -c "
-import os,stat,sys
+import os,stat,sys,time
 src,dst,tmp=sys.argv[1],sys.argv[2],sys.argv[3]
 fd=os.open(src,os.O_RDONLY|os.O_NOFOLLOW)
 if not stat.S_ISREG(os.fstat(fd).st_mode): sys.exit(3)
@@ -670,7 +687,24 @@ while True:
     data+=chunk
     if len(data)>262144: sys.exit(4)
 os.close(fd)
-fd=os.open(tmp,os.O_WRONLY|os.O_CREAT|os.O_EXCL|os.O_NOFOLLOW,0o600)
+flags=os.O_WRONLY|os.O_CREAT|os.O_EXCL|os.O_NOFOLLOW
+try:
+    fd=os.open(tmp,flags,0o600)
+except FileExistsError:
+    try:
+        _st=os.lstat(tmp)
+    except FileNotFoundError:
+        _st=None
+    if _st is not None and (not stat.S_ISREG(_st.st_mode)
+                            or _st.st_uid!=os.getuid()
+                            or time.time()-_st.st_mtime<3600):
+        sys.exit(5)
+    if _st is not None:
+        os.unlink(tmp)
+    try:
+        fd=os.open(tmp,flags,0o600)
+    except FileExistsError:
+        sys.exit(6)
 while data:
     data=data[os.write(fd,data):]
 os.chmod(fd,0o644)
