@@ -84,7 +84,7 @@ pub fn apply_accent(cfg: &AppConfig) {
     // leak. Every call site is GTK signal code (main thread); the assert
     // makes any future off-thread call fail loudly in debug instead.
     debug_assert!(
-        glib::MainContext::default().is_owner(),
+        gtk::glib::MainContext::default().is_owner(),
         "apply_accent must run on the GTK main thread"
     );
     let display = gdk::Display::default().expect("no display");
