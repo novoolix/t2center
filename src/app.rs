@@ -524,6 +524,10 @@ static AUTO_CHECKS: std::sync::atomic::AtomicBool = std::sync::atomic::AtomicBoo
 // module-level so BOTH the poll arms in spawn_setup_check
 // retry chain in spawn_setup_check_retry can coordinate: the chain re-arms
 // only when a worker ACTUALLY landed, not when the 30 s gate un-armed.
+// plumbing: the orphan thread cannot hold Rc<AppState> not
+// Send), so a late worker result parks here and the MAIN thread's poller
+// applies the repaint. u8::MAX = nothing pending.
+static LATE_SETUP_STATUS: std::sync::atomic::AtomicU8 = std::sync::atomic::AtomicU8::new(u8::MAX);
 static RETRY_ARMED: std::sync::atomic::AtomicBool =
     std::sync::atomic::AtomicBool::new(false);
 // generation stamp so a retry chain can tell when the global
@@ -591,7 +595,6 @@ pub fn spawn_setup_check(state: Rc<AppState>) -> bool {
                 // time, and is still served — the gate DOES
                 // open again, just only once the old probe is really done.
                 if let Some(rx) = rx_opt.take() {
-                    let ost = state.clone();
                     std::thread::spawn(move || {
                         // bare recv never returns
                         // for a fully wedged worker, so the deadline was
@@ -603,9 +606,11 @@ pub fn spawn_setup_check(state: Rc<AppState>) -> bool {
                             match rx.recv_timeout(std::time::Duration::from_secs(5)) {
                                 // received and DISCARDED — the nav colour
                                 // never recoloured for the slow-dpkg case
-                                // this orphan was built for. Land it.
+                                // this orphan was built for. Hand it to the
+                                // main thread via LATE_SETUP_STATUS (Rc is
+                                // not Send, the orphan must not touch it).
                                 Ok(missing) => {
-                                    ost.set_setup_status(missing);
+                                    LATE_SETUP_STATUS.store(missing as u8, std::sync::atomic::Ordering::SeqCst);
                                     break;
                                 }
                                 Err(std::sync::mpsc::RecvTimeoutError::Disconnected) => break,
@@ -624,6 +629,26 @@ pub fn spawn_setup_check(state: Rc<AppState>) -> bool {
                         AUTO_CHECKS.store(false, std::sync::atomic::Ordering::SeqCst);
                     });
                 }
+                // pick the parked late result back up
+                // main thread and repaint. Bounded to the orphan's own cap
+                // (5 min / 2 s = 150 polls) so nothing can leak a timer.
+                let poll_state = st.clone();
+                let mut poll_budget: u32 = 150;
+                gtk::glib::timeout_add_local(std::time::Duration::from_secs(2), move || {
+                    match LATE_SETUP_STATUS.swap(u8::MAX, std::sync::atomic::Ordering::SeqCst) {
+                        u8::MAX => {
+                            poll_budget -= 1;
+                            if poll_budget == 0 {
+                                return gtk::glib::ControlFlow::Break;
+                            }
+                            gtk::glib::ControlFlow::Continue
+                        }
+                        v => {
+                            poll_state.set_setup_status(v == 1);
+                            gtk::glib::ControlFlow::Break
+                        }
+                    }
+                });
                 gtk::glib::ControlFlow::Break
             }
             // rx already taken cannot happen (we Break in that same arm),

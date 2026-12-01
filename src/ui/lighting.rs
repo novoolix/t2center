@@ -100,9 +100,10 @@ fn read_status() -> (Vec<(String, String)>, Option<(Profile, Profile)>) {
             // boot wait-loop and helper enforce.
             let parsed = serde_json::from_str::<serde_json::Value>(json)
                 .map(crate::backlightd::migrate_legacy_profile)
+                .ok()
                 .filter(|v| crate::backlightd::raw_profile_complete(v))
-                .and_then(serde_json::from_value::<Config>);
-            if let Ok(c) = parsed {
+                .and_then(|v| serde_json::from_value::<Config>(v).ok());
+            if let Some(c) = parsed {
                 profs = Some((c.ac, c.battery));
             }
         }
