@@ -949,13 +949,18 @@ fn tb_max_cached() -> i64 {
     }
 }
 
+// missing LED node used to hit the blind write below
+// every 100 ms tick -> open-failed ~10x/second into journald forever.
+// Back off 10 s per failure; the boot-race class still recovers.
+// moved to module scope — the keystroke-WAKE path had
+// one stateful write bypassing this backoff (wedged node = unverified
+// write per keystroke). Wake now consults AND arms it after a failed
+// readback.
+static KBD_NODE_BACKOFF: std::sync::Mutex<Option<std::time::Instant>> =
+    std::sync::Mutex::new(None);
+
 fn set_kbd_led(v: u32) {
     const P: &str = "/sys/class/leds/:white:kbd_backlight/brightness";
-    // missing LED node used to hit the blind write below
-    // every 100 ms tick -> open-failed ~10x/second into journald forever.
-    // Back off 10 s per failure; the boot-race class still recovers.
-    static KBD_NODE_BACKOFF: std::sync::Mutex<Option<std::time::Instant>> =
-        std::sync::Mutex::new(None);
     // consult the armed backoff BEFORE branching. A node
     // READABLE but write-gated cleared the backoff at the top of the
     // readable branch on every tick, only to re-arm at the wedge break —
@@ -1714,9 +1719,22 @@ pub fn run() {
             // exact blast this file's failed-read rule forbids. Write only
             // on a confirmed 0.
             if lvl > 0 {
-                if let Some(cur) = read_sys(P) {
-                    if cur == 0 {
-                        write_sys(P, &lvl.to_string());
+                // honour the shared LED backoff here too.
+                if let Some(t) = *KBD_NODE_BACKOFF.lock().unwrap_or_else(|p| p.into_inner()) {
+                    if t.elapsed() < std::time::Duration::from_secs(10) {
+                        // wedged node: skip this wake, level tick recovers it
+                    } else if let Some(cur) = read_sys(P) {
+                        if cur == 0 {
+                            write_sys(P, &lvl.to_string());
+                            // read-is-authority: a write that never sticks
+                            // arms the same 10 s backoff instead of firing
+                            // blind on every keystroke
+                            if read_sys(P).unwrap_or(lvl as i64) == 0
+                                && lvl > 0 {
+                                *KBD_NODE_BACKOFF.lock().unwrap_or_else(|p| p.into_inner()) =
+                                    Some(std::time::Instant::now());
+                            }
+                        }
                     }
                 }
             }
