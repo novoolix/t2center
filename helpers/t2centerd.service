@@ -1,0 +1,62 @@
+[Unit]
+Description=T2 Center — privileged control daemon (apply verbs for the GUI)
+After=systemd-user-sessions.service
+# same flap ceiling as the backlight daemon: 10 starts in 300 s then the
+# unit stays failed until an explicit reset-failed clears it.
+StartLimitIntervalSec=300
+StartLimitBurst=10
+
+[Service]
+# hardened along the same lines as the proven backlightd unit; the
+# deliberate difference is a full capability set: the routed helpers run
+# systemctl/update-initramfs/update-grub/modprobe as root, and bounding
+# caps away would only break those verbs, not shrink a real attack
+# surface (the daemon never execs anything but the fixed helper chain).
+NoNewPrivileges=true
+# NO PrivateTmp here on purpose: the GUI stages its 0600 config payloads
+# in the real /tmp and the helper set verbs read them from there. A
+# private /tmp would hide every staged file from the daemon's helpers
+# (lighting/touchbar set would die on "source missing"). The owner check
+# inside the helpers (staged file must belong to the peer uid) stays the
+# trust boundary instead.
+ProtectHome=true
+ProtectKernelModules=true
+ProtectControlGroups=true
+RestrictSUIDSGID=true
+LockPersonality=true
+MemoryDenyWriteExecute=true
+RestrictRealtime=true
+ProtectProc=invisible
+# helper spawns exec from /usr/local/lib — that chain must stay
+# executable (ProtectSystem=strict keeps it read-only but not noexec).
+ProtectSystem=strict
+# run is tmpfs: systemd creates the dir before ExecStart so the socket
+# path always exists (226/NAMESPACE class stays closed).
+RuntimeDirectory=t2center-ctl
+RuntimeDirectoryMode=0755
+# diag::log writes under state_dir(); as a systemd root process HOME=/root
+# sits on the read-only / that ProtectSystem=strict creates, so every log
+# line would silently vanish. Point XDG_STATE_HOME at the StateDirectory
+# (created before ExecStart, writable via ReadWritePaths below).
+StateDirectory=t2center
+Environment=XDG_STATE_HOME=/var/lib/t2center
+# strict covers the whole hierarchy except /dev /proc /sys — the sysfs
+# writes the helpers perform stay open by design. The rw list is exactly
+# what the routed helpers touch: their config dirs and backups under /etc,
+# initrd+grub targets under /boot (gpu verb), and the log fallback.
+# /etc must be writable as a whole because power's fresh-drop-in branch
+# runs `install -d /etc/tlp.d` (mkdir in /etc itself); the helpers' own
+# dirs_root_owned / symlink-refusal gates remain the real defense there.
+ReadWritePaths=/etc /boot /var/tmp /var/lib/t2center
+# no network path at all; the bus is a unix socket
+RestrictAddressFamilies=AF_UNIX
+IPAddressDeny=any
+# helpers run python3 validators — no W^X violation, but seccomp stays
+# off here because the spawned children need the full syscall set of
+# cp/sed/systemctl (a filter inherited into children breaks verbs).
+ExecStart=/usr/local/bin/t2centerd
+Restart=always
+RestartSec=3
+
+[Install]
+WantedBy=multi-user.target

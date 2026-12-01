@@ -61,6 +61,8 @@ impl Drop for StagedTmp {
 }
 pub mod backlightd;
 pub mod config;
+pub mod ctl;
+pub mod ctld;
 pub mod diag;
 pub mod hwprobe;
 pub mod i18n;

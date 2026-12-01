@@ -184,6 +184,13 @@ fn helper_missing_error(name: &str) -> String {
 
 /// Run a helper script with root privileges.
 pub fn run_helper(name: &str, args: &[&str]) -> PrivResult {
+// the privileged control daemon (t2centerd) answers whitelisted verbs
+// over its socket without a polkit prompt. When it is unreachable
+// (dev tree, daemon disabled) or the verb is a polkit exception
+// (setup/update/uninstall), fall through to the direct spawn below.
+    if let Some(r) = crate::ctl::try_daemon(name, args) {
+        return r;
+    }
     let Some(path) = helper_path(name) else {
         return PrivResult {
             ok: false,
