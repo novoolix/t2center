@@ -945,6 +945,18 @@ pub fn run() {
             let cfg2 = AppConfig { accent: hex, ..Default::default() };
             crate::theme::apply_accent(&cfg2);
         }
+        // QA hook (v0.8.5 accent-Reset bug,): re-apply the DEFAULT accent
+        // after a delay through the very same apply_accent() the Settings
+        // button calls, so a screenshot pair can pixel-prove that a reset
+        // actually removes the previously registered provider. Test-only.
+        if let Some(ms) = std::env::var("T2CENTER_TEST_ACCENT_RESET_MS")
+            .ok()
+            .and_then(|s| s.parse::<u64>().ok())
+        {
+            gtk::glib::timeout_add_local_once(std::time::Duration::from_millis(ms), move || {
+                crate::theme::apply_accent(&AppConfig::default());
+            });
+        }
         if open_settings {
             let app2 = app.clone();
             gtk::glib::timeout_add_local_once(std::time::Duration::from_millis(900), move || {

@@ -64,16 +64,41 @@ pub fn apply_scheme(cfg: &AppConfig) {
     mgr.set_color_scheme(scheme);
 }
 
-/// Install/refresh the app-wide accent CSS provider.
+/// Install/replace the app-wide accent CSS provider.
 pub fn apply_accent(cfg: &AppConfig) {
-    let provider = gtk::CssProvider::new();
-    let css = accent_css(&cfg.accent);
-    provider.load_from_string(if css.is_empty() { "/* default */" } else { &css });
-    gtk::style_context_add_provider_for_display(
-        &gdk::Display::default().expect("no display"),
-        &provider,
-        gtk::STYLE_PROVIDER_PRIORITY_APPLICATION,
-    );
+    // v0.8.5 user report, Settings -> accent reset
+    // did nothing. Every call STACKED a new CssProvider on the display and
+    // never removed the previous one, so the previous accent's
+    // @define-color block stayed registered at APPLICATION priority; an
+    // empty (default) re-apply added an empty provider that could not undo
+    // the stale one — reset was structurally impossible, and every accent
+    // click leaked a provider for the process lifetime. One provider now:
+    // registered once, CSS replaced in place on every apply.
+    thread_local! {
+        static PROVIDER: std::cell::RefCell<Option<gtk::CssProvider>> =
+            const { std::cell::RefCell::new(None) };
+    }
+    let display = gdk::Display::default().expect("no display");
+    PROVIDER.with(|slot| {
+        let mut slot = slot.borrow_mut();
+        if let Some(p) = slot.as_ref() {
+            // replace the CSS of the ALREADY registered provider: empty CSS
+            // removes every rule it contributed, so libadwaita's own accent
+            // definitions show through again = true reset.
+            let css = accent_css(&cfg.accent);
+            p.load_from_string(if css.is_empty() { "/* default */" } else { &css });
+            return;
+        }
+        let provider = gtk::CssProvider::new();
+        let css = accent_css(&cfg.accent);
+        provider.load_from_string(if css.is_empty() { "/* default */" } else { &css });
+        gtk::style_context_add_provider_for_display(
+            &display,
+            &provider,
+            gtk::STYLE_PROVIDER_PRIORITY_APPLICATION,
+        );
+        *slot = Some(provider);
+    });
 }
 
 #[cfg(test)]
