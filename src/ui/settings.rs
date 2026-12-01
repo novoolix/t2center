@@ -302,7 +302,10 @@ pub fn build(state: &Rc<AppState>) -> adw::PreferencesDialog {
     let open_btn = gtk::Button::builder().label(tr("diag-open")).valign(gtk::Align::Center).build();
     open_btn.connect_clicked(move |_| {
         let p = crate::diag::log_path();
-        let _ = std::process::Command::new("xdg-open").arg(&p).spawn();
+// absolute binary, same PATH-hijack discipline as the helpers.
+// xdg-open only ever receives a path we built ourselves, but a PATH
+// lookup could be shadowed by a planted earlier entry.
+        let _ = std::process::Command::new("/usr/bin/xdg-open").arg(&p).spawn();
     });
     log_row.add_suffix(&open_btn);
     dgroup.add(&log_row);
