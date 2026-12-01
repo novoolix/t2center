@@ -252,15 +252,22 @@ pub fn exec_command(req: &CtlReq, uid: u32) -> CtlReply {
             };
         }
         Err(std::sync::TryLockError::Poisoned(p)) => {
-            // a worker that panicked while holding this lock must not
-            // disable the verb forever: the guard only serialises whole
-            // runs, the panic left no half-state this lock protects.
-            // Surface the event (journald) and keep serving.
+            // refuse, do NOT recover: a panicking holder can only poison
+            // this lock from code that had already spawned the root
+            // helper (everything before the spawn returns early), so a
+            // live orphan may still be applying this exact target. A
+            // second concurrent run could race it on the same files.
+            // The verb stays refused until the next daemon restart.
             dlog("error", &format!(
-                "per-command lock for {} poisoned by a panicking worker",
+                "per-command lock for {} poisoned; refusing to re-run",
                 req.cmd
             ));
-            p.into_inner()
+            drop(p);
+            return CtlReply {
+                ok: false,
+                stdout: String::new(),
+                stderr: "reject[7]: previous run aborted; retry later".into(),
+            };
         }
     };
     // staged-file gate at THIS end too: the helpers repeat it (defense
@@ -306,11 +313,37 @@ pub fn exec_command(req: &CtlReq, uid: u32) -> CtlReply {
         Err(e) => return reject(&format!("helper spawn failed: {e}")),
     };
     // both pipes drained on their own threads: a chatty helper must never
-    // block on a full pipe while we poll the child
+    // block on a full pipe while we poll the child. Builder::spawn with
+    // explicit failure handling: the plain spawn PANICS when the OS
+    // refuses a thread, which would unwind out of this worker while the
+    // freshly spawned root helper keeps running — the one path that can
+    // poison the per-command lock with a live orphan. Here a refused
+    // drain thread kills the group back before returning.
     let mut so = child.stdout.take().unwrap();
     let mut se = child.stderr.take().unwrap();
-    let out_h = std::thread::spawn(move || read_capped(&mut so));
-    let err_h = std::thread::spawn(move || read_capped(&mut se));
+    let out_h = match std::thread::Builder::new()
+        .stack_size(256 * 1024)
+        .spawn(move || read_capped(&mut so))
+    {
+        Ok(h) => h,
+        Err(_) => {
+            let _ = unsafe { libc::kill(-(child.id() as i32), libc::SIGKILL) };
+            let _ = child.wait();
+            return reject("cannot start output drain");
+        }
+    };
+    let err_h = match std::thread::Builder::new()
+        .stack_size(256 * 1024)
+        .spawn(move || read_capped(&mut se))
+    {
+        Ok(h) => h,
+        Err(_) => {
+            let _ = unsafe { libc::kill(-(child.id() as i32), libc::SIGKILL) };
+            let _ = child.wait();
+            let _ = out_h.join();
+            return reject("cannot start error drain");
+        }
+    };
     let start = std::time::Instant::now();
     let status = loop {
         match child.try_wait() {
@@ -552,11 +585,19 @@ pub fn handle_conn(mut stream: UnixStream) {
     // connections freeze the whole control plane. This framing timeout
     // covers only the request line — once a command is dispatched, the
     // reply may legitimately take minutes.
-    ctl::set_sock_timeout(
+    // the framing bound IS the defense against a silent peer pinning a
+    // slot: if it cannot be armed, refuse the connection instead of
+    // falling back to an unbounded blocking read.
+    if ctl::set_sock_timeout(
         stream.as_raw_fd(),
         libc::SO_RCVTIMEO,
         std::time::Duration::from_secs(10),
-    );
+    )
+    .is_err()
+    {
+        let _ = write_reply(&mut stream, &reply_err(8, "cannot arm framing timeout"));
+        return;
+    }
     // ONE line, never read-to-EOF: the client stays connected waiting for
     // the reply, so an EOF-delimited read would deadlock both ends.
     // take(LINE_CAP+1) also forces a return when the cap is hit without
@@ -625,12 +666,14 @@ fn write_reply(stream: &mut UnixStream, reply: &CtlReply) -> std::io::Result<()>
     // bound the write too: a peer that passes the gates but stops reading
     // would otherwise wedge this worker (and its slot) in write_all once
     // the socket send buffer fills — the framing RCVTIMEO guards reads
-    // only, so the reply path needs its own SNDTIMEO.
+    // only, so the reply path needs its own SNDTIMEO. If even that
+    // cannot be armed, give up the write: caller treats a failed reply
+    // as a dead peer, and a never-ending block is the worse failure.
     ctl::set_sock_timeout(
         stream.as_raw_fd(),
         libc::SO_SNDTIMEO,
         std::time::Duration::from_secs(10),
-    );
+    )?;
     let mut line = serde_json::to_string(&reply).unwrap_or_else(|_| "{\"ok\":false}".into());
     line.push('\n');
     stream.write_all(line.as_bytes())?;
