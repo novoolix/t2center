@@ -138,6 +138,11 @@ elif command -v tlp >/dev/null 2>&1; then
   # TLP is installed: create the drop-in fresh (guards first; the shared
   # set_key tail below appends all keys to the empty temp).
   dirs_root_owned || exit 3
+  # of fix: TLP does NOT ship
+  # /etc/tlp.d by default — mktemp died with "temp create failed" in
+  # exactly this branch's common case (tlp installed, no drop-in dir).
+  # Create it explicitly (755 root, same pattern as the other helpers).
+  install -d -m 755 /etc/tlp.d
   TLPTMP=$(mktemp "$TLP_CONF.t2c.XXXXXX") || { echo "temp create failed" >&2; exit 4; }
 else
   # no TLP on the box — kernel/RAPL is the honest limit.

@@ -86,6 +86,11 @@ install -Dm 755 "$BLD" /usr/local/bin/t2center-backlightd
 # install.sh:40: a failed reload on an invalid unit used to pass
 # silently while every later is-active read speaks for the STALE unit.
 systemctl daemon-reload || echo "warning: systemctl daemon-reload failed — unit may be stale" >&2
+# every lighting/fan helper verb shells out to python3
+# (schema gates, JSON/TOML validators); on a minimal box without it every
+# verb failed with interpreter errors swallowed by 2>/dev/null redirects.
+# Say it plainly once, at install time.
+command -v python3 >/dev/null 2>&1 || echo "warning: python3 is NOT installed — the Beleuchtung/Lüfter helper verbs will fail; install python3" >&2
 if [ "$MASKED_WAS" = 1 ]; then
   ln -sf /dev/null /etc/systemd/system/t2center-backlightd.service
   systemctl daemon-reload || true
@@ -100,12 +105,25 @@ if systemctl is-active --quiet t2center-backlightd 2>/dev/null; then
     # no 2>/dev/null here — a systemd error must be visible.
     systemctl restart t2center-backlightd \
         || { DAEMON_STATE=down; echo "warning: t2center-backlightd restart failed — old binary stays loaded until reboot" >&2; }
-elif systemctl is-enabled --quiet t2center-backlightd 2>/dev/null; then
+elif systemctl is-enabled --quiet t2center-backlightd 2>/dev/null \
+     && [ ! -f /etc/t2center/user-disabled ]; then
     # ENABLED unit that was failed/inactive got its counter
     # cleared above but stayed down — reinstall with a fixed binary must
     # bring an enabled service back up, not leave it off until manual start.
-    systemctl start t2center-backlightd \
-        || { DAEMON_STATE=down; echo "warning: t2center-backlightd start failed after reinstall" >&2; }
+    # same profile guard as the first-install branch
+    # an enabled machine whose profile was later REMOVED must not be started
+    # boot wait-loop by a reinstall.
+    # stop whose systemctl disable FAILED leaves the unit
+    # enabled WITH the user-disabled marker; consulting the marker only
+    # further down re-armed the opt-out. The marker outranks is-enabled —
+    # such a machine falls through to the explicit opt-out branch below.
+    if [ -f /etc/t2center/backlight.json ]; then
+      systemctl start t2center-backlightd \
+          || { DAEMON_STATE=down; echo "warning: t2center-backlightd start failed after reinstall" >&2; }
+    else
+      DAEMON_STATE=armed  # enabled, intentionally not started (no profile)
+      echo "note: no lighting profile — daemon stays enabled but was not started; apply a profile in the Beleuchtung page" >&2
+    fi
 elif systemctl is-enabled t2center-backlightd 2>/dev/null | grep -qx masked; then
     # MASKED unit is an explicit operator opt-out
     # (stronger than disabled). is-enabled --quiet reports non-zero for it,

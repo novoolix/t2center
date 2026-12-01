@@ -22,7 +22,10 @@ dirs_root_owned() {
   # hollow out every O_EXCL/O_NOFOLLOW guard downstream. Root-owned AND
   # not group/world-writable is the load-bearing invariant.
   local d u m
-  for d in /etc/t2center /etc/tiny-dfr; do
+  # stop does exec 8> on /var/lib/t2center/tinydfr.lock
+  # but the guard list stopped at /etc/tiny-dfr (touchbar guards /var/lib since
+  # foreign/writable /var/lib/t2center let root chmod+flock there.
+  for d in /etc/t2center /etc/tiny-dfr /var/lib/t2center; do
     # DEAD symlink fails -e so the -L gate
     # below never saw it — the dir slipped through the invariant. Catch
     # every symlink BEFORE the existence skip.
@@ -72,8 +75,11 @@ try:
     # same invariant or a planted regular config shows config_ok=1 while
     # the daemon fails closed on it.
     try:
-        _pd = os.stat(os.path.dirname(os.path.realpath(sys.argv[1])))
-        if _pd.st_uid != 0 or (_pd.st_mode & 0o022):
+        # FOLLOWED a symlinked /etc/t2center and blessed its target —
+        # asymmetric with the -L refusals everywhere else. lstat the dir
+        # itself: a symlink AT the dir name is a hard reject.
+        _pd = os.lstat(os.path.dirname(sys.argv[1]))
+        if _stat.S_ISLNK(_pd.st_mode) or _pd.st_uid != 0 or (_pd.st_mode & 0o022):
             sys.exit(1)
     except OSError:
         sys.exit(1)
@@ -136,6 +142,12 @@ for side in ("ac","battery"):
         if p.get(k,0)>hi:
             sys.exit(1)
     if p.get("disp_cap",100)<20:
+        sys.exit(1)
+    # set gate (JSONCHK) rejects
+    # dead night window (night_cap>0 && from==to) — this gate
+    # (start/restart/repair/status) silently blessed hand-edited ones, so
+    # config_ok=1 lied for a profile whose night rule can never fire.
+    if p.get("night_cap",0)>0 and p.get("night_from",0)==p.get("night_to",0):
         sys.exit(1)
 sys.exit(0)
 ' "$1" 2>/dev/null
@@ -225,9 +237,19 @@ case "${1:-}" in
     # do not hardcode iio:device0 — hwprobe finds the ALS by
     # attribute; mirror that here so non-device0 models show real values
     ALSV=""
+    # hwprobe identifies the ALS by device NAME; probing
+    # blindly by attribute lets helper and app disagree about WHICH iio
+    # device is the light sensor on multi-sensor kernels. Name first,
+    # any-illuminance-channel as fallback.
     for d in /sys/bus/iio/devices/iio:device*; do
-      if [ -f "$d/in_illuminance_raw" ]; then ALSV=$(cat "$d/in_illuminance_raw" 2>/dev/null); break; fi
+      NM=$(cat "$d/name" 2>/dev/null)
+      case "$NM" in als|als-*|*light*) [ -f "$d/in_illuminance_raw" ] && { ALSV=$(cat "$d/in_illuminance_raw" 2>/dev/null); break; } ;; esac
     done
+    if [ -z "$ALSV" ]; then
+      for d in /sys/bus/iio/devices/iio:device*; do
+        if [ -f "$d/in_illuminance_raw" ]; then ALSV=$(cat "$d/in_illuminance_raw" 2>/dev/null); break; fi
+      done
+    fi
     echo "als=$ALSV"
     echo "kbd=$(cat /sys/class/leds/:white:kbd_backlight/brightness 2>/dev/null)"
     echo "kbd_max=$(cat /sys/class/leds/:white:kbd_backlight/max_brightness 2>/dev/null)"
@@ -530,9 +552,24 @@ JSONCHK
       fi
     else
       # restarting WITHOUT a valid profile activates
-      # Config::default() = silent aggressive dimming — leave it stopped
-      systemctl stop "$SVC" 2>/dev/null || true
-      echo "repair: daemon left stopped (no valid profile; apply one in the app)" >&2
+      # Config::default() = silent aggressive dimming — leave it stopped.
+      # stop alone left the unit ENABLED — the next reboot
+      # re-entered the profile-less boot wait-loop forever (active, no
+      # progress). Same opt-out discipline as the stop verb; the GUI `set`
+      # verb removes the marker and re-enables on the next real apply.
+      # NEVER-configured machines (profile absent) are a legit bootstrap
+      # state (install.sh deliberately leaves them enabled+armed) — the
+      # opt-out applies only when a PRESENT config is schema-invalid.
+      if [ -f "$CONF" ]; then
+        systemctl disable "$SVC" >/dev/null 2>&1 || true
+        install -d -m 755 /etc/t2center
+        : > /etc/t2center/user-disabled || echo "warning: could not write user-disabled marker" >&2
+        systemctl stop "$SVC" 2>/dev/null || true
+        echo "repair: daemon stopped+disabled (saved profile invalid; apply one in the app)" >&2
+      else
+        systemctl stop "$SVC" 2>/dev/null || true
+        echo "repair: daemon left stopped (no profile at all; apply one in the app)" >&2
+      fi
     fi
     # touch bar display stack: if tiny-dfr is wedged, restart it too.
     # on machines that HAVE a touch bar — 13"/15" T2

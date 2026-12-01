@@ -610,5 +610,5 @@ hw-feat-touchid = "Touch ID"
 hw-feat-audio = "Аудио-мост T2"
 hw-feat-trackpad = "Трекпад Force Touch"
 
-sp-tested-env = "Проверенная среда"
+sp-tested-env = "Тестированная среда"
 lig-config-corrupt = "Сохранённый профиль повреждён и не читается. Применение перезапишет его значениями ниже."
