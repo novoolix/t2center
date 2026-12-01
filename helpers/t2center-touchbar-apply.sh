@@ -17,21 +17,27 @@ unit_active() {
   # Authority = the MAIN PID does not change across a 2s gap: a
   # restart always forks a new PID, a healthy daemon keeps its old
   # one - two is-active samples can straddle a flap, a PID cannot.
-  # The window is a wall-clock deadline (15s), not an iteration
-  # count: a flapping unit spends real time in the confirm sleeps,
-  # and a fixed count silently drifted to ~60s. The 2s confirm costs
+  # A unit whose main process is gone by design (oneshot +
+  # RemainAfterExit) has no PID to hold: for it the 2s apart active
+  # pair IS the strongest available signal, so confirm without PID.
+  # The window is a deadline in bash's SECONDS (monotonic since
+  # shell start), never date: an NTP/suspend step of the wall clock
+  # must not stretch or collapse the bound. The 2s confirm costs
   # every success path two seconds; verification is the point.
-  local _end=$(( $(date +%s) + 15 )) _p1
-  while [ "$(date +%s)" -lt "$_end" ]; do
+  local _end _p1
+  _end=$(( SECONDS + 15 ))
+  while [ "$SECONDS" -lt "$_end" ]; do
     if systemctl is-active --quiet "$1"; then
-      _p1=$(systemctl show "$1" -p ExecMainPID --value)
+      # `|| _p1=`: under set -e (fan) a transient D-Bus failure of
+      # show must fall through to the confirm path, not abort the verb.
+      _p1=$(systemctl show "$1" -p ExecMainPID --value) || _p1=
+      sleep 2
       if [ -n "$_p1" ] && [ "$_p1" != 0 ]; then
-        sleep 2
         if systemctl is-active --quiet "$1" && [ "$(systemctl show "$1" -p ExecMainPID --value)" = "$_p1" ]; then
           return 0
         fi
-      else
-        sleep 0.5
+      elif systemctl is-active --quiet "$1"; then
+        return 0
       fi
     else
       sleep 0.5
