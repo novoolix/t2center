@@ -156,6 +156,14 @@ PSTAT
     write_sysfs "$PSTATE/max_perf_pct" 100 || true
     write_sysfs "$RAPL/constraint_0_power_limit_uw" 0 || true
     write_sysfs "$RAPL/constraint_1_power_limit_uw" 0 || true
+# kernel writes FIRST, drop-in removal only once they all stuck:
+# the old order rm-ed the TLP profile and restarted tlp BEFORE the
+# WRERR gate, so a rejected kernel write left the machine still capped
+# with its persistent profile gone — a worse state than before the click.
+    if [ "$WRERR" -gt 0 ]; then
+      echo "error: factory reset incomplete — $WRERR sysfs write(s) failed (see above); TLP drop-in kept" >&2
+      exit 1
+    fi
     if [ -f "$TLP_CONF" ]; then
 # unconditional cp -a overwrote the pristine backup with the
 # already-tuned state on every apply — same drift the
@@ -167,12 +175,6 @@ PSTAT
       rm -f "$TLP_CONF"
     fi
     systemctl is-active --quiet tlp && tlp start >/dev/null 2>&1 || true
-# do not announce a completed factory reset
-# when kernel writes actually failed — the client toast comes from rc.
-    if [ "$WRERR" -gt 0 ]; then
-      echo "error: factory reset incomplete — $WRERR sysfs write(s) failed (see above)" >&2
-      exit 1
-    fi
     echo "RESET factory defaults (uncapped, drop-in removed)"
     exit 0
     ;;
@@ -238,7 +240,7 @@ if [ -n "$TLPTMP" ]; then
   set_key CPU_SCALING_GOVERNOR_ON_BAT "$GOV_BAT"
   set_key CPU_ENERGY_PERF_POLICY_ON_AC "$EPP_AC"
   set_key CPU_ENERGY_PERF_POLICY_ON_BAT "$EPP_BAT"
-  chmod 644 "$TLPTMP" && mv -f "$TLPTMP" "$TLP_CONF" || { rm -f "$TLPTMP"; echo "drop-in install failed" >&2; exit 4; }
+  chmod 644 "$TLPTMP" || { rm -f "$TLPTMP"; TLPTMP=""; echo "drop-in chmod failed" >&2; exit 4; }
 fi
 
 # intel_pstate (turbo + perf cap)
@@ -254,13 +256,25 @@ write_sysfs "$PSTATE/max_perf_pct" "$MAXPCT" || true
 write_sysfs "$RAPL/constraint_0_power_limit_uw" "$PL1" || true
 write_sysfs "$RAPL/constraint_1_power_limit_uw" "$PL2" || true
 
+if [ "$WRERR" -gt 0 ]; then
+# the drop-in was staged but NEVER installed on a failed preset:
+# the mv used to run BEFORE the kernel writes, so a rejected sysfs write
+# left a new persistent TLP profile describing limits the kernel refused
+# tlp start then re-applied that phantom profile on reboot. Stage,
+# verify, then commit.
+  if [ -n "$TLPTMP" ]; then rm -f "$TLPTMP"; fi
+  echo "error: preset NOT fully applied — $WRERR sysfs write(s) failed (see above); TLP drop-in left unchanged" >&2
+  exit 1
+fi
+
+# persistent half of the preset LAST: the kernel already accepted the
+# same limits, so what lands in /etc/tlp.d now matches live state.
+if [ -n "$TLPTMP" ]; then
+  mv -f "$TLPTMP" "$TLP_CONF" || { rm -f "$TLPTMP"; echo "error: drop-in install failed (kernel limits are live, persistence is not)" >&2; exit 4; }
+fi
+
 # apply TLP immediately if present
 if command -v tlp >/dev/null 2>&1; then
   tlp start >/dev/null 2>&1 || true
-fi
-
-if [ "$WRERR" -gt 0 ]; then
-  echo "error: preset NOT fully applied — $WRERR sysfs write(s) failed (see above)" >&2
-  exit 1
 fi
 echo "APPLIED $PRESET"

@@ -703,7 +703,15 @@ pub fn build(state: &Rc<AppState>) -> gtk::Widget {
                 .status()
                 .map(|s| s.success())
                 .unwrap_or(running);
-            let pre_takeover = cfg.ac.als_display && cfg.battery.als_display && svc_now;
+// "is gsettings OURS right now" can only be answered from the
+// profile that was LIVE before this click (page-build ac/batt) — never
+// from the freshly built cfg: a DISABLING apply carries als_display=false
+// in the new profile, pre_takeover would read false, and the capture
+// would store the false WE forced into gsettings as the USER pref.
+// The claimed opposite case (enabling apply, take_over=false while
+// pre_takeover=true) cannot happen: take_over=true exactly when the new
+// profile wants ALS, so an enabling apply never needs a capture at all.
+            let pre_takeover = ac.als_display && batt.als_display && svc_now;
             if !pre_takeover {
                 if let Some(cur) = gnome_ambient_get() {
                     let mut acf = st2.config.borrow_mut();

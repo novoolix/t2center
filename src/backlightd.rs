@@ -1134,14 +1134,14 @@ fn set_kbd_led(v: u32) -> bool {
 // remember what we last commanded x on a wedged
 // ramp, v otherwise so the NEXT tick can tell value from a
 // manual F-key write.
-// storing x on a wedge LOOKS like it arms the
-// external detector against own failed write — but wedging arms
-// KBD_NODE_BACKOFF (10 s) at the break, and the backoff is consulted
-// BEFORE this branch, so the x-vs-cur mismatch is never read while
-// it would misfire. After 10 s one classified tick costs one
-// external-pause and re-baselines to cur; the backoff then re-arms
-// on the next ramp attempt. No unbounded spin: never >1 write
-// 10 s against a stuck node. Documented, behaviour kept.
+// on a wedge the node froze part-way (probe at step 3 still read
+// cur); on a clean ramp it holds v. Either way the NEXT tick compares
+// node vs LAST_WRITTEN — without this store our own commanded level
+// reads as a manual F-key write and pauses profile normalization for
+// 30 s. Re-read the node so the baseline is the node's real value
+// ("the read is the authority"), never our intent.
+        let node_now = read_sys(P).map(|n| n as u32).unwrap_or(if wedged { cur } else { v });
+        KBD_LAST_WRITTEN.store(node_now, std::sync::atomic::Ordering::Relaxed);
         steps > 0
     } else {
 // unreadable node: no baseline for external-write detection

@@ -1,6 +1,6 @@
 [package]
 name = "t2center"
-version = "0.8.19"
+version = "0.8.20"
 edition = "2021"
 description = "T2 Center — control center for Linux on Apple T2 Macs"
 license = "MIT"
@@ -25,5 +25,7 @@ strip = true
 # the explicit pin stays as defense it alone was
 # rewritable; the primary QA-hook gate is now the
 # qa-hooks feature in lib.rs::qa_hook — a release build only gets hooks if
-# someone passes --features qa-hooks on purpose, never by profile drift.
+# someone passes --features qa-hooks on purpose AND sets the runtime master
+# switch T2CENTER_QA_ENABLE=1, never by profile drift or one stray cargo
+# flag (an all-features packaging build still ships inert hooks).
 debug-assertions = false

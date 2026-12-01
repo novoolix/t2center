@@ -41,7 +41,7 @@ mod tests {
 // rust-i18n falls back to EN SILENTLY — a missing key in
 // one of 16 languages is invisible until a user hits the code path.
 // Pin completeness against en.toml instead.
-        let read = |l: &str| -> Vec<String> {
+        let read = |l: &str| -> Vec<(String, String)> {
 // unwrap_or_default made a DELETED locale file look
 // like an empty-but-complete one in some failure modes.
 // CWD is not guaranteed cargo test --manifest-path
@@ -52,16 +52,29 @@ mod tests {
                 .map(str::trim)
                 .filter(|s| !s.is_empty() && !s.starts_with('#'))
                 .filter_map(|s| s.split_once('='))
-                .map(|(k, _)| k.trim().to_string())
-                .filter(|k| !k.is_empty())
+                .map(|(k, v)| (k.trim().to_string(), v.trim().trim_matches('"').to_string()))
+                .filter(|(k, _)| !k.is_empty())
                 .collect()
         };
         let en = read("en");
         assert!(!en.is_empty());
+        let en_keys: std::collections::HashSet<String> = en.iter().map(|(k, _)| k.clone()).collect();
         for loc in crate::i18n::SUPPORTED.iter().filter(|l| **l != "en") {
-            let have: std::collections::HashSet<String> = read(loc).into_iter().collect();
-            let missing: Vec<&String> = en.iter().filter(|k| !have.contains(*k)).collect();
+            let rows = read(loc);
+            let have: std::collections::HashSet<String> = rows.iter().map(|(k, _)| k.clone()).collect();
+// direction 1: every EN key must exist here (EN is the fallback,
+// a gap renders EN text to a user who reads this language).
+            let missing: Vec<&String> = en.iter().map(|(k, _)| k).filter(|k| !have.contains(*k)).collect();
             assert!(missing.is_empty(), "{loc} missing {} keys: {:?}", missing.len(), &missing[..missing.len().min(8)]);
+// direction 2: a key that exists ONLY here is dead weight rust-i18n
+// never looks up (callers reference EN keys); it also hides a typo in
+// the shared key name — the pair then silently falls back to EN.
+            let extra: Vec<&String> = rows.iter().map(|(k, _)| k).filter(|k| !en_keys.contains(*k)).collect();
+            assert!(extra.is_empty(), "{loc} has {} keys EN does not (typo or dead entry): {:?}", extra.len(), &extra[..extra.len().min(8)]);
+// an empty value PARITIES the key list but renders nothing
+// a translated string vanishing from the UI with no missing-key signal.
+            let empty: Vec<&String> = rows.iter().filter(|(_, v)| v.is_empty()).map(|(k, _)| k).collect();
+            assert!(empty.is_empty(), "{loc} has {} EMPTY values: {:?}", empty.len(), &empty[..empty.len().min(8)]);
         }
     }
 

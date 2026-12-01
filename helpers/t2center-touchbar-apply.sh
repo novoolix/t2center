@@ -23,7 +23,7 @@ dirs_root_owned() {
 # var/lib/t2center stays unconditional here unlike backlight where it
 # is guarded only where its lock opens — this list was already
 # verb-wide since, the chain just closes the gap above the leaf.
-  for d in /var /var/lib /etc/tiny-dfr /var/lib/t2center; do
+  for d in /etc /var /var/lib /etc/tiny-dfr /var/lib/t2center; do
 # a DEAD symlink fails -e (it follows) so the -L gate
 # below never saw it — the dir slipped through the invariant. Catch
 # every symlink BEFORE the existence skip.
@@ -76,8 +76,16 @@ import os,stat,sys
 src,dst = sys.argv[1], sys.argv[2]
 fd = os.open(src, os.O_RDONLY | os.O_NOFOLLOW)
 if not stat.S_ISREG(os.fstat(fd).st_mode): sys.exit(3)
-data = os.read(fd, 262145)
-if len(data) > 262144: sys.exit(4)
+data = b''
+while True:
+    # os.read() may return fewer bytes than requested; the old single
+    # read truncated the rollback source and wrote a partial config as
+    # root. Loop until EOF, with the cap checked after every chunk so a
+    # grown stream is refused, never installed.
+    chunk = os.read(fd, 262145 - len(data))
+    if not chunk: break
+    data += chunk
+    if len(data) > 262144: sys.exit(4)
 os.close(fd)
 with os.fdopen(os.open(dst, os.O_WRONLY | os.O_TRUNC | os.O_NOFOLLOW), 'wb') as f:
     f.write(data)
@@ -115,10 +123,15 @@ import os,stat,sys
 try:
     fd=os.open(sys.argv[1],os.O_RDONLY|os.O_NOFOLLOW)
     if not stat.S_ISREG(os.fstat(fd).st_mode): sys.exit(4)
-    d=os.read(fd,262145)
 # parity with the set-cap — a 262145-byte file was
 # never installable; report it instead of claiming conf=found.
-    if len(d)>262144: sys.exit(5)
+# loop the read; a short read truncated the profile the GUI shows.
+    d=b''
+    while True:
+        c=os.read(fd,262145-len(d))
+        if not c: break
+        d+=c
+        if len(d)>262144: sys.exit(5)
     sys.stdout.buffer.write(d)
 except OSError as e:
 # exit 0 on ENOENT/EACCES printed conf=found with
@@ -221,7 +234,7 @@ try:
         sys.stderr.write("open: wrong owner\n")
         sys.exit(2)
 # cap enforced HERE, on the fd, size included.
-    data = b""
+    data = b''
     while True:
         chunk = os.read(fd, 262145 - len(data))
         if not chunk:
@@ -450,7 +463,7 @@ try:
     if st.st_uid != 0:
         sys.stderr.write("open: not root-owned\n")
         sys.exit(2)
-    data = b""
+    data = b''
     while True:
         chunk = os.read(fd, 262145 - len(data))
         if not chunk:
