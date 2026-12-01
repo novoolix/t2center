@@ -13,14 +13,26 @@ set -u
 # Poll the state for a bounded window instead of trusting one read.
 unit_active() {
   # One "active" sample proves nothing: under Restart=always a crashing
-  # unit cycles active/failed and ANY single hit reads as success.
-  # Require a stable pair instead - active here and still active 2s
-  # later - and keep polling (to 15s total) while it never even
-  # reaches active, so slow cold starts still pass.
-  for _ in 1 2 3 4 5 6 7 8 9 10 11 12 13 14 15 16 17 18 19 20 21 22 23 24 25 26 27 28 29 30; do
+  # unit cycles active/failed and any single hit reads as success.
+  # Authority = the MAIN PID does not change across a 2s gap: a
+  # restart always forks a new PID, a healthy daemon keeps its old
+  # one - two is-active samples can straddle a flap, a PID cannot.
+  # The window is a wall-clock deadline (15s), not an iteration
+  # count: a flapping unit spends real time in the confirm sleeps,
+  # and a fixed count silently drifted to ~60s. The 2s confirm costs
+  # every success path two seconds; verification is the point.
+  local _end=$(( $(date +%s) + 15 )) _p1
+  while [ "$(date +%s)" -lt "$_end" ]; do
     if systemctl is-active --quiet "$1"; then
-      sleep 2
-      systemctl is-active --quiet "$1" && return 0
+      _p1=$(systemctl show "$1" -p ExecMainPID --value)
+      if [ -n "$_p1" ] && [ "$_p1" != 0 ]; then
+        sleep 2
+        if systemctl is-active --quiet "$1" && [ "$(systemctl show "$1" -p ExecMainPID --value)" = "$_p1" ]; then
+          return 0
+        fi
+      else
+        sleep 0.5
+      fi
     else
       sleep 0.5
     fi
