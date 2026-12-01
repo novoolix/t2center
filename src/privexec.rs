@@ -30,6 +30,29 @@ fn chain_trusted(dir: &std::path::Path) -> bool {
     }
 }
 
+/// True when the running executable lives under a Cargo target/<profile>/
+/// tree (direct build or cargo test's deps/ binary). Production installs
+/// never match. pub: the daemon client must NOT route a dev build to an
+/// installed daemon — the daemon on the box may predate the feature the
+/// dev tree is testing, the same staleness rule helper_path encodes.
+pub fn exe_is_dev_build() -> bool {
+    std::env::current_exe()
+        .ok()
+        .map(|exe| {
+            let exe = std::fs::canonicalize(&exe).unwrap_or(exe);
+            let p1 = match exe.parent() { Some(p) => p, None => return false };
+            let p2 = match p1.parent() { Some(p) => p, None => return false };
+            if p2.file_name().map(|n| n == "target").unwrap_or(false) {
+                return true; // target/<profile>/exe
+            }
+            match p2.parent() {
+                Some(p3) => p3.file_name().map(|n| n == "target").unwrap_or(false),
+                None => false,
+            } // target/<profile>/deps/exe
+        })
+        .unwrap_or(false)
+}
+
 /// Module-level so run_helper can re-verify the SAME directory it is
 /// about to pkexec from helper_path checked trust, then the
 /// path travelled as a string to a later exec — a swap in between is root
@@ -56,21 +79,7 @@ pub fn helper_path(name: &str) -> Option<String> {
 // distance 2 target/<profile>/exe or distance 3 the test binary
 // under target/<profile>/deps/exe — must keep preferring the
 // repo helpers for cargo test.
-    let exe_is_dev = std::env::current_exe()
-        .ok()
-        .map(|exe| {
-            let exe = std::fs::canonicalize(&exe).unwrap_or(exe);
-            let p1 = match exe.parent() { Some(p) => p, None => return false };
-            let p2 = match p1.parent() { Some(p) => p, None => return false };
-            if p2.file_name().map(|n| n == "target").unwrap_or(false) {
-                return true; // target/<profile>/exe
-            }
-            match p2.parent() {
-                Some(p3) => p3.file_name().map(|n| n == "target").unwrap_or(false),
-                None => false,
-            } // target/<profile>/deps/exe
-        })
-        .unwrap_or(false);
+    let exe_is_dev = exe_is_dev_build();
     if let Some(dev) = from_exe.as_ref().filter(|p| p.exists()) {
 // deliberately WITHOUT chain_trusted. The dev
 // path is reachable ONLY for an executable under target/<profile>/

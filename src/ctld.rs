@@ -13,10 +13,11 @@
 //!   pkexec route always had);
 //! - the helper env is built from scratch: the caller's environment never
 //!   reaches a root process (no PATH, no LD_*, no PYTHONPATH smuggling).
-use crate::ctl::{CtlReply, CtlReq, SOCKET_PATH};
+use crate::ctl::{self, CtlReply, CtlReq, SOCKET_PATH};
 use crate::privexec;
 use std::io::Read;
 use std::io::BufRead;
+use std::os::unix::io::AsRawFd;
 use std::os::unix::net::{UnixListener, UnixStream};
 use std::sync::atomic::{AtomicUsize, Ordering};
 use std::sync::Mutex;
@@ -75,6 +76,26 @@ pub fn peer_cred(stream: &std::os::unix::net::UnixStream) -> Option<(u32, u32, u
 /// to drive the hardware config through this socket.
 pub fn peer_allowed(uid: u32) -> bool {
     uid == 0 || (1000..60000).contains(&uid)
+}
+
+/// Second gate behind the uid range: the uid must own a LIVE login
+/// session. systemd-logind creates /run/user/<uid> (0700, uid-owned) for
+/// every graphical/tty session and keeps it while any session or linger is
+/// active. System services, container users and descoped daemons in the
+/// numeric range have no such directory — or do not own it — so the bare
+/// range alone, which admits them, is not the trust boundary.
+pub fn session_live(uid: u32) -> bool {
+    if uid == 0 {
+        return true; // root CLI / admin path stays
+    }
+    let p = format!("/run/user/{uid}");
+    match std::fs::symlink_metadata(&p) {
+        Ok(md) => {
+            use std::os::unix::fs::MetadataExt;
+            !md.file_type().is_symlink() && md.uid() == uid
+        }
+        Err(_) => false,
+    }
 }
 
 fn is_word(s: &str, set: &[&str]) -> bool {
@@ -192,8 +213,20 @@ pub fn exec_command(req: &CtlReq, uid: u32) -> CtlReply {
     let Some(path) = privexec::helper_path(helper) else {
         return reject("helper missing or refused by the trust gate");
     };
+    // per-command serialisation WITHOUT blocking: a second concurrent
+    // request for the same command is refused instantly instead of
+    // parking on a mutex and holding its slot for the whole runtime
     let lock = cmd_lock(&req.cmd);
-    let _guard = lock.lock().unwrap_or_else(|e| e.into_inner());
+    let _guard = match lock.try_lock() {
+        Ok(g) => g,
+        Err(_) => {
+            return CtlReply {
+                ok: false,
+                stdout: String::new(),
+                stderr: "reject[7]: this command is already running".into(),
+            };
+        }
+    };
     let mut c = std::process::Command::new(&path);
     c.args(&req.args);
     c.env_clear();
@@ -201,25 +234,86 @@ pub fn exec_command(req: &CtlReq, uid: u32) -> CtlReply {
     c.env("PATH", "/usr/sbin:/usr/bin:/sbin:/bin");
     c.env("LANG", "C");
     c.env("PKEXEC_UID", uid.to_string());
-    match c.output() {
-        Ok(out) => {
-            let ok = out.status.success();
-            if !ok {
-                dlog("error", &format!(
-                    "daemon: {} {} failed (exit {:?})",
-                    req.cmd,
-                    req.args.first().cloned().unwrap_or_default(),
-                    out.status.code()
-                ));
+    c.stdout(std::process::Stdio::piped());
+    c.stderr(std::process::Stdio::piped());
+    // daemon-side execution budget, strictly SHORTER than the client's
+    // (ctl::CLIENT_TIMEOUT*): the daemon always kills and answers before
+    // the client's read timeout fires, so "client timed out" can never
+    // coincide with a root command still running. Without this bound a
+    // hung helper would occupy a slot and a per-command lock forever.
+    let budget = if req.cmd == "gpu" {
+        std::time::Duration::from_secs(400)
+    } else {
+        std::time::Duration::from_secs(140)
+    };
+    let mut child = match c.spawn() {
+        Ok(c) => c,
+        Err(e) => return reject(&format!("helper spawn failed: {e}")),
+    };
+    // both pipes drained on their own threads: a chatty helper must never
+    // block on a full pipe while we poll the child
+    let mut so = child.stdout.take().unwrap();
+    let mut se = child.stderr.take().unwrap();
+    let out_h = std::thread::spawn(move || read_capped(&mut so));
+    let err_h = std::thread::spawn(move || read_capped(&mut se));
+    let start = std::time::Instant::now();
+    let status = loop {
+        match child.try_wait() {
+            Ok(Some(st)) => break st,
+            Ok(None) => {
+                if start.elapsed() >= budget {
+                    let _ = child.kill();
+                    let _ = child.wait();
+                    return CtlReply {
+                        ok: false,
+                        stdout: String::new(),
+                        stderr: format!(
+                            "timeout[9]: aborted after {}s — verify the state before retrying",
+                            budget.as_secs()
+                        ),
+                    };
+                }
+                std::thread::sleep(std::time::Duration::from_millis(250));
             }
-            CtlReply {
-                ok,
-                stdout: capped(String::from_utf8_lossy(&out.stdout)),
-                stderr: capped(String::from_utf8_lossy(&out.stderr)),
-            }
+            Err(e) => return reject(&format!("wait failed: {e}")),
         }
-        Err(e) => reject(&format!("helper spawn failed: {e}")),
+    };
+    let stdout = out_h.join().unwrap_or_default();
+    let stderr = err_h.join().unwrap_or_default();
+    let ok = status.success();
+    if !ok {
+        dlog("error", &format!(
+            "daemon: {} {} failed (exit {:?})",
+            req.cmd,
+            req.args.first().cloned().unwrap_or_default(),
+            status.code()
+        ));
     }
+    CtlReply {
+        ok,
+        stdout: capped(String::from_utf8_lossy(&stdout)),
+        stderr: capped(String::from_utf8_lossy(&stderr)),
+    }
+}
+
+/// Read until EOF, but stop keeping bytes past a hard ceiling (the drain
+/// continues so the child can never block on a full pipe).
+fn read_capped(r: &mut dyn std::io::Read) -> Vec<u8> {
+    let hard = OUT_CAP * 2;
+    let mut v = Vec::new();
+    let mut buf = [0u8; 8192];
+    loop {
+        match r.read(&mut buf) {
+            Ok(0) => break,
+            Ok(n) => {
+                if v.len() < hard {
+                    v.extend_from_slice(&buf[..n]);
+                }
+            }
+            Err(_) => break,
+        }
+    }
+    v
 }
 
 /// Create the socket dir and clear a stale socket from a crashed start.
@@ -279,11 +373,15 @@ pub fn run() -> std::io::Result<()> {
     dlog("daemon", &format!("listening on {SOCKET_PATH}"));
     for ln in listener.incoming() {
         match ln {
-            Ok(stream) => {
-                let mut stream = stream;
-                let prev = ACTIVE.load(Ordering::SeqCst);
-                if prev >= MAX_CONC {
-                    // refuse on the thread that accepted, no spawn cost
+            Ok(mut stream) => {
+                // claim the slot HERE, before any thread exists: a plain
+                // load checked before the spawn (and the increment only
+                // inside the worker) let an attacker open unbounded
+                // threads that all passed the same racy read, turning
+                // MAX_CONC into a suggestion.
+                let slot = ACTIVE.fetch_add(1, Ordering::SeqCst);
+                if slot >= MAX_CONC {
+                    ACTIVE.fetch_sub(1, Ordering::SeqCst);
                     let _ = write_reply(
                         &mut stream,
                         &CtlReply {
@@ -294,7 +392,43 @@ pub fn run() -> std::io::Result<()> {
                     );
                     continue;
                 }
-                std::thread::spawn(move || handle_conn(stream));
+                // Builder::spawn, not thread::spawn: the latter PANICS the
+                // accept thread when the OS refuses a thread, killing the
+                // whole daemon; and the slot must be freed on that path.
+                // try_clone (an fd dup) keeps the accept-side stream alive
+                // so the rejection below can still reach the peer.
+                let worker_stream = match stream.try_clone() {
+                    Ok(s) => s,
+                    Err(_) => {
+                        ACTIVE.fetch_sub(1, Ordering::SeqCst);
+                        let _ = write_reply(
+                            &mut stream,
+                            &CtlReply {
+                                ok: false,
+                                stdout: String::new(),
+                                stderr: "reject[9]: cannot start worker".into(),
+                            },
+                        );
+                        continue;
+                    }
+                };
+                let spawned = std::thread::Builder::new()
+                    .stack_size(512 * 1024)
+                    .spawn(move || {
+                        let _slot = SlotGuard;
+                        handle_conn(worker_stream);
+                    });
+                if spawned.is_err() {
+                    ACTIVE.fetch_sub(1, Ordering::SeqCst);
+                    let _ = write_reply(
+                        &mut stream,
+                        &CtlReply {
+                            ok: false,
+                            stdout: String::new(),
+                            stderr: "reject[9]: cannot start worker".into(),
+                        },
+                    );
+                }
             }
             Err(e)
                 if matches!(
@@ -330,17 +464,23 @@ pub fn handle_conn(mut stream: UnixStream) {
             return;
         }
     };
-    if !peer_allowed(cred.0) {
+    if !peer_allowed(cred.0) || !session_live(cred.0) {
         let _ = write_reply(&mut stream, &reply_err(2, "peer uid not allowed"));
         return;
     }
-    let slot = ACTIVE.fetch_add(1, Ordering::SeqCst);
-    if slot >= MAX_CONC {
-        ACTIVE.fetch_sub(1, Ordering::SeqCst);
-        let _ = write_reply(&mut stream, &reply_err(3, "daemon busy, retry later"));
-        return;
-    }
-    let _slot = SlotGuard;
+    // slot accounting happens in the accept loop BEFORE this thread
+    // exists (its guard is held by the caller's closure); a direct
+    // handle_conn call (tests) simply runs unaccounted.
+    // a peer that connects and dribbles (or never sends a newline) would
+    // otherwise hold a worker thread AND a slot forever: MAX_CONC such
+    // connections freeze the whole control plane. This framing timeout
+    // covers only the request line — once a command is dispatched, the
+    // reply may legitimately take minutes.
+    ctl::set_sock_timeout(
+        stream.as_raw_fd(),
+        libc::SO_RCVTIMEO,
+        std::time::Duration::from_secs(10),
+    );
     // ONE line, never read-to-EOF: the client stays connected waiting for
     // the reply, so an EOF-delimited read would deadlock both ends.
     // take(LINE_CAP+1) also forces a return when the cap is hit without
@@ -348,6 +488,10 @@ pub fn handle_conn(mut stream: UnixStream) {
     let mut line = String::new();
     let n = std::io::BufReader::new((&mut stream).take(LINE_CAP + 1)).read_line(&mut line);
     let reply = match n {
+        // ETIMEDOUT from SO_RCVTIMEO = silent peer: release thread + slot
+        Err(ref e) if e.raw_os_error() == Some(libc::ETIMEDOUT) => {
+            reply_err(8, "no request within the framing window")
+        }
         Err(_) => reply_err(4, "read failed"),
         Ok(0) => reply_err(5, "empty request"),
         Ok(k) if k as u64 > LINE_CAP || !line.ends_with('\n') => reply_err(6, "request line too long"),
@@ -404,6 +548,15 @@ mod tests {
         assert!(peer_allowed(1000));
         assert!(peer_allowed(59999));
         assert!(!peer_allowed(60000)); // systemd network range
+    }
+
+    #[test]
+    fn session_gate_needs_a_real_login() {
+        // root CLI stays; a uid with no /run/user/<uid> can never pass.
+        // No assertion on uid 1000 itself: that depends on this machine
+        // having a live desktop session at test time.
+        assert!(session_live(0));
+        assert!(!session_live(431234));
     }
 
     #[test]
