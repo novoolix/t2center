@@ -937,13 +937,14 @@ fn tb_max_cached() -> i64 {
             m
         }
         _ => {
+            // claiming "clamped by the kernel" — LIVE on this very box
+            // max_brightness is 2 and the sysfs parser CLAMPS WRITES, so
+            // 255 was a full-blast write, worse than the 2 it replaced.
+            // Read the node again at use time (this fn already does); on a
+            // transient failure fall back to the cache, cold to 2 (dim is
+            // recoverable, full-blast on unknown scale is not).
             let c = TB_MAX_CACHE.load(Ordering::Relaxed);
-            // subagent: the cold "2" fallback dimmed
-            // the bar near-black for up to a minute on a transient sysfs
-            // read failure. appletb's max_brightness is 255 on every T2
-            // model this targets; a too-high write is clamped by the kernel
-            // parser, a too-low one visibly blacked the bar. Prefer high.
-            if c > 0 { c } else { 255 }
+            if c > 0 { c } else { 2 }
         }
     }
 }

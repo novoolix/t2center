@@ -9,6 +9,27 @@ PATH=/usr/sbin:/usr/bin:/sbin:/bin
 
 PRESET="${1:-}"
 TLP_CONF="/etc/tlp.d/99-t2-mac.conf"
+# every other helper has the dir-integrity invariant; power
+# writes /etc/tlp.d via cp -a backups and mv, so it needs it too.
+dirs_root_owned() {
+  for d in /etc/tlp.d; do
+    [ -e "$d" ] || continue
+    u=$(stat -c '%u' "$d" 2>/dev/null)
+    [ "$u" = "0" ] || { echo "reject: $d not root-owned (uid=$u)" >&2; return 1; }
+    if find "$d" -maxdepth 0 -perm /g+w,o+w 2>/dev/null | grep -qx "$d"; then
+      echo "reject: $d mode $(stat -c '%a' "$d") is group/world-writable — chmod go-w $d" >&2
+      return 1
+    fi
+  done
+  return 0
+}
+bak_guard() {
+  # class: cp -a writes THROUGH a planted symlink at the backup
+  # name, and [ ! -e ] follows links, silently losing the pristine file.
+  if [ -L "$1" ]; then
+    echo "REFUSED: $1 is a symlink — remove it before applying" >&2; exit 4
+  fi
+}
 RAPL="/sys/class/powercap/intel-rapl:0"
 PSTATE="/sys/devices/system/cpu/intel_pstate"
 
@@ -78,21 +99,21 @@ if [ -f "$TLP_CONF" ]; then
   [ ! -L "$TLP_CONF" ] || { echo "REFUSED: $TLP_CONF is a symlink" >&2; exit 4; }
   # keep the FIRST pristine backup; re-applying presets must not
   # replace it with the previous preset's tuned file.
+  dirs_root_owned || exit 3
+  bak_guard "$TLP_CONF.t2center-bak"
+  dirs_root_owned || exit 3
+  bak_guard "$TLP_CONF.t2center-bak"
   if [ ! -e "$TLP_CONF.t2center-bak" ]; then
     cp -a "$TLP_CONF" "$TLP_CONF.t2center-bak"
   fi
   # guard comment promised temp+rename but set_key still wrote
   # in place (sed -i / >>) with a check-vs-use gap. Operate on a temp copy,
   # atomic rename at the end — same pattern as gpu/backlight/touchbar.
-  TLPTMP="$TLP_CONF.t2c.$$.tmp"
-  # pre-planted symlink at the predictable temp name would be
-  # cp'd into and mv'd onto the target. Refuse any leftover at that name
-  # (a stale regular temp from our own crashed run is safe to replace).
-  if [ -L "$TLPTMP" ]; then
-    echo "REFUSED: $TLPTMP is a symlink" >&2; exit 4
-  fi
-  rm -f "$TLPTMP"
-  cp -p "$TLP_CONF" "$TLPTMP" || { echo "temp copy failed" >&2; exit 4; }
+  # power was the LAST writer on a PID-predictable
+  # temp + check-then-rm (squat window) while gpu/fan/backlight/touchbar all
+  # moved to mktemp (atomic O_EXCL, random name) in this wave.
+  TLPTMP=$(mktemp "$TLP_CONF.t2c.XXXXXX") || { echo "temp create failed" >&2; exit 4; }
+  cp -p "$TLP_CONF" "$TLPTMP" || { rm -f "$TLPTMP"; echo "temp copy failed" >&2; exit 4; }
   set_key() {
     k="$1"; v="$2"
     if grep -q "^${k}=" "$TLPTMP"; then

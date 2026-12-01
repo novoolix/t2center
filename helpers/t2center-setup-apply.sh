@@ -53,6 +53,23 @@ case "$CMD" in
       echo "REFUSED: repo key fingerprint unexpected (got: ${fpr:-none}) — key rotation upstream needs an explicit update" >&2
       exit 4
     fi
+    # every other helper got
+    # dirs_root_owned; the APT trust-store write had none. A group/world-
+    # writable /etc/apt/trusted.gpg.d OR a planted symlink at the exact
+    # destination = attacker-supplied key signs future apt packages.
+    for d in /etc/apt/trusted.gpg.d /etc/apt/sources.list.d; do
+      u=$(stat -c '%u' "$d" 2>/dev/null)
+      [ "$u" = "0" ] || { rm -f "$DRTMP"; echo "reject: $d not root-owned (uid=$u)" >&2; exit 3; }
+      if find "$d" -maxdepth 0 -perm /g+w,o+w 2>/dev/null | grep -qx "$d"; then
+        rm -f "$DRTMP"
+        echo "reject: $d mode $(stat -c '%a' "$d") is group/world-writable — chmod go-w $d" >&2; exit 3
+      fi
+    done
+    for t_ in /etc/apt/trusted.gpg.d/t2-ubuntu-repo.gpg /etc/apt/sources.list.d/t2.list; do
+      [ -L "$t_" ] || continue
+      rm -f "$DRTMP"
+      echo "REFUSED: $t_ is a symlink — remove it before adding the repo" >&2; exit 4
+    done
     install -m 644 "$DRTMP" /etc/apt/trusted.gpg.d/t2-ubuntu-repo.gpg
     rm -f "$DRTMP"
     {

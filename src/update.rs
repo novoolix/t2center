@@ -33,7 +33,22 @@ pub fn parse(s: &str) -> Option<(u32, u32, u32)> {
 pub fn is_update(cur: &str, latest: &str) -> Option<bool> {
     let c = parse(cur)?;
     let l = parse(latest)?;
-    Some(l > c)
+    if l != c {
+        return Some(l > c);
+    }
+    // same-triple comparisons were blind in BOTH
+    // directions: 0.8.5-rc1 never saw 0.8.5 advertised (l > c false) and a
+    // stable user saw a -rc as "current". On an equal triple a release
+    // outranks any pre-release (semver precedence), pre-vs-pre compares
+    // the sanitized tag lexicographically.
+    let pc = cur.split_once('-').map(|(_, t)| sanitize_pre(t)).unwrap_or_default();
+    let pl = latest.split_once('-').map(|(_, t)| sanitize_pre(t)).unwrap_or_default();
+    match (pc.is_empty(), pl.is_empty()) {
+        (false, true) => Some(true), // on an rc, the stable release lands
+        (true, false) => Some(false), // never "update" into an rc
+        (true, true) => Some(false), // same stable triple = current
+        (false, false) => Some(pl > pc), // rc1 -> rc2 advances
+    }
 }
 
 /// fetch the VERSION file (curl, 4 s cap); None on any network/parse failure
@@ -96,6 +111,16 @@ mod tests {
         let v = std::fs::read_to_string(concat!(env!("CARGO_MANIFEST_DIR"), "/VERSION"))
             .unwrap_or_default();
         assert_eq!(v.trim(), env!("CARGO_PKG_VERSION"));
+    }
+
+    #[test]
+    fn prerelease_precedence() {
+        // the exact cases the triple-only compare got wrong:
+        assert_eq!(is_update("0.8.5-rc1", "0.8.5"), Some(true));
+        assert_eq!(is_update("0.8.5", "0.8.5-rc1"), Some(false));
+        assert_eq!(is_update("0.8.5-rc1", "0.8.5-rc2"), Some(true));
+        assert_eq!(is_update("0.8.5", "0.8.5"), Some(false));
+        assert_eq!(is_update("0.8.4", "0.8.5"), Some(true));
     }
 
     #[test]

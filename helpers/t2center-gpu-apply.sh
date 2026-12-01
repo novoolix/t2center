@@ -22,13 +22,15 @@ dirs_root_owned() {
       echo "reject: $d is not root-owned (uid=$u) — fix ownership before applying" >&2
       return 1
     fi
-    m=$(stat -c '%a' "$d" 2>/dev/null)
-    gw="${m: -2}"
-    case "$gw" in
-      *[2367]*)
-        echo "reject: $d mode $m is group/world-writable — chmod go-w $d before applying" >&2
-        return 1;;
-    esac
+    # LIVE rc=2): the gate used ${m: -2} (bash
+    # fan/gpu which are #!/bin/sh dash -> "Bad substitution" killed EVERY
+    # fan preset/set/reset (exit 2). find -perm tests the actual write
+    # bits directly; shell-independent and cannot misread a mode string.
+    if find "$d" -maxdepth 0 -perm /g+w,o+w 2>/dev/null | grep -qx "$d"; then
+      m=$(stat -c '%a' "$d" 2>/dev/null)
+      echo "reject: $d mode $m is group/world-writable — chmod go-w $d before applying" >&2
+      return 1
+    fi
   done
   return 0
 }
@@ -81,6 +83,13 @@ case "$ACT" in
     [ ! -L "$BL" ] || { echo "REFUSED: $BL is a symlink" >&2; exit 4; }
     # first-touch backup — the gpu helper was the last writer
     # replacing its undo copy unconditionally on every toggle.
+    # cp -a writes THROUGH a symlink planted at the bak
+    # name (root write-through) AND [ -e ] follows links, silently skipping
+    # the backup so the pristine original is lost. fan got this guard in
+    # gpu sites were missed.
+    if [ -L "$BL.t2center-bak" ]; then
+      echo "REFUSED: $BL.t2center-bak is a symlink — remove it before applying" >&2; exit 4
+    fi
     if [ -f "$BL" ] && [ ! -e "$BL.t2center-bak" ]; then
       cp -a "$BL" "$BL.t2center-bak"
     fi
@@ -102,6 +111,9 @@ EOF
     if [ -f "$BL" ]; then
       # first-touch the off-verb stores the ORIGINAL blacklist
       # 'on' must not clobber it with the already-blacklisted-turned state)
+      if [ -L "$BL.t2center-bak" ]; then
+        echo "REFUSED: $BL.t2center-bak is a symlink — remove it before applying" >&2; exit 4
+      fi
       if [ ! -e "$BL.t2center-bak" ]; then
         cp -a "$BL" "$BL.t2center-bak"
       fi
@@ -128,6 +140,9 @@ EOF
       # touch backup: toggling gpu on/off must not replace the pristine
       # grub backup with the already-tuned file (TLP/fan class).
       GRTMP=$(mktemp /etc/default/grub.t2c.XXXXXX) || { echo "grub temp create failed" >&2; exit 4; }
+      if [ -L /etc/default/grub.t2center-bak ]; then
+        echo "REFUSED: /etc/default/grub.t2center-bak is a symlink" >&2; exit 4
+      fi
       if [ ! -e /etc/default/grub.t2center-bak ]; then
         cp -a /etc/default/grub /etc/default/grub.t2center-bak
       fi

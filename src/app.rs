@@ -591,6 +591,7 @@ pub fn spawn_setup_check(state: Rc<AppState>) -> bool {
                 // time, and is still served — the gate DOES
                 // open again, just only once the old probe is really done.
                 if let Some(rx) = rx_opt.take() {
+                    let ost = state.clone();
                     std::thread::spawn(move || {
                         // bare recv never returns
                         // for a fully wedged worker, so the deadline was
@@ -600,7 +601,14 @@ pub fn spawn_setup_check(state: Rc<AppState>) -> bool {
                         let deadline = std::time::Instant::now() + std::time::Duration::from_secs(300);
                         while std::time::Instant::now() < deadline {
                             match rx.recv_timeout(std::time::Duration::from_secs(5)) {
-                                Ok(_) | Err(std::sync::mpsc::RecvTimeoutError::Disconnected) => break,
+                                // received and DISCARDED — the nav colour
+                                // never recoloured for the slow-dpkg case
+                                // this orphan was built for. Land it.
+                                Ok(missing) => {
+                                    ost.set_setup_status(missing);
+                                    break;
+                                }
+                                Err(std::sync::mpsc::RecvTimeoutError::Disconnected) => break,
                                 Err(std::sync::mpsc::RecvTimeoutError::Timeout) => {}
                             }
                         }

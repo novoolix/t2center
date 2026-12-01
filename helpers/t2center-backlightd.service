@@ -18,6 +18,13 @@ ProtectKernelModules=true
 ProtectControlGroups=true
 RestrictSUIDSGID=true
 LockPersonality=true
+# deny W^X (Rust is not a JIT, no writable+executable pages)
+# pin address families to loopback (IPAddressDeny=any already kills net but
+# this removes socket() surface), no scheduler abuse, one PID namespace view.
+MemoryDenyWriteExecute=true
+RestrictAddressFamilies=AF_UNIX AF_INET AF_INET6
+RestrictRealtime=true
+ProtectProc=invisible
 # whole FS read-only except the one file the daemon manages.
 # /sys writes (LED, gmux, module params) stay open by design and
 # PrivateDevices stays OFF because we read /dev/input/by-id.

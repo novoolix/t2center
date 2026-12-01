@@ -27,13 +27,15 @@ dirs_root_owned() {
     # matched only the LAST octal digit — a group-writable 775/757 slipped
     # through. Check the group AND world digits explicitly (owner bits like
     # 711 stay legal).
-    m=$(stat -c '%a' "$d" 2>/dev/null)
-    gw="${m: -2}"
-    case "$gw" in
-      *[2367]*)
-        echo "reject: $d mode $m is group/world-writable — chmod go-w $d before applying" >&2
-        return 1;;
-    esac
+    # LIVE rc=2): the gate used ${m: -2} (bash
+    # fan/gpu which are #!/bin/sh dash -> "Bad substitution" killed EVERY
+    # fan preset/set/reset (exit 2). find -perm tests the actual write
+    # bits directly; shell-independent and cannot misread a mode string.
+    if find "$d" -maxdepth 0 -perm /g+w,o+w 2>/dev/null | grep -qx "$d"; then
+      m=$(stat -c '%a' "$d" 2>/dev/null)
+      echo "reject: $d mode $m is group/world-writable — chmod go-w $d before applying" >&2
+      return 1
+    fi
   done
   return 0
 }
