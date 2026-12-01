@@ -613,3 +613,4 @@ hw-feat-trackpad = "Force Touch 트랙패드"
 
 sp-tested-env = "검증된 환경"
 lig-config-corrupt = "저장된 프로필 파일을 읽을 수 없습니다(손상됨). 적용하면 아래 값으로 덮어씁니다."
+lig-config-untestable = "저장된 프로파일을 확인 할 수 없습니다 (python3 없거나 읽을 수 없음). 오류가 입증되지 않았습니다."

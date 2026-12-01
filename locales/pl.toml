@@ -613,3 +613,4 @@ hw-feat-trackpad = "Touchpad Force Touch"
 
 sp-tested-env = "Testowane środowisko"
 lig-config-corrupt = "Zapisany profil jest uszkodzony i nieczytelny. Zastosowanie nadpisze go wartościami poniżej."
+lig-config-untestable = "Nie można zweryfikować zapisanego profilu (brak python3 lub nieczytelny). Nie potwierdzono żadnego błędu."

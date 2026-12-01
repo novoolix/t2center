@@ -611,3 +611,4 @@ hw-feat-trackpad = "Force Touch trackpad"
 
 sp-tested-env = "Tested environment"
 lig-config-corrupt = "The saved profile file is corrupt and cannot be read. Applying will overwrite it with the values below."
+lig-config-untestable = "The saved profile could not be verified (python3 missing or unreadable). Nothing was proven wrong with it."

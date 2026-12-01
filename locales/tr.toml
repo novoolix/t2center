@@ -613,3 +613,4 @@ hw-feat-trackpad = "Force Touch touchpad"
 
 sp-tested-env = "Test edilen ortam"
 lig-config-corrupt = "Kayıtlı profil dosyası bozuk ve okunamıyor. Uygulama, aşağıdaki değerlerle üzerine yazacak."
+lig-config-untestable = "Kayıtlı profil doğrulanamadı (python3 eksik veya okunamıyor). Herhangi bir hata kanıtlanmadı."

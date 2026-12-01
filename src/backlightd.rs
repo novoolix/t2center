@@ -745,19 +745,22 @@ fn als_source() -> Option<&'static str> {
         return Some(s.as_str());
     }
     if let Ok(rd) = std::fs::read_dir("/sys/bus/iio/devices") {
-// the helper's status verb picks the ALS
-// name-first (als / als-* / *light* + any-illuminance fallback)
+// the helper's status verb picks the ALS by NAME walking the
+// iio:device* GLOB — bash expands that in sorted order. readdir hands
+// us filesystem order: with two name-matching sensors the helper
+// showed one device's lux while the daemon regulated off the other.
+// Sort by path first so both sides tie-break identically.
+        let mut devs: Vec<_> = rd.flatten().map(|e| e.path()).collect();
+        devs.sort();
 // this loop took the FIRST in_illuminance_raw in readdir order.
-// On a multi-sensor kernel the helper showed one device's lux and
-// the daemon regulated off another. Same priority here: name match
-// wins, any-device stays the fallback (dir order only as last tie).
+// Same priority: name match wins, any-device stays the fallback (dir order only as last tie).
         let mut fallback: Option<String> = None;
-        for e in rd.flatten() {
-            let p = e.path().join("in_illuminance_raw");
+        for p0 in devs {
+            let p = p0.join("in_illuminance_raw");
             if !p.exists() {
                 continue;
             }
-            let name = std::fs::read_to_string(e.path().join("name"))
+            let name = std::fs::read_to_string(p0.join("name"))
                 .map(|s| s.trim().to_string())
                 .unwrap_or_default();
             let named = name == "als"

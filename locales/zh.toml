@@ -613,3 +613,4 @@ hw-feat-trackpad = "Force Touch 触控板"
 
 sp-tested-env = "已测试环境"
 lig-config-corrupt = "保存的配置文件已损坏且无法读取。应用后将用下方值覆盖它。"
+lig-config-untestable = "无法验证已保存的配置文件（缺少 python3 或不可读）。未证明其存在错误。"

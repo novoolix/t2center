@@ -467,4 +467,31 @@ mod tests {
     fn fan_count_sane_bound() {
         assert!(fan_count() < 64);
     }
+
+    #[test]
+    fn feature_rows_cover_enum_exactly_once() {
+// the features vec in detect() is hand-maintained: a new Feature
+// variant compiles (specs.rs feat_key is the only exhaustive match)
+// yet stays ABSENT from the UI when nobody adds the row. Pin the row
+// count per variant — adding an enum variant without a row fails here.
+        let fl = probe().feature_list();
+        let all = [
+            Feature::TouchBar,
+            Feature::KbdBacklight,
+            Feature::AlsSensor,
+            Feature::Dgpu,
+            Feature::Fans,
+            Feature::TouchId,
+            Feature::BridgeAudio,
+            Feature::Trackpad,
+        ];
+        for f in all {
+            assert_eq!(
+                fl.iter().filter(|(x, _)| *x == f).count(),
+                1,
+                "feature row {f:?} must appear exactly once"
+            );
+        }
+        assert_eq!(fl.len(), all.len(), "one row per Feature variant, no extras");
+    }
 }

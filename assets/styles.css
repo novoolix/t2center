@@ -122,6 +122,12 @@ list.navigation-sidebar row:selected image.t2-nav-icon.t2-nav-missing,
 image.t2-nav-missing {
     color: @error_color;
 }
+/* the bare label rule above lost to libadwaita's own
+list.navigation-sidebar row:selected ... label selector (higher
+specificity), so a SELECTED setup row silently lost the red exactly
+like the old nav-icon bug. Same high-specificity pair as the image. */
+list.navigation-sidebar row label.t2-nav-missing,
+list.navigation-sidebar row:selected label.t2-nav-missing,
 label.t2-nav-missing {
     color: @error_color;
 }

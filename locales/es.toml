@@ -613,3 +613,4 @@ hw-feat-trackpad = "Trackpad Force Touch"
 
 sp-tested-env = "Entorno probado"
 lig-config-corrupt = "El perfil guardado está dañado y no puede leerse. Aplicar lo sobrescribirá con los valores de abajo."
+lig-config-untestable = "No se pudo verificar el perfil guardado (falta python3 o no se puede leer). No se demostró que esté dañado."

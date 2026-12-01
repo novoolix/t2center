@@ -314,8 +314,13 @@ flags = os.O_WRONLY | os.O_CREAT | os.O_EXCL | os.O_NOFOLLOW
 try:
     fd = os.open(tmp, flags, 0o600)
 except FileExistsError:
-    os.unlink(tmp)
-    fd = os.open(tmp, flags, 0o600)
+# the old unlink+reopen was the TOCTOU this gate is supposed to close:
+# a local attacker who guesses the PID-based name can re-plant a
+# symlink between the unlink and the reopen (then ELOOP, or a write
+# through whatever they plant in the window). The name is PID-unique,
+# so EEXIST means race or attack - refuse loudly, never unlink what we
+# did not create (crashed runs leave a DIFFERENT PID name behind).
+    sys.exit("refusing: staged temp already exists (planted or stale): " + tmp)
 with os.fdopen(fd, "wb") as f:
     f.write(data)
 TOMCHK
@@ -361,8 +366,19 @@ TOMCHK
 # THROUGH a symlink planted at the rollback-bak name (root write-through)
 # and tb_rollback's own -L guard then refuses the restore it just poisoned.
 # Guard both ends; a planted link skips the snapshot, never a blind write.
-    if [ -f "$CONF" ] && [ ! -L "$CONF" ] && [ ! -L "$CONF.t2center-rollback-bak" ]; then
-        cp "$CONF" "$CONF.t2center-rollback-bak" 2>/dev/null && chmod 644 "$CONF.t2center-rollback-bak" || true
+# rolling pre-apply snapshot this verb's undo point; the
+# first-touch backup below stays the explicit-undo anchor untouched.
+# the SOURCE was guarded, the TARGET was not — cp writes
+# THROUGH a symlink planted at the rollback-bak name (root write-through)
+# A FAILED SNAPSHOT MUST ABORT THE APPLY: tb_rollback falls back to the
+# pristine first-touch copy when the snapshot is absent, so a swallowed
+# cp failure (|| true) meant a later failed restart reverted EVERY
+# layout the user built since first contact — the exact data loss the
+# snapshot mechanism exists to prevent. CONF present = not first
+# contact = snapshot mandatory.
+    if [ -f "$CONF" ] && [ ! -L "$CONF" ]; then
+      [ -L "$CONF.t2center-rollback-bak" ] && { echo "REFUSED: $CONF.t2center-rollback-bak is a symlink" >&2; rm -f "$CONF.$$.t2center.tmp"; exit 4; }
+      cp "$CONF" "$CONF.t2center-rollback-bak" && chmod 644 "$CONF.t2center-rollback-bak" || { echo "REFUSED: cannot snapshot pre-apply config — refusing to install (rollback would restore the pristine first-touch copy)" >&2; rm -f "$CONF.$$.t2center.tmp"; exit 4; }
     fi
     chmod 644 "$TTMP" && mv -f "$TTMP" "$CONF" || { rm -f "$TTMP"; echo "install failed" >&2; exit 1; }
 # never report success when the restart failed — the config
@@ -536,8 +552,13 @@ flags = os.O_WRONLY | os.O_CREAT | os.O_EXCL | os.O_NOFOLLOW
 try:
     fd = os.open(tmp, flags, 0o600)
 except FileExistsError:
-    os.unlink(tmp)
-    fd = os.open(tmp, flags, 0o600)
+# the old unlink+reopen was the TOCTOU this gate is supposed to close:
+# a local attacker who guesses the PID-based name can re-plant a
+# symlink between the unlink and the reopen (then ELOOP, or a write
+# through whatever they plant in the window). The name is PID-unique,
+# so EEXIST means race or attack - refuse loudly, never unlink what we
+# did not create (crashed runs leave a DIFFERENT PID name behind).
+    sys.exit("refusing: staged temp already exists (planted or stale): " + tmp)
 with os.fdopen(fd, "wb") as f:
     f.write(data)
 FACTCHK
@@ -548,8 +569,19 @@ FACTCHK
 # THROUGH a symlink planted at the rollback-bak name (root write-through)
 # and tb_rollback's own -L guard then refuses the restore it just poisoned.
 # Guard both ends; a planted link skips the snapshot, never a blind write.
-    if [ -f "$CONF" ] && [ ! -L "$CONF" ] && [ ! -L "$CONF.t2center-rollback-bak" ]; then
-        cp "$CONF" "$CONF.t2center-rollback-bak" 2>/dev/null && chmod 644 "$CONF.t2center-rollback-bak" || true
+# rolling pre-apply snapshot this verb's undo point; the
+# first-touch backup below stays the explicit-undo anchor untouched.
+# the SOURCE was guarded, the TARGET was not — cp writes
+# THROUGH a symlink planted at the rollback-bak name (root write-through)
+# A FAILED SNAPSHOT MUST ABORT THE APPLY: tb_rollback falls back to the
+# pristine first-touch copy when the snapshot is absent, so a swallowed
+# cp failure (|| true) meant a later failed restart reverted EVERY
+# layout the user built since first contact — the exact data loss the
+# snapshot mechanism exists to prevent. CONF present = not first
+# contact = snapshot mandatory.
+    if [ -f "$CONF" ] && [ ! -L "$CONF" ]; then
+      [ -L "$CONF.t2center-rollback-bak" ] && { echo "REFUSED: $CONF.t2center-rollback-bak is a symlink" >&2; rm -f "$CONF.$$.t2center.tmp"; exit 4; }
+      cp "$CONF" "$CONF.t2center-rollback-bak" && chmod 644 "$CONF.t2center-rollback-bak" || { echo "REFUSED: cannot snapshot pre-apply config — refusing to install (rollback would restore the pristine first-touch copy)" >&2; rm -f "$CONF.$$.t2center.tmp"; exit 4; }
     fi
     chmod 644 "$CONF.$$.t2center.tmp" && mv -f "$CONF.$$.t2center.tmp" "$CONF" || { rm -f "$CONF.$$.t2center.tmp"; echo "reject: factory install failed" >&2; exit 1; }
 # reset was the last success-lying path under pkexec

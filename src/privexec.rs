@@ -101,8 +101,10 @@ pub fn helper_path(name: &str) -> Option<String> {
 // through its shebang interpreter: sh happily OPENs a FIFO and executes
 // whatever bytes the planting process feeds it = root code execution.
 // Require a REAL regular file at the resolved path, not just "not a
-// symlink".
-&& p.metadata().map(|m| m.is_file()).unwrap_or(false) {
+// symlink" — and via symlink_metadata: the plain metadata() FOLLOWED
+// links, so a final-component symlink to a regular file passed is_file
+// and the guard contradicted the lstat discipline one line above.
+&& p.symlink_metadata().map(|m| m.is_file()).unwrap_or(false) {
             return Some(p.to_string_lossy().into_owned());
         }
         eprintln!("t2center: refusing untrusted helper at {} (chain or file not root-owned / writable by group or other)", p.display());
@@ -258,6 +260,25 @@ pub fn run_plain(name: &str, args: &[&str]) -> PrivResult {
             error: Some(helper_missing_error(name)),
         };
     };
+// the privileged path re-asserts file/chain trust right before the
+// spawn; this unprivileged path skipped that re-check entirely, so a
+// helper swapped between resolution and exec could feed forged status
+// data (fake config_ok=1, invented sensor values) into every page.
+// Same rule, same INSTALLED-path scope: dev paths stay exempt (the
+// trust boundary there is the developer's own build tree).
+    if std::path::Path::new(&path).starts_with(INSTALLED_HELPERS) {
+        let hp = std::path::Path::new(&path);
+        if !file_trusted(hp)
+            || !chain_trusted(hp.parent().unwrap_or_else(|| std::path::Path::new(INSTALLED_HELPERS)))
+        {
+            return PrivResult {
+                ok: false,
+                stdout: String::new(),
+                stderr: String::new(),
+                error: Some("refusing untrusted helper at exec time: path swapped after resolution".to_string()),
+            };
+        }
+    }
     match Command::new(&path).args(args).output() {
         Ok(out) => PrivResult {
             ok: out.status.success(),

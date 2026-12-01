@@ -613,3 +613,4 @@ hw-feat-trackpad = "Force Touchトラックパッド"
 
 sp-tested-env = "検証済み環境"
 lig-config-corrupt = "保存されたプロファイルファイルは壊れており読み込めません。適用すると下の値で上書きされます。"
+lig-config-untestable = "保存されたプロファイルを検証できませんでした (python3 が見つからないか読み取れません)。エラーは確認されていません。"

@@ -611,3 +611,4 @@ hw-feat-trackpad = "Force-Touch-Touchpad"
 
 sp-tested-env = "Getestete Umgebung"
 lig-config-corrupt = "Die gespeicherte Profildatei ist unlesbar. Anwenden überschreibt sie mit den Werten unten."
+lig-config-untestable = "Das gespeicherte Profil konnte nicht geprüft werden (python3 fehlt oder unlesbar). Es wurde nichts Fehlerhaftes nachgewiesen."

@@ -222,13 +222,16 @@ if systemctl is-active --quiet t2center-backlightd 2>/dev/null \
 # refusing the restart would instead strand the OLD binary — so the
 # restart stays, but the operator must not read "daemon=up" as healthy.
     if ! [ -f /etc/t2center/backlight.json ]; then
+      DAEMON_STATE=armed # restarted but regulating NOTHING — 'up' would read as healthy
       echo "note: t2center-backlightd restarted but has NO profile — it idles in the config wait-loop until one is applied in the Beleuchtung page" >&2
     elif ! command -v python3 >/dev/null 2>&1; then
 # without
 # python3 the validator itself fails, which this line reported as
 # "missing/corrupt" for a possibly perfectly healthy profile.
+      DAEMON_STATE=untested # up, but nobody checked the profile
       echo "note: t2center-backlightd restarted but its profile could NOT be validated (python3 missing) — install python3 to check it" >&2
     elif ! profile_json_ok; then
+      DAEMON_STATE=armed # schema-defect profile: wait-loop, not healthy
       echo "note: t2center-backlightd restarted but its profile fails the schema gate (corrupt?) — it idles in the config wait-loop until re-applied in the Beleuchtung page" >&2
     fi
     systemctl restart t2center-backlightd \
@@ -276,6 +279,16 @@ elif [ -f /etc/t2center/user-disabled ]; then
 # from "configured then disabled"; set and start — both explicit
 # opt-ins — remove it. Only a never-configured machine auto-enables.
     DAEMON_STATE=disabled # opt-out branches must not print daemon=up
+# marker present but the process still RUNNING (a stop whose disable
+# leg failed, or a manual start): the freshly installed binary would
+# sit on disk while the OLD root process keeps regulating — and the
+# summary said 'disabled'. A stale root daemon is worse than an honest
+# warning: stop it, then report.
+    if systemctl is-active --quiet t2center-backlightd 2>/dev/null; then
+      echo "note: t2center-backlightd still RUNNING despite the opt-out marker (partial stop?) — stopping it so the old binary stops regulating" >&2
+      systemctl stop t2center-backlightd 2>/dev/null || true
+      systemctl is-active --quiet t2center-backlightd 2>/dev/null && { echo "warning: t2center-backlightd refuses to stop — old binary still active, investigate manually" >&2; DAEMON_STATE=half-stopped; }
+    fi
     echo "note: t2center-backlightd stays disabled — user opt-out marker present (apply a profile in the Beleuchtung page to re-enable)" >&2
 else
 # an operator who disabled via plain `systemctl

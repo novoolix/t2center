@@ -551,6 +551,11 @@ pub fn build(state: &Rc<AppState>) -> gtk::Widget {
 // `service` key above does config_absent keeps the legit no-profile
 // bootstrap case from warning, below.
     let config_ok = kv.iter().find(|(k, _)| k == "config_ok").map(|(_, v)| v == "1").unwrap_or(false);
+// config_ok=0 has THREE causes and the page must not accuse a profile
+// nobody examined: proven schema defect, untestable (python3 absent /
+// IO), or absent (bootstrap). The helper emits config_untestable=1 for
+// the middle class; only its absence makes 'corrupt' an honest claim.
+    let config_untestable = kv.iter().any(|(k, _)| k == "config_untestable");
 // honorable mention, became the DEFAULT state with the
 // first-install autostart: no profile file yet -> helper says config_ok=0
 // while the daemon runs perfectly fine on built-in defaults. Only a
@@ -584,8 +589,14 @@ pub fn build(state: &Rc<AppState>) -> gtk::Widget {
 // raw bridge units, NOT lux — no unit label
         if wedged {
 // pill already carries lig-service-wait — the
-// subtitle repeats only the CAUSE (no duplicate label)
-            r_st.set_subtitle(&tr("lig-config-corrupt"));
+// subtitle repeats only the CAUSE (no duplicate label). A profile
+// nobody could examine must NOT be called corrupt.
+            let sub = if config_untestable {
+                tr("lig-config-untestable")
+            } else {
+                tr("lig-config-corrupt")
+            };
+            r_st.set_subtitle(&sub);
         } else {
             r_st.set_subtitle(&format!("{}: {}", tr("lig-als-value"), l));
         }
@@ -763,9 +774,10 @@ pub fn build(state: &Rc<AppState>) -> gtk::Widget {
                 let ambient_ok = set_gnome_ambient(ambient_target);
 // rebuild first — toasts on the old overlay die
                 st2.rebuild_ui();
-                if cfg.ac.als_display != cfg.battery.als_display {
-                    st2.toast(&tr("lig-ambient-mixed"));
-                }
+                // display-ALS switches are force-linked in build() (set_active mirrors
+                // both), so snapshot() can never produce ac.als_display !=
+                // battery.als_display. The mixed-state toast was unreachable dead code
+                // implying a state the page cannot create - removed.
 // a GUI has no stderr — show the failed ambient flip
                 if ambient_ok {
                     st2.toast(&tr("lig-applied"));
