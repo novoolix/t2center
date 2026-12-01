@@ -118,6 +118,7 @@ elif [ -f /etc/t2center/user-disabled ]; then
     # explicit marker (profile presence alone cannot tell "never configured"
     # from "configured then disabled"); set and start — both explicit
     # opt-ins — remove it. Only a never-configured machine auto-enables.
+    DAEMON_STATE=disabled # opt-out branches must not print daemon=up
     echo "note: t2center-backlightd stays disabled — user opt-out marker present (apply a profile in the Beleuchtung page to re-enable)" >&2
 else
     # operator who disabled via plain `systemctl
@@ -128,20 +129,34 @@ else
     # decision uses the PRE-install state (PREV_EN)
     # is-enabled NOW always says "disabled" for a unit we just installed.
     if [ -n "$PREV_EN" ] && [ "$PREV_EN" != "not-found" ]; then
+      DAEMON_STATE=disabled # staying disabled, report it honestly
+      # ): a mask outside /etc/systemd/system (e.g.
+      # vendor mask in /lib) never set MASKED_WAS and is-enabled no longer
+      # says masked here — PREV_EN=masked would claim "disabled". Own wording.
+      if [ "$PREV_EN" = "masked" ]; then
+        echo "note: t2center-backlightd was masked outside the standard path (pre-install state=masked) — staying disabled; run systemctl enable to opt back in" >&2
+      else
       echo "note: t2center-backlightd was disabled outside the GUI (pre-install state=$PREV_EN) — staying disabled; run systemctl enable to opt back in" >&2
+      fi
     else
     # first install had NO enable branch at all
     # freshly installed unit stayed disabled+stopped until the user opened
     # the Beleuchtung page. The unit file was just installed above, so a
     # failed enable here is a hard fact the operator must see.
+    ENABLE_OK=1
     systemctl enable t2center-backlightd \
-        || { DAEMON_STATE=down; echo "warning: t2center-backlightd enable failed — enable it manually or apply a profile in the Beleuchtung page" >&2; }
+        || { ENABLE_OK=0; DAEMON_STATE=down; echo "warning: t2center-backlightd enable failed — enable it manually or apply a profile in the Beleuchtung page" >&2; }
     # starting on first install WITHOUT a profile put
     # a root daemon into the boot wait-loop forever — one journal line per
     # minute (~525k lines/year) on machines that never use Beleuchtung.
     # enable stays (opt-in survives), start only when a profile exists;
     # the GUI apply verb starts the unit itself the moment one is set.
-    if [ -f /etc/t2center/backlight.json ]; then
+    if [ "$ENABLE_OK" = 0 ]; then
+      : # enable failed: DAEMON_STATE stays down; do NOT start — a running
+      # unenabled unit reads as a contradiction . The GUI
+      # start/apply verbs bring it up once enable is fixed.
+      echo "note: daemon not started (enable failed) — fix enable, then apply a profile" >&2
+    elif [ -f /etc/t2center/backlight.json ]; then
       systemctl start t2center-backlightd \
           || { DAEMON_STATE=down; echo "warning: t2center-backlightd start after first-install enable failed" >&2; }
     else

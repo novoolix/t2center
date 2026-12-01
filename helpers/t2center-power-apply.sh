@@ -108,6 +108,7 @@ case "$PRESET" in
 esac
 
 # --- TLP drop-in: rewrite the known keys, keep everything else ---
+TLPTMP=""
 if [ -f "$TLP_CONF" ]; then
   # refuse symlinked drop-in sed - >> would write
   # through a planted target); writes go to a temp + atomic rename below.
@@ -128,7 +129,21 @@ if [ -f "$TLP_CONF" ]; then
   # temp + check-then-rm (squat window) while gpu/fan/backlight/touchbar all
   # moved to mktemp (atomic O_EXCL, random name) in this wave.
   TLPTMP=$(mktemp "$TLP_CONF.t2c.XXXXXX") || { echo "temp create failed" >&2; exit 4; }
-  cp -p "$TLP_CONF" "$TLPTMP" || { rm -f "$TLPTMP"; echo "temp copy failed" >&2; exit 4; }
+  # defense-in-depth: -P never dereferences a source swapped
+  # for a symlink between the guard and this copy.
+  cp -P -p "$TLP_CONF" "$TLPTMP" || { rm -f "$TLPTMP"; echo "temp copy failed" >&2; exit 4; }
+elif command -v tlp >/dev/null 2>&1; then
+  # no drop-in existed -> the preset was kernel/RAPL
+  # only = VOLATILE, and the next tlp start silently reverted to stock.
+  # TLP is installed: create the drop-in fresh (guards first; the shared
+  # set_key tail below appends all keys to the empty temp).
+  dirs_root_owned || exit 3
+  TLPTMP=$(mktemp "$TLP_CONF.t2c.XXXXXX") || { echo "temp create failed" >&2; exit 4; }
+else
+  # no TLP on the box — kernel/RAPL is the honest limit.
+  echo "note: TLP not installed — preset applied to kernel/RAPL only (resets on reboot; install tlp for persistence)" >&2
+fi
+if [ -n "$TLPTMP" ]; then
   set_key() {
     k="$1"; v="$2"
     if grep -q "^${k}=" "$TLPTMP"; then

@@ -44,6 +44,9 @@ case "$CMD" in
       rm -f "$KTMP"; echo "repo key fetch failed" >&2; exit 4
     fi
     DRTMP=$(mktemp) || { rm -f "$KTMP"; echo "temp create failed" >&2; exit 4; }
+    # destination temp for the sources-list same O_EXCL discipline
+    # mktemp in /etc/apt/sources.list.d so the mv is same-fs and atomic).
+    LSTTMP=$(mktemp /etc/apt/sources.list.d/t2.list.t2c.XXXXXX) || { rm -f "$KTMP" "$DRTMP"; echo "temp create failed" >&2; exit 4; }
     if ! gpg --dearmor -o "$DRTMP" "$KTMP"; then
       rm -f "$KTMP" "$DRTMP"; echo "repo key dearmor failed" >&2; exit 4
     fi
@@ -87,10 +90,15 @@ case "$CMD" in
     done
     install -m 644 "$DRTMP" /etc/apt/trusted.gpg.d/t2-ubuntu-repo.gpg
     rm -f "$DRTMP"
+    # `> t2.list` re-resolves the destination at write
+    # time — a symlink planted AFTER the sweep above sends root's write to an
+    # arbitrary file. Temp + atomic rename (the established pattern); mv -f
+    # unlinks a planted link instead of writing through it.
     {
       echo "deb [signed-by=/etc/apt/trusted.gpg.d/t2-ubuntu-repo.gpg] https://adityagarg8.github.io/t2-ubuntu-repo ./"
       echo "deb [signed-by=/etc/apt/trusted.gpg.d/t2-ubuntu-repo.gpg] https://github.com/AdityaGarg8/t2-ubuntu-repo/releases/download/$codename ./"
-    } > /etc/apt/sources.list.d/t2.list
+    } > "$LSTTMP"
+    mv -f "$LSTTMP" /etc/apt/sources.list.d/t2.list || { rm -f "$LSTTMP"; echo "t2.list install failed" >&2; exit 4; }
     apt-get update -qq
     echo "REPO-ADDED $codename"
     ;;

@@ -16,7 +16,10 @@ CONF=/etc/tiny-dfr/config.toml
 # same message: root-owned AND not group/world-writable.
 dirs_root_owned() {
   local d u m
-  for d in /etc/tiny-dfr; do
+  # set/reset write the tiny-dfr lock under
+  # /var/lib/t2center (exec 8> follows a planted dir symlink) — guard it
+  # with the same invariant as the config dir.
+  for d in /etc/tiny-dfr /var/lib/t2center; do
     # DEAD symlink fails -e so the -L gate
     # below never saw it — the dir slipped through the invariant. Catch
     # every symlink BEFORE the existence skip.
@@ -63,24 +66,31 @@ case "${1:-}" in
       CONF_DATA=$(python3 -I -c "
 import os,stat,sys
 try:
-    fd=os.open('$CONF',os.O_RDONLY|os.O_NOFOLLOW)
+    fd=os.open(sys.argv[1],os.O_RDONLY|os.O_NOFOLLOW)
     if not stat.S_ISREG(os.fstat(fd).st_mode): sys.exit(4)
-    with os.fdopen(fd,'rb') as f: sys.stdout.buffer.write(f.read(262145))
+    d=os.read(fd,262145)
+    # parity with the set-cap — a 262145-byte file
+    # never installable; report it instead of claiming conf=found.
+    if len(d)>262144: sys.exit(5)
+    sys.stdout.buffer.write(d)
 except OSError as e:
     # exit 0 on ENOENT/EACCES printed conf=found
     # an empty body — "found" must only fire when bytes were read.
     if e.errno==40: print("unreadable",file=sys.stderr); sys.exit(4)
     print("unreadable",file=sys.stderr); sys.exit(3)
-"); rc=$?
+" "$CONF"); rc=$?
       if [ "$rc" = "0" ]; then
         echo "conf=found"
         printf '%s\n' "$CONF_DATA" | grep -E '^(MediaLayerDefault|DoublePressSwitchLayers)' || true
         printf '%s\n' "$CONF_DATA" | awk '/^PrimaryLayerKeys/,/^\]/' | grep -c '{' | sed 's/^/primary_buttons=/'
         printf '%s\n' "$CONF_DATA" | awk '/^MediaLayerKeys/,/^\]/' | grep -c '{' | sed 's/^/media_buttons=/'
       else
-        # rc=4 from the python = ELOOP refusal or non-regular file; rc=3 or
-        # anything else = vanished/unreadable in the race window.
-        if [ "$rc" = "4" ]; then echo "conf=symlink_rejected"; else echo "conf=unreadable"; fi
+        # rc=4 = ELOOP refusal or non-regular file; rc=5 = over the 262144
+        # install cap; rc=3 or anything else = vanished/unreadable in the
+        # race window (parity reporting).
+        if [ "$rc" = "4" ]; then echo "conf=symlink_rejected"
+        elif [ "$rc" = "5" ]; then echo "conf=too_large"
+        else echo "conf=unreadable"; fi
       fi
     else
       echo "conf=missing"
@@ -132,6 +142,23 @@ except OSError as e:
     python3 -I - "$TTMP" "$SRC" "$UID_OK" <<'TOMCHK' || { rm -f "$TTMP"; echo "invalid toml" >&2; exit 2; }
 import os, stat, sys
 tmp, src, uid = sys.argv[1], sys.argv[2], int(sys.argv[3])
+
+def _legal_cont(s):
+    # continuation lines are only legal in exact TOML
+    # shapes — quoted string, (negative) number, balanced "[..]," nested
+    # array, or "{..}," inline table. "-o flag" style garbage stays rejected.
+    if s[0] in ('"', "'"):
+        return True
+    if s[0].isdigit():
+        return True
+    if s[0] == "-" and len(s) > 1 and s[1].isdigit():
+        return True
+    if s[0] == "[" and s.rstrip(",").endswith("]"):
+        return True
+    if s[0] == "{" and s.rstrip(",").endswith("}"):
+        return True
+    return False
+
 # single fd-based open (no O_CREAT), checks on the opened inode.
 try:
     fd = os.open(src, os.O_RDONLY | os.O_NOFOLLOW | os.O_NONBLOCK)
@@ -195,7 +222,7 @@ else:
         # [sub], {..}); rejecting those refused configs the daemon itself
         # can write. Allow quote/digit/minus/bracket starts only.
         if "=" not in s and s not in ("]", "}") \
-                and not s[0] in "'" + '"' + "0123456789-[{":
+                and not _legal_cont(s):
             sys.exit("line %d: not a toml key line: %s" % (ln, s[:40]))
         # unterminated string still contains =
         # slipped the gross-corruption gate; tiny-dfr then failed on
@@ -304,6 +331,23 @@ TOMCHK
     python3 -I - "$CONF.$$.t2center.tmp" "$FACTORY" <<'FACTCHK' || { rm -f "$CONF.$$.t2center.tmp"; echo "reject: factory TOML invalid" >&2; exit 2; }
 import os, stat, sys
 tmp, src = sys.argv[1], sys.argv[2]
+
+def _legal_cont(s):
+    # continuation lines are only legal in exact TOML
+    # shapes — quoted string, (negative) number, balanced "[..]," nested
+    # array, or "{..}," inline table. "-o flag" style garbage stays rejected.
+    if s[0] in ('"', "'"):
+        return True
+    if s[0].isdigit():
+        return True
+    if s[0] == "-" and len(s) > 1 and s[1].isdigit():
+        return True
+    if s[0] == "[" and s.rstrip(",").endswith("]"):
+        return True
+    if s[0] == "{" and s.rstrip(",").endswith("}"):
+        return True
+    return False
+
 # touchbar:202: reset validated $FACTORY by path, then `install`
 # RE-RESOLVED the same path — the two steps could disagree. Single open,
 # validated bytes == installed bytes (same rule as `set` since).
@@ -363,7 +407,7 @@ else:
         # the set-path validator — bare quoted/numeric/array continuation
         # lines are legal multi-line value syntax, not corruption.
         if "=" not in s and s not in ("]", "}") \
-                and not s[0] in "'" + '"' + "0123456789-[{":
+                and not _legal_cont(s):
             sys.exit("line %d: not a toml key line" % ln)
         # unterminated string still contains =
         # slipped the gross-corruption gate; tiny-dfr then failed on

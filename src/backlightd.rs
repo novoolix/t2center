@@ -442,7 +442,9 @@ fn open_evdev(p: &str) -> Option<OwnedFd> {
     use std::os::unix::fs::OpenOptionsExt;
     std::fs::OpenOptions::new()
         .read(true)
-        .custom_flags(libc::O_NONBLOCK)
+        // daemon spawns systemctl apply_tb_level
+        // tiny-dfr restart); without O_CLOEXEC evdev fds leak into kids.
+        .custom_flags(libc::O_NONBLOCK | libc::O_CLOEXEC)
         .open(p)
         .ok()
         .map(|f: File| unsafe { OwnedFd::from_raw_fd(f.into_raw_fd()) })
