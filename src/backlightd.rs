@@ -1070,7 +1070,10 @@ fn set_tb_idle(dim_after: u64, last: &mut (u64, bool), skip_until: &mut Option<s
             // 4th report: live autodim=OFF left the daemon-pushed
             // aggressive timeouts in the module params; restore the captured
             // baseline so a later re-enable cannot inherit them
-            if let Ok(s) = std::fs::read_to_string("/etc/t2center/tb-kernel.bak") {
+            // same invariant on the baseline backup
+            // values become root sysfs writes, so the read must be as
+            // hardened as every other root-side read here.
+            if let Some(s) = read_config_text("/etc/t2center/tb-kernel.bak") {
                 // validate before root sysfs writes (digits only).
                 // same 3600 ceiling the helper stop-verb applies
                 // SAME backup file — trust-boundary
@@ -1137,7 +1140,11 @@ pub fn parse_tiny_value(v: &str) -> Option<u32> {
 /// (ActiveBrightness, AdaptiveBrightness) as the file REALLY holds;
 /// None when the file or a key is unreadable.
 fn current_tiny_state() -> Option<(u32, bool)> {
-    tiny_state_in(&std::fs::read_to_string("/etc/tiny-dfr/config.toml").ok()?)
+    // read-side O_NOFOLLOW invariant stopped
+    // at config.json. A planted symlink at /etc/tiny-dfr/config.toml made
+    // the daemon read attacker content (and a dangling link made
+    // current_tiny_state None -> endless restart attempts).
+    tiny_state_in(&read_config_text("/etc/tiny-dfr/config.toml")?)
 }
 
 /// parse only TOP-LEVEL keys — exactly the scope the writer
@@ -1352,7 +1359,7 @@ fn apply_tb_level(
         let _ = std::fs::copy(conf, &bak);
     }
     let conf_mtime = std::fs::metadata(conf).ok().and_then(|m| m.modified().ok());
-    if let Ok(s) = std::fs::read_to_string(conf) {
+    if let Some(s) = read_config_text(conf) {
         let mut out = String::new();
         let mut done_ad = false;
         let mut done_ab = false;
