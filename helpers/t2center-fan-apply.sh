@@ -50,14 +50,15 @@ write_conf() {
     echo "REFUSED: $CONF is a symlink" >&2
     return 4
   fi
+  # bak -L check used to sit INSIDE
+  # `[ ! -e bak ]` gate — a live symlink passes -e (it follows), so the
+  # gate closed, the guard never ran, and the pristine backup was silently
+  # skipped. Guard BEFORE the gate, exactly like the gpu helper's fix.
+  if [ -L "$CONF.t2center-bak" ]; then
+    echo "REFUSED: $CONF.t2center-bak is a symlink — remove it before applying" >&2
+    return 4
+  fi
   if [ -f "$CONF" ] && [ ! -e "$CONF.t2center-bak" ]; then
-    # cp -a follows a symlink at the BACKUP destination too
-    # a planted bak-link writes through to its target. Refuse like the
-    # main target is refused.
-    if [ -L "$CONF.t2center-bak" ]; then
-      echo "REFUSED: $CONF.t2center-bak is a symlink" >&2
-      return 4
-    fi
     cp -a "$CONF" "$CONF.t2center-bak"
   fi
   # L "$CONF" ] cat > in place still leaves a plant

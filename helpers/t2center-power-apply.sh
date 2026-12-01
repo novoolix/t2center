@@ -77,6 +77,14 @@ case "$PRESET" in
       # unconditional cp -a overwrote the pristine backup
       # already-tuned state on every apply
       # backlight/touchbar backups avoid. First-touch semantics.
+      # reset branch was the ONLY writer
+      # whole diff without the guard set — bak symlink (cp -a write-through),
+      # symlinked target (rm -f would delete the link only, leaving the
+      # write-through target's content behind) and world-writable dirs all
+      # unguarded. Same invariant as every other writer: guard first.
+      dirs_root_owned || exit 3
+      bak_guard "$TLP_CONF.t2center-bak"
+      [ ! -L "$TLP_CONF" ] || { echo "REFUSED: $TLP_CONF is a symlink" >&2; exit 4; }
       if [ ! -e "$TLP_CONF.t2center-bak" ]; then
         cp -a "$TLP_CONF" "$TLP_CONF.t2center-bak"
       fi
