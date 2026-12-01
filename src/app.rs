@@ -22,6 +22,12 @@ pub struct AppState {
     power_draw: RefCell<Option<gtk::glib::WeakRef<gtk::Label>>>,
     /// Setup nav icon+label (weak): recoloured by the async setup self-check.
     setup_refs: RefCell<Option<(gtk::glib::WeakRef<gtk::Image>, gtk::glib::WeakRef<gtk::Label>)>>,
+    /// Stack id of the page the user is currently on. rebuild_ui() re-enters
+    /// build_content() after every Apply/Reset — without this the fresh stack
+    /// always lands on "overview" and the user never sees the refreshed
+    /// sliders on the page they just reset (user report 01.12: fan values only
+    /// visible after app restart).
+    pub current_page: RefCell<String>,
 }
 
 impl AppState {
@@ -338,8 +344,16 @@ fn build_content(state: &Rc<AppState>, win: &Window) {
         let pages2 = stack_pages.clone();
         let tl = page_title_lbl.clone();
         let ic = head_icon.clone();
+        let st_cp = state.clone();
         stack.connect_visible_child_notify(move |st| {
             let cur = st.visible_child_name().unwrap_or_default();
+            // user report 01.12: remember where the user was — rebuild_ui()
+            // re-enters build_content after every Apply/Reset and a fresh
+            // stack would otherwise land on "overview", hiding the very
+            // refreshed sliders/inputs the user clicked Reset to see.
+            if !cur.is_empty() {
+                *st_cp.current_page.borrow_mut() = cur.to_string();
+            }
             if let Some(i) = names.iter().position(|n| *n == cur) {
                 if let Some(row) = list.row_at_index(i as i32) {
                     if !row.is_selected() {
@@ -356,6 +370,23 @@ fn build_content(state: &Rc<AppState>, win: &Window) {
     let scroller = gtk::ScrolledWindow::new();
     scroller.set_policy(gtk::PolicyType::Never, gtk::PolicyType::Automatic);
     scroller.set_child(Some(&sidebar_list));
+    // user report 01.12: after an Apply/Reset triggered rebuild_ui(), jump
+    // the fresh stack back to the page the user was on — select the NAV ROW
+    // (not just the stack child: the initial row-selected event fires after
+    // build and would flip a bare stack switch back to overview, same lesson
+    // as the T2CENTER_PAGE hook). Without this the rebuilt sliders/inputs sit
+    // invisibly on e.g. the fan page while the user stares at the overview.
+    {
+        let cur = state.current_page.borrow().clone();
+        if !cur.is_empty() && stack.child_by_name(&cur).is_some() {
+            if let Some(i) = stack_names.iter().position(|n| n == &cur) {
+                if let Some(row) = sidebar_list.row_at_index(i as i32) {
+                    sidebar_list.select_row(Some(&row));
+                }
+                stack.set_visible_child_name(&cur);
+            }
+        }
+    }
     // App logo pinned at the bottom of the sidebar (user pick): icon +
     // version, centered, below the scrolling nav list. The logo image
     // vanishes under a low-height breakpoint; the version line stays.
@@ -862,11 +893,20 @@ fn load_styles_css() {
     }
 }
 
+/// QA-only handle to the live AppState (main thread). Set once in
+/// build_shell; read by the T2CENTER_TEST_REBUILD_MS timer.
+thread_local! {
+    static LAST_STATE: std::cell::RefCell<Option<Rc<AppState>>> = const { std::cell::RefCell::new(None) };
+}
+
 pub fn build_shell(app: &adw::Application, fullscreen: bool) {
     let state = Rc::new(AppState {
         config: RefCell::new(AppConfig::load()),
         ..Default::default()
     });
+    // QA hook (user report 01.12): a single handle so the test timer can
+    // fire rebuild_ui() exactly like an Apply/Reset would. Harmless in prod.
+    LAST_STATE.with(|s| *s.borrow_mut() = Some(state.clone()));
 
     let win = Window::builder().application(app).build();
     win.set_icon_name(Some("de.t2center.App"));
@@ -955,6 +995,21 @@ pub fn run() {
         {
             gtk::glib::timeout_add_local_once(std::time::Duration::from_millis(ms), move || {
                 crate::theme::apply_accent(&AppConfig::default());
+            });
+        }
+        // QA hook (user report 01.12): fire the exact rebuild_ui() an Apply/
+        // Reset triggers, after a delay, so a screenshot pair can prove the
+        // user STAYS on the page whose sliders were refreshed. Test-only.
+        if let Some(ms) = std::env::var("T2CENTER_TEST_REBUILD_MS")
+            .ok()
+            .and_then(|s| s.parse::<u64>().ok())
+        {
+            gtk::glib::timeout_add_local_once(std::time::Duration::from_millis(ms), move || {
+                LAST_STATE.with(|s| {
+                    if let Some(st) = s.borrow().as_ref() {
+                        st.rebuild_ui();
+                    }
+                });
             });
         }
         if open_settings {

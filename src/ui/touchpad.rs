@@ -86,6 +86,12 @@ pub fn build(state: &Rc<AppState>) -> gtk::Widget {
     };
 
     let st_for_reset = st.clone();
+    // user report 01.12: the "defaults" button reset gsettings but the
+    // sliders/switches kept showing the old positions (values only correct
+    // after an app restart). The reset now snaps every widget; this flag
+    // suppresses the write-back handlers while we sync widgets from conf,
+    // so snapping cannot toast-spam or write stale values back.
+    let sync = Rc::new(std::cell::Cell::new(false));
 
     // ---------- pointer speed ----------
     let speed_group = adw::PreferencesGroup::builder()
@@ -140,7 +146,12 @@ pub fn build(state: &Rc<AppState>) -> gtk::Widget {
     }
     let st1 = st.clone();
     let stt = state.clone();
+    let sync_sp = sync.clone();
     speed.connect_value_changed(move |s| {
+        // during a programmatic snap (defaults button) do not write back
+        if sync_sp.get() {
+            return;
+        }
         let _ = st1.set_double("speed", s.value());
         stt.toast(&tr("tp-applied"));
     });
@@ -170,7 +181,11 @@ pub fn build(state: &Rc<AppState>) -> gtk::Widget {
     profile.add_suffix(&info::info_button("tp-profile-body", false));
     let st2 = st.clone();
     let stt2 = state.clone();
+    let sync_pr = sync.clone();
     profile.connect_selected_notify(move |c| {
+        if sync_pr.get() {
+            return;
+        }
         let v = match c.selected() {
             1 => "flat",
             2 => "adaptive",
@@ -192,7 +207,11 @@ pub fn build(state: &Rc<AppState>) -> gtk::Widget {
     natural.set_active(st.boolean("natural-scroll"));
     let stn = st.clone();
     let stt3 = state.clone();
+    let sync_ns = sync.clone();
     natural.connect_active_notify(move |s| {
+        if sync_ns.get() {
+            return;
+        }
         let _ = stn.set_boolean("natural-scroll", s.is_active());
         stt3.toast(&tr("tp-applied"));
     });
@@ -202,7 +221,11 @@ pub fn build(state: &Rc<AppState>) -> gtk::Widget {
     tapping.set_active(st.boolean("tap-to-click"));
     let stp = st.clone();
     let stt4 = state.clone();
+    let sync_tp = sync.clone();
     tapping.connect_active_notify(move |s| {
+        if sync_tp.get() {
+            return;
+        }
         let _ = stp.set_boolean("tap-to-click", s.is_active());
         stt4.toast(&tr("tp-applied"));
     });
@@ -212,7 +235,11 @@ pub fn build(state: &Rc<AppState>) -> gtk::Widget {
     dwt.set_active(st.boolean("disable-while-typing"));
     let std = st.clone();
     let stt5 = state.clone();
+    let sync_dw = sync.clone();
     dwt.connect_active_notify(move |s| {
+        if sync_dw.get() {
+            return;
+        }
         let _ = std.set_boolean("disable-while-typing", s.is_active());
         stt5.toast(&tr("tp-applied"));
     });
@@ -231,12 +258,29 @@ pub fn build(state: &Rc<AppState>) -> gtk::Widget {
         .valign(gtk::Align::Center)
         .build();
     let stt6 = state.clone();
+    let sync_rst = sync.clone();
     def_btn.connect_clicked(move |_| {
         st_for_reset.reset("speed");
         st_for_reset.reset("accel-profile");
         st_for_reset.reset("natural-scroll");
         st_for_reset.reset("tap-to-click");
         st_for_reset.reset("disable-while-typing");
+        // user report 01.12: snap the visible controls to the freshly
+        // reset gsettings values so the user SEES the defaults loaded
+        // (read-back after reset = schema defaults; the sync flag keeps
+        // the write-back handlers from re-writing or toast-spamming).
+        sync_rst.set(true);
+        speed.set_value(st_for_reset.double("speed"));
+        speed_val.set_text(&format!("{:+.0} %", st_for_reset.double("speed") * 100.0));
+        profile.set_selected(match st_for_reset.string("accel-profile").as_str() {
+            "flat" => 1,
+            "adaptive" => 2,
+            _ => 0,
+        });
+        natural.set_active(st_for_reset.boolean("natural-scroll"));
+        tapping.set_active(st_for_reset.boolean("tap-to-click"));
+        dwt.set_active(st_for_reset.boolean("disable-while-typing"));
+        sync_rst.set(false);
         stt6.toast(&tr("tp-defaults-applied"));
     });
     def_row.add_suffix(&info::info_button("tp-defaults-body", false));

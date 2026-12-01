@@ -320,6 +320,15 @@ pub fn build(state: &Rc<AppState>) -> gtk::Widget {
                         let res = privexec::run_helper("t2center-fan-apply.sh", &refs);
                         if res.ok {
                             st2.toast(&tr("fn-applied"));
+                            // user report 01.12 (ALL pages): after a
+                            // preset/set lands, the sliders/switches must
+                            // show the APPLIED values immediately. Rebuild
+                            // re-reads /etc/t2fand.conf from disk (fan
+                            // pages are cheap; the once-per-process gates
+                            // in build_content keep this from spawning
+                            // workers) and the current_page pin keeps the
+                            // user ON the fan page instead of overview.
+                            st2.rebuild_ui();
                         } else {
                             let detail = res.error.unwrap_or_else(|| res.stderr.trim().to_string());
                             st2.toast(&format!("{}: {}", tr("fn-apply-failed"), detail));
@@ -336,8 +345,10 @@ pub fn build(state: &Rc<AppState>) -> gtk::Widget {
         (row, btn)
     };
 
+    // QA hook: keep refs to the standard-preset and reset buttons
+    let mut btn_preset_std: Option<gtk::Button> = None;
     for (key, suggested) in [("quiet", true), ("standard", false), ("full", false)] {
-        let (row, _b) = mk_action_row(
+        let (row, b) = mk_action_row(
             &format!("fn-preset-{key}"),
             &format!("fn-preset-{key}-caption"),
             if key == "quiet" { "fn-preset-quiet-body" } else if key == "standard" { "fn-preset-standard-body" } else { "fn-preset-full-body" },
@@ -346,21 +357,27 @@ pub fn build(state: &Rc<AppState>) -> gtk::Widget {
             suggested,
         );
         actions.add(&row);
+        if key == "standard" {
+            btn_preset_std = Some(b);
+        }
     }
 
     // one-click factory reset (t2fanrd defaults 55/75 linear false)
+    let b_reset: gtk::Button;
     {
         let r_reset = adw::ActionRow::builder()
             .title(tr("pw-reset"))
             .subtitle(tr("pw-reset-caption"))
             .build();
-        let b_reset = gtk::Button::builder().label(tr("pw-reset-btn")).valign(gtk::Align::Center).build();
+        b_reset = gtk::Button::builder().label(tr("pw-reset-btn")).valign(gtk::Align::Center).build();
         b_reset.add_css_class("destructive-action");
         let st = state.clone();
         let (c1, c2) = (e1.cfg.clone(), e2.cfg.clone());
+        let la_r = last_alert.clone();
         b_reset.connect_clicked(move |_| {
             let st2 = st.clone();
             let (c1, c2) = (c1.clone(), c2.clone());
+            let la2 = la_r.clone();
             let alert = adw::AlertDialog::builder()
                 .title(tr("fn-confirm-title"))
                 .body(tr("pw-reset-confirm"))
@@ -391,6 +408,8 @@ pub fn build(state: &Rc<AppState>) -> gtk::Widget {
             if let Some(win) = st.window.borrow().as_ref() {
                 alert.present(Some(win));
             }
+            // QA hook (fan-reset mode) needs the reset dialog too
+            *la2.borrow_mut() = Some(alert);
         });
         r_reset.add_suffix(&info::info_button("pw-reset-body", true));
         r_reset.add_suffix(&b_reset);
@@ -423,23 +442,35 @@ pub fn build(state: &Rc<AppState>) -> gtk::Widget {
 
     // QA hook: click the custom-Apply button, then confirm the dialog by
     // clicking its suggested response button (AlertDialog has no respond()).
-            if std::env::var("T2CENTER_TEST_APPLY").as_deref() == Ok("fan") {
-        eprintln!("QA: fan apply hook armed");
-        let b = btn_apply.clone();
-        glib::timeout_add_local_once(std::time::Duration::from_millis(1200), move || {
-            b.emit_clicked();
-        });
-        let la = last_alert.clone();
-        let attempts = std::rc::Rc::new(std::cell::Cell::new(0u32));
-        glib::timeout_add_local(std::time::Duration::from_millis(300), move || {
-            let n = attempts.get();
-            attempts.set(n + 1);
-            let hit = la.borrow().as_ref().map(|a| respond_alert(a, "apply")).unwrap_or(false);
-            if hit || n > 10 {
-                return glib::ControlFlow::Break;
-            }
-            glib::ControlFlow::Continue
-        });
+    // T2CENTER_TEST_APPLY=fan -> custom Apply; fan-reset -> factory Reset
+    // button; fan-preset -> "standard" preset row. All three walk the real
+    // button -> alert -> helper -> rebuild route (user report 01.12 QA).
+    {
+        let mode = std::env::var("T2CENTER_TEST_APPLY").unwrap_or_default();
+        if mode == "fan" || mode == "fan-reset" || mode == "fan-preset" {
+            eprintln!("QA: fan apply hook armed ({mode})");
+            let b = if mode == "fan" {
+                btn_apply.clone()
+            } else if mode == "fan-reset" {
+                b_reset.clone()
+            } else {
+                btn_preset_std.clone().unwrap_or_else(|| btn_apply.clone())
+            };
+            glib::timeout_add_local_once(std::time::Duration::from_millis(1200), move || {
+                b.emit_clicked();
+            });
+            let la = last_alert.clone();
+            let attempts = std::rc::Rc::new(std::cell::Cell::new(0u32));
+            glib::timeout_add_local(std::time::Duration::from_millis(300), move || {
+                let n = attempts.get();
+                attempts.set(n + 1);
+                let hit = la.borrow().as_ref().map(|a| respond_alert(a, "apply")).unwrap_or(false);
+                if hit || n > 10 {
+                    return glib::ControlFlow::Break;
+                }
+                glib::ControlFlow::Continue
+            });
+        }
     }
 
     outer.upcast()
