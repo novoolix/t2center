@@ -24,10 +24,13 @@ pub struct CtlReply {
     pub stderr: String,
 }
 
-fn set_sock_timeout(fd: i32, opt: i32, d: Duration) {
+pub fn set_sock_timeout(fd: i32, opt: i32, d: Duration) {
     let tv = libc::timeval {
         tv_sec: d.as_secs() as libc::time_t,
-        tv_usec: (d.subsec_micros() as libc::suseconds_t) * 1000,
+        // subsec_micros() is ALREADY microseconds and so is timeval.tv_usec:
+        // a *1000 here produced values >= 1e9, setsockopt failed EINVAL
+        // (return ignored) and sub-second timeouts silently had NO limit.
+        tv_usec: d.subsec_micros() as libc::suseconds_t,
     };
     unsafe {
         libc::setsockopt(
@@ -106,11 +109,26 @@ pub fn daemon_cmd_for(name: &str) -> Option<&'static str> {
     }
 }
 
+/// Client-side socket budgets per class of verb. They MUST stay strictly
+/// longer than the daemon's own execution budget (ctld::verb_budget):
+/// the daemon always answers before its client gives up, so a client
+/// timeout never means "root command may still be running".
+pub const CLIENT_TIMEOUT: Duration = Duration::from_secs(150);
+pub const CLIENT_TIMEOUT_GPU: Duration = Duration::from_secs(420);
+
 /// Ask the daemon to run what the helper would have run.
 /// None = daemon unreachable (dev tree, daemon down) — caller falls back
 /// to the pkexec route. Some = the command-level answer.
 pub fn try_daemon(name: &str, args: &[&str]) -> Option<PrivResult> {
     if crate::qa_hook("T2CENTER_TEST_NO_DAEMON").is_ok() {
+        return None;
+    }
+    // a dev build (cargo run / cargo test under target/) must never talk to
+    // the INSTALLED daemon: it may predate the feature under test, exactly
+    // the staleness rule helper_path encodes for repo vs installed helpers.
+    if crate::privexec::exe_is_dev_build()
+        && crate::qa_hook("T2CENTER_TEST_SOCKET").is_err()
+    {
         return None;
     }
     let cmd = daemon_cmd_for(name)?;
@@ -124,11 +142,7 @@ pub fn try_daemon(name: &str, args: &[&str]) -> Option<PrivResult> {
     }
     // initramfs/grub rebuild on the gpu verb is by far the slowest;
     // every other verb finishes well under a minute.
-    let timeout = if cmd == "gpu" {
-        Duration::from_secs(420)
-    } else {
-        Duration::from_secs(150)
-    };
+    let timeout = if cmd == "gpu" { CLIENT_TIMEOUT_GPU } else { CLIENT_TIMEOUT };
     let req = CtlReq {
         cmd: cmd.to_string(),
         args: args.iter().map(|s| s.to_string()).collect(),
@@ -140,13 +154,39 @@ pub fn try_daemon(name: &str, args: &[&str]) -> Option<PrivResult> {
             stderr: r.stderr,
             error: None,
         }),
-        Err(e) => {
+        Err(e) if err_is_pre_send(&e) => {
+            // connect phase: nothing was ever sent, the daemon cannot be
+            // mid-command — the pkexec fallback below stays safe (dev
+            // tree, daemon disabled or socket gone).
             crate::diag::log_error(&format!(
                 "control daemon unreachable ({e}) — falling back to direct helper spawn"
             ));
             None
         }
+        Err(e) => {
+            // the request LEFT this process: the daemon may be running the
+            // command right now (a slow gpu/initramfs verb past its own
+            // budget). Re-spawning the helper via pkexec would execute the
+            // root-side change a SECOND time and toast a bogus failure, so
+            // this surfaces as an explicit failure instead of a fallback.
+            crate::diag::log_error(&format!(
+                "control daemon transport failed after send ({e}) — NOT re-running via polkit"
+            ));
+            Some(PrivResult {
+                ok: false,
+                stdout: String::new(),
+                stderr: e.clone(),
+                error: Some(e),
+            })
+        }
     }
+}
+
+/// True when the transport error provably happened BEFORE the request
+/// reached the daemon (connect phase only) — the one case where falling
+/// back to the direct helper route cannot duplicate a running command.
+pub fn err_is_pre_send(e: &str) -> bool {
+    e.starts_with("connect ")
 }
 
 #[cfg(test)]

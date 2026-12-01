@@ -79,6 +79,14 @@ install -m 755 helpers/t2center-backlight-apply.sh /usr/local/lib/t2center/helpe
 # arm always swallowed a true first install. Capture the state BEFORE the
 # unit lands: only then do not-found/empty mean "never installed".
 PREV_EN=$(systemctl is-enabled t2center-backlightd 2>/dev/null || true)
+# same before/after discipline for the control daemon: `install -Dm`
+# UNLINKS a masked unit's /dev/null symlink, so the operator's explicit
+# opt-out must be detected BEFORE the unit lands or it is never seen.
+CTL_PREV_MASK=0
+if [ -L /etc/systemd/system/t2centerd.service ] && \
+   [ "$(readlink /etc/systemd/system/t2centerd.service)" = /dev/null ]; then
+  CTL_PREV_MASK=1
+fi
 # follow-up: `install -Dm` UNLINKS a masked
 # unit's /dev/null symlink — the operator's explicit opt-out died silently.
 # Detect the mask BEFORE the unit lands, re-arm it right after.
@@ -370,21 +378,27 @@ done
 # the control daemon needs no profile and no opt-in marker: it idles on a
 # socket and only acts when the GUI asks. Enabling it is always safe; an
 # operator who masked it explicitly stays respected (mask re-armed below).
-CTL_MASKED=0
-if [ -L /etc/systemd/system/t2centerd.service ] && \
-   [ "$(readlink /etc/systemd/system/t2centerd.service)" = /dev/null ]; then
-  CTL_MASKED=1
-fi
 CTL_STATE=up
-if [ "$CTL_MASKED" = 1 ]; then
+if [ "$CTL_PREV_MASK" = 1 ]; then
 # same discipline as the backlightd opt-out: an explicit mask survives
 # reinstalls — re-arm it (install -Dm unlinked it) and keep it masked.
   ln -sf /dev/null /etc/systemd/system/t2centerd.service
+  systemctl daemon-reload || echo "warning: daemon-reload after ctl mask re-arm failed" >&2
   CTL_STATE=masked
 else
-  systemctl enable t2centerd >/dev/null 2>&1 || { CTL_STATE=down; echo "warning: systemctl enable t2centerd failed" >&2; }
-  systemctl reset-failed t2centerd 2>/dev/null || true
-  systemctl restart t2centerd 2>/dev/null || { CTL_STATE=down; echo "warning: t2centerd start failed — apply verbs fall back to polkit prompts" >&2; }
+  if ! systemctl enable t2centerd >/dev/null 2>&1; then
+    CTL_STATE=down
+    echo "warning: systemctl enable t2centerd failed — skipping start, verbs stay on polkit" >&2
+  else
+    systemctl reset-failed t2centerd 2>/dev/null || true
+    systemctl restart t2centerd 2>/dev/null || echo "warning: t2centerd start reported failure" >&2
+    # the exit code alone is not proof: Restart=always can mask a
+    # crash-looping unit that "restarted" fine. Trust only the read-back.
+    if [ "$(systemctl is-active --quiet t2centerd; echo $?)" != "0" ]; then
+      CTL_STATE=down
+      echo "warning: t2centerd not active after start — apply verbs fall back to polkit prompts" >&2
+    fi
+  fi
 fi
 # rollout marker: the GUI routes a helper's verbs to the daemon only while
 # both the daemon is proven running AND the verb is listed here. One file,
