@@ -58,21 +58,29 @@ case "${1:-}" in
     elif [ -f "$CONF" ]; then
       # grep/awk each re-open $CONF after the -L gate — TOCTOU
       # window x3. Read exactly once via O_NOFOLLOW, parse the bytes.
-      if CONF_DATA=$(python3 -I -c "
+      # single O_NOFOLLOW read; capture rc the elif compound
+      # not guarded by set -e — an unchecked python failure must be visible).
+      CONF_DATA=$(python3 -I -c "
 import os,stat,sys
 try:
     fd=os.open('$CONF',os.O_RDONLY|os.O_NOFOLLOW)
     if not stat.S_ISREG(os.fstat(fd).st_mode): sys.exit(4)
     with os.fdopen(fd,'rb') as f: sys.stdout.buffer.write(f.read(262145))
 except OSError as e:
-    sys.exit(4 if e.errno==40 else 0)
-"); then
+    # exit 0 on ENOENT/EACCES printed conf=found
+    # an empty body — "found" must only fire when bytes were read.
+    if e.errno==40: print("unreadable",file=sys.stderr); sys.exit(4)
+    print("unreadable",file=sys.stderr); sys.exit(3)
+"); rc=$?
+      if [ "$rc" = "0" ]; then
         echo "conf=found"
         printf '%s\n' "$CONF_DATA" | grep -E '^(MediaLayerDefault|DoublePressSwitchLayers)' || true
         printf '%s\n' "$CONF_DATA" | awk '/^PrimaryLayerKeys/,/^\]/' | grep -c '{' | sed 's/^/primary_buttons=/'
         printf '%s\n' "$CONF_DATA" | awk '/^MediaLayerKeys/,/^\]/' | grep -c '{' | sed 's/^/media_buttons=/'
       else
-        echo "conf=symlink_rejected"
+        # rc=4 from the python = ELOOP refusal or non-regular file; rc=3 or
+        # anything else = vanished/unreadable in the race window.
+        if [ "$rc" = "4" ]; then echo "conf=symlink_rejected"; else echo "conf=unreadable"; fi
       fi
     else
       echo "conf=missing"
@@ -173,14 +181,21 @@ else:
         s = line.strip()
         if not s or s[0] == "#":
             continue
-        if s[0] == "[":
-            # section header must actually close its brackets
+        if s[0] == "[" and not s.endswith(","):
+            # section header must actually close its brackets.
+            # follow-through: "[1,2]," is an array continuation
+            # never a section header (headers never carry a trailing comma).
             if not s.endswith("]"):
                 sys.exit("line %d: unbalanced section header: %s" % (ln, s[:40]))
             continue
         # factory/touchbar.toml spreads its key arrays over many
         # lines; the bare closing "]" has no "=" and is a valid continuation.
-        if "=" not in s and s not in ("]", "}"):
+        # parity with the backlight PYREV validator
+        # multi-line arrays continue with BARE scalars ("a",, 12,, -3,,
+        # [sub], {..}); rejecting those refused configs the daemon itself
+        # can write. Allow quote/digit/minus/bracket starts only.
+        if "=" not in s and s not in ("]", "}") \
+                and not s[0] in "'" + '"' + "0123456789-[{":
             sys.exit("line %d: not a toml key line: %s" % (ln, s[:40]))
         # unterminated string still contains =
         # slipped the gross-corruption gate; tiny-dfr then failed on
@@ -339,11 +354,16 @@ else:
         s = line.strip()
         if not s or s[0] == "#":
             continue
-        if s[0] == "[":
+        if s[0] == "[" and not s.endswith(","):
+            # parity: array continuation "[1,2]," is not a header.
             if not s.endswith("]"):
                 sys.exit("line %d: unbalanced section header" % ln)
             continue
-        if "=" not in s and s not in ("]", "}"):
+        # validator divergence parity: same grammar
+        # the set-path validator — bare quoted/numeric/array continuation
+        # lines are legal multi-line value syntax, not corruption.
+        if "=" not in s and s not in ("]", "}") \
+                and not s[0] in "'" + '"' + "0123456789-[{":
             sys.exit("line %d: not a toml key line" % ln)
         # unterminated string still contains =
         # slipped the gross-corruption gate; tiny-dfr then failed on

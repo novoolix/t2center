@@ -264,7 +264,7 @@ except Exception:
     print("config_invalid=1"); sys.exit(0)
 print("---config---")
 sys.stdout.write(raw.decode("utf-8","replace"))
-'
+' || echo "config_unreadable=1"
     else
       echo "config_absent=1"
     fi
@@ -676,8 +676,12 @@ JSONCHK
       # kernel reads back canonical "60" — the compare then faked
       # "restore incomplete" on a CORRECT restore. Canonise decimal-only
       # (no arithmetic: $((060)) would read octal).
-      case "$kd" in 0|[1-9]*) : ;; ?*) kd=$(printf %s "$kd" | sed 's/^0*//') ;; esac
-      case "$ki" in 0|[1-9]*) : ;; ?*) ki=$(printf %s "$ki" | sed 's/^0*//') ;; esac
+      # of THIS line: the old sed stripped
+      # ALL zeros, so the legal value "0000" became empty and faked an
+      # invalid backup. Keep one zero: only leading zeros BEFORE a digit
+      # are removed, an all-zero run collapses to "0".
+      case "$kd" in 0|[1-9]*) : ;; ?*) kd=$(printf %s "$kd" | sed -E 's/^0+([0-9])/\1/; s/^0+$/0/') ;; esac
+      case "$ki" in 0|[1-9]*) : ;; ?*) ki=$(printf %s "$ki" | sed -E 's/^0+([0-9])/\1/; s/^0+$/0/') ;; esac
       if [ -z "$ka" ] || [ -z "$kd" ] || [ -z "$ki" ]; then
         # invalid backup used to skip the restore SILENTLY
         # skipping the restore silently while the verb reports
@@ -751,7 +755,14 @@ except OSError:
     # restoring nothing — unlesable backup must keep it (backup-kept path)
     sys.exit(1)
 try:
-    text = open(conf, encoding="utf-8").read()
+    # plain open followed symlinks — the one Root-Read
+    # on the revert path breaking the diff-wide O_NOFOLLOW+S_ISREG rule.
+    import os, stat as _st
+    _fd = os.open(conf, os.O_RDONLY | getattr(os, "O_NOFOLLOW", 0))
+    if not _st.S_ISREG(_st.fstat(_fd).st_mode):
+        sys.exit(1)
+    with os.fdopen(_fd, encoding="utf-8") as _f:
+        text = _f.read()
 except OSError:
     sys.exit(1)
 out, seen = [], set()
@@ -787,7 +798,8 @@ for ln, line in enumerate("\n".join(out).splitlines(), 1):
     st = line.strip()
     if not st or st[0] == "#":
         continue
-    if st[0] == "[":
+    if st[0] == "[" and not st.endswith(","):
+        # parity: array continuation "[1,2]," is not a header.
         if not st.endswith("]"):
             sys.exit("line %d: unbalanced section header" % ln)
         continue

@@ -164,7 +164,16 @@ except OSError as e:
     # digits alone let nonsense through > 9000 degC
     # -> t2fand mis-throttles the fans of a hot machine). sane bounds and
     # low<high ordering, mirroring the strict input discipline everywhere.
-    for pair in "$2:$3" "$6:$7"; do
+    # whitelist accepts "080"; test(1) reads
+    # decimal but $((080)) is an ILLEGAL OCTAL in dash/bash -> the set verb
+    # died with rc=2 and no message, and the raw string would have been
+    # written into the config anyway. Canonise decimal-only BEFORE any
+    # arithmetic and before write_conf (sed, no arithmetic; "0000" -> "0").
+    canon() {
+      case "$1" in 0|[1-9]*) printf %s "$1" ;; ?*) printf %s "$1" | sed -E 's/^0+([0-9])/\1/; s/^0+$/0/' ;; esac
+    }
+    lo1=$(canon "$2"); hi1=$(canon "$3"); lo2=$(canon "$6"); hi2=$(canon "$7")
+    for pair in "$lo1:$hi1" "$lo2:$hi2"; do
       lo=${pair%%:*}; hi=${pair##*:}
       # upper bound let nonsense like =0/hi=1 through
       # (a 0 C trip point never fires = fan pinned low on a hot machine).
@@ -173,7 +182,7 @@ except OSError as e:
       [ "$lo" -lt "$hi" ] || { echo "low_temp must be < high_temp: $lo/$hi" >&2; exit 2; }
       [ $((hi - lo)) -ge 5 ] || { echo "high_temp must be at least 5 C above low_temp: $lo/$hi" >&2; exit 2; }
     done
-    write_conf "$2" "$3" "$4" "$5" "$6" "$7" "$8" "$9"
+    write_conf "$lo1" "$hi1" "$4" "$5" "$lo2" "$hi2" "$8" "$9"
     exit 0
     ;;
   *)

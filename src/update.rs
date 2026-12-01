@@ -145,7 +145,10 @@ pub fn sanitize_pre(t: &str) -> String {
         .collect::<Vec<_>>()
         .join(".")
         .chars()
-        .take(16)
+        // two distinct long tags truncated at 16 compared
+        // EQUAL -> silent "no update". 64 keeps toast hygiene and makes a
+        // collision require 64 identical leading chars.
+        .take(64)
         .collect::<String>()
 }
 
@@ -249,7 +252,10 @@ mod tests {
         assert_eq!(sanitize_pre("................abc"), "abc");
         assert_eq!(sanitize_pre("rc.1"), "rc.1");
         assert_eq!(sanitize_pre("-.-"), "");
-        assert_eq!(sanitize_pre("abcdefghijklmnopqrstuvwxyz").len(), 16);
+        // cap exists for toast hygiene only; it moved
+        // 16 -> 64 so distinct long tags cannot collide as "no update".
+        assert_eq!(sanitize_pre("abcdefghijklmnopqrstuvwxyz").len(), 26);
+        assert_eq!(sanitize_pre(&"a".repeat(100)).len(), 64);
     }
 
     #[test]

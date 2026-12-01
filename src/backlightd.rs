@@ -1289,10 +1289,23 @@ fn tb_lock() -> Option<std::fs::File> {
     // redirect), so any user could hold LOCK_EX and DoS both writers. Create
     // it root-only; tighten an existing one on every daemon start.
     use std::os::unix::fs::{OpenOptionsExt, PermissionsExt};
+    // lock was the ONE root write here without
+    // O_NOFOLLOW — a planted symlink at tinydfr.lock made the daemon
+    // chmod(0600)+open an attacker-chosen target. Same trust boundary as
+    // read_config_text: refuse a foreign-owned/writable state dir, refuse
+    // the symlink at open.
+    if let Ok(md) = std::fs::symlink_metadata("/var/lib/t2center") {
+        use std::os::unix::fs::MetadataExt;
+        if !md.file_type().is_dir() || md.uid() != 0 || (md.mode() & 0o022) != 0 {
+            eprintln!("t2center-backlightd: /var/lib/t2center fails the root-owned/not-writable invariant — lock refused");
+            return None;
+        }
+    }
     let l = std::fs::OpenOptions::new()
         .create(true)
         .write(true)
         .mode(0o600)
+        .custom_flags(libc::O_NOFOLLOW)
         .open("/var/lib/t2center/tinydfr.lock")
         .ok()?;
     // mode(0o600) only applies at CREATION; a pre-existing 0644 lock from an

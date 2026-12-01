@@ -38,7 +38,8 @@ case "$CMD" in
     # installing; the fpr matches the key this project has always shipped
     # (live-verified on this box), so rotation upstream = deliberate stop.
     KTMP=$(mktemp) || { echo "temp create failed" >&2; exit 4; }
-    if ! curl -fsS --compressed --proto =https --max-time 20 --max-filesize 65536 \
+    if ! curl -fsS --compressed --proto =https --proto-redir =https,https --max-redirs 2 \
+         --max-time 20 --max-filesize 65536 \
          https://adityagarg8.github.io/t2-ubuntu-repo/KEY.gpg -o "$KTMP"; then
       rm -f "$KTMP"; echo "repo key fetch failed" >&2; exit 4
     fi

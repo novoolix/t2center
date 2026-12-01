@@ -76,6 +76,11 @@ case "$PRESET" in
     MAXPCT=100
     ;;
   reset)
+    # guards FIRST — a later REFUSED exit used to leave
+    # the kernel factory-reset while the TLP drop-in stayed (half state).
+    dirs_root_owned || exit 3
+    bak_guard "$TLP_CONF.t2center-bak"
+    [ ! -L "$TLP_CONF" ] || { echo "REFUSED: $TLP_CONF is a symlink" >&2; exit 4; }
     # Intel/kernel factory: turbo on, no perf cap, RAPL constraints 0 = uncapped.
     # Remove our TLP drop-in (backup kept) so TLP falls back to its defaults.
     echo 0 > "$PSTATE/no_turbo"
@@ -86,14 +91,7 @@ case "$PRESET" in
       # unconditional cp -a overwrote the pristine backup
       # already-tuned state on every apply
       # backlight/touchbar backups avoid. First-touch semantics.
-      # reset branch was the ONLY writer
-      # whole diff without the guard set — bak symlink (cp -a write-through),
-      # symlinked target (rm -f would delete the link only, leaving the
-      # write-through target's content behind) and world-writable dirs all
-      # unguarded. Same invariant as every other writer: guard first.
-      dirs_root_owned || exit 3
-      bak_guard "$TLP_CONF.t2center-bak"
-      [ ! -L "$TLP_CONF" ] || { echo "REFUSED: $TLP_CONF is a symlink" >&2; exit 4; }
+      # guard set hoisted to the top of reset
       if [ ! -e "$TLP_CONF.t2center-bak" ]; then
         cp -a "$TLP_CONF" "$TLP_CONF.t2center-bak"
       fi
