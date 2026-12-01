@@ -682,6 +682,15 @@ pub fn build(state: &Rc<AppState>) -> gtk::Widget {
         let st2 = state.clone();
         b_ap.connect_clicked(move |_| {
             let cfg = Config { ac: cap_ac.snapshot(), battery: cap_batt.snapshot() };
+// a dead night window (cap>0, from==to) is rejected by the
+// helper's apply-time schema gate with an opaque "invalid json" AFTER
+// the pkexec prompt. Refuse here, before any auth: the row already
+// warns live — the button must not silently contradict that gate.
+            let dead = |pr: &Profile| pr.night_cap > 0 && pr.night_from == pr.night_to;
+            if dead(&cfg.ac) || dead(&cfg.battery) {
+                st2.toast(&tr("lig-night-equal-warn"));
+                return;
+            }
             let json = prof_json(&cfg);
 // create exclusive+private (O_EXCL|O_NOFOLLOW, 0600) so a local
 // attacker cannot pre-plant a symlink at the predictable name
