@@ -103,18 +103,6 @@ impl Default for Config {
     }
 }
 
-/// DEPRECATED ENTRY POINT fails open to Config,default
-/// the exact behaviour the boot wait-loop and reload_config() were built to
-/// prevent. run() never calls it; anything new that reads the root daemon's
-/// config MUST go through reload_config() (migrate + raw gate + clamp) or
-/// the boot wait-loop. Kept only for tests; do not wire it into the daemon.
-pub fn load_config(path: &str) -> Config {
-    read_config_text(path)
-        .and_then(|s| serde_json::from_str(&s).ok())
-        .map(clamp)
-        .unwrap_or_default()
-}
-
 /// Hot-reload variant: a truncated/half-written file must NOT reset the
 /// running profile to factory defaults — keep the last good config until a
 /// complete one lands the mtime poll can read
@@ -759,12 +747,35 @@ fn als_source() -> Option<&'static str> {
         return Some(s.as_str());
     }
     if let Ok(rd) = std::fs::read_dir("/sys/bus/iio/devices") {
+        // helper's status verb picks the ALS
+        // name-first (als / als-* / *light* + any-illuminance fallback),
+        // this loop took the FIRST in_illuminance_raw in readdir order.
+        // On a multi-sensor kernel the helper showed one device's lux and
+        // the daemon regulated off another. Same priority here: name match
+        // wins, any-device stays the fallback (dir order only as last tie).
+        let mut fallback: Option<String> = None;
         for e in rd.flatten() {
             let p = e.path().join("in_illuminance_raw");
-            if p.exists() {
+            if !p.exists() {
+                continue;
+            }
+            let name = std::fs::read_to_string(e.path().join("name"))
+                .map(|s| s.trim().to_string())
+                .unwrap_or_default();
+            let named = name == "als"
+                || name.starts_with("als-")
+                || name.contains("light");
+            if named {
                 let _ = ALS.set(p.to_string_lossy().into_owned());
                 return ALS.get().map(|s| s.as_str());
             }
+            if fallback.is_none() {
+                fallback = Some(p.to_string_lossy().into_owned());
+            }
+        }
+        if let Some(f) = fallback {
+            let _ = ALS.set(f);
+            return ALS.get().map(|s| s.as_str());
         }
     }
     // nothing found yet: retry on the next tick; the caller skips the sample
@@ -1899,10 +1910,23 @@ pub fn run() {
                             // unwrap_or(lvl) silently treated "node unreadable"
                             // as "write stuck" and let the next keystroke fire
                             // same write-flood class fought.
-                            if read_sys(P).unwrap_or(0) == 0
+                            // SUCCESSFUL wake write must
+                            // record KBD_LAST_WRITTEN (the value actually in
+                            // the node, kernel clamp included). Without it the
+                            // next set_kbd_led saw last != cur, mistook our own
+                            // wake for an external write and suppressed
+                            // auto-dim for 30 s after EVERY wake.
+                            let after = read_sys(P).unwrap_or(0);
+                            if after == 0
                                 && lvl > 0 {
                                 *KBD_NODE_BACKOFF.lock().unwrap_or_else(|p| p.into_inner()) =
                                     Some(std::time::Instant::now());
+                            } else {
+                                // read_sys yields i64; the node is sysfs
+                                // brightness (0..max, clamped by the kernel
+                                // itself) — same u32 cast set_kbd_led uses.
+                                KBD_LAST_WRITTEN
+                                    .store(after.max(0) as u32, std::sync::atomic::Ordering::Relaxed);
                             }
                         }
                     }

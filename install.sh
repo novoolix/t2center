@@ -111,7 +111,10 @@ profile_json_ok() {
   # wait-loop = a running service regulating nothing. Mirror the
   # config_schema_ok int ceilings (dim_after<=3600 etc) so anything this
   # gate blesses, the daemon actually accepts.
-  python3 - /etc/t2center/backlight.json <<'PYEOF' 2>/dev/null
+  # every other root-side python in the tree runs
+  # -I; this gate ran without it, so PYTHONPATH/PYTHONSTARTUP from the
+  # calling environment shaped its import path (install.sh runs as root).
+  python3 -I - /etc/t2center/backlight.json <<'PYEOF' 2>/dev/null
 import json, os, stat as _st, sys
 try:
     # documented, not widened: only the immediate parent
@@ -203,8 +206,15 @@ if systemctl is-active --quiet t2center-backlightd 2>/dev/null \
     # (a running daemon with a deleted profile was already in it), and
     # refusing the restart would instead strand the OLD binary — so the
     # restart stays, but the operator must not read "daemon=up" as healthy.
-    if ! [ -f /etc/t2center/backlight.json ] || ! profile_json_ok; then
-      echo "note: t2center-backlightd restarted but has no valid profile (missing/corrupt) — it idles in the config wait-loop until one is applied in the Beleuchtung page" >&2
+    if ! [ -f /etc/t2center/backlight.json ]; then
+      echo "note: t2center-backlightd restarted but has NO profile — it idles in the config wait-loop until one is applied in the Beleuchtung page" >&2
+    elif ! command -v python3 >/dev/null 2>&1; then
+      # of restart gate: without
+      # python3 the validator itself fails, which this line reported as
+      # "missing/corrupt" for a possibly perfectly healthy profile.
+      echo "note: t2center-backlightd restarted but its profile could NOT be validated (python3 missing) — install python3 to check it" >&2
+    elif ! profile_json_ok; then
+      echo "note: t2center-backlightd restarted but its profile fails the schema gate (corrupt?) — it idles in the config wait-loop until re-applied in the Beleuchtung page" >&2
     fi
     systemctl restart t2center-backlightd \
         || { DAEMON_STATE=down; echo "warning: t2center-backlightd restart failed — old binary stays loaded until reboot" >&2; }

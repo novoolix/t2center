@@ -93,7 +93,8 @@ pub fn apply_accent(cfg: &AppConfig) {
     }
     // hard guard above already returns off-thread
     // so a debug_assert! of the same predicate was dead code — removed;
-    // runtime bail is the single authoritative check. the pub fn must not panic on a headless/early
+    // the runtime bail is the single authoritative check.
+    // pub fn must not panic on a headless/early
     // call — bail like the off-thread guard above (accent just stays).
     let display = match gdk::Display::default() {
         Some(d) => d,

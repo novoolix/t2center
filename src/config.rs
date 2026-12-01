@@ -136,9 +136,23 @@ impl AppConfig {
                 } else {
                     kept = true;
                 }
-                break;
+                // unconditional break gave up after
+                // FIRST slot whose rename+copy both failed, even when
+                // bak2..bak4 were still free (slot-local error: racing or
+                // planted non-regular bak burned the whole attempt). kept ->
+                // done; otherwise advance to the next slot and retry there.
+                // stays honoured: i only ever advances, no same-slot
+                // retry, and the unreadable-src arms still break outright.
+                if kept {
+                    break;
+                }
+                i += 1;
+                if i < 5 {
+                    continue;
+                }
+            } else {
+                i += 1;
             }
-            i += 1;
             if i >= 5 {
                 // all slots full -> park under a timestamp.
                 // as_secs let two parks in the same second
@@ -209,7 +223,16 @@ impl AppConfig {
         // >2 MiB config.json is junk.
         // Treat it exactly like a parse failure: PARK it (forensics kept,
         // next save() cannot clobber it), then use the single Default.
-        if std::fs::metadata(Self::config_path()).map(|m| m.len() > 2_000_000).unwrap_or(false) {
+        // metadata FOLLOWED a planted symlink — a link
+        // /dev/zero or a fifo passed the size gate (stat size 0) and then
+        // read_to_string blocked/looped. symlink_metadata + require a
+        // regular file: a non-regular entry is treated exactly like an
+        // oversized junk file (parked, Default used), matching the
+        // diff-wide no-symlink-follow rule.
+        if std::fs::symlink_metadata(Self::config_path())
+            .map(|m| !m.file_type().is_file() || m.len() > 2_000_000)
+            .unwrap_or(false)
+        {
             // if NOTHING was kept, the next save clobbers
             // the original in place — that must not pass silently.
             if !Self::park_broken_config("oversized") {

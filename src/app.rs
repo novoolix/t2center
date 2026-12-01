@@ -579,6 +579,53 @@ static RETRY_ARMED: std::sync::atomic::AtomicBool =
 // gate was re-armed by ANOTHER chain after an orphan released it.
 static RETRY_GEN: std::sync::atomic::AtomicU64 = std::sync::atomic::AtomicU64::new(0);
 
+// pi_r45b the generation-CAS release loop was pasted
+// THREE times inside spawn_update_check (worker DoneGuard, spawn-error
+// path, timeout arm) — three copies that can drift. One claim + one
+// release helper now; the generation rule (release only ever moves the
+// caller's own ODD value up by one, so a stale releaser no-ops) is
+// stated once. Moved to module scope to make that possible.
+static INFLIGHT: std::sync::atomic::AtomicU64 = std::sync::atomic::AtomicU64::new(0);
+
+/// Claim the update-check slot; returns 0 when held (even=free, odd=held).
+fn inflight_claim() -> u64 {
+    loop {
+        let cur = INFLIGHT.load(std::sync::atomic::Ordering::SeqCst);
+        if cur % 2 == 1 {
+            return 0; // held
+        }
+        match INFLIGHT.compare_exchange_weak(
+            cur,
+            cur + 1,
+            std::sync::atomic::Ordering::SeqCst,
+            std::sync::atomic::Ordering::SeqCst,
+        ) {
+            Ok(_) => return cur + 1,
+            Err(_) => continue,
+        }
+    }
+}
+
+/// Release OUR generation (odd -> even); a no-op once a newer check owns
+/// an odd (newer) generation.
+fn inflight_release(my_gen: u64) {
+    loop {
+        let cur = INFLIGHT.load(std::sync::atomic::Ordering::SeqCst);
+        if cur != my_gen {
+            break; // slot already released or owned by a NEWER check
+        }
+        match INFLIGHT.compare_exchange_weak(
+            cur,
+            cur + 1,
+            std::sync::atomic::Ordering::SeqCst,
+            std::sync::atomic::Ordering::SeqCst,
+        ) {
+            Ok(_) => break,
+            Err(_) => continue,
+        }
+    }
+}
+
 pub fn spawn_setup_check(state: Rc<AppState>) -> bool {
     // rapid Apply/confirm/fix-all clicks used to stack
     // function's callers (each ~10 dpkg/apt/gsettings subprocesses) and two
@@ -609,6 +656,14 @@ pub fn spawn_setup_check(state: Rc<AppState>) -> bool {
     }) {
         eprintln!("t2center: setup check worker spawn failed: {e}");
         AUTO_CHECKS.store(false, std::sync::atomic::Ordering::SeqCst);
+        // pi_r45b no worker and no orphan exist on this path
+        // yet an armed retry chain only got RETRY_ARMED back after its full
+        // 4-try exhaustion (~3 min dead). Nobody else can ever release it
+        // for a worker that never started -> release here. The token rule
+        // in spawn_setup_check_retry makes a racing second chain retire the
+        // old one safely (the old chain never touches the gate without its
+        // own token match).
+        RETRY_ARMED.store(false, std::sync::atomic::Ordering::SeqCst);
         return false;
     }
     // FnMut closure cannot MOVE rx into the orphan thread
@@ -821,22 +876,9 @@ pub fn spawn_update_check(state: Rc<AppState>, manual: bool) {
     // based single-flight: even = free, odd = held, release only ever moves
     // an ODD value up by one, so a dis-armed stale worker's release is a
     // no-op once a newer check holds an odd (newer) generation.
-    static INFLIGHT: std::sync::atomic::AtomicU64 = std::sync::atomic::AtomicU64::new(0);
-    let my_gen = loop {
-        let cur = INFLIGHT.load(std::sync::atomic::Ordering::SeqCst);
-        if cur % 2 == 1 {
-            break 0u64; // held
-        }
-        match INFLIGHT.compare_exchange_weak(
-            cur,
-            cur + 1,
-            std::sync::atomic::Ordering::SeqCst,
-            std::sync::atomic::Ordering::SeqCst,
-        ) {
-            Ok(_) => break cur + 1,
-            Err(_) => continue,
-        }
-    };
+    // static claim loop moved to module scope inflight_claim
+    // inflight_release) — the release CAS was pasted three times below.
+    let my_gen = inflight_claim();
     if my_gen == 0 {
         // dropped manual click must not look dead
         if manual {
@@ -870,21 +912,7 @@ pub fn spawn_update_check(state: Rc<AppState>, manual: bool) {
             }
         }
         let release = move || {
-            loop {
-                let cur = INFLIGHT.load(std::sync::atomic::Ordering::SeqCst);
-                if cur != my_gen {
-                    break; // slot already released or owned by a NEWER check
-                }
-                match INFLIGHT.compare_exchange_weak(
-                    cur,
-                    cur + 1,
-                    std::sync::atomic::Ordering::SeqCst,
-                    std::sync::atomic::Ordering::SeqCst,
-                ) {
-                    Ok(_) => break,
-                    Err(_) => continue,
-                }
-            }
+            inflight_release(my_gen);
         };
         let _guard = DoneGuard {
             rel: Some(Box::new(release)),
@@ -902,23 +930,13 @@ pub fn spawn_update_check(state: Rc<AppState>, manual: bool) {
         eprintln!("t2center: update check worker spawn failed: {e}");
         // release our generation (odd -> even) with the same rule the
         // worker and the timeout arm use, so no newer check is dis-armed.
-        loop {
-            let cur = INFLIGHT.load(std::sync::atomic::Ordering::SeqCst);
-            if cur != my_gen {
-                break;
-            }
-            match INFLIGHT.compare_exchange_weak(
-                cur,
-                cur + 1,
-                std::sync::atomic::Ordering::SeqCst,
-                std::sync::atomic::Ordering::SeqCst,
-            ) {
-                Ok(_) => break,
-                Err(_) => continue,
-            }
-        }
+        inflight_release(my_gen);
+        // pi_r45b NO network attempt happened
+        // thread/PID/resource failure of OUR process. "Update source
+        // unreachable" sent operators to check their network while the
+        // box was out of threads. Honest diagnosis instead.
         if manual {
-            state.toast(&tr("update-unreachable"));
+            state.toast(&tr("update-spawn-failed"));
         }
         return;
     }
@@ -948,21 +966,8 @@ pub fn spawn_update_check(state: Rc<AppState>, manual: bool) {
                 // un-arm on EVERY exit path so a wedged worker
                 // cannot strand the gate. generation-aware release
                 // (odd->even); the late worker's own release then no-ops.
-                loop {
-                    let cur = INFLIGHT.load(std::sync::atomic::Ordering::SeqCst);
-                    if cur != my_gen {
-                        break; // our slot already free or a newer check owns it
-                    }
-                    match INFLIGHT.compare_exchange_weak(
-                        cur,
-                        cur + 1,
-                        std::sync::atomic::Ordering::SeqCst,
-                        std::sync::atomic::Ordering::SeqCst,
-                    ) {
-                        Ok(_) => break,
-                        Err(_) => continue,
-                    }
-                }
+                // consolidated into inflight_release.
+                inflight_release(my_gen);
                 gtk::glib::ControlFlow::Break
             }
             Err(std::sync::mpsc::TryRecvError::Empty) => gtk::glib::ControlFlow::Continue,

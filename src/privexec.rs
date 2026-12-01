@@ -48,11 +48,27 @@ pub fn helper_path(name: &str) -> Option<String> {
     // /target/ — <repo>/helpers never contains it, so on a dev machine that
     // once ran install.sh the INSTALLED (possibly stale) helper shadowed the
     // repo copy, contradicting the doc above. Test the EXECUTABLE path.
+    // substring `contains("/target/debug/")`
+    // weak oracle — a path merely CONTAINING that substring anywhere
+    // (including via .. traversal: /repo/target/debug/../../evil/bin)
+    // classified as dev. Canonicalize first (kills .. tricks), then check
+    // the exact Cargo SHAPE at component boundaries: a "target" dir at
+    // distance 2 (target/<profile>/exe) or distance 3 (the test binary
+    // under target/<profile>/deps/exe — must keep preferring
+    // repo helpers for cargo test).
     let exe_is_dev = std::env::current_exe()
         .ok()
         .map(|exe| {
-            let s = exe.to_string_lossy();
-            s.contains("/target/debug/") || s.contains("/target/release/")
+            let exe = std::fs::canonicalize(&exe).unwrap_or(exe);
+            let p1 = match exe.parent() { Some(p) => p, None => return false };
+            let p2 = match p1.parent() { Some(p) => p, None => return false };
+            if p2.file_name().map(|n| n == "target").unwrap_or(false) {
+                return true; // target/<profile>/exe
+            }
+            match p2.parent() {
+                Some(p3) => p3.file_name().map(|n| n == "target").unwrap_or(false),
+                None => false,
+            } // target/<profile>/deps/exe
         })
         .unwrap_or(false);
     if let Some(dev) = from_exe.as_ref().filter(|p| p.exists()) {
@@ -143,6 +159,20 @@ fn truncate_one_line(s: &str, max_chars: usize) -> String {
     format!("{cut}…")
 }
 
+/// Distinguish "helper missing" from "helper refused by the trust gate"
+/// rejected helper — foreign owner, group/world-writable chain
+/// planted symlink — surfaced to the user as plain "helper not found", the
+/// worst possible diagnosis for a possibly compromised install).
+fn helper_missing_error(name: &str) -> String {
+    let installed = std::path::Path::new(INSTALLED_HELPERS).join(name);
+    // exists() follows a symlink; lstat covers the planted-link case too.
+    if std::fs::symlink_metadata(&installed).is_ok() {
+        format!("helper REFUSED by the trust gate: {name} — check /usr/local/lib/t2center/helpers ownership/perms (possible tampering)")
+    } else {
+        format!("helper not found: {name}")
+    }
+}
+
 /// Run a helper script with root privileges.
 pub fn run_helper(name: &str, args: &[&str]) -> PrivResult {
     let Some(path) = helper_path(name) else {
@@ -150,7 +180,7 @@ pub fn run_helper(name: &str, args: &[&str]) -> PrivResult {
             ok: false,
             stdout: String::new(),
             stderr: String::new(),
-            error: Some(format!("helper not found: {name}")),
+            error: Some(helper_missing_error(name)),
         };
     };
     // trust is re-asserted at exec time
@@ -218,7 +248,7 @@ pub fn run_plain(name: &str, args: &[&str]) -> PrivResult {
             ok: false,
             stdout: String::new(),
             stderr: String::new(),
-            error: Some(format!("helper not found: {name}")),
+            error: Some(helper_missing_error(name)),
         };
     };
     match Command::new(&path).args(args).output() {
