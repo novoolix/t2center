@@ -47,8 +47,53 @@ pub fn is_update(cur: &str, latest: &str) -> Option<bool> {
         (false, true) => Some(true), // on an rc, the stable release lands
         (true, false) => Some(false), // never "update" into an rc
         (true, true) => Some(false), // same stable triple = current
-        (false, false) => Some(pl > pc), // rc1 -> rc2 advances
+        // bare lexicographic tag compare broke semver
+        // precedence for multi-digit tags — rc10 vs rc9 compared "1" < "9"
+        // and hid a NEWER release. semver splits pre-release tags on '.' and
+        // compares identifiers numerically where numeric, lexically otherwise.
+        (false, false) => Some(pre_ident_gt(&pl, &pc)),
     }
+}
+
+/// semver pre-release precedence: is `a` strictly newer than `b`?
+/// Dot-separated identifiers; numeric ones compare as integers, others
+/// lexically; numeric sorts below alphanumeric; a longer tag wins when all
+/// shared identifiers are equal. .
+/// Pragmatic extension: an alphanumeric identifier is split into its
+/// letter prefix + trailing digit run (rc10 vs rc9 -> ("rc",10) vs ("rc",9))
+/// so the "beta2 < beta11" class of tags compares numerically too — the
+/// exact case 's rc10-vs-rc9 example demands.
+fn pre_ident_gt(a: &str, b: &str) -> bool {
+    let ia: Vec<(&str, Option<u64>)> = a.split('.').map(split_ident).collect();
+    let ib: Vec<(&str, Option<u64>)> = b.split('.').map(split_ident).collect();
+    for ((px, nx), (py, ny)) in ia.iter().zip(ib.iter()) {
+        // empty prefix = pure numeric identifier: ranks below alphanumeric
+        let ord = match (px.is_empty(), py.is_empty()) {
+            (true, false) => std::cmp::Ordering::Less,
+            (false, true) => std::cmp::Ordering::Greater,
+            _ => match px.cmp(py) {
+                std::cmp::Ordering::Equal => match (nx, ny) {
+                    (Some(m), Some(n)) => m.cmp(&n),
+                    (Some(_), None) => std::cmp::Ordering::Less,
+                    (None, Some(_)) => std::cmp::Ordering::Greater,
+                    (None, None) => std::cmp::Ordering::Equal,
+                },
+                o => o,
+            },
+        };
+        if ord != std::cmp::Ordering::Equal {
+            return ord == std::cmp::Ordering::Greater;
+        }
+    }
+    ia.len() > ib.len()
+}
+
+/// Split one identifier into (letter prefix, trailing digits). "rc10" ->
+/// ("rc", 10); "10" -> ("", 10); "rc" -> ("rc", None).
+fn split_ident(s: &str) -> (&str, Option<u64>) {
+    let cut = s.find(|c: char| c.is_ascii_digit()).unwrap_or(s.len());
+    let (p, d) = s.split_at(cut);
+    (p, if d.is_empty() { None } else { d.parse().ok() })
 }
 
 /// fetch the VERSION file (curl, 4 s cap); None on any network/parse failure
@@ -121,6 +166,24 @@ mod tests {
         assert_eq!(is_update("0.8.5-rc1", "0.8.5-rc2"), Some(true));
         assert_eq!(is_update("0.8.5", "0.8.5"), Some(false));
         assert_eq!(is_update("0.8.4", "0.8.5"), Some(true));
+        // multi-digit tags broke the old lex compare
+        assert_eq!(is_update("0.8.5-rc9", "0.8.5-rc10"), Some(true));
+        assert_eq!(is_update("0.8.5-rc10", "0.8.5-rc9"), Some(false));
+        assert_eq!(is_update("0.8.5-rc.2", "0.8.5-rc.10"), Some(true));
+    }
+
+    #[test]
+    fn pre_ident_semver_rules() {
+        assert!(pre_ident_gt("rc10", "rc9"));
+        assert!(!pre_ident_gt("rc9", "rc10"));
+        assert!(pre_ident_gt("rc.10", "rc.2"));
+        // numeric ranks below alphanumeric (semver rule 11)
+        assert!(!pre_ident_gt("1", "rc"));
+        assert!(pre_ident_gt("rc", "1"));
+        // longer tag with equal prefix is newer
+        assert!(pre_ident_gt("rc.1.1", "rc.1"));
+        assert!(!pre_ident_gt("rc.1", "rc.1.1"));
+        assert!(!pre_ident_gt("rc1", "rc1"));
     }
 
     #[test]

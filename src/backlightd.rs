@@ -263,10 +263,18 @@ fn read_config_text(path: &str) -> Option<String> {
     if len > CONFIG_MAX_BYTES {
         return None;
     }
+    // metadata said small, but the file could grow
+    // between stat and read (sysfs/inotify-adjacent writes). Cap the READ
+    // itself and re-verify the actually-read length — "validated bytes ==
+    // read bytes", the rule every helper validator already follows.
     let mut s = String::new();
-    match std::io::Read::read_to_string(&mut &f, &mut s) {
-        Ok(_) => Some(s),
-        Err(_) => None,
+    let read_ok = std::io::Read::read_to_string(
+        &mut std::io::Read::take(&f, CONFIG_MAX_BYTES + 1),
+        &mut s,
+    );
+    match read_ok {
+        Ok(_) if (s.len() as u64) <= CONFIG_MAX_BYTES => Some(s),
+        _ => None,
     }
 }
 
@@ -1720,16 +1728,28 @@ pub fn run() {
             // on a confirmed 0.
             if lvl > 0 {
                 // honour the shared LED backoff here too.
-                if let Some(t) = *KBD_NODE_BACKOFF.lock().unwrap_or_else(|p| p.into_inner()) {
-                    if t.elapsed() < std::time::Duration::from_secs(10) {
-                        // wedged node: skip this wake, level tick recovers it
-                    } else if let Some(cur) = read_sys(P) {
+                // live INSIDE `if let Some(t) = KBD_NODE_BACKOFF` — in the
+                // healthy state that is None, the pattern never matched and
+                // the instant-restore never fired (dead code; recovery only
+                // via the 100 ms level-tick ramp). Correct logic: skip ONLY
+                // while a backoff is armed and unexpired, else write.
+                let armed_skip = (*KBD_NODE_BACKOFF
+                    .lock()
+                    .unwrap_or_else(|p| p.into_inner()))
+                .map(|t| t.elapsed() < std::time::Duration::from_secs(10))
+                .unwrap_or(false);
+                if !armed_skip {
+                    if let Some(cur) = read_sys(P) {
                         if cur == 0 {
                             write_sys(P, &lvl.to_string());
                             // read-is-authority: a write that never sticks
                             // arms the same 10 s backoff instead of firing
-                            // blind on every keystroke
-                            if read_sys(P).unwrap_or(lvl as i64) == 0
+                            // blind on every keystroke.
+                            // FAILED readback must arm too
+                            // unwrap_or(lvl) silently treated "node unreadable"
+                            // as "write stuck" and let the next keystroke fire
+                            // same write-flood class fought.
+                            if read_sys(P).unwrap_or(0) == 0
                                 && lvl > 0 {
                                 *KBD_NODE_BACKOFF.lock().unwrap_or_else(|p| p.into_inner()) =
                                     Some(std::time::Instant::now());

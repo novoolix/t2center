@@ -559,6 +559,12 @@ static AUTO_CHECKS: std::sync::atomic::AtomicBool = std::sync::atomic::AtomicBoo
 // Send), so a late worker result parks here and the MAIN thread's poller
 // applies the repaint. u8::MAX = nothing pending.
 static LATE_SETUP_STATUS: std::sync::atomic::AtomicU8 = std::sync::atomic::AtomicU8::new(u8::MAX);
+// timed-out check's orphan parks its result minutes
+// later; if a FRESH check landed meanwhile, that stale verdict must not
+// overwrite the fresh one. Every spawn stamps an epoch; an orphan parks ONLY
+// while its own epoch is still the newest, and the poller only accepts a
+// parked value carrying the epoch its orphan would have written.
+static LATE_SETUP_EPOCH: std::sync::atomic::AtomicU64 = std::sync::atomic::AtomicU64::new(0);
 static RETRY_ARMED: std::sync::atomic::AtomicBool =
     std::sync::atomic::AtomicBool::new(false);
 // generation stamp so a retry chain can tell when the global
@@ -580,6 +586,8 @@ pub fn spawn_setup_check(state: Rc<AppState>) -> bool {
     // exists per process; the next explicit check runs once it lands.
     let (tx, rx) = std::sync::mpsc::channel::<bool>();
     let started = std::time::Instant::now();
+    // stamp this check's epoch (see LATE_SETUP_EPOCH).
+    let my_epoch = LATE_SETUP_EPOCH.fetch_add(1, std::sync::atomic::Ordering::SeqCst) + 1;
     std::thread::spawn(move || {
         let missing = crate::ui::setup::any_missing();
         let _ = tx.send(missing);
@@ -640,8 +648,13 @@ pub fn spawn_setup_check(state: Rc<AppState>) -> bool {
                                 // this orphan was built for. Hand it to the
                                 // main thread via LATE_SETUP_STATUS (Rc is
                                 // not Send, the orphan must not touch it).
+                                // park ONLY while no newer check
+                                // was started — minutes-old verdicts must
+                                // never overwrite a fresh landed one.
                                 Ok(missing) => {
-                                    LATE_SETUP_STATUS.store(missing as u8, std::sync::atomic::Ordering::SeqCst);
+                                    if LATE_SETUP_EPOCH.load(std::sync::atomic::Ordering::SeqCst) == my_epoch {
+                                        LATE_SETUP_STATUS.store(missing as u8, std::sync::atomic::Ordering::SeqCst);
+                                    }
                                     break;
                                 }
                                 Err(std::sync::mpsc::RecvTimeoutError::Disconnected) => break,
@@ -675,6 +688,13 @@ pub fn spawn_setup_check(state: Rc<AppState>) -> bool {
                             gtk::glib::ControlFlow::Continue
                         }
                         v => {
+                            // second half: between the orphan's
+                            // park and this 2 s poll a newer check may have
+                            // started (its own timer/poll is authoritative) —
+                            // dropping the stale value keeps nav colour sane.
+                            if LATE_SETUP_EPOCH.load(std::sync::atomic::Ordering::SeqCst) != my_epoch {
+                                return gtk::glib::ControlFlow::Break;
+                            }
                             poll_state.set_setup_status(v == 1);
                             gtk::glib::ControlFlow::Break
                         }

@@ -16,7 +16,7 @@ dirs_root_owned() {
     [ -e "$d" ] || continue
     u=$(stat -c '%u' "$d" 2>/dev/null)
     [ "$u" = "0" ] || { echo "reject: $d not root-owned (uid=$u)" >&2; return 1; }
-    if find "$d" -maxdepth 0 -perm /g+w,o+w 2>/dev/null | grep -qx "$d"; then
+    if find "$d" -maxdepth 0 -perm /g+w,o+w 2>/dev/null | grep -Fxq "$d"; then
       echo "reject: $d mode $(stat -c '%a' "$d") is group/world-writable — chmod go-w $d" >&2
       return 1
     fi
@@ -99,8 +99,8 @@ if [ -f "$TLP_CONF" ]; then
   [ ! -L "$TLP_CONF" ] || { echo "REFUSED: $TLP_CONF is a symlink" >&2; exit 4; }
   # keep the FIRST pristine backup; re-applying presets must not
   # replace it with the previous preset's tuned file.
-  dirs_root_owned || exit 3
-  bak_guard "$TLP_CONF.t2center-bak"
+  # guard pair was pasted TWICE
+  # idempotent but noise; one pair is enough.
   dirs_root_owned || exit 3
   bak_guard "$TLP_CONF.t2center-bak"
   if [ ! -e "$TLP_CONF.t2center-bak" ]; then

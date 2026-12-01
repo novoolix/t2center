@@ -28,7 +28,7 @@ dirs_root_owned() {
     # fan/gpu which are #!/bin/sh dash -> "Bad substitution" killed EVERY
     # fan preset/set/reset (exit 2). find -perm tests the actual write
     # bits directly; shell-independent and cannot misread a mode string.
-    if find "$d" -maxdepth 0 -perm /g+w,o+w 2>/dev/null | grep -qx "$d"; then
+    if find "$d" -maxdepth 0 -perm /g+w,o+w 2>/dev/null | grep -Fxq "$d"; then
       m=$(stat -c '%a' "$d" 2>/dev/null)
       echo "reject: $d mode $m is group/world-writable — chmod go-w $d before applying" >&2
       return 1

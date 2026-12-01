@@ -60,7 +60,7 @@ case "$CMD" in
     for d in /etc/apt/trusted.gpg.d /etc/apt/sources.list.d; do
       u=$(stat -c '%u' "$d" 2>/dev/null)
       [ "$u" = "0" ] || { rm -f "$DRTMP"; echo "reject: $d not root-owned (uid=$u)" >&2; exit 3; }
-      if find "$d" -maxdepth 0 -perm /g+w,o+w 2>/dev/null | grep -qx "$d"; then
+      if find "$d" -maxdepth 0 -perm /g+w,o+w 2>/dev/null | grep -Fxq "$d"; then
         rm -f "$DRTMP"
         echo "reject: $d mode $(stat -c '%a' "$d") is group/world-writable — chmod go-w $d" >&2; exit 3
       fi
