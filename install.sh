@@ -1,11 +1,11 @@
 #!/usr/bin/env bash
 # T2 Center installer. Run as root: sudo bash install.sh
-# Layout:
-#   /usr/local/bin/t2center                      binary
-#   /usr/local/lib/t2center/helpers/*.sh         privileged helpers (pkexec)
-#   /usr/share/polkit-1/actions/de.t2center.App.policy
-#   /usr/share/applications/de.t2center.App.desktop
-#   /usr/share/icons/hicolor/scalable/apps/de.t2center.App.svg
+# Layout
+# usr/local/bin/t2center binary
+# usr/local/lib/t2center/helpers/*.sh privileged helpers (pkexec)
+# usr/share/polkit-1/actions/de.t2center.App.policy
+# usr/share/applications/de.t2center.App.desktop
+# usr/share/icons/hicolor/scalable/apps/de.t2center.App.svg
 set -eu
 cd "$(dirname "$0")"
 
@@ -14,32 +14,32 @@ BIN=target/release/t2center
 BLD="$(dirname "$BIN")/backlightd"
 # validate before ANY filesystem write: no unit without its binary
 [ -x "$BLD" ] || { echo "FATAL: $BLD not built or not executable — refusing to install the daemon unit" >&2; exit 1; }
-# leftover release binary older than the sources would be
+# a leftover release binary older than the sources would be
 # installed and started as root. Refuse when any input is newer than either.
-# helpers/ factory/ ship verbatim (never compiled)
+# helpers/ + factory/ ship verbatim (never compiled) — their
 # mtime must not veto a deploy; only actual BUILD inputs gate the binaries.
 # build.rs AND assets/styles.css are genuine build inputs too
-# (include_str! embeds the CSS; build.rs rerun-if-changed on locales) —
+# include_str! embeds the CSS; build.rs rerun-if-changed on locales
 # omitting them let a stale CSS-embedded binary pass the guard.
-# VERSION stays in this list DELIBERATELY to drop
-# it was checked and rejected): the app binary embeds CARGO_PKG_VERSION. A
+# VERSION stays in this list DELIBERATELY their suggestion to drop
+# it was checked and: the app binary embeds CARGO_PKG_VERSION. A
 # post-build version bump that skipped this gate would install a binary
 # reporting the OLD version next to a NEW VERSION file — the gate forcing a
 # rebuild is the correct behaviour, not a false veto.
 # one undivided file set was compared against
-# BOTH binaries (an app-only rebuild FATALed a perfectly current daemon on
-# styles.css/VERSION age), and head -1 named only ONE arbitrary stale file.
+# BOTH binaries an app-only rebuild FATALed a perfectly current daemon on
+# styles.css/VERSION age, and head -1 named only ONE arbitrary stale file.
 # Per-binary input sets + full listing. App embeds styles.css/VERSION; the
 # daemon (src/bin/backlightd.rs) shares build.rs/Cargo but not those two.
 STALE=$( { find src build.rs Cargo.toml Cargo.lock -type f -newer "$BLD" -print 2>/dev/null;
            find src build.rs assets/styles.css VERSION Cargo.toml Cargo.lock -type f -newer "$BIN" -print 2>/dev/null; } | sort -u | tr "\n" " ")
 [ -z "$STALE" ] || {
-  # partially accepted): the gate is CORRECT (installing
-  # binary older than its sources is the bug class it screens) and stays
-  # FATAL by default. But a shipped/prebuilt binary that is current despite
-  # fresh mtimes (git checkout, copied artifacts) had no way through on an
-  # offline machine. Documented escape hatch for the human who KNOWS the
-  # binary is current — default behaviour unchanged.
+# the gate is CORRECT installing a
+# binary older than its sources is the bug class it screens and stays
+# FATAL by default. But a shipped/prebuilt binary that is current despite
+# fresh mtimes (git checkout, copied artifacts) had no way through on an
+# offline machine. Documented escape hatch for the human who KNOWS the
+# binary is current — default behaviour unchanged.
   if [ -n "${T2CENTER_ALLOW_STALE:-}" ]; then
     echo "warning: release binaries older than $STALE — proceeding via T2CENTER_ALLOW_STALE (operator override)" >&2
   else
@@ -47,13 +47,13 @@ STALE=$( { find src build.rs Cargo.toml Cargo.lock -type f -newer "$BLD" -print 
     exit 1
   fi
 }
-# guard above compares sources vs BOTH binaries but not
-# binaries against each other — a partial rebuild (app refreshed, daemon a
-# month old) passes it. A full cargo release build of BOTH targets can write
+# the guard above compares sources vs BOTH binaries but not the
+# binaries against each other — a partial rebuild app refreshed, daemon a
+# month old passes it. A full cargo release build of BOTH targets can write
 # them up to the build duration apart (~13 min cold here), so the gap that
 # still proves "never one build" is an hour, not 5 minutes
 # 300 s vetoed a legit 13-min build with a 315 s link gap.
-# STALE check above already vetoes any binary older
+# the STALE check above already vetoes any binary older than an
 # input — a >1 h gap with BOTH newer than all sources is a legitimate
 # single-target rebuild, not staleness. Downgraded FATAL -> warning.
 BIN_T=$(stat -c %Y "$BIN"); BLD_T=$(stat -c %Y "$BLD")
@@ -69,14 +69,14 @@ install -m 755 helpers/t2center-touchbar-apply.sh /usr/local/lib/t2center/helper
 install -m 755 helpers/t2center-gpu-apply.sh /usr/local/lib/t2center/helpers/
 install -m 755 helpers/t2center-setup-apply.sh /usr/local/lib/t2center/helpers/
 install -m 755 helpers/t2center-backlight-apply.sh /usr/local/lib/t2center/helpers/
-# enable decision below queried is-enabled
+# the enable decision below queried is-enabled
 # AFTER this line placed the unit file — a brand-new unit then reports
-# "disabled", never "not-found", so the else-branch (first-install
-# auto-enable) could never fire and its own "note: disabled outside the GUI"
+# "disabled", never "not-found", so the else-branch first-install
+# auto-enable could never fire and its own "note: disabled outside the GUI"
 # arm always swallowed a true first install. Capture the state BEFORE the
 # unit lands: only then do not-found/empty mean "never installed".
 PREV_EN=$(systemctl is-enabled t2center-backlightd 2>/dev/null || true)
-# follow-up (source-): `install -Dm` UNLINKS a masked
+# follow-up: `install -Dm` UNLINKS a masked
 # unit's /dev/null symlink — the operator's explicit opt-out died silently.
 # Detect the mask BEFORE the unit lands, re-arm it right after.
 MASKED_WAS=0
@@ -93,35 +93,35 @@ install -Dm 755 "$BLD" /usr/local/bin/t2center-backlightd
 # silently while every later is-active read speaks for the STALE unit.
 systemctl daemon-reload || echo "warning: systemctl daemon-reload failed — unit may be stale" >&2
 # every lighting/fan helper verb shells out to python3
-# (schema gates, JSON/TOML validators); on a minimal box without it every
+# schema gates, JSON/TOML validators; on a minimal box without it every
 # verb failed with interpreter errors swallowed by 2>/dev/null redirects.
 # Say it plainly once, at install time.
 command -v python3 >/dev/null 2>&1 || echo "warning: python3 is NOT installed — the Beleuchtung/Lüfter helper verbs will fail; install python3" >&2
-# start branches guarded on file EXISTENCE
-# corrupt/truncated backlight.json the very partial-write
-# staging fixes prevent, but a hand-edited or filesystem-damaged file remains)
+# both start branches guarded on file EXISTENCE
+# a corrupt/truncated backlight.json the very partial-write the
+# staging fixes prevent, but a hand-edited or filesystem-damaged file remains
 # booted the daemon into load_config's default wait-loop: a "running" service
 # regulating nothing. Guard the START on the same schema gate the apply verbs
 # use; a broken profile now reports like the absent-profile case.
 profile_json_ok() {
-  # a plain open() followed symlinks (every other root-side read uses
-  # O_NOFOLLOW), and the gate was far looser than the daemon schema: a
-  # dict-shaped file with only "enabled" passed here, install.sh started
-  # the daemon, and the daemon rejected the profile into its boot
-  # wait-loop = a running service regulating nothing. Mirror the
-  # config_schema_ok int ceilings (dim_after<=3600 etc) so anything this
-  # gate blesses, the daemon actually accepts.
-  # every other root-side python in the tree runs
-  # -I; this gate ran without it, so PYTHONPATH/PYTHONSTARTUP from the
-  # calling environment shaped its import path (install.sh runs as root).
+# a plain open followed symlinks every other root-side read uses
+# O_NOFOLLOW, and the gate was far looser than the daemon schema: a
+# dict-shaped file with only "enabled" passed here, install.sh started
+# the daemon, and the daemon the profile into its boot
+# wait-loop = a running service regulating nothing. Mirror the
+# config_schema_ok int ceilings (dim_after<=3600 etc) so anything this
+# gate blesses, the daemon actually accepts.
+# every other root-side python in the tree runs with
+# this gate ran without it, so PYTHONPATH/PYTHONSTARTUP from the
+# calling environment shaped its import path (install.sh runs as root).
   python3 -I - /etc/t2center/backlight.json <<'PYEOF' 2>/dev/null
 import json, os, stat as _st, sys
 try:
-    # documented, not widened: only the immediate parent
-    # lstat-ed — /etc itself is never checked here or in config_schema_ok.
-    # A symlinked /etc breaks pkexec, systemd and every other root path of
-    # the machine before this gate matters; chain-walking to / buys nothing
-    # and would diverge from the helper gate this mirror must equal.
+# only the immediate parent is
+# lstat-ed — /etc itself is never checked here or in config_schema_ok.
+# A symlinked /etc breaks pkexec, systemd and every other root path of
+# the machine before this gate matters; chain-walking to / buys nothing
+# and would diverge from the helper gate this mirror must equal.
     _pd = os.lstat(os.path.dirname(sys.argv[1]))
     if _st.S_ISLNK(_pd.st_mode) or _pd.st_uid != 0 or (_pd.st_mode & 0o022):
         sys.exit(1)
@@ -137,8 +137,8 @@ except Exception:
     sys.exit(1)
 if not isinstance(d, dict):
     sys.exit(1)
-# second half: the gate must accept EXACTLY the set
-# daemon's raw_profile_complete accepts (via migrate_legacy_profile),
+# second half: the gate must accept EXACTLY the set the
+# daemon's raw_profile_complete accepts (via migrate_legacy_profile)
 # which is what config_schema_ok in the helper already mirrors. One side
 # only, or missing dim_after/kbd_max/tb_max, = daemon wait-loop -> reject.
 for side in ("ac", "battery"):
@@ -149,8 +149,8 @@ for side in ("ac", "battery"):
         v = p.get(k)
         if isinstance(v, bool) or not isinstance(v, int) or v < 0:
             sys.exit(1)
-    # same one-shot healing as config_schema_ok / migrate_legacy_profile:
-    # pre-0.7.4 files lack the bools; a PRESENT non-bool is a defect.
+# same one-shot healing as config_schema_ok / migrate_legacy_profile
+# pre-0.7.4 files lack the bools; a PRESENT non-bool is a defect.
     for k, heal in (("link_kbd", True), ("als", False)):
         if k not in p and all(isinstance(p.get(x), int) and not isinstance(p.get(x), bool) and p.get(x) >= 0 for x in ("dim_after", "kbd_max", "tb_max")):
             p[k] = heal
@@ -171,12 +171,12 @@ for side in ("ac", "battery"):
                   ("als_dark", 1000000), ("als_mid", 1000000), ("als_full", 1000000)):
         if p.get(k, 0) > hi:
             sys.exit(1)
-    # gate parity: config_schema_ok also floors
-    # disp_cap>=20 and rejects a dead night window; without these,
-    # install.sh starts the daemon on a profile its own status gate
-    # reports broken (daemon clamps, so no wait-loop, but the two
-    # gates' accepted sets diverged — the drift class pinned by the
-    # schema-parity regression test below.
+# config_schema_ok also floors
+# disp_cap>=20 and rejects a dead night window; without these
+# install.sh starts the daemon on a profile its own status gate
+# reports broken daemon clamps, so no wait-loop, but the two
+# gates' accepted sets diverged — the drift class pinned by the
+# schema-parity regression test below.
     if p.get("disp_cap",100)<20:
         sys.exit(1)
     if p.get("night_cap",0)>0 and p.get("night_from",0)==p.get("night_to",0):
@@ -189,29 +189,29 @@ if [ "$MASKED_WAS" = 1 ]; then
   systemctl daemon-reload || true
   echo "note: t2center-backlightd was masked — mask re-armed (unmask manually to use it)" >&2
 fi
-# new StartLimitBurst cap a flapped unit stays
+# after the new StartLimitBurst cap a flapped unit stays
 # failed across reinstalls — clear the counter so restart below works.
 systemctl reset-failed t2center-backlightd 2>/dev/null || true
-# RUNNING daemon would keep the old binary until reboot
+# a RUNNING daemon would keep the old binary until reboot
 if systemctl is-active --quiet t2center-backlightd 2>/dev/null \
    && [ ! -f /etc/t2center/user-disabled ]; then
-    # silent failure kept the OLD binary loaded until reboot.
-    # user-disabled marker outranks is-enabled
-    # everywhere else; an active-but-user-disabled unit (stop whose disable
-    # AND stop legs partially failed) must fall through to the opt-out
-    # branch, not get restarted and reported daemon=up.
-    # no 2>/dev/null here — a systemd error must be visible.
-    # two START branches gate on the profile
-    # RESTART branch used to restart blind. The wait-loop state pre-exists
-    # (a running daemon with a deleted profile was already in it), and
-    # refusing the restart would instead strand the OLD binary — so the
-    # restart stays, but the operator must not read "daemon=up" as healthy.
+# silent failure kept the OLD binary loaded until reboot.
+# the user-disabled marker outranks is-enabled
+# everywhere else; an active-but-user-disabled unit stop whose disable
+# AND stop legs partially failed must fall through to the opt-out
+# branch, not get restarted and reported daemon=up.
+# no 2>/dev/null here — a real systemd error must be visible.
+# the two START branches gate on the profile, this
+# RESTART branch used to restart blind. The wait-loop state pre-exists
+# a running daemon with a deleted profile was already in it, and
+# refusing the restart would instead strand the OLD binary — so the
+# restart stays, but the operator must not read "daemon=up" as healthy.
     if ! [ -f /etc/t2center/backlight.json ]; then
       echo "note: t2center-backlightd restarted but has NO profile — it idles in the config wait-loop until one is applied in the Beleuchtung page" >&2
     elif ! command -v python3 >/dev/null 2>&1; then
-      # of restart gate: without
-      # python3 the validator itself fails, which this line reported as
-      # "missing/corrupt" for a possibly perfectly healthy profile.
+# without
+# python3 the validator itself fails, which this line reported as
+# "missing/corrupt" for a possibly perfectly healthy profile.
       echo "note: t2center-backlightd restarted but its profile could NOT be validated (python3 missing) — install python3 to check it" >&2
     elif ! profile_json_ok; then
       echo "note: t2center-backlightd restarted but its profile fails the schema gate (corrupt?) — it idles in the config wait-loop until re-applied in the Beleuchtung page" >&2
@@ -220,21 +220,21 @@ if systemctl is-active --quiet t2center-backlightd 2>/dev/null \
         || { DAEMON_STATE=down; echo "warning: t2center-backlightd restart failed — old binary stays loaded until reboot" >&2; }
 elif systemctl is-enabled --quiet t2center-backlightd 2>/dev/null \
      && [ ! -f /etc/t2center/user-disabled ]; then
-    # ENABLED unit that was failed/inactive got its counter
-    # cleared above but stayed down — reinstall with a fixed binary must
-    # bring an enabled service back up, not leave it off until manual start.
-    # same profile guard as the first-install branch
-    # an enabled machine whose profile was later REMOVED must not be started
-    # boot wait-loop by a reinstall.
-    # stop whose systemctl disable FAILED leaves the unit
-    # enabled WITH the user-disabled marker; consulting the marker only
-    # further down re-armed the opt-out. The marker outranks is-enabled —
-    # such a machine falls through to the explicit opt-out branch below.
+# an ENABLED unit that was failed/inactive got its counter
+# cleared above but stayed down — reinstall with a fixed binary must
+# bring an enabled service back up, not leave it off until manual start.
+# same profile guard as the first-install branch
+# an enabled machine whose profile was later REMOVED must not be started
+# into the boot wait-loop by a reinstall.
+# a stop whose systemctl disable FAILED leaves the unit
+# enabled WITH the user-disabled marker; consulting the marker only
+# further down re-armed the opt-out. The marker outranks is-enabled
+# such a machine falls through to the explicit opt-out branch below.
     if [ -f /etc/t2center/backlight.json ] && profile_json_ok; then
       systemctl start t2center-backlightd \
           || { DAEMON_STATE=down; echo "warning: t2center-backlightd start failed after reinstall" >&2; }
     else
-      DAEMON_STATE=armed  # enabled, intentionally not started (no profile)
+      DAEMON_STATE=armed # enabled, intentionally not started (no profile)
       if [ -f /etc/t2center/backlight.json ]; then
         if ! command -v python3 >/dev/null 2>&1; then
           echo "warning: python3 missing — cannot validate /etc/t2center/backlight.json; daemon stays enabled but was NOT started (install python3 or apply a profile in the Beleuchtung page)" >&2
@@ -246,67 +246,67 @@ elif systemctl is-enabled --quiet t2center-backlightd 2>/dev/null \
       fi
     fi
 elif systemctl is-enabled t2center-backlightd 2>/dev/null | grep -qE "^masked"; then
-    # ): masked-runtime (systemctl mask --runtime, state
-    # under /run) reported "masked-runtime" and fell through to the plain
-    # disabled wording — an explicit operator mask must read as masked.
-    # MASKED unit is an explicit operator opt-out
-    # (stronger than disabled). is-enabled --quiet reports non-zero for it,
-    # which used to fall into the enable branch and silently unmask+start.
-    DAEMON_STATE=masked # pi/ an explicit opt-out is NOT "up"
+# masked-runtime systemctl mask --runtime, state
+# under /run reported "masked-runtime" and fell through to the plain
+# disabled wording — an explicit operator mask must read as masked.
+# a MASKED unit is an explicit operator opt-out
+# stronger than disabled. is-enabled --quiet reports non-zero for it
+# which used to fall into the enable branch and silently unmask+start.
+    DAEMON_STATE=masked # an explicit opt-out is NOT "up"
     echo "note: t2center-backlightd is masked — staying untouched (unmask manually to use it)" >&2
 elif [ -f /etc/t2center/user-disabled ]; then
-    # USER-DISABLED daemon must never be re-armed by
-    # upgrade — the opt-out would silently come back live. stop writes an
-    # explicit marker (profile presence alone cannot tell "never configured"
-    # from "configured then disabled"); set and start — both explicit
-    # opt-ins — remove it. Only a never-configured machine auto-enables.
+# a USER-DISABLED daemon must never be re-armed by an
+# upgrade — the opt-out would silently come back live. stop writes an
+# explicit marker profile presence alone cannot tell "never configured"
+# from "configured then disabled"; set and start — both explicit
+# opt-ins — remove it. Only a never-configured machine auto-enables.
     DAEMON_STATE=disabled # opt-out branches must not print daemon=up
     echo "note: t2center-backlightd stays disabled — user opt-out marker present (apply a profile in the Beleuchtung page to re-enable)" >&2
 else
-    # operator who disabled via plain `systemctl
-    # disable` (never through the GUI) wrote no user-disabled marker, and
-    # this branch silently re-armed them on the next reinstall. is-enabled
-    # tells a KNOWN-but-disabled unit ("disabled") from a never-installed
-    # one ("not-found"): only the latter is a true first install.
-    # decision uses the PRE-install state (PREV_EN)
-    # is-enabled NOW always says "disabled" for a unit we just installed.
+# an operator who disabled via plain `systemctl
+# disable` (never through the GUI) wrote no user-disabled marker, and
+# this branch silently re-armed them on the next reinstall. is-enabled
+# tells a KNOWN-but-disabled unit ("disabled") from a never-installed
+# one ("not-found"): only the latter is a true first install.
+# the decision uses the PRE-install state (PREV_EN)
+# is-enabled NOW always says "disabled" for a unit we just installed.
     if [ -n "$PREV_EN" ] && [ "$PREV_EN" != "not-found" ]; then
       DAEMON_STATE=disabled # staying disabled, report it honestly
-      # ): a mask outside /etc/systemd/system (e.g.
-      # vendor mask in /lib) never set MASKED_WAS and is-enabled no longer
-      # says masked here — PREV_EN=masked would claim "disabled". Own wording.
-      # systemctl mask --runtime records
-      # "masked-runtime" under /run — it fell to the generic "disabled"
-      # wording, contradicting this branch's own "a mask must read as
-      # masked" invariant (line above).
+# a mask outside /etc/systemd/system e.g.
+# vendor mask in /lib never set MASKED_WAS and is-enabled no longer
+# says masked here — PREV_EN=masked would claim "disabled". Own wording.
+# systemctl mask --runtime records
+# "masked-runtime" under /run — it fell to the generic "disabled"
+# wording, contradicting this branch's own "a mask must read as
+# masked" invariant (line above).
       if [ "$PREV_EN" = "masked" ] || [ "$PREV_EN" = "masked-runtime" ]; then
         echo "note: t2center-backlightd was masked outside the standard path (pre-install state=masked) — staying disabled; run systemctl enable to opt back in" >&2
       else
       echo "note: t2center-backlightd was disabled outside the GUI (pre-install state=$PREV_EN) — staying disabled; run systemctl enable to opt back in" >&2
       fi
     else
-    # first install had NO enable branch at all
-    # freshly installed unit stayed disabled+stopped until the user opened
-    # the Beleuchtung page. The unit file was just installed above, so a
-    # failed enable here is a hard fact the operator must see.
+# first install had NO enable branch at all — the
+# freshly installed unit stayed disabled+stopped until the user opened
+# the Beleuchtung page. The unit file was just installed above, so a
+# failed enable here is a hard fact the operator must see.
     ENABLE_OK=1
     systemctl enable t2center-backlightd \
         || { ENABLE_OK=0; DAEMON_STATE=down; echo "warning: t2center-backlightd enable failed — enable it manually or apply a profile in the Beleuchtung page" >&2; }
-    # starting on first install WITHOUT a profile put
-    # a root daemon into the boot wait-loop forever — one journal line per
-    # minute (~525k lines/year) on machines that never use Beleuchtung.
-    # enable stays (opt-in survives), start only when a profile exists;
-    # the GUI apply verb starts the unit itself the moment one is set.
+# starting on first install WITHOUT a profile put
+# a root daemon into the boot wait-loop forever — one journal line
+# minute (~525k lines/year) on machines that never use Beleuchtung.
+# enable stays (opt-in survives), start only when a profile exists
+# the GUI apply verb starts the unit itself the moment one is set.
     if [ "$ENABLE_OK" = 0 ]; then
       : # enable failed: DAEMON_STATE stays down; do NOT start — a running
-      # unenabled unit reads as a contradiction . The GUI
-      # start/apply verbs bring it up once enable is fixed.
+# but unenabled unit reads as a contradiction. The GUI
+# start/apply verbs bring it up once enable is fixed.
       echo "note: daemon not started (enable failed) — fix enable, then apply a profile" >&2
     elif [ -f /etc/t2center/backlight.json ] && profile_json_ok; then
       systemctl start t2center-backlightd \
           || { DAEMON_STATE=down; echo "warning: t2center-backlightd start after first-install enable failed" >&2; }
     else
-      DAEMON_STATE=armed  # enabled, intentionally not started yet
+      DAEMON_STATE=armed # enabled, intentionally not started yet
       if [ -f /etc/t2center/backlight.json ]; then
         if ! command -v python3 >/dev/null 2>&1; then
           echo "warning: python3 missing — cannot validate /etc/t2center/backlight.json; daemon enabled but NOT started (install python3 or apply a profile in the Beleuchtung page)" >&2
@@ -326,7 +326,7 @@ install -Dm 644 helpers/de.t2center.App.policy /usr/share/polkit-1/actions/de.t2
 install -Dm 644 assets/de.t2center.App.desktop /usr/share/applications/de.t2center.App.desktop
 install -Dm 644 assets/hicolor/scalable/apps/de.t2center.App.svg /usr/share/icons/hicolor/scalable/apps/de.t2center.App.svg
 # custom symbolic action icons (sidebar/nav) — the installed binary has no
-# repo ./assets next to it, so register_icon_theme() cannot find them;
+# repo./assets next to it, so register_icon_theme cannot find them
 # install them into the system hicolor theme instead.
 shopt -s nullglob
 for svg in assets/hicolor/scalable/actions/*.svg; do

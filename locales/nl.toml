@@ -70,7 +70,7 @@ dash-gpu-off = "uitgeschakeld"
 dash-gpu-on = "actief"
 dash-gpu-sleep = "opgeschort"
 
-# M6 audio DSP
+# audio DSP
 ad-default-sink = "Actieve uitvoer"
 ad-default-sink-body = "Naar welke sink het systeem audio stuurt."
 ad-conf-state = "DSP-configbestand"
@@ -437,7 +437,7 @@ tp-title = "Touchpad"
 tp-toggles-group = "Gests en tikken"
 tp-toggles-group-body = "Klik via tikken, scrollrichting en typebeveiliging."
 
-# --- GPU module (M9) ---
+# GPU module
 gpu-actions-group = "dGPU omschakelen"
 gpu-actions-group-body = "Schrijft /etc/modprobe.d/blacklist-amdgpu.conf en herbouwt de initramfs via een bevoorrechte helper (pkexec)."
 gpu-applied-off = "dGPU uitgeschakeld voor volgende boot — herstart nodig."
@@ -473,7 +473,7 @@ gpu-val-notloaded = "niet geladen"
 gpu-val-panel-amd = "AMD dGPU"
 gpu-val-panel-intel = "Intel iGPU"
 
-# --- GPU reboot prompt ---
+# GPU reboot prompt
 gpu-reboot-now-title = "Wijziging toegepast — nu herstarten?"
 gpu-reboot-now-body = "De dGPU-instelling werkt pas na een herstart. Nu herstarten sluit alle vensters — bewaar eerst je werk."
 gpu-reboot-now-btn = "Nu herstarten"
@@ -482,12 +482,12 @@ gpu-reboot-failed = "Herstart mislukt"
 gpu-pending-title = "Herstart in afwachting"
 gpu-pending-caption = "De opgeslagen dGPU-instelling wijkt af van de lopende status — alleen een herstart past hem toe."
 
-# --- GPU off-button visibility ---
+# GPU off-button visibility
 gpu-off-hidden-title = "Uitschakelen hier niet nodig"
 gpu-off-hidden-caption = "Het scherm zit op de Intel-GPU — de ingeschakelde, inactieve dGPU parkeert in D3hot. Geen reden om uit te schakelen."
 gpu-off-hidden-body = "Uitschakelen zou de kaart in D0 zonder runtime-PM laten — meetbaar heter. De knop verschijnt alleen als het scherm daadwerkelijk door de AMD-kaart wordt aangestuurd of bij problemen."
 
-# ---------- M14: setup assistant ----------
+# setup assistant
 nav-setup = "Installatie"
 setup-sub = "Controleert of de T2-Linux-stack (kernel, stuurprogramma's, daemons) geïnstalleerd en compleet is — installeert wat ontbreekt."
 setup-group = "T2-Linux-componenten"

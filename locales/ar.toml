@@ -70,7 +70,7 @@ dash-gpu-off = "معطّل"
 dash-gpu-on = "نشط"
 dash-gpu-sleep = "معلّق"
 
-# M6 audio DSP
+# audio DSP
 ad-default-sink = "الإخراج النشط"
 ad-default-sink-body = "إلى أي مخرج يرسل النظام الصوت."
 ad-conf-state = "ملف إعدادات DSP"
@@ -437,7 +437,7 @@ tp-title = "لوحة اللمس"
 tp-toggles-group = "الإيماءات واللمسات"
 tp-toggles-group-body = "النقر باللمس، واتجاه التمرير، والحماية أثناء الكتابة."
 
-# --- GPU module (M9) ---
+# GPU module
 gpu-actions-group = "تبديل dGPU"
 gpu-actions-group-body = "يكتب /etc/modprobe.d/blacklist-amdgpu.conf ويعيد بناء initramfs عبر مساعد متميّز (pkexec)."
 gpu-applied-off = "dGPU معطّلة للإقلاع القادم — إعادة التشغيل مطلوبة."
@@ -473,7 +473,7 @@ gpu-val-notloaded = "غير محمّل"
 gpu-val-panel-amd = "AMD dGPU"
 gpu-val-panel-intel = "Intel iGPU"
 
-# --- GPU reboot prompt ---
+# GPU reboot prompt
 gpu-reboot-now-title = "تم تطبيق التغيير — إعادة التشغيل الآن؟"
 gpu-reboot-now-body = "لا يعمل إعداد dGPU إلا بعد إعادة التشغيل. إعادة التشغيل الآن تغلق كل النوافذ — احفظ عملك أولًا."
 gpu-reboot-now-btn = "إعادة التشغيل الآن"
@@ -482,12 +482,12 @@ gpu-reboot-failed = "فشلت إعادة التشغيل"
 gpu-pending-title = "إعادة تشغيل معلقة"
 gpu-pending-caption = "إعداد dGPU المحفوظ يختلف عن الحالة الحالية — إعادة التشغيل فقط تطبّقه."
 
-# --- GPU off-button visibility ---
+# GPU off-button visibility
 gpu-off-hidden-title = "التعطيل غير ضروري هنا"
 gpu-off-hidden-caption = "الشاشة على معالج Intel — الـ dGPU المفعّلة الخاملة تستقر في D3hot. لا سبب للتعطيل."
 gpu-off-hidden-body = "التعطيل يترك البطاقة في D0 دون إدارة طاقة — أسخن بشكل ملموس. يظهر الزر فقط عندما تقود بطاقة AMD الشاشة أو عند وجود أعطال."
 
-# ---------- M14: setup assistant ----------
+# setup assistant
 nav-setup = "الإعداد"
 setup-sub = "يتحقق مما إذا كانت حزمة T2 Linux (النواة، المشغلات، الخدمات) مثبتة وكاملة — ويثبّت ما ينقص."
 setup-group = "مكوّنات T2 Linux"

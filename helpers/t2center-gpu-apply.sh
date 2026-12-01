@@ -3,7 +3,7 @@
 # Usage: t2center-gpu-apply.sh <on|off|status>
 # Mechanism: flips /etc/modprobe.d/blacklist-amdgpu.conf + rebuilds initramfs.
 # The real power state change needs a reboot (T2 gmux does POST in firmware)
-# — this helper NEVER reboots; the app tells the user to do it manually.
+# this helper NEVER reboots; the app tells the user to do it manually.
 set -eu
 # pkexec inherits the caller's env incl. PATH — as root
 # here, never resolve commands through it
@@ -15,26 +15,26 @@ ACT="${1:-}"
 # without the dir-integrity gate the other helpers got.
 dirs_root_owned() {
   local d u m
-  # etc itself joined the list — both conf writes go
-  # through it and fan/backlight/touchbar already guard it; a symlinked /etc
-  # made the two dirs' root-ownership check meaningless.
+# etc itself joined the list — both conf writes go
+# through it and fan/backlight/touchbar already guard it; a symlinked /etc
+# made the two dirs' root-ownership check meaningless.
   for d in /etc /etc/modprobe.d /etc/default; do
-    # DEAD symlink fails -e so the -L gate
-    # below never saw it — the dir slipped through the invariant. Catch
-    # every symlink BEFORE the existence skip.
+# a DEAD symlink fails -e (it follows) so the -L gate
+# below never saw it — the dir slipped through the invariant. Catch
+# every symlink BEFORE the existence skip.
     if [ -L "$d" ]; then echo "reject: $d is a symlink — remove it before applying" >&2; return 1; fi
     [ -e "$d" ] || continue
-    # old duplicate -L block lived here
-    # unreachable behind the gate above; removed as dead code.
+# the old duplicate -L block lived here
+# unreachable behind the gate above; removed as dead code.
     u=$(stat -c '%u' "$d" 2>/dev/null)
     if [ "$u" != "0" ]; then
       echo "reject: $d is not root-owned (uid=$u) — fix ownership before applying" >&2
       return 1
     fi
-    # LIVE rc=2): the gate used ${m: -2} (bash
-    # fan/gpu which are #!/bin/sh dash -> "Bad substitution" killed EVERY
-    # fan preset/set/reset (exit 2). find -perm tests the actual write
-    # bits directly; shell-independent and cannot misread a mode string.
+# the gate used ${m: -2} (bash) in
+# fan/gpu which are #!/bin/sh dash -> "Bad substitution" killed EVERY
+# fan preset/set/reset (exit 2). find -perm tests the actual write
+# bits directly; shell-independent and cannot misread a mode string.
     if find "$d" -maxdepth 0 -perm /g+w,o+w 2>/dev/null | grep -Fxq "$d"; then
       m=$(stat -c '%a' "$d" 2>/dev/null)
       echo "reject: $d mode $m is group/world-writable — chmod go-w $d before applying" >&2
@@ -57,7 +57,7 @@ mux_intel() {
 panel_drv() {
   for c in /sys/class/drm/card*-eDP-*; do
     [ -e "$c" ] || continue
-    card=${c%%-*}   # card1-eDP-1 -> card1
+    card=${c%%-*} # card1-eDP-1 -> card1
     d="$card/device/driver"
     if [ -e "$d" ]; then
       basename "$(readlink "$d")"
@@ -77,36 +77,36 @@ case "$ACT" in
     ;;
   off)
     dirs_root_owned || exit 3
-    # Safety: if the panel currently hangs on the AMD card, blacklisting the
-    # driver would black the screen on next boot. Refuse unless mux is
-    # confirmed Intel-first AND the panel is not driven by amdgpu.
+# Safety: if the panel currently hangs on the AMD card, blacklisting the
+# driver would black the screen on next boot. Refuse unless mux is
+# confirmed Intel-first AND the panel is not driven by amdgpu.
     if ! mux_intel; then
       if [ "$(panel_drv)" = "amdgpu" ]; then
         echo "REFUSED: display is driven by the AMD dGPU; switching it off would black the screen. Set the Intel mux first (gpu-power-prefs), e.g. via T2 Center specs page or dgpu-intel4.sh." >&2
         exit 3
       fi
     fi
-    # symlink guard BEFORE the backup — cp -a preserves links, so
-    # a planted symlink at $BL would have been copied as-is into the undo
-    # backup (restore would recreate the link instead of the real file).
+# symlink guard BEFORE the backup — cp -a preserves links, so
+# a planted symlink at $BL would have been copied as-is into the undo
+# backup.
     [ ! -L "$BL" ] || { echo "REFUSED: $BL is a symlink" >&2; exit 4; }
-    # first-touch backup — the gpu helper was the last writer
-    # replacing its undo copy unconditionally on every toggle.
-    # cp -a writes THROUGH a symlink planted at the bak
-    # name (root write-through) AND [ -e ] follows links, silently skipping
-    # the backup so the pristine original is lost. fan got this guard in
-    # gpu sites were missed.
+# first-touch backup — the gpu helper was the last writer
+# replacing its undo copy unconditionally on every toggle.
+# cp -a writes THROUGH a symlink planted at the bak
+# name (root write-through) AND [ -e ] follows links, silently skipping
+# the backup so the pristine original is lost. fan got this guard in
+# the gpu sites were missed.
     if [ -L "$BL.t2center-bak" ]; then
       echo "REFUSED: $BL.t2center-bak is a symlink — remove it before applying" >&2; exit 4
     fi
     if [ -f "$BL" ] && [ ! -e "$BL.t2center-bak" ]; then
       cp -a "$BL" "$BL.t2center-bak"
     fi
-    # cat > follows a planted symlink and truncates
-    # place; write a temp and rename (atomic, no symlink target write).
-    # L ] rm -f cat > at a PREDICTABLE name still had
-    # re-plant window. mktemp creates atomically (O_EXCL) at a random name
-    # in the target dir — predictability and the window are gone together.
+# cat > follows a planted symlink and truncates in
+# place; write a temp and rename (atomic, no symlink target write).
+# [ -L ] + rm -f + cat > at a PREDICTABLE name still had a
+# re-plant window. mktemp creates atomically (O_EXCL) at a random name
+# in the target dir — predictability and the window are gone together.
     BLTMP=$(mktemp "$BL.t2c.XXXXXX") || { echo "temp create failed" >&2; exit 4; }
     cat > "$BLTMP" <<'EOF'
 # amd dGPU deaktiviert (Display laeuft an Intel; dgpu-intel4 muss gesetzt sein!)
@@ -118,12 +118,12 @@ EOF
   on)
     dirs_root_owned || exit 3
     if [ -f "$BL" ]; then
-      # cp -a preserves a planted symlink into the undo
-      # backup, so restoring would recreate the link instead of the real
-      # file. The `off` verb refuses this since `on` lacked the guard.
+# cp -a preserves a planted symlink into the undo
+# backup, so restoring would recreate the link instead of the real
+# file. The `off` verb refuses this since; `on` lacked the guard.
       [ ! -L "$BL" ] || { echo "REFUSED: $BL is a symlink" >&2; exit 4; }
-      # first-touch the off-verb stores the ORIGINAL blacklist
-      # 'on' must not clobber it with the already-blacklisted-turned state)
+# first-touch the off-verb stores the ORIGINAL blacklist
+# 'on' must not clobber it with the already-blacklisted-turned state
       if [ -L "$BL.t2center-bak" ]; then
         echo "REFUSED: $BL.t2center-bak is a symlink — remove it before applying" >&2; exit 4
       fi
@@ -132,30 +132,30 @@ EOF
       fi
       rm -f "$BL"
     fi
-    # Self-guard: any leftover switcheroo-off unit would switch the card OFF
-    # again at boot (external outputs dead despite the un-blacklist).
+# Self-guard: any leftover switcheroo-off unit would switch the card OFF
+# again at boot (external outputs dead despite the un-blacklist).
     if systemctl is-enabled amdgpu-off.service 2>/dev/null | grep -qx enabled; then
       systemctl disable --now amdgpu-off.service >/dev/null 2>&1 || true
       rm -f /etc/systemd/system/amdgpu-off.service
       systemctl mask amdgpu-off.service >/dev/null 2>&1 || true
     fi
-    # Phantom connector guard: after the gmux routes eDP to Intel, amdgpu
-    # still reports a connected eDP-2 with no EDID (commit-fail spam).
+# Phantom connector guard: after the gmux routes eDP to Intel, amdgpu
+# still reports a connected eDP-2 with no EDID (commit-fail spam).
     if ! grep -q 'video=eDP-2:d' /etc/default/grub; then
-      # same rule — sed - without a symlink guard replaces
-      # a planted link with a regular file.
+# same rule — sed -i without a symlink guard replaces
+# a planted link with a regular file.
       [ ! -L /etc/default/grub ] || { echo "REFUSED: /etc/default/grub is a symlink" >&2; exit 4; }
-      # sed - re-resolves the path (TOCTOU after the -L test)
-      # writes in place. Edit a temp copy, atomic rename — same discipline
-      # as the blacklist write in the `off` verb.
-      # same mktemp rule for the grub temp check-then-rm-then-cp
-      # at a predictable name; sed -i then re-resolved the path). First-
-      # touch backup: toggling gpu on/off must not replace the pristine
-      # grub backup with the already-tuned file (TLP/fan class).
-      # mktemp ran BEFORE these guards, so a refused
-      # state (symlinked grub backup) left a stray /etc/default/grub.t2c.*
-      # behind. Every other temp in this diff is created only after all
-      # guards pass — same rule here.
+# sed -i re-resolves the path and
+# writes in place. Edit a temp copy, atomic rename — same discipline
+# as the blacklist write in the `off` verb.
+# same mktemp rule for the grub temp check-then-rm-then-cp
+# at a predictable name; sed -i then re-resolved the path. First
+# touch backup: toggling gpu on/off must not replace the pristine
+# grub backup with the already-tuned file (TLP/fan class).
+# the mktemp ran BEFORE these guards, so a refused
+# state (symlinked grub backup) left a stray /etc/default/grub.t2c.*
+# behind. Every other temp in this diff is created only after all
+# guards pass — same rule here.
       if [ -L /etc/default/grub.t2center-bak ]; then
         echo "REFUSED: /etc/default/grub.t2center-bak is a symlink" >&2; exit 4
       fi
@@ -164,15 +164,15 @@ EOF
       fi
       GRTMP=$(mktemp /etc/default/grub.t2c.XXXXXX) || { echo "grub temp create failed" >&2; exit 4; }
       cp -P -p /etc/default/grub "$GRTMP" || { rm -f "$GRTMP"; echo "grub temp copy failed" >&2; exit 4; }
-      # blind chmod 644 would weaken a hardened
-      # (640/600) grub to world-readable. Preserve the source mode.
+# a blind chmod 644 would weaken a hardened
+# 640/600 grub to world-readable. Preserve the source mode.
       GMODE=$(stat -c '%a' /etc/default/grub 2>/dev/null || echo 644)
       case "$GMODE" in ''|*[!0-7]*) GMODE=644 ;; esac
       sed -i '/^GRUB_CMDLINE_LINUX_DEFAULT=/ s/"$/ video=eDP-2:d"/' "$GRTMP"
       chmod "$GMODE" "$GRTMP" && mv -f "$GRTMP" /etc/default/grub || { rm -f "$GRTMP"; echo "grub write failed" >&2; exit 4; }
-      # set -e let a failing update-grub abort with NO message
-      # after /etc/default/grub was already renamed — config edited, boot
-      # loader stale, nobody told. Actionable error instead.
+# set -e let a failing update-grub abort with NO message
+# after /etc/default/grub was already renamed — config edited, boot
+# loader stale, nobody told. Actionable error instead.
       update-grub || { echo "error: update-grub failed — /etc/default/grub written but bootloader NOT regenerated" >&2; exit 4; }
     fi
     ;;

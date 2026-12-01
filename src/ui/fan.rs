@@ -1,5 +1,5 @@
-//! M5: Fan curve module. Live RPM + CPU temp, per-fan editor for
-//! /etc/t2fand.conf (low_temp/high_temp/speed_curve/always_full_speed) and
+//! Fan curve module. Live RPM + CPU temp, per-fan editor for
+//! etc/t2fand.conf (low_temp/high_temp/speed_curve/always_full_speed) and
 //! presets (quiet/standard/full). Apply runs the pkexec helper which rewrites
 //! the conf and restarts t2fanrd.
 use crate::app::AppState;
@@ -44,7 +44,7 @@ fn new_editor(cfg: FanCfg) -> Editor {
 }
 
 fn value_label(slider_value: f64, unit: &str) -> gtk::Label {
-    // small fixed-width readout so the unit is always visible next to a slider
+// small fixed-width readout so the unit is always visible next to a slider
     let l = gtk::Label::builder()
         .label(format!("{slider_value:.0} {unit}"))
         .build();
@@ -125,7 +125,7 @@ fn fan_editor(ed: &Editor, label_key: &str) -> adw::PreferencesGroup {
     r_full.add_suffix(&ed.full);
     g.add(&r_full);
 
-    // bind widget state back into the cfg cell (single source of truth)
+// bind widget state back into the cfg cell (single source of truth)
     {
         let low = ed.low.clone();
         let cfg = ed.cfg.clone();
@@ -174,7 +174,7 @@ fn args_for(f1: &FanCfg, f2: &FanCfg) -> Vec<String> {
 }
 
 /// QA: answer an AlertDialog programmatically via its "dialog.response"
-/// window action (the AlertDialog API has no respond() method).
+/// window action (the AlertDialog API has no respond method).
 pub(crate) fn respond_alert(alert: &adw::AlertDialog, response: &str) -> bool {
     use gtk::glib::prelude::*;
     alert
@@ -219,7 +219,7 @@ pub fn build(state: &Rc<AppState>) -> gtk::Widget {
     sub.add_css_class("dim-label");
     outer.append(&sub);
 
-    // ---------- live status ----------
+// live status
     let live = adw::PreferencesGroup::builder()
         .title(tr("fn-live-group"))
         .description(tr("fn-live-group-body"))
@@ -244,25 +244,25 @@ pub fn build(state: &Rc<AppState>) -> gtk::Widget {
     outer.append(&live);
     update_live(&v_f1, &v_f2, &v_cpu);
 
-    // advisories (inverted curves, full-speed, power/fan contradictions)
+// advisories (inverted curves, full-speed, power/fan contradictions)
     let adv_box = crate::ui::advisory::banner_card();
     outer.append(&adv_box.inner);
     adv_box.update(&crate::ui::advisory::live());
 
-    // ---------- per-fan editors ----------
+// per-fan editors
     let cfgs = sensors::fan_conf().unwrap_or_default();
     let e1 = Rc::new(new_editor(cfgs.0));
     let e2 = Rc::new(new_editor(cfgs.1));
     outer.append(&fan_editor(&e1, "fn-fan1-group"));
     outer.append(&fan_editor(&e2, "fn-fan2-group"));
 
-    // ---------- presets + apply ----------
+// presets + apply
     let actions = adw::PreferencesGroup::builder()
         .title(tr("fn-actions-group"))
         .description(tr("fn-actions-group-body"))
         .build();
 
-    // last confirmation dialog, so the QA hook can walk it
+// last confirmation dialog, so the QA hook can walk it
     let last_alert: Rc<RefCell<Option<adw::AlertDialog>>> = Rc::new(RefCell::new(None));
 
     let mk_action_row = |title_key: &str,
@@ -319,17 +319,18 @@ pub fn build(state: &Rc<AppState>) -> gtk::Widget {
                         let refs: Vec<&str> = args.iter().map(String::as_str).collect();
                         let res = privexec::run_helper("t2center-fan-apply.sh", &refs);
                         if res.ok {
-                            // user report 01.12 (ALL pages): after a
-                            // preset/set lands, the sliders/switches must
-                            // show the APPLIED values immediately. Rebuild
-                            // re-reads /etc/t2fand.conf from disk (fan
-                            // pages are cheap; the once-per-process gates
-                            // in build_content keep this from spawning
-                            // workers) and the current_page pin keeps the
-                            // user ON the fan page instead of overview.
-                            // toast_overlay — a toast queued before it lands
-                            // on the detached old overlay and never shows.
-                            // Rebuild first, toast second (all apply sites).
+// user report 01.12 (ALL pages): after a
+// preset/set lands, the sliders/switches must
+// show the APPLIED values immediately. Rebuild
+// re-reads /etc/t2fand.conf from disk fan
+// pages are cheap; the once-per-process gates
+// in build_content keep this from spawning
+// workers and the current_page pin keeps the
+// user ON the fan page instead of overview.
+// rebuild REPLACES the
+// toast_overlay — a toast queued before it lands
+// on the detached old overlay and never shows.
+// Rebuild first, toast second (all apply sites).
                             st2.rebuild_ui();
                             st2.toast(&tr("fn-applied"));
                         } else {
@@ -348,7 +349,7 @@ pub fn build(state: &Rc<AppState>) -> gtk::Widget {
         (row, btn)
     };
 
-    // QA hook: keep refs to the standard-preset and reset buttons
+// QA hook: keep refs to the standard-preset and reset buttons
     let mut btn_preset_std: Option<gtk::Button> = None;
     for (key, suggested) in [("quiet", true), ("standard", false), ("full", false)] {
         let (row, b) = mk_action_row(
@@ -365,7 +366,7 @@ pub fn build(state: &Rc<AppState>) -> gtk::Widget {
         }
     }
 
-    // one-click factory reset (t2fanrd defaults 55/75 linear false)
+// one-click factory reset (t2fanrd defaults 55/75 linear false)
     let b_reset: gtk::Button;
     {
         let r_reset = adw::ActionRow::builder()
@@ -411,7 +412,7 @@ pub fn build(state: &Rc<AppState>) -> gtk::Widget {
             if let Some(win) = st.window.borrow().as_ref() {
                 alert.present(Some(win));
             }
-            // QA hook (fan-reset mode) needs the reset dialog too
+// QA hook (fan-reset mode) needs the reset dialog too
             *la2.borrow_mut() = Some(alert);
         });
         r_reset.add_suffix(&info::info_button("pw-reset-body", true));
@@ -431,7 +432,7 @@ pub fn build(state: &Rc<AppState>) -> gtk::Widget {
     actions.add(&row_apply);
     outer.append(&actions);
 
-    // ---------- live refresher ----------
+// live refresher
     let (w_f1, w_f2, w_cpu) = (v_f1.downgrade(), v_f2.downgrade(), v_cpu.downgrade());
     glib::timeout_add_local(std::time::Duration::from_millis(1500), move || {
         if let (Some(f1), Some(f2), Some(c)) = (w_f1.upgrade(), w_f2.upgrade(), w_cpu.upgrade()) {
@@ -443,11 +444,11 @@ pub fn build(state: &Rc<AppState>) -> gtk::Widget {
         glib::ControlFlow::Continue
     });
 
-    // QA hook: click the custom-Apply button, then confirm the dialog by
-    // clicking its suggested response button (AlertDialog has no respond()).
-    // T2CENTER_TEST_APPLY=fan -> custom Apply; fan-reset -> factory Reset
-    // button; fan-preset -> "standard" preset row. All three walk the real
-    // button -> alert -> helper -> rebuild route (user report 01.12 QA).
+// QA hook: click the custom-Apply button, then confirm the dialog
+// clicking its suggested response button (AlertDialog has no respond).
+// T2CENTER_TEST_APPLY=fan -> custom Apply; fan-reset -> factory Reset
+// button; fan-preset -> "standard" preset row. All three walk the real
+// button -> alert -> helper -> rebuild route (user report 01.12 QA).
     {
         let mode = crate::qa_hook("T2CENTER_TEST_APPLY").unwrap_or_default();
         if mode == "fan" || mode == "fan-reset" || mode == "fan-preset" {

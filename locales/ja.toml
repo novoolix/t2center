@@ -70,7 +70,7 @@ dash-gpu-off = "無効"
 dash-gpu-on = "動作中"
 dash-gpu-sleep = "サスペンド"
 
-# M6 audio DSP
+# audio DSP
 ad-default-sink = "現在の出力"
 ad-default-sink-body = "システムが現在音声を送り先。"
 ad-conf-state = "DSP設定ファイル"
@@ -437,7 +437,7 @@ tp-title = "タッチパッド"
 tp-toggles-group = "ジェスチャーとタップ"
 tp-toggles-group-body = "タップクリック、スクロール方向、入力中の保護。"
 
-# --- GPU module (M9) ---
+# GPU module
 gpu-actions-group = "dGPU 切り替え"
 gpu-actions-group-body = "特権ヘルパー (pkexec) で /etc/modprobe.d/blacklist-amdgpu.conf を書き、initramfs を再構築します。"
 gpu-applied-off = "次回起動で dGPU 無効 — 再起動が必要。"
@@ -473,7 +473,7 @@ gpu-val-notloaded = "未ロード"
 gpu-val-panel-amd = "AMD dGPU"
 gpu-val-panel-intel = "Intel iGPU"
 
-# --- GPU reboot prompt ---
+# GPU reboot prompt
 gpu-reboot-now-title = "変更を適用 — 今すぐ再起動？"
 gpu-reboot-now-body = "dGPU 設定は再起動後に有効になります。今すぐ再起動するとすべてのウィンドウが閉じます — 先に作業を保存してください。"
 gpu-reboot-now-btn = "今すぐ再起動"
@@ -482,12 +482,12 @@ gpu-reboot-failed = "再起動に失敗"
 gpu-pending-title = "再起動が必要です"
 gpu-pending-caption = "保存済みの dGPU 設定は実行中の状態と異なります — 再起動でのみ反映されます。"
 
-# --- GPU off-button visibility ---
+# GPU off-button visibility
 gpu-off-hidden-title = "ここでは無効化は不要"
 gpu-off-hidden-caption = "ディスプレイは Intel GPU 接続 — 有効なアイドル dGPU は D3hot で待機。無効化の理由はありません。"
 gpu-off-hidden-body = "無効化するとランタイム電源管理なしで D0 に留まり、実測でより熱くなります。無効化ボタンはディスプレイを実際に AMD カードが駆動している場合やカードに問題がある場合のみ表示されます。"
 
-# ---------- M14: setup assistant ----------
+# setup assistant
 nav-setup = "セットアップ"
 setup-sub = "T2 Linux スタック（カーネル、ドライバー、デーモン）のインストール状況を確認し、不足していれば導入します。"
 setup-group = "T2 Linux コンポーネント"

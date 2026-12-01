@@ -1,5 +1,5 @@
-//! M1 demo page: exercises the design system (cards, pills, switch/slider/
-//! expander with captions + info popovers, apply-toast) for the UI gate.
+//! demo page: exercises the design system cards, pills, switch/slider/
+//! expander with captions + info popovers, apply-toast for the UI gate.
 use crate::app::AppState;
 use crate::ui::info;
 use adw::prelude::*;
@@ -46,16 +46,16 @@ fn demo_card(state: &Rc<AppState>, title_key: &str, value: &str, unit: &str, pil
     row.append(&unit_l);
     card.append(&row);
 
-    // Sparkline: cairo DrawingArea (60s-style curve, static for the demo).
+// Sparkline: cairo DrawingArea.
     let area = gtk::DrawingArea::new();
     area.set_content_height(42);
     area.set_hexpand(true);
     area.set_draw_func(move |wgt, cr, w, h| {
         let pts: [f64; 12] = [0.42, 0.38, 0.5, 0.45, 0.6, 0.55, 0.72, 0.64, 0.58, 0.66, 0.61, 0.7];
         cr.set_line_width(2.0);
-        // Stroke uses the widget's resolved foreground so the sparkline follows
-        // light/dark. StyleContext sampling is deprecated in 4.10 but there is
-        // no replacement API for paint-time color resolution in GTK 4.14.
+// Stroke uses the widget's resolved foreground so the sparkline follows
+// light/dark. StyleContext sampling is deprecated in 4.10 but there is
+// no replacement API for paint-time color resolution in GTK 4.14.
         #[allow(deprecated)]
         let rgba = {
             let style = wgt.style_context();
@@ -81,7 +81,7 @@ fn demo_card(state: &Rc<AppState>, title_key: &str, value: &str, unit: &str, pil
     cap.set_margin_top(4);
     card.append(&cap);
 
-    // Cards are activatable: clicking shows a toast (proof of the toast route).
+// Cards are activatable: clicking shows a toast (proof of the toast route).
     let card_ev = gtk::EventControllerMotion::new();
     let _ = card_ev;
     let gesture = gtk::GestureClick::new();
@@ -102,7 +102,7 @@ pub fn build(state: &Rc<AppState>) -> gtk::Widget {
     outer.set_margin_start(18);
     outer.set_margin_end(18);
 
-    // Page title block
+// Page title block
     let title = gtk::Label::builder()
         .label(tr("demo-title"))
         .halign(gtk::Align::Start)
@@ -118,12 +118,12 @@ pub fn build(state: &Rc<AppState>) -> gtk::Widget {
     sub.add_css_class("dim-label");
     outer.append(&sub);
 
-    // Live pill
+// Live pill
     let live = pill("demo-live", "t2-pill-ok");
     live.set_halign(gtk::Align::Start);
     outer.append(&live);
 
-    // ---------- card grid (FlowBox; AdwWrapBox is 1.6-only) ----------
+// card grid (FlowBox; AdwWrapBox is 1.6-only)
     let grid = gtk::FlowBox::new();
     grid.set_selection_mode(gtk::SelectionMode::None);
     grid.set_max_children_per_line(4);
@@ -144,7 +144,7 @@ pub fn build(state: &Rc<AppState>) -> gtk::Widget {
     }
     outer.append(&grid);
 
-    // ---------- boxed list demonstrating rows + popover pattern ----------
+// boxed list demonstrating rows + popover pattern
     let group = adw::PreferencesGroup::new();
     let switch_row = adw::ActionRow::builder()
         .title(tr("demo-switch"))
@@ -155,7 +155,7 @@ pub fn build(state: &Rc<AppState>) -> gtk::Widget {
     let (info_btn, info_pop) = info::info_button_ex("demo-switch-body", false);
     switch_row.add_suffix(&info_btn);
     switch_row.add_suffix(&sw);
-    // test hook: pop the info popover open shortly after show (screenshot QA)
+// test hook: pop the info popover open shortly after show (screenshot QA)
     if crate::qa_hook("T2CENTER_TEST_OPEN_POPOVER").is_ok() {
         gtk::glib::timeout_add_local_once(std::time::Duration::from_millis(900), move || {
             info_pop.popup();
@@ -179,7 +179,7 @@ pub fn build(state: &Rc<AppState>) -> gtk::Widget {
     slider_row.add_suffix(&slider);
     group.add(&slider_row);
 
-    // Apply button -> toast (proof of Apply->Toast route).
+// Apply button -> toast (proof of Apply->Toast route).
     let apply_row = adw::ActionRow::builder().title(tr("demo-expander")).build();
     let apply_btn = gtk::Button::builder()
         .label(tr("demo-apply"))

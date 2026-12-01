@@ -1,4 +1,4 @@
-//! M13 (user wish): Hardware detail page. Static-ish spec sheet: CPU, iGPU
+//! Hardware detail page. Static-ish spec sheet: CPU, iGPU
 //! dGPU + VRAM, RAM size/speed, SSD size/model/link, WLAN/BT module.
 //! All values come from world-readable sysfs / lspci, with one optional
 //! dmidecode call (skipped silently when not root).
@@ -32,8 +32,8 @@ fn row(title_key: &str, value: String, body: &str) -> adw::ActionRow {
 }
 
 /// Total RAM as the installed marketing size (e.g. "32 GB").
-/// MemTotal lies (kernel/firmware reservations: 31.2 GiB on a 32 GB
-/// machine); the truth is online memory blocks in sysfs:
+/// MemTotal lies kernel/firmware reservations: 31.2 GiB on a 32 GB
+/// machine; the truth is online memory blocks in sysfs
 /// block_size_bytes x count of state=="online" memoryN dirs.
 /// Industry convention: RAM sold as "GB" is binary GiB -> no 1000/1024
 /// fudge, just the label (DECISIONS.md).
@@ -48,15 +48,15 @@ pub fn ram_total() -> String {
                 .and_then(|l| l.split_whitespace().nth(1))
                 .and_then(|kb| kb.parse::<f64>().ok())
         })
-        // no ceil(): 31.3 GiB must not masquerade as "32 GB" installed —
-        // this path measures MemTotal (usable), so show it honestly
+// no ceil: 31.3 GiB must not masquerade as "32 GB" installed
+// this path measures MemTotal (usable), so show it honestly
         .map(|kb| format!("{:.1} GB", kb / 1024.0 / 1024.0))
         .unwrap_or_else(|| "?".into())
 }
 
 /// Online memory blocks == installed on the T2 (no hotplug; DECISIONS.md).
 fn ram_online_gib() -> Option<f64> {
-    // the file is HEX (8000000 = 128 MiB), not decimal
+// the file is HEX (8000000 = 128 MiB), not decimal
     let bs = u64::from_str_radix(
         std::fs::read_to_string("/sys/devices/system/memory/block_size_bytes")
             .ok()?
@@ -70,10 +70,10 @@ fn ram_online_gib() -> Option<f64> {
     }
     let mut blocks = 0u64;
     for e in std::fs::read_dir("/sys/devices/system/memory").ok()? {
-        // a single unreadable entry must not sink the whole read
+// a single unreadable entry must not sink the whole read
         let Ok(e) = e else { continue };
         let p = e.path();
-        // an entry without a usable name is skipped, not fatal
+// an entry without a usable name is skipped, not fatal
         let Some(name) = p.file_name().and_then(|o| o.to_str()).map(String::from) else {
             continue;
         };
@@ -97,9 +97,9 @@ fn ram_online_gib() -> Option<f64> {
 
 /// RAM speed from dmidecode (needs root; "" when unavailable).
 pub fn ram_speed() -> String {
-    // dmidecode needs root; run it plainly and skip silently when unavailable.
-    // Never sudo/pkexec from this page: RAM speed is a nice-to-have (UI rule:
-    // reports only with explicit user action, no implicit root calls).
+// dmidecode needs root; run it plainly and skip silently when unavailable.
+// Never sudo/pkexec from this page: RAM speed is a nice-to-have UI rule
+// reports only with explicit user action, no implicit root calls.
     cmd("dmidecode", &["-t", "memory"])
         .and_then(|o| {
             if o.contains("Configured Memory Speed") {
@@ -117,7 +117,7 @@ pub fn ram_speed() -> String {
 pub fn gather() -> Vec<(&'static str, String, &'static str)> {
     let mut out: Vec<(&'static str, String, &'static str)> = Vec::new();
 
-    // CPU
+// CPU
     let cpu = read("/proc/cpuinfo")
         .unwrap_or_default()
         .lines()
@@ -130,7 +130,7 @@ pub fn gather() -> Vec<(&'static str, String, &'static str)> {
     let speed = ram_speed();
     out.push(("sp-cpu", format!("{cpu} · {cores} threads · {gov}"), "sp-cpu-body"));
 
-    // RAM: total / used / free (free = MemAvailable: honest "reclaimable" view)
+// RAM: total / used / free (free = MemAvailable: honest "reclaimable" view)
     let ram_detail = read("/proc/meminfo")
         .and_then(|m| {
             let g = |k: &str| {
@@ -141,10 +141,10 @@ pub fn gather() -> Vec<(&'static str, String, &'static str)> {
             };
             let (t, av) = (g("MemTotal:")?, g("MemAvailable:")?)
                 ;
-            // headline = INSTALLED size (online memory blocks), detail =
-            // USABLE size (MemTotal): deliberately two different measures —
-            // the gap is kernel/firmware reservation, labelled "nutzbar"
-            // so the two numbers never read as a contradiction
+// headline = INSTALLED size (online memory blocks), detail =
+// USABLE size (MemTotal): deliberately two different measures
+// the gap is kernel/firmware reservation, labelled "nutzbar"
+// so the two numbers never read as a contradiction
             Some(format!(
                 " · {} {:.1} GB · {} {:.1} GB · {} {:.1} GB",
                 tr("sp-ram-free"), av / 1048576.0,
@@ -164,38 +164,38 @@ pub fn gather() -> Vec<(&'static str, String, &'static str)> {
         "sp-ram-body",
     ));
 
-    // one lspci pass reused by iGPU/dGPU/WLAN lookups
+// one lspci pass reused by iGPU/dGPU/WLAN lookups
     let lspci_all = cmd("lspci", &["-nn"]).unwrap_or_default();
 
-    // iGPU
+// iGPU
     let igpu = lspci_all.clone()
         .lines()
         .find(|l| l.contains("VGA") && l.contains("Intel"))
-        // keep the full product description ("Navi 14 [Radeon ...] [1002:7340]"):
-        // cutting at the first " [" left only the vendor (4/ regression)
+// keep the full product description ("Navi 14 [Radeon...] [1002:7340]")
+// cutting at the first " [" left only the vendor (/ regression)
         .map(|l| l.split(": ").nth(1).unwrap_or("").trim().to_string())
         .unwrap_or_else(|| "?".into());
     out.push(("sp-igpu", igpu, "sp-igpu-body"));
 
-    // dGPU + VRAM size from BAR (BAR2 is usually VRAM aperture on Navi)
+// dGPU + VRAM size from BAR (BAR2 is usually VRAM aperture on Navi)
     let (dgpu_present, _dgpu_power, dgpu_off) = crate::sensors::dgpu_state();
-    // resolve the AMD dGPU's real name via lspci (sensors only gives power state)
-    // class-filtered (display controllers only) so other AMD chips can't match;
-    // NO fallback to dgpu_power — a power state ("D0") is not a product name.
+// resolve the AMD dGPU's real name via lspci (sensors only gives power state)
+// class-filtered (display controllers only) so other AMD chips can't match
+// NO fallback to dgpu_power — a power state ("D0") is not a product name.
     let dgpu_name = lspci_all
         .lines()
         .filter(|l| l.contains("[0300]") || l.contains("VGA") || l.contains("Display controller"))
         .find(|l| l.contains("[1002:"))
-        // keep the full product description ("Navi 14 [Radeon ...] [1002:7340]"):
-        // cutting at the first " [" left only the vendor (4/ regression)
+// keep the full product description ("Navi 14 [Radeon...] [1002:7340]")
+// cutting at the first " [" left only the vendor (/ regression)
         .map(|l| l.split(": ").nth(1).unwrap_or("").trim().to_string())
         .filter(|n| !n.is_empty())
         .unwrap_or_default();
-    // resource lines: 0=Region0, 1=Region1, 2=Region2 (VRAM aperture on Navi).
-    // Format per line: start end flags -> size = end - start + 1.
-    // While the dGPU is muxed off its BARs read as 0, so only show a real size.
-    // dynamic BDF: scan class 0x030000 display controllers for the AMD vendor
-    // chip, mirroring the lspci name match (4: no hardcoded slot)
+// resource lines: 0=Region0, 1=Region1, 2=Region2 (VRAM aperture on Navi).
+// Format per line: start end flags -> size = end - start + 1.
+// While the dGPU is muxed off its BARs read as 0, so only show a real size.
+// dynamic BDF: scan class 0x030000 display controllers for the AMD vendor
+// chip, mirroring the lspci name match (4: no hardcoded slot)
     let amd_bdf = std::path::Path::new("/sys/bus/pci/devices")
         .read_dir()
         .ok()
@@ -230,7 +230,7 @@ pub fn gather() -> Vec<(&'static str, String, &'static str)> {
     let dstate = if dgpu_off { tr("sp-dgpu-off") } else { String::new() };
     out.push(("sp-dgpu", format!("{}{}{}", if dgpu_present { dgpu_name } else { tr("sp-dgpu-none") }, bar2, dstate), "sp-dgpu-body"));
 
-    // SSD
+// SSD
     let model = read("/sys/class/nvme/nvme0/model").unwrap_or_else(|| "?".into());
     let size = cmd("lsblk", &["-d", "-b", "-o", "SIZE", "/dev/nvme0n1"])
         .and_then(|s| s.trim().parse::<f64>().ok())
@@ -245,7 +245,7 @@ pub fn gather() -> Vec<(&'static str, String, &'static str)> {
         .unwrap_or_default();
     let link = read(&format!("/sys/bus/pci/devices/{nvme_bdf}/current_link_speed"))
         .map(|s| {
-            // sysfs already spells "8.0 GT/s PCIe" on this kernel — don't double it
+// sysfs already spells "8.0 GT/s PCIe" on this kernel — don't double it
             if s.contains("PCIe") {
                 format!(" · {s}")
             } else {
@@ -255,7 +255,7 @@ pub fn gather() -> Vec<(&'static str, String, &'static str)> {
         .unwrap_or_default();
     out.push(("sp-ssd", format!("{model} · {size}{link}"), "sp-ssd-body"));
 
-    // WLAN/BT
+// WLAN/BT
     let wlan = lspci_all
         .lines()
         .find(|l| l.contains("Network controller"))
@@ -267,14 +267,14 @@ pub fn gather() -> Vec<(&'static str, String, &'static str)> {
     let bt = if std::path::Path::new("/sys/class/bluetooth/hci0").exists() { "hci0" } else { "-" };
     out.push(("sp-wifi", format!("{wlan} · BT {bt}"), "sp-wifi-body"));
 
-    // Battery: original design capacity vs what still fits, wear, cycles, runtime
+// Battery: original design capacity vs what still fits, wear, cycles, runtime
     if let Some(b) = crate::sensors::battery_info() {
         let wear = b.wear_pct.map(|w| format!(" · {:.0}% {}", w, tr("sp-batt-wear"))).unwrap_or_default();
         let cyc = b.cycles.map(|c| format!(" · {c} {}", tr("sp-batt-cycles"))).unwrap_or_default();
         let est = b
             .minutes_left
             .map(|m| {
-                // wording must match the direction: time TO EMPTY vs time TO FULL
+// wording must match the direction: time TO EMPTY vs time TO FULL
                 let lbl = if b.status.eq_ignore_ascii_case("Charging") {
                     tr("sp-batt-chargestime")
                 } else {
@@ -282,13 +282,13 @@ pub fn gather() -> Vec<(&'static str, String, &'static str)> {
                 };
                 format!(" · {} {} h {:02} min", lbl, m / 60, m % 60)
             })
-            // status label already says "voll" — no second one here
+// status label already says "voll" — no second one here
             .unwrap_or_default();
         let status_lbl = match b.status.as_str() {
             "Charging" => tr("pill-charging"),
             "Full" | "Not charging" => tr("pill-full"),
             "Discharging" => tr("pill-discharging"),
-            // raw sysfs token never lands in the UI untranslated
+// raw sysfs token never lands in the UI untranslated
             _ => tr("pill-na"),
         };
         out.push((
@@ -316,7 +316,7 @@ pub fn gather() -> Vec<(&'static str, String, &'static str)> {
         ));
     }
 
-    // machine + OS
+// machine + OS
     let hw = crate::hwprobe::probe();
     let prod = if hw.product.is_empty() { "?".to_string() } else { hw.product.clone() };
     let kern = cmd("uname", &["-r"]).unwrap_or_default();
@@ -324,8 +324,8 @@ pub fn gather() -> Vec<(&'static str, String, &'static str)> {
         .and_then(|r| r.lines().find(|l| l.starts_with("PRETTY_NAME=")).map(|l| l.trim_start_matches("PRETTY_NAME=").trim().trim_matches('"').to_string()))
         .unwrap_or_default();
     out.push(("sp-machine", format!("{prod} · {os} · Linux {kern}"), "sp-machine-body"));
-    // M17: tested-environment hint (user ask): same OS+kernel family
-    // developer box -> high confidence; otherwise flag it plainly.
+// tested-environment hint: same OS+kernel family as the
+// developer box -> high confidence; otherwise flag it plainly.
     let tested = hw.os_supported && hw.kernel_t2;
     out.push((
         "sp-tested-env",
@@ -333,8 +333,8 @@ pub fn gather() -> Vec<(&'static str, String, &'static str)> {
         "hw-env-body",
     ));
 
-    // M17: per-feature availability on this exact machine (user-readable
-    // probes; see hwprobe). One row per feature with ok/none pill text.
+// per-feature availability on this exact machine user-readable
+// probes; see hwprobe. One row per feature with ok/none pill text.
     use crate::hwprobe::Feature;
     let feat_key = |f: Feature| match f {
         Feature::TouchBar => "hw-feat-touchbar",
@@ -389,7 +389,7 @@ mod tests {
     fn gather_has_all_rows() {
         let g = gather();
         assert!(g.len() >= 7);
-        // count is battery-conditional — assert the rows that MUST exist
+// count is battery-conditional — assert the rows that MUST exist
         for key in ["sp-cpu", "sp-ram", "sp-igpu", "sp-dgpu", "sp-ssd", "sp-wifi", "sp-machine"] {
             assert!(g.iter().any(|(k, _, _)| *k == key), "missing row {key}");
         }
@@ -398,17 +398,17 @@ mod tests {
 
     #[test]
     fn every_gather_row_key_has_en_locale() {
-        // "sp-tested-env" rendered as a raw key in the Specs
-        // page because NO locale defined it. locales_are_key_complete only
-        // cross-checks locales against en.toml — code keys were unchecked.
+// "sp-tested-env" rendered as a raw key in the Specs
+// page because NO locale defined it. locales_are_key_complete only
+// cross-checks locales against en.toml — code keys were unchecked.
         let en = std::fs::read_to_string(concat!(
             env!("CARGO_MANIFEST_DIR"),
             "/locales/en.toml"
         ))
         .expect("locales/en.toml readable");
         for (key, _, body) in gather() {
-            // substring `contains` s when some
-            // value embeds "<key> ="; compare exact key lines instead.
+// substring `contains` s when some
+// value embeds "<key> ="; compare exact key lines instead.
             assert!(
                 en.lines().any(|l| l.trim_start().starts_with(&format!("{key} ="))),
                 "missing en locale key {key}"

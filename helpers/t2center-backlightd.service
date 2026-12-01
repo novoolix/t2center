@@ -1,11 +1,11 @@
 [Unit]
 Description=T2 Center — keyboard/touchbar auto-dim + ambient light daemon
 After=systemd-user-sessions.service
-# 226/NAMESPACE flap (268 restarts in 15 min)
+# the 226/NAMESPACE flap (268 restarts in 15 min) is the
 # documented reason this unit got RuntimeDirectory — cap the NEXT class of
-# flap instead of hammering journald forever. 10 starts in a 300 s window,
-# then the unit stays failed until reset-failed (the interactive restart
-# verb clears it). NOTE: these are UNIT-level keys, not [Service].
+# flap instead of hammering journald forever. 10 starts in a 300 s window
+# then the unit stays failed until reset-failed the interactive restart
+# verb clears it. NOTE: these are UNIT-level keys, not [Service].
 StartLimitIntervalSec=300
 StartLimitBurst=10
 
@@ -19,24 +19,24 @@ ProtectControlGroups=true
 RestrictSUIDSGID=true
 LockPersonality=true
 # deny W^X (Rust is not a JIT, no writable+executable pages)
-# pin address families to loopback (IPAddressDeny=any already kills net but
-# this removes socket() surface), no scheduler abuse, one PID namespace view.
+# pin address families to loopback IPAddressDeny=any already kills net but
+# this removes socket surface, no scheduler abuse, one PID namespace view.
 MemoryDenyWriteExecute=true
 RestrictAddressFamilies=AF_UNIX AF_INET AF_INET6
 RestrictRealtime=true
 ProtectProc=invisible
 # whole FS read-only except the one file the daemon manages.
-# /sys writes (LED, gmux, module params) stay open by design and
+# sys writes (LED, gmux, module params) stay open by design and
 # PrivateDevices stays OFF because we read /dev/input/by-id.
 ProtectSystem=strict
-# CRITICAL (live finding 30.11): ReadWritePaths= on a directory that does not
+# CRITICAL: ReadWritePaths= on a directory that does not
 # exist makes systemd abort the exec with status 226/NAMESPACE, and
 # Restart=always turned that into an infinite flap (268 restarts in 15 min).
-# /run is tmpfs -> /run/t2center is GONE after every boot. RuntimeDirectory
+# run is tmpfs -> /run/t2center is GONE after every boot. RuntimeDirectory
 # makes systemd create it before ExecStart, so the path always exists.
 RuntimeDirectory=t2center
 RuntimeDirectoryMode=0700
-# tiny-dfr flock MUST NOT live in a RuntimeDirectory
+# the tiny-dfr flock MUST NOT live in a RuntimeDirectory
 # systemd REMOVES /run/t2center on every stop/restart, so a helper holding
 # the lock during a daemon restart ends up locking a FRESH inode while the
 # daemon locks the new file: mutual exclusion silently breaks and both
@@ -46,20 +46,20 @@ RuntimeDirectoryMode=0700
 StateDirectory=t2center
 ReadWritePaths=/etc/tiny-dfr /etc/t2center /var/lib/t2center
 # bound capabilities to what the loop actually does sysfs/class
-# writes + config files as root; no exec, no signals, no net). IPAddress
-# deny/allow: the daemon has no network path at all (update check lives in
-# the GUI process).
+# writes + config files as root; no exec, no signals, no net. IPAddress
+# deny/allow: the daemon has no network path at all update check lives in
+# the GUI process.
 # SETUID/SETGID/SETPCAP are not used by this process it never
-# drops privileges or spawns) — bounding them only narrows the blast radius if
+# drops privileges or spawns — bounding them only narrows the blast radius if
 # they are REALLY unreachable, so take them out of the set entirely.
 # DAC_OVERRIDE (bypass file-permission checks) is dead weight
-# for a UID-0 daemon - every target here (sysfs class/module nodes, /etc
-# configs, /var/lib lock) is root-owned rw- for root, so owner-based DAC
+# for a UID-0 daemon - every target here sysfs class/module nodes, /etc
+# configs, /var/lib lock is root-owned rw- for root, so owner-based DAC
 # already permits all writes. One less tool in a compromised daemon.
-# hardening: CAP_CHOWN/CAP_FOWNER were the last two
-# kept, but the daemon never chowns (grep-verified 0 call sites) and its
+# CAP_CHOWN/CAP_FOWNER were the last two
+# kept, but the daemon never chowns and its
 # fchmod targets are files THIS daemon (UID 0) created — owner DAC covers
-# that, CAP_FOWNER is only needed for FOREIGN-owned files. Full drop now:
+# that, CAP_FOWNER is only needed for FOREIGN-owned files. Full drop now
 # a compromised daemon can no longer chown /etc/shadow-style files.
 CapabilityBoundingSet=
 IPAddressAllow=127.0.0.0/8

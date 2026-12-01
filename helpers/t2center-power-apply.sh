@@ -12,16 +12,16 @@ TLP_CONF="/etc/tlp.d/99-t2-mac.conf"
 # every other helper has the dir-integrity invariant; power
 # writes /etc/tlp.d via cp -a backups and mv, so it needs it too.
 dirs_root_owned() {
-  # parity: /etc above the leaf was the unguarded link
-  # the chain — include it (fan/gpu already guard /etc itself).
+# etc above the leaf was the unguarded link of
+# the chain — include it (fan/gpu already guard /etc itself).
   for d in /etc /etc/tlp.d; do
-    # DEAD symlink fails -e so the -L gate
-    # below never saw it — the dir slipped through the invariant. Catch
-    # every symlink BEFORE the existence skip.
+# a DEAD symlink fails -e (it follows) so the -L gate
+# below never saw it — the dir slipped through the invariant. Catch
+# every symlink BEFORE the existence skip.
     if [ -L "$d" ]; then echo "reject: $d is a symlink — remove it before applying" >&2; return 1; fi
     [ -e "$d" ] || continue
-    # old duplicate -L block lived here
-    # unreachable behind the gate above; removed as dead code.
+# the old duplicate -L block lived here
+# unreachable behind the gate above; removed as dead code.
     u=$(stat -c '%u' "$d" 2>/dev/null)
     [ "$u" = "0" ] || { echo "reject: $d not root-owned (uid=$u)" >&2; return 1; }
     if find "$d" -maxdepth 0 -perm /g+w,o+w 2>/dev/null | grep -Fxq "$d"; then
@@ -32,8 +32,8 @@ dirs_root_owned() {
   return 0
 }
 bak_guard() {
-  # class: cp -a writes THROUGH a planted symlink at the backup
-  # name, and [ ! -e ] follows links, silently losing the pristine file.
+# class: cp -a writes THROUGH a planted symlink at the backup
+# name, and [ ! -e ] follows links, silently losing the pristine file.
   if [ -L "$1" ]; then
     echo "REFUSED: $1 is a symlink — remove it before applying" >&2; exit 4
   fi
@@ -41,14 +41,15 @@ bak_guard() {
 RAPL="/sys/class/powercap/intel-rapl:0"
 PSTATE="/sys/devices/system/cpu/intel_pstate"
 
+# the
 # form `[ -w X ] && echo v >X || true` swallowed EVERYTHING — as root
-# -w is almost always true, the kernel write then fails (EINVAL/EROFS/
-# firmware), and the script still printed APPLIED. The client's success
+# w is almost always true, the kernel write then fails EINVAL/EROFS/
+# firmware, and the script still printed APPLIED. The client's success
 # toast comes from rc=0 alone (ui/power.rs), so a masked write error =
-# guaranteed false success. One helper decides the three cases:
-#   absent node            -> note + skip (foreign kernel, driver off)
-#   write rejected         -> real failure (counted)
-#   readback != wanted     -> real failure (counted)
+# guaranteed false success. One helper decides the three cases
+# absent node -> note + skip (foreign kernel, driver off)
+# write -> real failure (counted)
+# readback != wanted -> real failure (counted)
 # WRERR is checked before the APPLIED line; a counted failure exits 1.
 WRERR=0
 write_sysfs() {
@@ -71,32 +72,32 @@ write_sysfs() {
 
 case "$PRESET" in
   status)
-    # Print current live values as key=value lines for the app to display.
+# Print current live values as key=value lines for the app to display.
     echo "no_turbo=$(cat "$PSTATE/no_turbo" 2>/dev/null)"
     echo "max_perf_pct=$(cat "$PSTATE/max_perf_pct" 2>/dev/null)"
     echo "epp=$(cat /sys/devices/system/cpu/cpu0/cpufreq/energy_performance_preference 2>/dev/null)"
     echo "pl1_uw=$(cat "$RAPL/constraint_0_power_limit_uw" 2>/dev/null)"
     echo "pl2_uw=$(cat "$RAPL/constraint_1_power_limit_uw" 2>/dev/null)"
     echo "tlp=$(systemctl is-active --quiet tlp && echo active || echo inactive)"
-    # grep follows a planted symlink at $TLP_CONF — refuse
-    # the leak instead (sysfs reads above are kernel-owned and stay).
-    # test -L and the grep were two separate
-    # opens — swapping the file between them swapped contents. One open with
-    # O_NOFOLLOW (fan/backlight pattern); symlink still reports the stdout
-    # marker (status is parsed from stdout).
+# grep follows a planted symlink at $TLP_CONF — refuse
+# the leak instead (sysfs reads above are kernel-owned and stay).
+# the test -L and the grep were two separate
+# opens — swapping the file between them swapped contents. One open with
+# O_NOFOLLOW (fan/backlight pattern); symlink still reports the stdout
+# marker (status is parsed from stdout).
     if ! command -v python3 >/dev/null 2>&1; then
         echo "tlp_conf_unreadable=1"
-    # heredoc ran WITHOUT - while every other
-    # root-side python in the diff uses -I. Under pkexec we are root and
-    # PYTHONPATH/PYTHONSTARTUP come from the CALLER's environment -> a
-    # trivially reachable root-code-execution vector. -I ignores env-derived
-    # sys.path entirely (same pin as the fan status read).
+# this heredoc ran WITHOUT -while every other
+# root-side python in the diff uses -I. Under pkexec we are root and
+# PYTHONPATH/PYTHONSTARTUP come from the CALLER's environment -> a
+# trivially reachable root-code-execution vector. -ignores env-derived
+# sys.path entirely (same pin as the fan status read).
     elif python3 -I - "$TLP_CONF" <<'PSTAT'
 import os, sys
 try:
     fd = os.open(sys.argv[1], os.O_RDONLY | os.O_NOFOLLOW)
 except FileNotFoundError:
-    sys.exit(0)          # absent drop-in: nothing to show, like the old grep
+    sys.exit(0) # absent drop-in: nothing to show, like the old grep
 except OSError:
     print("tlp_conf_symlink=1")
     sys.exit(0)
@@ -123,9 +124,9 @@ PSTAT
     BOOST=1; BOOST_BAT=0; GOV=powersave; GOV_BAT=powersave
     EPP_AC=performance; EPP_BAT=balance_power
     NO_TURBO=0
-    # empty/failed cat produced PL1='' which the write
-    # then pushed as an empty line into the RAPL node (rejected silently by
-    # the old || true). Only a numeric HW max is accepted, else uncap (0).
+# an empty/failed cat produced PL1='' which the write
+# then pushed as an empty line into the RAPL node silently
+# the old || true. Only a numeric HW max is accepted, else uncap 0.
     if [ -f "$RAPL/constraint_0_max_power_uw" ]; then
       PL1=$(cat "$RAPL/constraint_0_max_power_uw" 2>/dev/null || true)
       case "$PL1" in ''|*[!0-9]*) echo "note: unreadable RAPL max_power_uw — performance preset leaves PL uncapped" >&2; PL1=0 ;; esac
@@ -136,38 +137,38 @@ PSTAT
     MAXPCT=100
     ;;
   reset)
-    # guards FIRST — a later REFUSED exit used to leave
-    # the kernel factory-reset while the TLP drop-in stayed (half state).
+# guards FIRST — a later REFUSED exit used to leave
+# the kernel factory-reset while the TLP drop-in stayed (half state).
     dirs_root_owned || exit 3
     bak_guard "$TLP_CONF.t2center-bak"
     [ ! -L "$TLP_CONF" ] || { echo "REFUSED: $TLP_CONF is a symlink" >&2; exit 4; }
-    # Intel/kernel factory: turbo on, no perf cap, RAPL constraints 0 = uncapped.
-    # Remove our TLP drop-in (backup kept) so TLP falls back to its defaults.
-    # reset wrote the intel_pstate nodes bare
-    # under set -eu a missing/no_turbo node (driver inactive, other T2
-    # model) aborted the whole factory reset at this line with NO
-    # diagnostic, after the guards above had already run (half state).
-    # Mirror the preset discipline; write_sysfs distinguishes absent node
-    # (skip + note) from a rejected/failed write (WRERR -> exit 1 before
-    # success line. /pi_r45b/ the old `|| true`
-    # swallowed real kernel errors and still printed RESET/APPLIED.
+# Intel/kernel factory: turbo on, no perf cap, RAPL constraints 0 = uncapped.
+# Remove TLP drop-in (backup kept) so TLP falls back to its defaults.
+# reset wrote the intel_pstate nodes bare
+# under set -eu a missing/no_turbo node driver inactive, other T2
+# model aborted the whole factory reset at this line with NO
+# diagnostic, after the guards above had already run (half state).
+# Mirror the preset discipline; write_sysfs distinguishes absent node
+# from a /failed write WRERR -> exit 1 before
+# the success line.: the old `|| true`
+# swallowed real kernel errors and still printed RESET/APPLIED.
     write_sysfs "$PSTATE/no_turbo" 0 || true
     write_sysfs "$PSTATE/max_perf_pct" 100 || true
     write_sysfs "$RAPL/constraint_0_power_limit_uw" 0 || true
     write_sysfs "$RAPL/constraint_1_power_limit_uw" 0 || true
     if [ -f "$TLP_CONF" ]; then
-      # unconditional cp -a overwrote the pristine backup
-      # already-tuned state on every apply
-      # backlight/touchbar backups avoid. First-touch semantics.
-      # guard set hoisted to the top of reset
+# unconditional cp -a overwrote the pristine backup with the
+# already-tuned state on every apply — same drift the
+# backlight/touchbar backups avoid. First-touch semantics.
+# guard set hoisted to the top of reset
       if [ ! -e "$TLP_CONF.t2center-bak" ]; then
         cp -a "$TLP_CONF" "$TLP_CONF.t2center-bak"
       fi
       rm -f "$TLP_CONF"
     fi
     systemctl is-active --quiet tlp && tlp start >/dev/null 2>&1 || true
-    # pi_r45b/ do not announce a completed factory reset
-    # when kernel writes actually failed — the client toast comes from rc.
+# do not announce a completed factory reset
+# when kernel writes actually failed — the client toast comes from rc.
     if [ "$WRERR" -gt 0 ]; then
       echo "error: factory reset incomplete — $WRERR sysfs write(s) failed (see above)" >&2
       exit 1
@@ -181,45 +182,45 @@ PSTAT
     ;;
 esac
 
-# --- TLP drop-in: rewrite the known keys, keep everything else ---
+# TLP drop-in: rewrite the known keys, keep everything else
 TLPTMP=""
 if [ -f "$TLP_CONF" ]; then
-  # refuse symlinked drop-in sed - >> would write
-  # through a planted target); writes go to a temp + atomic rename below.
+# refuse symlinked drop-in sed -i / >> would write
+# through a planted target; writes go to a temp + atomic rename below.
   [ ! -L "$TLP_CONF" ] || { echo "REFUSED: $TLP_CONF is a symlink" >&2; exit 4; }
-  # keep the FIRST pristine backup; re-applying presets must not
-  # replace it with the previous preset's tuned file.
-  # guard pair was pasted TWICE
-  # idempotent but noise; one pair is enough.
+# keep the FIRST pristine backup; re-applying presets must not
+# replace it with the previous preset's tuned file.
+# minor: this guard pair was pasted TWICE
+# idempotent but noise; one pair is enough.
   dirs_root_owned || exit 3
   bak_guard "$TLP_CONF.t2center-bak"
   if [ ! -e "$TLP_CONF.t2center-bak" ]; then
     cp -a "$TLP_CONF" "$TLP_CONF.t2center-bak"
   fi
-  # guard comment promised temp+rename but set_key still wrote
-  # in place (sed -i / >>) with a check-vs-use gap. Operate on a temp copy,
-  # atomic rename at the end — same pattern as gpu/backlight/touchbar.
-  # power was the LAST writer on a PID-predictable
-  # temp + check-then-rm (squat window) while gpu/fan/backlight/touchbar all
-  # moved to mktemp (atomic O_EXCL, random name) in this wave.
+# the guard comment promised temp+rename but set_key still wrote
+# in place (sed -i / >>) with a check-vs-use gap. Operate on a temp copy
+# atomic rename at the end — same pattern as gpu/backlight/touchbar.
+# power was the LAST writer on a PID-predictable
+# temp + check-then-rm (squat window) while gpu/fan/backlight/touchbar all
+# moved to mktemp (atomic O_EXCL, random name) in this wave.
   TLPTMP=$(mktemp "$TLP_CONF.t2c.XXXXXX") || { echo "temp create failed" >&2; exit 4; }
-  # defense-in-depth: -P never dereferences a source swapped
-  # for a symlink between the guard and this copy.
+# defense-in-depth: -P never dereferences a source swapped
+# for a symlink between the guard and this copy.
   cp -P -p "$TLP_CONF" "$TLPTMP" || { rm -f "$TLPTMP"; echo "temp copy failed" >&2; exit 4; }
 elif command -v tlp >/dev/null 2>&1; then
-  # no drop-in existed -> the preset was kernel/RAPL
-  # only = VOLATILE, and the next tlp start silently reverted to stock.
-  # TLP is installed: create the drop-in fresh (guards first; the shared
-  # set_key tail below appends all keys to the empty temp).
+# no drop-in existed -> the preset was kernel/RAPL
+# only = VOLATILE, and the next tlp start silently reverted to stock.
+# TLP is installed: create the drop-in fresh guards first; the shared
+# set_key tail below appends all keys to the empty temp.
   dirs_root_owned || exit 3
-  # of fix: TLP does NOT ship
-  # /etc/tlp.d by default — mktemp died with "temp create failed" in
-  # exactly this branch's common case (tlp installed, no drop-in dir).
-  # Create it explicitly (755 root, same pattern as the other helpers).
+# TLP does NOT ship
+# etc/tlp.d by default — mktemp died with "temp create failed" in
+# exactly this branch's common case (tlp installed, no drop-in dir).
+# Create it explicitly (755 root, same pattern as the other helpers).
   install -d -m 755 /etc/tlp.d
   TLPTMP=$(mktemp "$TLP_CONF.t2c.XXXXXX") || { echo "temp create failed" >&2; exit 4; }
 else
-  # no TLP on the box — kernel/RAPL is the honest limit.
+# no TLP on the box — kernel/RAPL is the honest limit.
   echo "note: TLP not installed — preset applied to kernel/RAPL only (resets on reboot; install tlp for persistence)" >&2
 fi
 if [ -n "$TLPTMP" ]; then
@@ -240,19 +241,20 @@ if [ -n "$TLPTMP" ]; then
   chmod 644 "$TLPTMP" && mv -f "$TLPTMP" "$TLP_CONF" || { rm -f "$TLPTMP"; echo "drop-in install failed" >&2; exit 4; }
 fi
 
-# --- intel_pstate (turbo + perf cap) ---
-# `[ -w ] && echo ... || true` form masked EVERY real write failure
-# (root: -w nearly always true, kernel can still reject EINVAL/EROFS)
+# intel_pstate (turbo + perf cap)
+# the
+# `[ -w ] && echo... || true` form masked EVERY real write failure
+# root: -w nearly always true, kernel can still reject EINVAL/EROFS
 # and the script printed APPLIED anyway. write_sysfs keeps the
-# foreign-kernel skip but counts rejected writes; WRERR gates APPLIED.
+# foreign-kernel skip but counts writes; WRERR gates APPLIED.
 write_sysfs "$PSTATE/no_turbo" "$NO_TURBO" || true
 write_sysfs "$PSTATE/max_perf_pct" "$MAXPCT" || true
 
-# --- RAPL package PL1/PL2 (t2 kernel: files named *_power_limit_uw) ---
+# RAPL package PL1/PL2 (t2 kernel: files named *_power_limit_uw)
 write_sysfs "$RAPL/constraint_0_power_limit_uw" "$PL1" || true
 write_sysfs "$RAPL/constraint_1_power_limit_uw" "$PL2" || true
 
-# --- apply TLP immediately if present ---
+# apply TLP immediately if present
 if command -v tlp >/dev/null 2>&1; then
   tlp start >/dev/null 2>&1 || true
 fi

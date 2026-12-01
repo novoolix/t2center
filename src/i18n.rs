@@ -5,7 +5,7 @@ pub fn tr(key: &str) -> String {
 }
 
 /// Pick the language: explicit config override, else system locale, else "en".
-hoisted out of detect_language — the completeness test below
+// hoisted out of detect_language — the completeness test below
 // iterates THE SAME list, so a 17th language cannot silently skip its
 // key-parity check (the gettext-fallback bug guard was locale-list local).
 pub const SUPPORTED: [&str; 16] = [
@@ -25,7 +25,7 @@ pub fn detect_language(override_lang: &str) -> &'static str {
     for c in candidates {
         let base = c.split('-').next().unwrap_or("").to_lowercase();
         if SUPPORTED.contains(&base.as_str()) {
-            // Leak once per session; languages are a fixed small set.
+// Leak once per session; languages are a fixed small set.
             return Box::leak(base.into_boxed_str());
         }
     }
@@ -38,14 +38,14 @@ mod tests {
 
     #[test]
     fn locales_are_key_complete() {
-        rust-i18n falls back to EN SILENTLY — a missing key
-        // one of 16 languages is invisible until a user hits the code path.
-        // Pin completeness against en.toml instead.
+// rust-i18n falls back to EN SILENTLY — a missing key in
+// one of 16 languages is invisible until a user hits the code path.
+// Pin completeness against en.toml instead.
         let read = |l: &str| -> Vec<String> {
-            unwrap_or_default made a DELETED locale file look
-            // like an empty-but-complete one in some failure modes.
-            CWD is not guaranteed cargo test --manifest-path
-            // CI wrappers) — resolve exactly like the rust-i18n macro does.
+// unwrap_or_default made a DELETED locale file look
+// like an empty-but-complete one in some failure modes.
+// CWD is not guaranteed cargo test --manifest-path
+// CI wrappers — resolve exactly like the rust-i18n macro does.
             std::fs::read_to_string(format!("{}/locales/{l}.toml", env!("CARGO_MANIFEST_DIR")))
                 .unwrap_or_else(|e| panic!("locale file locales/{l}.toml unreadable: {e}"))
                 .lines()

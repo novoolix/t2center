@@ -70,7 +70,7 @@ dash-gpu-off = "disattivata"
 dash-gpu-on = "attiva"
 dash-gpu-sleep = "sospesa"
 
-# M6 audio DSP
+# audio DSP
 ad-default-sink = "Uscita attiva"
 ad-default-sink-body = "Verso quale sink il sistema invia l'audio."
 ad-conf-state = "File di configurazione DSP"
@@ -437,7 +437,7 @@ tp-title = "Trackpad"
 tp-toggles-group = "Gesti e tocchi"
 tp-toggles-group-body = "Clic tramite tocco, direzione di scorrimento e protezione durante la digitazione."
 
-# --- GPU module (M9) ---
+# GPU module
 gpu-actions-group = "Commuta dGPU"
 gpu-actions-group-body = "Scrive /etc/modprobe.d/blacklist-amdgpu.conf e ricostruisce l'initramfs tramite helper privilegiato (pkexec)."
 gpu-applied-off = "dGPU disattivata al prossimo avvio — riavvio necessario."
@@ -473,7 +473,7 @@ gpu-val-notloaded = "non caricato"
 gpu-val-panel-amd = "dGPU AMD"
 gpu-val-panel-intel = "iGPU Intel"
 
-# --- GPU reboot prompt ---
+# GPU reboot prompt
 gpu-reboot-now-title = "Modifica applicata — riavviare ora?"
 gpu-reboot-now-body = "L'impostazione dGPU ha effetto solo dopo il riavvio. Riavviare ora chiude tutte le finestre — salva prima il lavoro."
 gpu-reboot-now-btn = "Riavvia ora"
@@ -482,12 +482,12 @@ gpu-reboot-failed = "Riavvio fallito"
 gpu-pending-title = "Riavvio in sospeso"
 gpu-pending-caption = "L'impostazione dGPU salvata differisce dallo stato attuale — solo il riavvio la applica."
 
-# --- GPU off-button visibility ---
+# GPU off-button visibility
 gpu-off-hidden-title = "Disattivazione non necessaria"
 gpu-off-hidden-caption = "Il display è sulla GPU Intel — la dGPU attiva e inattiva è in D3hot. Nessun motivo per disattivarla."
 gpu-off-hidden-body = "Disattivare lascerebbe la scheda in D0 senza PM dinamico — misurabilmente più calda. Il pulsante appare solo quando il display è sulla scheda AMD o in caso di problemi."
 
-# ---------- M14: setup assistant ----------
+# setup assistant
 nav-setup = "Configurazione"
 setup-sub = "Verifica se lo stack T2 Linux (kernel, driver, demoni) è installato e completo — installa ciò che manca."
 setup-group = "Componenti T2 Linux"

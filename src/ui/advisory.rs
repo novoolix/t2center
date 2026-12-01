@@ -1,5 +1,5 @@
 //! Cross-module advisories: flag combinations that hurt this specific box
-//! (thin 2019 chassis, fused-off undervolt, dGPU already off). Computed from
+//! thin 2019 chassis, fused-off undervolt, dGPU already off. Computed
 //! live user-readable state — no root needed. Rendered on the dashboard and
 //! on the power/fan pages.
 use crate::sensors::{self, FanCfg, PowerState};
@@ -8,16 +8,16 @@ use std::rc::Rc;
 
 #[derive(Debug, PartialEq)]
 pub struct Advice {
-    /// locale key of the message
+/// locale key of the message
     pub key: &'static str,
-    /// true -> destructive-red (broken config), false -> warning-yellow
+/// true -> destructive-red (broken config), false -> warning-yellow
     pub severe: bool,
 }
 
 pub fn compute(ps: &PowerState, f1: &FanCfg, f2: &FanCfg) -> Vec<Advice> {
     let mut out = Vec::new();
 
-    // Broken curve: start temperature at/above full-speed temperature.
+// Broken curve: start temperature at/above full-speed temperature.
     if f1.low_temp >= f1.high_temp || f2.low_temp >= f2.high_temp {
         out.push(Advice { key: "adv-inverted", severe: true });
     }
@@ -28,14 +28,14 @@ pub fn compute(ps: &PowerState, f1: &FanCfg, f2: &FanCfg) -> Vec<Advice> {
         out.push(Advice { key: "adv-fullspeed", severe: false });
     }
 
-    // CPU uncapped + turbo while the fans only start late.
+// CPU uncapped + turbo while the fans only start late.
     let late_fan = f1.low_temp >= 70 || f2.low_temp >= 70;
     let hot_cpu = ps.max_perf_pct >= 90 && !ps.no_turbo;
     if hot_cpu && late_fan {
         out.push(Advice { key: "adv-perf-latefan", severe: false });
     }
 
-    // Aggressive fan curve while the CPU is hard-capped: wasted battery/noise.
+// Aggressive fan curve while the CPU is hard-capped: wasted battery/noise.
     let capped = ps.pl1_w > 0.0 && ps.pl1_w <= 20.0;
     if capped && (full1 || full2 || (f1.low_temp < 60 && f2.low_temp < 60)) {
         out.push(Advice { key: "adv-cap-fullfan", severe: false });
@@ -121,7 +121,7 @@ mod tests {
 
     #[test]
     fn sane_state_is_silent() {
-        // cool caps (20W) + standard curve: no advice
+// cool caps (20W) + standard curve: no advice
         let a = compute(&ps(70, true, 20.0), &fan(65, 85, false), &fan(65, 85, false));
         assert!(a.is_empty());
     }
@@ -141,8 +141,8 @@ mod tests {
 
     #[test]
     fn full_speed_fan_on_uncapped_cpu_only_warns_about_fan() {
-        // user scenario: turbo on, 100%, PL1/PL2=45W + full-speed fan.
-        // must NOT claim the CPU is capped (pl1 45W > 20W hard-cap rule)
+// user scenario: turbo on, 100%, PL1/PL2=45W + full-speed fan.
+// must NOT claim the CPU is capped (pl1 45W > 20W hard-cap rule)
         let a = compute(&ps(100, false, 45.0), &fan(65, 85, true), &fan(65, 85, false));
         assert!(a.iter().any(|x| x.key == "adv-fullspeed"));
         assert!(!a.iter().any(|x| x.key == "adv-cap-fullfan"));

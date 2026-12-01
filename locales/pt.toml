@@ -70,7 +70,7 @@ dash-gpu-off = "desativada"
 dash-gpu-on = "ativa"
 dash-gpu-sleep = "suspensa"
 
-# M6 audio DSP
+# audio DSP
 ad-default-sink = "Saída ativa"
 ad-default-sink-body = "Para qual saída o sistema envia o áudio."
 ad-conf-state = "Arquivo de configuração DSP"
@@ -437,7 +437,7 @@ tp-title = "Trackpad"
 tp-toggles-group = "Gestos e toques"
 tp-toggles-group-body = "Clique por toque, direção de deslocação e proteção ao digitar."
 
-# --- GPU module (M9) ---
+# GPU module
 gpu-actions-group = "Comutar dGPU"
 gpu-actions-group-body = "Escreve /etc/modprobe.d/blacklist-amdgpu.conf e reconstrói o initramfs via auxiliar privilegiado (pkexec)."
 gpu-applied-off = "dGPU desativada no próximo arranque — reinício necessário."
@@ -473,7 +473,7 @@ gpu-val-notloaded = "não carregado"
 gpu-val-panel-amd = "dGPU AMD"
 gpu-val-panel-intel = "iGPU Intel"
 
-# --- GPU reboot prompt ---
+# GPU reboot prompt
 gpu-reboot-now-title = "Alteração aplicada — reiniciar agora?"
 gpu-reboot-now-body = "A definição dGPU só tem efeito após reinício. Reiniciar agora fecha todas as janelas — guarda o trabalho antes."
 gpu-reboot-now-btn = "Reiniciar agora"
@@ -482,12 +482,12 @@ gpu-reboot-failed = "Falha ao reiniciar"
 gpu-pending-title = "Reinício pendente"
 gpu-pending-caption = "A definição dGPU guardada difere do estado atual — só um reinício a aplica."
 
-# --- GPU off-button visibility ---
+# GPU off-button visibility
 gpu-off-hidden-title = "Desativar não é necessário aqui"
 gpu-off-hidden-caption = "O ecrã está na GPU Intel — a dGPU ativada e inativa fica em D3hot. Sem razão para desativar."
 gpu-off-hidden-body = "Desativar deixaria a placa em D0 sem gestão dinâmica — visivelmente mais quente. O botão só aparece quando o ecrã é conduzido pela placa AMD ou em caso de problema."
 
-# ---------- M14: setup assistant ----------
+# setup assistant
 nav-setup = "Configuração"
 setup-sub = "Verifica se a pilha T2 Linux (kernel, drivers, daemons) está instalada e completa — instala o que falta."
 setup-group = "Componentes T2 Linux"

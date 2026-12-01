@@ -70,7 +70,7 @@ dash-gpu-off = "비활성화"
 dash-gpu-on = "활성"
 dash-gpu-sleep = "일시중지"
 
-# M6 audio DSP
+# audio DSP
 ad-default-sink = "활성 출력"
 ad-default-sink-body = "시스템이 현재 오디오를 보내는 출력."
 ad-conf-state = "DSP 설정 파일"
@@ -437,7 +437,7 @@ tp-title = "터치패드"
 tp-toggles-group = "제스처 및 탭"
 tp-toggles-group-body = "탭 클릭, 스크롤 방향, 타이핑 보호."
 
-# --- GPU module (M9) ---
+# GPU module
 gpu-actions-group = "dGPU 전환"
 gpu-actions-group-body = "권한된 도우미(pkexec)로 /etc/modprobe.d/blacklist-amdgpu.conf를 기록하고 initramfs를 다시 빌드합니다."
 gpu-applied-off = "다음 부팅 시 dGPU 비활성화 — 재시작 필요."
@@ -473,7 +473,7 @@ gpu-val-notloaded = "로드되지 않음"
 gpu-val-panel-amd = "AMD dGPU"
 gpu-val-panel-intel = "Intel iGPU"
 
-# --- GPU reboot prompt ---
+# GPU reboot prompt
 gpu-reboot-now-title = "변경 적용됨 — 지금 재시작?"
 gpu-reboot-now-body = "dGPU 설정은 재시작 후에만 적용됩니다. 지금 재시작하면 모든 창이 닫힙니다 — 먼저 작업을 저장하세요."
 gpu-reboot-now-btn = "지금 재시작"
@@ -482,12 +482,12 @@ gpu-reboot-failed = "재시작 실패"
 gpu-pending-title = "재시작 대기 중"
 gpu-pending-caption = "저장된 dGPU 설정이 현재 상태와 다릅니다 — 재시작해야 적용됩니다."
 
-# --- GPU off-button visibility ---
+# GPU off-button visibility
 gpu-off-hidden-title = "여기서 비활성화 불필요"
 gpu-off-hidden-caption = "디스플레이는 Intel GPU에 있음 — 활성화된 유휴 dGPU는 D3hot에 주차됩니다. 비활성화할 이유가 없습니다."
 gpu-off-hidden-body = "비활성화 시 런타임 전원 관리 없이 D0에 머물러 측정상 더 뜨거워집니다. 디스플레이를 AMD 카드가 구동하거나 카드에 문제가 있을 때만 버튼이 표시됩니다."
 
-# ---------- M14: setup assistant ----------
+# setup assistant
 nav-setup = "설정"
 setup-sub = "T2 Linux 스택(커널, 드라이버, 데몬)의 설치 및 완전 여부를 확인하고, 없는 항목을 설치합니다."
 setup-group = "T2 Linux 구성 요소"

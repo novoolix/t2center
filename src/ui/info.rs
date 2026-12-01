@@ -30,7 +30,7 @@ pub fn info_button(text_key: &str, warning: bool) -> gtk::Button {
     info_button_ex(text_key, warning).0
 }
 
-/// Like `info_button` but also returns the popover (for tests/advanced wiring).
+/// Like `info_button` but also returns the popover.
 pub fn info_button_ex(text_key: &str, warning: bool) -> (gtk::Button, gtk::Popover) {
     let btn = gtk::Button::builder()
         .icon_name("dialog-information-symbolic")
@@ -45,11 +45,11 @@ pub fn info_button_ex(text_key: &str, warning: bool) -> (gtk::Button, gtk::Popov
         });
     }
     {
-        // GtkPopover is parented to the button, so it IS a child widget in
-        // the tree. Page rebuilds (rebuild_ui after Apply) finalize the old
-        // button first and GTK warns: "Finalizing GtkButton ... still has
-        // children left: GtkPopover". Unparent on destroy (runs before
-        // finalize) so the teardown is clean.
+// GtkPopover is parented to the button, so it IS a child widget in
+// the tree. Page rebuilds (rebuild_ui after Apply) finalize the old
+// button first and GTK warns: "Finalizing GtkButton... still has
+// children left: GtkPopover". Unparent on destroy runs before
+// finalize so the teardown is clean.
         let pop3 = pop.clone();
         btn.connect_destroy(move |_| {
             pop3.unparent();

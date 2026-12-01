@@ -1,4 +1,4 @@
-//! App-side diagnostic log (user wish 2026-11-28): capture the app's own
+//! App-side diagnostic log: capture the app's own
 //! errors/warnings so users can file them together with their hardware
 //! details — helping support other T2 configurations. Level is a user
 //! setting ("off" | "errors" | "verbose"); default "errors". The log lives at
@@ -57,7 +57,7 @@ pub fn log(kind: &str, msg: &str) {
     if let Some(dir) = path.parent() {
         let _ = std::fs::create_dir_all(dir);
     }
-    // crude rotation: restart the file when it grew past ~256 KB
+// crude rotation: restart the file when it grew past ~256 KB
     if path.metadata().map(|m| m.len() > 256 * 1024).unwrap_or(false) {
         let _ = std::fs::rename(&path, path.with_file_name("app.log.old"));
     }
@@ -114,7 +114,7 @@ thread_local! {
     static _INIT: RefCell<bool> = const { RefCell::new(false) };
 }
 
-/// Route GTK/GLib warnings+errors into our log (once). GTK messages go to
+/// Route GTK/GLib warnings+errors into log (once). GTK messages go to
 /// stderr otherwise; we hook the GLib log handler so they also land in app.log.
 pub fn install_gtk_capture() {
     _INIT.with(|i| {
@@ -127,10 +127,10 @@ pub fn install_gtk_capture() {
                 level,
                 glib::LogLevel::Message | glib::LogLevel::Warning | glib::LogLevel::Critical | glib::LogLevel::Error
             );
-            // Semantics of "off": NO app.log entries at all; GLib's own stderr
-            // output stays untouched (as if this app were not instrumented).
-            // GLib's default writer does not abort on criticals (only g_error
-            // itself is fatal, writer or not), so passing through is safe.
+// Semantics of "off": NO app.log entries at all; GLib's own stderr
+// output stays untouched (as if this app were not instrumented).
+// GLib's default writer does not abort on criticals only g_error
+// itself is fatal, writer or not, so passing through is safe.
             if !captured || LEVEL.load(Ordering::Relaxed) == LEVEL_OFF {
                 return glib::LogWriterOutput::Unhandled;
             }
@@ -150,7 +150,7 @@ pub fn install_gtk_capture() {
                 _ => "gtk-message",
             };
             log(kind, &msg);
-            // mirror to stderr so console runs stay loud
+// mirror to stderr so console runs stay loud
             eprintln!("[{kind}] {msg}");
             glib::LogWriterOutput::Handled
         });

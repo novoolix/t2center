@@ -1,6 +1,6 @@
-//! M14: Setup assistant. Detects missing T2 Linux components (repo feed,
-//! t2 kernel, fan daemon, TLP, tiny-dfr, Touch ID, audio DSP, APFS) and
-//! installs/activates them through the pkexec helper `t2center-setup-apply.sh`,
+//! Setup assistant. Detects missing T2 Linux components repo feed
+//! t2 kernel, fan daemon, TLP, tiny-dfr, Touch ID, audio DSP, APFS and
+//! installs/activates them through the pkexec helper `t2center-setup-apply.sh`
 //! which only accepts allowlisted package/service names. A confirm dialog
 //! gates every privileged action (same risk pattern as fan/power pages).
 use crate::app::AppState;
@@ -13,16 +13,16 @@ use std::rc::Rc;
 /// One detectable component of the T2 Linux stack.
 #[derive(Clone, Copy)]
 pub struct Component {
-    /// apt package that must be installed (None = the repo feed itself).
+/// apt package that must be installed (None = the repo feed itself).
     pub pkg: Option<&'static str>,
-    /// systemd unit that must be enabled (None = nothing to enable).
+/// systemd unit that must be enabled (None = nothing to enable).
     pub svc: Option<&'static str>,
-    /// true = the unit may legitimately be 'static' (device-activated: tiny-dfr).
+/// true = the unit may legitimately be 'static' (device-activated: tiny-dfr).
     pub svc_static_ok: bool,
-    /// i18n key for the row title.
+/// i18n key for the row title.
     pub title_key: &'static str,
-    /// user-level fix that is neither an apt package nor a systemd unit
-    /// (e.g. "mmap" = WirePlumber disable-mmap rule for the t2bce driver).
+/// user-level fix that is neither an apt package nor a systemd unit
+/// e.g. "mmap" = WirePlumber disable-mmap rule for the t2bce driver.
     pub fix: Option<&'static str>,
 }
 
@@ -40,8 +40,8 @@ pub fn components() -> Vec<Component> {
     ]
 }
 
-/// WirePlumber rule that fixes the t2bce_audio driver's MMAP silence bug:
-/// the staging T2 audio driver returns zeroes under MMAP_INTERLEAVED access,
+/// WirePlumber rule that fixes the t2bce_audio driver's MMAP silence bug
+/// the staging T2 audio driver returns zeroes under MMAP_INTERLEAVED access
 /// so PipeWire routes all playback into silence while ALSA reports RUNNING.
 /// RW_INTERLEAVED (what aplay uses) works; disable-mmap forces it.
 pub const MMAP_FIX_LUA: &str = r#"-- T2 Center: the t2bce_audio driver returns silence under MMAP access;
@@ -101,8 +101,8 @@ pub fn apply_mmap_fix() -> Result<(), String> {
     };
     std::fs::create_dir_all(&dir).map_err(|e| e.to_string())?;
     std::fs::write(dir.join("51-t2center-alsa.lua"), MMAP_FIX_LUA).map_err(|e| e.to_string())?;
-    // WirePlumber owns the ALSA nodes; a restart recreates them with
-    // RW_INTERLEAVED. PipeWire itself keeps running, streams relink.
+// WirePlumber owns the ALSA nodes; a restart recreates them with
+// RW_INTERLEAVED. PipeWire itself keeps running, streams relink.
     let r = std::process::Command::new("systemctl")
         .args(["--user", "restart", "wireplumber"])
         .output();
@@ -122,7 +122,7 @@ fn cmd_ok(prog: &str, args: &[&str]) -> bool {
 }
 
 fn pkg_installed(name: &str) -> bool {
-    // 'KERNEL' matches either flavour of the t2 kernel package.
+// 'KERNEL' matches either flavour of the t2 kernel package.
     if name == "KERNEL" {
         return cmd_ok("dpkg-query", &["-W", "-f={Version}", "linux-t2"])
             || cmd_ok("dpkg-query", &["-W", "-f={Version}", "linux-t2-lts"]);
@@ -130,7 +130,7 @@ fn pkg_installed(name: &str) -> bool {
     cmd_ok("dpkg-query", &["-W", "-f={Version}", name])
 }
 
-/// Repo feed file present (created by add-repo or the t2linux install docs).
+/// Repo feed file present.
 fn repo_present() -> bool {
     std::path::Path::new("/etc/apt/sources.list.d/t2.list").exists()
 }
@@ -209,8 +209,8 @@ fn check(c: &Component) -> Verdict {
     }
 }
 
-/// True when at least one setup component is not fully OK (drives the
-/// sidebar "Einrichtung" status colour). Runs ~10 subprocesses: call off
+/// True when at least one setup component is not fully OK drives the
+/// sidebar "Einrichtung" status colour. Runs ~10 subprocesses: call off
 /// the UI thread.
 pub fn any_missing() -> bool {
     components().iter().any(|c| !matches!(check(c), Verdict::Ok))
@@ -218,7 +218,7 @@ pub fn any_missing() -> bool {
 
 fn concrete_pkg(c: &Component) -> Option<&'static str> {
     match c.pkg {
-        // Prefer whichever t2 kernel flavour is present; plain linux-t2 otherwise.
+// Prefer whichever t2 kernel flavour is present; plain linux-t2 otherwise.
         Some("KERNEL") => {
             if pkg_installed("linux-t2-lts") {
                 Some("linux-t2-lts")
@@ -308,7 +308,7 @@ pub fn build(state: &Rc<AppState>) -> gtk::Widget {
         pill.set_label(&tr(key));
     }
 
-    // (re)read live state into pills + buttons + summary.
+// reread live state into pills + buttons + summary.
     let refresh: Rc<dyn Fn()> = {
         let comps = comps.clone();
         let rows = rows.clone();
@@ -347,7 +347,7 @@ pub fn build(state: &Rc<AppState>) -> gtk::Widget {
         })
     };
 
-    // Per-row: confirm dialog -> helper -> refresh.
+// Per-row: confirm dialog -> helper -> refresh.
     for (i, c) in comps.iter().enumerate() {
         let btn = rows[i].btn.clone();
         let st = state.clone();
@@ -361,7 +361,7 @@ pub fn build(state: &Rc<AppState>) -> gtk::Widget {
         };
         btn.connect_clicked(move |_| {
             if comp.fix.is_some() {
-                // User-level fix: no pkexec, no root — apply directly.
+// User-level fix: no pkexec, no root — apply directly.
                 apply_component(&st, &comp);
                 crate::app::spawn_setup_check_retry(st.clone());
                 rf();
@@ -378,7 +378,7 @@ pub fn build(state: &Rc<AppState>) -> gtk::Widget {
         });
     }
 
-    // Fix everything that is missing/inactive, in list order.
+// Fix everything that is missing/inactive, in list order.
     {
         let comps2 = comps.clone();
         let st = state.clone();
@@ -404,7 +404,7 @@ pub fn build(state: &Rc<AppState>) -> gtk::Widget {
                     for c in &pending {
                         apply_component(&st2, c);
                     }
-                    // exactly ONE re-check after the whole batch
+// exactly ONE re-check after the whole batch
                     crate::app::spawn_setup_check_retry(st2.clone());
                 },
             );
@@ -417,8 +417,8 @@ pub fn build(state: &Rc<AppState>) -> gtk::Widget {
 
     refresh();
 
-    // Quiet background refresh (catches apt/systemd changes made elsewhere);
-    // stops when the page widget is destroyed.
+// Quiet background refresh (catches apt/systemd changes made elsewhere)
+// stops when the page widget is destroyed.
     let alive = Rc::new(std::cell::Cell::new(true));
     {
         let alive2 = alive.clone();
@@ -438,13 +438,13 @@ pub fn build(state: &Rc<AppState>) -> gtk::Widget {
     outer.upcast()
 }
 
-/// Install (if missing) then enable (if inactive) one component. Privileged:
+/// Install (if missing) then enable (if inactive) one component. Privileged
 /// every call goes through the pkexec allowlist helper behind a confirm.
 fn apply_component(st: &Rc<AppState>, c: &Component) -> bool {
     let done = run_apply_component(st, c);
-    // re-check spawn moved to the CALLERS — Fix-all used
-    // launch one ~10-probe storm per component right after the heavy
-    // installs, all guaranteed to return the same result.
+// the re-check spawn moved to the CALLERS — Fix-all used to
+// launch one ~10-probe storm per component right after the heavy
+// installs, all guaranteed to return the same result.
     done
 }
 
@@ -524,8 +524,8 @@ fn show_confirm(
 mod tests {
     use super::*;
 
-    /// Every package/service this page may touch must appear in the helper's
-    /// allowlists — otherwise the helper would refuse at runtime.
+/// Every package/service this page may touch must appear in the helper's
+/// allowlists — otherwise the helper would refuse at runtime.
     #[test]
     fn names_match_helper_allowlists() {
         let helper = std::fs::read_to_string("helpers/t2center-setup-apply.sh").expect("helper");
@@ -554,7 +554,7 @@ mod tests {
 
     #[test]
     fn mmap_fix_rule_uses_wp04_syntax() {
-        // wp 0.4 crashes on the 0.5 'applies_to' shape; keep 0.4 'matches'.
+// wp 0.4 crashes on the 0.5 'applies_to' shape; keep 0.4 'matches'.
         assert!(MMAP_FIX_LUA.contains("api.alsa.disable-mmap"));
         assert!(MMAP_FIX_LUA.contains("alsa_monitor.rules"));
         assert!(!MMAP_FIX_LUA.contains("applies_to"));

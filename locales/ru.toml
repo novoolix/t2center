@@ -70,7 +70,7 @@ dash-gpu-off = "отключена"
 dash-gpu-on = "активна"
 dash-gpu-sleep = "приостановлена"
 
-# M6 audio DSP
+# audio DSP
 ad-default-sink = "Активный выход"
 ad-default-sink-body = "На какой выход система сейчас подаёт звук."
 ad-conf-state = "Файл конфигурации DSP"
@@ -437,7 +437,7 @@ tp-title = "Тачпад"
 tp-toggles-group = "Жесты и касания"
 tp-toggles-group-body = "Клик касанием, направление прокрутки и защита при наборе текста."
 
-# --- GPU module (M9) ---
+# GPU module
 gpu-actions-group = "Переключить dGPU"
 gpu-actions-group-body = "Записывает /etc/modprobe.d/blacklist-amdgpu.conf и пересобирает initramfs через привилегированный помощник (pkexec)."
 gpu-applied-off = "dGPU отключена на след. загрузку — нужна перезагрузка."
@@ -473,7 +473,7 @@ gpu-val-notloaded = "не загружен"
 gpu-val-panel-amd = "dGPU AMD"
 gpu-val-panel-intel = "iGPU Intel"
 
-# --- GPU reboot prompt ---
+# GPU reboot prompt
 gpu-reboot-now-title = "Изменение применено — перезагрузить?"
 gpu-reboot-now-body = "Параметр dGPU действует только после перезагрузки. Перезагрузка закроет все окна — сначала сохраните работу."
 gpu-reboot-now-btn = "Перезагрузить сейчас"
@@ -482,12 +482,12 @@ gpu-reboot-failed = "Ошибка перезагрузки"
 gpu-pending-title = "Ожидает перезагрузки"
 gpu-pending-caption = "Сохранённый параметр dGPU отличается от текущего состояния — только перезагрузка применит его."
 
-# --- GPU off-button visibility ---
+# GPU off-button visibility
 gpu-off-hidden-title = "Отключение здесь не нужно"
 gpu-off-hidden-caption = "Экран на Intel-GPU — включённая бездействующая dGPU паркуется в D3hot. Причина отключать отсутствует."
 gpu-off-hidden-body = "Отключение оставило бы карту в D0 без динамического управления — измеримо горячее. Кнопка появляется, только когда экран ведёт AMD-карта или при сбоях."
 
-# ---------- M14: setup assistant ----------
+# setup assistant
 nav-setup = "Настройка"
 setup-sub = "Проверяет, установлен ли и полон ли стек T2 Linux (ядро, драйверы, демоны) — устанавливает недостающее."
 setup-group = "Компоненты T2 Linux"
