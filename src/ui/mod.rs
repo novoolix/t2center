@@ -15,4 +15,4 @@ pub mod lighting;
 pub mod touchpad;
 
 
-/* page_head removed (mod.rs:22): zero callers since the header moved into the dynamic content header in app.rs. The t2-head-icon CSS class stays — app.rs:142 still uses it. */
+/* page_head removed: zero callers since the header moved into the dynamic content header in app.rs. The t2-head-icon CSS class stays — app.rs still uses it. */

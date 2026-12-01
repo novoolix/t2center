@@ -195,7 +195,7 @@ pub fn gather() -> Vec<(&'static str, String, &'static str)> {
 // Format per line: start end flags -> size = end - start + 1.
 // While the dGPU is muxed off its BARs read as 0, so only show a real size.
 // dynamic BDF: scan class 0x030000 display controllers for the AMD vendor
-// chip, mirroring the lspci name match (4: no hardcoded slot)
+// chip, mirroring the lspci name match (no hardcoded slot)
     let amd_bdf = std::path::Path::new("/sys/bus/pci/devices")
         .read_dir()
         .ok()
