@@ -19,24 +19,35 @@ unit_active() {
   # A unit whose main process is gone by design (oneshot +
   # RemainAfterExit) has no PID to hold: for it the 2s apart active
   # pair IS the strongest available signal, so confirm without PID.
-  # The window is a deadline in bash's SECONDS (monotonic since
-  # shell start), never date: an NTP/suspend step of the wall clock
-  # must not stretch or collapse the bound. The 2s confirm costs
-  # every success path two seconds; verification is the point.
+  # The window is a deadline in /proc/uptime integer seconds: CLOCK_BOOTTIME,
+  # so it is immune to NTP steps AND counts suspend time, unlike date or bash
+  # SECONDS (both wall-clock derived). It is also plain POSIX - SECONDS is a
+  # bash-ism and this helper may run under dash, where an unset SECONDS under
+  # set -u aborts the verb outright. The 2s confirm costs every success path
+  # two seconds; verification is the point.
   local _end _p1
-  _end=$(( SECONDS + 15 ))
-  while [ "$SECONDS" -lt "$_end" ]; do
+  _end=$(( $(cut -d. -f1 /proc/uptime) + 15 ))
+  while [ "$(cut -d. -f1 /proc/uptime)" -lt "$_end" ]; do
     if systemctl is-active --quiet "$1"; then
-      # `|| _p1=`: under set -e (fan) a transient D-Bus failure of
-      # show must fall through to the confirm path, not abort the verb.
-      _p1=$(systemctl show "$1" -p ExecMainPID --value) || _p1=
-      sleep 2
-      if [ -n "$_p1" ] && [ "$_p1" != 0 ]; then
+      # `|| _p1=FAIL`: under set -e (fan) a transient D-Bus failure of
+      # show must not abort the verb, but it must NOT be mistaken for a
+      # main-PID-less unit either - a failed query retries, only a
+      # SUCCESSFUL query that reports no main PID (oneshot +
+      # RemainAfterExit by design) takes the weaker active-pair path.
+      _p1=$(systemctl show "$1" -p ExecMainPID --value) || _p1=FAIL
+      if [ "$_p1" = FAIL ]; then
+        sleep 0.5
+      elif [ -n "$_p1" ] && [ "$_p1" != 0 ]; then
+        sleep 2
         if systemctl is-active --quiet "$1" && [ "$(systemctl show "$1" -p ExecMainPID --value)" = "$_p1" ]; then
           return 0
         fi
-      elif systemctl is-active --quiet "$1"; then
-        return 0
+      else
+        # no main PID by design: the strongest signal left is active,
+        # 2s apart. A restart of such a unit is invisible to any PID
+        # check anyway.
+        sleep 2
+        systemctl is-active --quiet "$1" && return 0
       fi
     else
       sleep 0.5
