@@ -125,7 +125,7 @@ with os.fdopen(os.open(dst, os.O_WRONLY | os.O_TRUNC | os.O_NOFOLLOW), 'wb') as 
         rm -f "$RTMP"
         echo "error: restore rename failed — config stays as written" >&2
       fi
-      systemctl restart t2fanrd.service
+      systemctl restart t2fanrd.service || true
       RT_OK=1
       systemctl is-active --quiet t2fanrd.service || RT_OK=0
 # $CONF.t2center-bak is FIRST-TOUCH never
@@ -142,7 +142,11 @@ with os.fdopen(os.open(dst, os.O_WRONLY | os.O_TRUNC | os.O_NOFOLLOW), 'wb') as 
       elif [ "$RTMP_OK" = 1 ]; then
         echo "error: pristine (first-touch) backup restored BUT t2fanrd still not active — fan control is at kernel defaults, investigate" >&2
       else
-        echo "error: t2fanrd restart failed AND restore incomplete — config left as written, investigate" >&2
+        if [ "$RT_OK" = 1 ]; then
+          echo "error: restore incomplete — config left as written, t2fanrd active again with that unverified profile, investigate" >&2
+        else
+          echo "error: t2fanrd restart failed AND restore incomplete — config left as written, investigate" >&2
+        fi
       fi
     elif [ ! -f "$CONF.t2center-bak" ]; then
 # first-ever apply has no backup — then the honest

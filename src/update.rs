@@ -239,6 +239,44 @@ mod tests {
     }
 
     #[test]
+    fn ident_cmp_is_a_total_order() {
+// The compare mixes shape-specific arms, so the property that
+// actually matters is TOTALITY: antisymmetry + transitivity over
+// every pair, independent of argument order. A shape-dependent
+// compare silently makes sort_by input-order dependent, i.e. the
+// "newest release" answer would depend on the fetch order.
+        let names = [
+            "rc", "rc1", "rc2", "rc9", "rc10", "a1b", "a2b", "b", "1", "42",
+            "alpha", "beta2", "x", "0", "rc0", "beta10",
+        ];
+        use std::cmp::Ordering::*;
+        for x in names {
+            for y in names {
+                let (cx, cy) = (classify(x), classify(y));
+                let f = ident_cmp(&cx, &cy);
+                let r = ident_cmp(&cy, &cx);
+                assert_eq!(f.reverse(), r, "antisymmetry {x} vs {y}");
+                assert_eq!(f == Equal, x == y, "equality {x} vs {y}");
+                for z in names {
+                    let g = ident_cmp(&classify(y), &classify(z));
+                    if f == g {
+                        assert_eq!(ident_cmp(&cx, &classify(z)), f, "transitivity {x},{y},{z}");
+                    }
+                }
+            }
+        }
+// the concrete mixing case the old compare cycled on: rc10>rc2,
+// rc2>rc1b (lexical), yet rc10<rc1b — three pairwise answers, no
+// chain. Under the single sort key the same inputs form ONE chain:
+// rc2 < rc10 < rc1b, matching the loop-proved total order.
+        assert_eq!(ident_cmp(&classify("rc2"), &classify("rc10")), Less);
+        assert_eq!(ident_cmp(&classify("rc10"), &classify("rc1b")), Less);
+        assert_eq!(ident_cmp(&classify("rc2"), &classify("rc1b")), Less);
+// bare alpha ranks below its own numbered tags
+        assert_eq!(ident_cmp(&classify("rc"), &classify("rc0")), Less);
+    }
+
+    #[test]
     fn sanitize_collapses_dot_runs() {
         assert_eq!(sanitize_pre("a..b"), "a.b");
 // NOTE: sanitize_pre only ever sees the tag AFTER the first '-'
