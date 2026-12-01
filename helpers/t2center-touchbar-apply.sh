@@ -22,14 +22,8 @@ dirs_root_owned() {
     # every symlink BEFORE the existence skip.
     if [ -L "$d" ]; then echo "reject: $d is a symlink — remove it before applying" >&2; return 1; fi
     [ -e "$d" ] || continue
-    # stat -c %u FOLLOWS a symlink reports
-    # target owner) and find -perm lstat's the link itself — a symlinked
-    # config dir can pass both checks while every downstream O_NOFOLLOW /
-    # install / mktemp assumption is void behind the link. Refuse outright.
-    if [ -L "$d" ]; then
-      echo "reject: $d is a symlink — remove it before applying" >&2
-      return 1
-    fi
+    # old duplicate -L block lived here
+    # unreachable behind the gate above; removed as dead code.
     u=$(stat -c '%u' "$d" 2>/dev/null)
     if [ "$u" != "0" ]; then
       echo "reject: $d is not root-owned (uid=$u) — fix ownership (chown root:root $d) before applying" >&2
@@ -62,10 +56,24 @@ case "${1:-}" in
     if [ -L "$CONF" ]; then
       echo "conf=symlink_rejected"
     elif [ -f "$CONF" ]; then
-      echo "conf=found"
-      grep -E '^(MediaLayerDefault|DoublePressSwitchLayers)' "$CONF" || true
-      awk '/^PrimaryLayerKeys/,/^\]/' "$CONF" | grep -c '{' | sed 's/^/primary_buttons=/'
-      awk '/^MediaLayerKeys/,/^\]/' "$CONF" | grep -c '{' | sed 's/^/media_buttons=/'
+      # grep/awk each re-open $CONF after the -L gate — TOCTOU
+      # window x3. Read exactly once via O_NOFOLLOW, parse the bytes.
+      if CONF_DATA=$(python3 -I -c "
+import os,stat,sys
+try:
+    fd=os.open('$CONF',os.O_RDONLY|os.O_NOFOLLOW)
+    if not stat.S_ISREG(os.fstat(fd).st_mode): sys.exit(4)
+    with os.fdopen(fd,'rb') as f: sys.stdout.buffer.write(f.read(262145))
+except OSError as e:
+    sys.exit(4 if e.errno==40 else 0)
+"); then
+        echo "conf=found"
+        printf '%s\n' "$CONF_DATA" | grep -E '^(MediaLayerDefault|DoublePressSwitchLayers)' || true
+        printf '%s\n' "$CONF_DATA" | awk '/^PrimaryLayerKeys/,/^\]/' | grep -c '{' | sed 's/^/primary_buttons=/'
+        printf '%s\n' "$CONF_DATA" | awk '/^MediaLayerKeys/,/^\]/' | grep -c '{' | sed 's/^/media_buttons=/'
+      else
+        echo "conf=symlink_rejected"
+      fi
     else
       echo "conf=missing"
     fi

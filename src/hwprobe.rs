@@ -317,8 +317,16 @@ fn detect() -> Hw {
         (Feature::AlsSensor, als_present()),
         (Feature::Dgpu, dgpu_present()),
         (Feature::Fans, fan_count() > 0),
-        (Feature::TouchId, touchid_model(&product)
-            || usb.contains(&"8104".to_string())),
+        // 8104 is a generic T2/SEP USB device
+        // an unconditional OR let a T2 Mac mini exposing it regain a
+        // phantom Touch ID, exactly the bug touchid_model fixed. Known
+        // model strings settle on the model fact; only unknown/empty
+        // DMI strings keep the USB corroboration for the autostart race.
+        (Feature::TouchId, if product.is_empty() {
+            usb.contains(&"8104".to_string())
+        } else {
+            touchid_model(&product)
+        }),
         (Feature::BridgeAudio, bridge_audio_present()),
         // same model gate — every MacBook (Pro/Air) has a trackpad
         // runtime USB/LED state must not decide feature presence permanently.

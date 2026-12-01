@@ -18,14 +18,8 @@ dirs_root_owned() {
     # every symlink BEFORE the existence skip.
     if [ -L "$d" ]; then echo "reject: $d is a symlink — remove it before applying" >&2; return 1; fi
     [ -e "$d" ] || continue
-    # stat -c %u FOLLOWS a symlink reports
-    # target owner) and find -perm lstat's the link itself — a symlinked
-    # config dir can pass both checks while every downstream O_NOFOLLOW /
-    # install / mktemp assumption is void behind the link. Refuse outright.
-    if [ -L "$d" ]; then
-      echo "reject: $d is a symlink — remove it before applying" >&2
-      return 1
-    fi
+    # old duplicate -L block lived here
+    # unreachable behind the gate above; removed as dead code.
     u=$(stat -c '%u' "$d" 2>/dev/null)
     [ "$u" = "0" ] || { echo "reject: $d not root-owned (uid=$u)" >&2; return 1; }
     if find "$d" -maxdepth 0 -perm /g+w,o+w 2>/dev/null | grep -Fxq "$d"; then
@@ -56,7 +50,7 @@ case "$PRESET" in
     echo "tlp=$(systemctl is-active --quiet tlp && echo active || echo inactive)"
     # grep follows a planted symlink at $TLP_CONF — refuse
     # the leak instead (sysfs reads above are kernel-owned and stay).
-    if [ -L "$TLP_CONF" ]; then echo "tlp_conf_symlink=1" >&2
+    if [ -L "$TLP_CONF" ]; then echo "tlp_conf_symlink=1" # stdout marker, not stderr (status is parsed from stdout)
     else grep -E '^(CPU_BOOST|CPU_SCALING_GOVERNOR|CPU_ENERGY_PERF_POLICY)_' "$TLP_CONF" 2>/dev/null || true; fi
     exit 0
     ;;

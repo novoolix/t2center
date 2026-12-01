@@ -4,6 +4,32 @@
 //! scripted in the screenshot . The pkexec route stays the default.
 use std::process::Command;
 
+/// pkexec-executed helper chain must satisfy
+/// invariant this codebase enforces for every /etc target: root-owned and NOT
+/// group/world-writable, and no component may be a symlink (lstat semantics).
+/// A writable helpers dir or a planted link there is direct root code exec.
+fn file_trusted(path: &std::path::Path) -> bool {
+    match std::fs::symlink_metadata(path) {
+        Ok(md) => {
+            use std::os::unix::fs::MetadataExt;
+            md.uid() == 0 && md.mode() & 0o022 == 0 && !md.file_type().is_symlink()
+        }
+        Err(_) => false,
+    }
+}
+/// Every ancestor of `dir` (down from "/" as far as it exists) via file_trusted.
+fn chain_trusted(dir: &std::path::Path) -> bool {
+    let mut cur = dir.to_path_buf();
+    loop {
+        if !file_trusted(&cur) {
+            return false;
+        }
+        if !cur.pop() {
+            return true; // reached root itself, all components passed
+        }
+    }
+}
+
 /// Where helpers live (installed location; dev fallback to the repo copy).
 pub fn helper_path(name: &str) -> Option<String> {
     const INSTALLED: &str = "/usr/local/lib/t2center/helpers";
@@ -32,7 +58,15 @@ pub fn helper_path(name: &str) -> Option<String> {
     }
     let p = std::path::Path::new(INSTALLED).join(name);
     if p.exists() {
-        return Some(p.to_string_lossy().into_owned());
+        // every /etc target enforces "root-owned
+        // not group/world-writable" — but the pkexec-executed helper itself
+        // was only p.exists(). A writable helpers dir or a planted symlink
+        // there = instant root code execution. Apply the same invariant to
+        // the component chain and the file (lstat: never follow the link).
+        if chain_trusted(std::path::Path::new(INSTALLED)) && file_trusted(&p) {
+            return Some(p.to_string_lossy().into_owned());
+        }
+        eprintln!("t2center: refusing untrusted helper at {} (chain or file not root-owned / writable by group or other)", p.display());
     }
     // CWD fallback used to be LIVE in installed production
     // (exe-relative paths never resolve for /usr/local/bin) — a missing

@@ -68,6 +68,10 @@ case "$CMD" in
     # writable /etc/apt/trusted.gpg.d OR a planted symlink at the exact
     # destination = attacker-supplied key signs future apt packages.
     for d in /etc/apt/trusted.gpg.d /etc/apt/sources.list.d; do
+      # stat -c %u FOLLOWS a directory symlink
+      # per-target check only sees the final file — a symlinked trust dir
+      # would carry the install -m 644 write through the link.
+      if [ -L "$d" ]; then rm -f "$DRTMP"; echo "reject: $d is a symlink — remove it before adding the repo" >&2; exit 4; fi
       u=$(stat -c '%u' "$d" 2>/dev/null)
       [ "$u" = "0" ] || { rm -f "$DRTMP"; echo "reject: $d not root-owned (uid=$u)" >&2; exit 3; }
       if find "$d" -maxdepth 0 -perm /g+w,o+w 2>/dev/null | grep -Fxq "$d"; then
