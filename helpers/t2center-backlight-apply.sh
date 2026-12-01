@@ -62,7 +62,26 @@ dirs_root_owned() {
 # actually open /var/lib/t2center/tinydfr.lock (stop). Read verbs stay
 # available on machines with legacy perms there; a repair hint is printed.
 dir_lock_ok() {
-  local d=/var/lib/t2center u m
+  # leaf alone was not enough — a writable/symlinked
+  # /var or /var/lib re-opens the same plant path one level up. Walk the
+  # chain like dirs_root_owned does (the leaf [ -e ] skip stays: creating
+  # /var/lib/t2center is the verb's own business).
+  local d u m
+  for d in /var /var/lib; do
+    if [ -L "$d" ]; then echo "reject: $d is a symlink — remove it before applying" >&2; return 1; fi
+    [ -e "$d" ] || continue
+    u=$(stat -c '%u' "$d" 2>/dev/null)
+    if [ "$u" != "0" ]; then
+      echo "reject: $d is not root-owned (uid=$u) — fix ownership (chown root:root $d) before applying" >&2
+      return 1
+    fi
+    if find "$d" -maxdepth 0 -perm /g+w,o+w 2>/dev/null | grep -Fxq "$d"; then
+      m=$(stat -c '%a' "$d" 2>/dev/null)
+      echo "reject: $d mode $m is group/world-writable — chmod go-w $d before applying" >&2
+      return 1
+    fi
+  done
+  d=/var/lib/t2center
   if [ -L "$d" ]; then echo "reject: $d is a symlink — remove it before applying" >&2; return 1; fi
   [ -e "$d" ] || return 0
   u=$(stat -c '%u' "$d" 2>/dev/null)

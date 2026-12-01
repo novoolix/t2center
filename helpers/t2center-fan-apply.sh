@@ -167,7 +167,11 @@ try:
     sys.stdout.buffer.write(d)
 except OSError as e:
     if e.errno==40: print('[symlink %s — fix before reading]' % sys.argv[1],file=sys.stderr); sys.exit(4)
-    print('[missing %s]' % sys.argv[1])
+    # of read: EACCES/other errno
+    # claimed '[missing]' — an unreadable profile reads as absent in the
+    # status output. Absent stays on stdout, unreadable on stderr.
+    if e.errno==2: print('[missing %s]' % sys.argv[1])
+    else: print('[unreadable %s (errno %d) — fix perms before reading]' % (sys.argv[1], e.errno), file=sys.stderr); sys.exit(6)
 " "$CONF" || exit $?
     echo "t2fanrd=$(systemctl is-active --quiet t2fanrd && echo active || echo inactive)"
     exit 0

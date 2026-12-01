@@ -104,20 +104,66 @@ command -v python3 >/dev/null 2>&1 || echo "warning: python3 is NOT installed â€
 # regulating nothing. Guard the START on the same schema gate the apply verbs
 # use; a broken profile now reports like the absent-profile case.
 profile_json_ok() {
+  # a plain open() followed symlinks (every other root-side read uses
+  # O_NOFOLLOW), and the gate was far looser than the daemon schema: a
+  # dict-shaped file with only "enabled" passed here, install.sh started
+  # the daemon, and the daemon rejected the profile into its boot
+  # wait-loop = a running service regulating nothing. Mirror the
+  # config_schema_ok int ceilings (dim_after<=3600 etc) so anything this
+  # gate blesses, the daemon actually accepts.
   python3 - /etc/t2center/backlight.json <<'PYEOF' 2>/dev/null
-import json, sys
+import json, os, stat as _st, sys
 try:
-    with open(sys.argv[1], "rb") as f:
+    _pd = os.lstat(os.path.dirname(sys.argv[1]))
+    if _st.S_ISLNK(_pd.st_mode) or _pd.st_uid != 0 or (_pd.st_mode & 0o022):
+        sys.exit(1)
+    fd = os.open(sys.argv[1], os.O_RDONLY | os.O_NOFOLLOW)
+    if not _st.S_ISREG(os.fstat(fd).st_mode):
+        sys.exit(1)
+    with os.fdopen(fd, "rb") as f:
         if f.seek(0, 2) > 262144:
             raise ValueError("too large")
         f.seek(0)
         d = json.load(f)
 except Exception:
     sys.exit(1)
-sys.exit(0 if isinstance(d, dict) and any(
-    isinstance(d.get(k), dict) and (
-        "enabled" in d[k] or "als" in d[k] or "kbd_max" in d[k] or "tb_max" in d[k])
-    for k in ("ac", "battery")) else 1)
+if not isinstance(d, dict):
+    sys.exit(1)
+# second half: the gate must accept EXACTLY the set
+# daemon's raw_profile_complete accepts (via migrate_legacy_profile),
+# which is what config_schema_ok in the helper already mirrors. One side
+# only, or missing dim_after/kbd_max/tb_max, = daemon wait-loop -> reject.
+for side in ("ac", "battery"):
+    p = d.get(side)
+    if not isinstance(p, dict):
+        sys.exit(1)
+    for k in ("dim_after", "kbd_max", "tb_max"):
+        v = p.get(k)
+        if isinstance(v, bool) or not isinstance(v, int) or v < 0:
+            sys.exit(1)
+    # same one-shot healing as config_schema_ok / migrate_legacy_profile:
+    # pre-0.7.4 files lack the bools; a PRESENT non-bool is a defect.
+    for k, heal in (("link_kbd", True), ("als", False)):
+        if k not in p and all(isinstance(p.get(x), int) and not isinstance(p.get(x), bool) and p.get(x) >= 0 for x in ("dim_after", "kbd_max", "tb_max")):
+            p[k] = heal
+    for k in ("link_kbd", "als"):
+        if not isinstance(p.get(k), bool):
+            sys.exit(1)
+    for k in ("screen_off_blanks", "als_display"):
+        if k in p and not isinstance(p[k], bool):
+            sys.exit(1)
+    for k in ("dim_after", "kbd_max", "tb_max", "disp_cap", "disp_floor",
+              "night_cap", "night_from", "night_to", "als_dark", "als_mid", "als_full"):
+        v = p.get(k, 0)
+        if isinstance(v, bool) or not isinstance(v, int) or v < 0:
+            sys.exit(1)
+    for k, hi in (("kbd_max", 100), ("tb_max", 255), ("dim_after", 3600),
+                  ("disp_cap", 100), ("disp_floor", 50), ("night_cap", 100),
+                  ("night_from", 23), ("night_to", 23),
+                  ("als_dark", 1000000), ("als_mid", 1000000), ("als_full", 1000000)):
+        if p.get(k, 0) > hi:
+            sys.exit(1)
+sys.exit(0)
 PYEOF
 }
 if [ "$MASKED_WAS" = 1 ]; then

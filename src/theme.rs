@@ -95,7 +95,15 @@ pub fn apply_accent(cfg: &AppConfig) {
         gtk::glib::MainContext::default().is_owner(),
         "apply_accent must run on the GTK main thread"
     );
-    let display = gdk::Display::default().expect("no display");
+    // pub fn must not panic on a headless/early
+    // call — bail like the off-thread guard above (accent just stays).
+    let display = match gdk::Display::default() {
+        Some(d) => d,
+        None => {
+            eprintln!("t2center: apply_accent without a GDK display — skipped");
+            return;
+        }
+    };
     PROVIDER.with(|slot| {
         let mut slot = slot.borrow_mut();
         if let Some(p) = slot.as_ref() {
