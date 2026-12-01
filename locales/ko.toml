@@ -610,5 +610,5 @@ hw-feat-touchid = "Touch ID"
 hw-feat-audio = "T2 브리지 오디오"
 hw-feat-trackpad = "Force Touch 트랙패드"
 
-sp-tested-env = "테스트된 환경"
+sp-tested-env = "검증된 환경"
 lig-config-corrupt = "저장된 프로필 파일을 읽을 수 없습니다(손상됨). 적용하면 아래 값으로 덮어씁니다."

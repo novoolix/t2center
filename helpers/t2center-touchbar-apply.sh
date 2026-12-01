@@ -49,6 +49,42 @@ dirs_root_owned() {
   return 0
 }
 
+# restore $CONF from $CONF.t2center-bak after
+# failed tiny-dfr restart fan pattern): one O_NOFOLLOW python read (no
+# link-following on either end), project cap 262144, private temp + atomic
+# rename. First-touch semantics: the undo reaches the state that predates
+# our writes - same contract as the backup itself.
+tb_rollback() {
+  if [ ! -f "$CONF.t2center-bak" ] || [ -L "$CONF.t2center-bak" ]; then
+    echo "rollback skipped (no usable $CONF.t2center-bak) - new config stays installed" >&2
+    return 1
+  fi
+  RB=$(mktemp "$CONF.t2c.rollback.XXXXXX") || { echo "rollback: temp create failed - new config stays installed" >&2; return 1; }
+  if ! python3 -I -c "
+import os,stat,sys
+src,dst = sys.argv[1], sys.argv[2]
+fd = os.open(src, os.O_RDONLY | os.O_NOFOLLOW)
+if not stat.S_ISREG(os.fstat(fd).st_mode): sys.exit(3)
+data = os.read(fd, 262145)
+if len(data) > 262144: sys.exit(4)
+os.close(fd)
+with os.fdopen(os.open(dst, os.O_WRONLY | os.O_TRUNC | os.O_NOFOLLOW), 'wb') as f:
+    f.write(data)
+" "$CONF.t2center-bak" "$RB"; then
+    rm -f "$RB"
+    echo "rollback refused (backup unreadable/symlinked) - new config stays installed" >&2
+    return 1
+  fi
+  if chmod 644 "$RB" && mv -f "$RB" "$CONF"; then
+    systemctl restart tiny-dfr >/dev/null 2>&1 || true
+    echo "rollback: previous config restored from $CONF.t2center-bak (first-touch)" >&2
+    return 0
+  fi
+  rm -f "$RB"
+  echo "rollback: rename failed - new config stays installed" >&2
+  return 1
+}
+
 case "${1:-}" in
   status)
     echo "service=$(systemctl is-active tiny-dfr 2>/dev/null)"
@@ -276,6 +312,15 @@ TOMCHK
     # (.t2center-daemon-bak), seed our undo from IT — an editor backup made
     # after the daemon wrote AdaptiveBrightness=false into the config would
     # otherwise hand back the daemon-modified state, not the user's layout.
+    # fan/gpu/power refuse a symlink at the backup
+    # name before the first-touch copy class - [ ! -f ] follows
+    # links AND cp writes THROUGH a planted target). touchbar had neither.
+    if [ -L "$CONF.t2center-bak" ]; then
+        echo "REFUSED: $CONF.t2center-bak is a symlink - remove it before applying" >&2; exit 4
+    fi
+    if [ -L "$CONF.t2center-daemon-bak" ]; then
+        echo "REFUSED: $CONF.t2center-daemon-bak is a symlink - remove it before applying" >&2; exit 4
+    fi
     if [ -f "$CONF" ] && [ ! -f "$CONF.t2center-bak" ]; then
         if [ -f "$CONF.t2center-daemon-bak" ]; then
             cp "$CONF.t2center-daemon-bak" "$CONF.t2center-bak"
@@ -286,10 +331,13 @@ TOMCHK
     chmod 644 "$TTMP" && mv -f "$TTMP" "$CONF" || { rm -f "$TTMP"; echo "install failed" >&2; exit 1; }
     # never report success when the restart failed — the config
     # would sit applied but inert
-    systemctl restart tiny-dfr || { echo "config installed, but tiny-dfr restart failed (service=$(systemctl is-active tiny-dfr 2>/dev/null))" >&2; exit 1; }
+    # fan restores its backup on restart
+    # failure; touchbar used to leave the just-installed config in place
+    # over a dead tiny-dfr. Roll back to the first-touch backup.
+    systemctl restart tiny-dfr || { echo "config installed, but tiny-dfr restart failed (service=$(systemctl is-active tiny-dfr 2>/dev/null))" >&2; tb_rollback; exit 1; }
     # exit 0 from a systemd job is NOT proof
     # active readback is the authority (rule, `restart` verb has it).
-    systemctl is-active --quiet tiny-dfr || { echo "error: tiny-dfr not active after restart (service=$(systemctl is-active tiny-dfr 2>/dev/null))" >&2; exit 7; }
+    systemctl is-active --quiet tiny-dfr || { echo "error: tiny-dfr not active after restart (service=$(systemctl is-active tiny-dfr 2>/dev/null))" >&2; tb_rollback; exit 7; }
     echo "APPLIED service=$(systemctl is-active tiny-dfr 2>/dev/null)"
     ;;
   reset)
@@ -312,6 +360,15 @@ TOMCHK
     # layout was installed, the only undo copy held exactly that bad state.
     # Keep the first-touch backup (same rule as the daemon's tb-kernel.bak):
     # undo always reaches a state that predates our writes.
+    # fan/gpu/power refuse a symlink at the backup
+    # name before the first-touch copy class - [ ! -f ] follows
+    # links AND cp writes THROUGH a planted target). touchbar had neither.
+    if [ -L "$CONF.t2center-bak" ]; then
+        echo "REFUSED: $CONF.t2center-bak is a symlink - remove it before applying" >&2; exit 4
+    fi
+    if [ -L "$CONF.t2center-daemon-bak" ]; then
+        echo "REFUSED: $CONF.t2center-daemon-bak is a symlink - remove it before applying" >&2; exit 4
+    fi
     if [ -f "$CONF" ] && [ ! -f "$CONF.t2center-bak" ]; then
         if [ -f "$CONF.t2center-daemon-bak" ]; then
             cp "$CONF.t2center-daemon-bak" "$CONF.t2center-bak"
@@ -449,9 +506,10 @@ FACTCHK
     # — make the 0644 design explicit like `set` does.
     chmod 644 "$CONF.$$.t2center.tmp" && mv -f "$CONF.$$.t2center.tmp" "$CONF" || { rm -f "$CONF.$$.t2center.tmp"; echo "reject: factory install failed" >&2; exit 1; }
     # reset was the last success-lying path under pkexec
-    systemctl restart tiny-dfr || { echo "factory config installed, but tiny-dfr restart failed (service=$(systemctl is-active tiny-dfr 2>/dev/null))" >&2; exit 1; }
+    # same rollback as `set` when the restart dies.
+    systemctl restart tiny-dfr || { echo "factory config installed, but tiny-dfr restart failed (service=$(systemctl is-active tiny-dfr 2>/dev/null))" >&2; tb_rollback; exit 1; }
     # same is-active authority rule as `set`/`restart`
-    systemctl is-active --quiet tiny-dfr || { echo "error: tiny-dfr not active after restart (service=$(systemctl is-active tiny-dfr 2>/dev/null))" >&2; exit 7; }
+    systemctl is-active --quiet tiny-dfr || { echo "error: tiny-dfr not active after restart (service=$(systemctl is-active tiny-dfr 2>/dev/null))" >&2; tb_rollback; exit 7; }
     echo "RESET factory config loaded (backup: $CONF.t2center-bak)"
     ;;
   restart)

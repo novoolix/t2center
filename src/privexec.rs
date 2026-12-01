@@ -75,7 +75,11 @@ pub fn helper_path(name: &str) -> Option<String> {
         // was only p.exists(). A writable helpers dir or a planted symlink
         // there = instant root code execution. Apply the same invariant to
         // the component chain and the file (lstat: never follow the link).
-        if chain_trusted(std::path::Path::new(INSTALLED)) && file_trusted(&p) {
+        // chain_trusted(INSTALLED) walked the chain
+        // the helpers DIR — a name like "sub/evil.sh" joined an unchecked
+        // intermediate dir. Verify the file's REAL parent (identical for a
+        // bare name, covers sub-dir joins too).
+        if chain_trusted(p.parent().unwrap_or_else(|| std::path::Path::new(INSTALLED))) && file_trusted(&p) {
             return Some(p.to_string_lossy().into_owned());
         }
         eprintln!("t2center: refusing untrusted helper at {} (chain or file not root-owned / writable by group or other)", p.display());
@@ -162,7 +166,8 @@ pub fn run_helper(name: &str, args: &[&str]) -> PrivResult {
     // boundary is the developer's build tree, see helper_path above).
     if path.starts_with(INSTALLED_HELPERS) {
         let hp = std::path::Path::new(&path);
-        if !file_trusted(hp) || !chain_trusted(std::path::Path::new(INSTALLED_HELPERS)) {
+        // same parent-of-file discipline at the exec-time re-check.
+        if !file_trusted(hp) || !chain_trusted(hp.parent().unwrap_or_else(|| std::path::Path::new(INSTALLED_HELPERS))) {
             return PrivResult {
                 ok: false,
                 stdout: String::new(),

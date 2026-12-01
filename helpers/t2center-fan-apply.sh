@@ -95,6 +95,7 @@ EOF
       # guard and cp were decoupled — cp -a COPIES a link
       # planted in between (as a link) onto $CONF. Single O_NOFOLLOW read into
       # a temp, atomic rename: a swapped link dies with ELOOP, never lands.
+      RTMP_OK=0
       if ! RTMP=$(mktemp "$CONF.t2c.restore.XXXXXX"); then
         echo "error: restore temp create failed — config stays as written" >&2
       elif ! python3 -I -c "
@@ -110,14 +111,25 @@ with os.fdopen(os.open(dst, os.O_WRONLY | os.O_TRUNC | os.O_NOFOLLOW), 'wb') as 
 " "$CONF.t2center-bak" "$RTMP"; then
         rm -f "$RTMP"
         echo "error: restore refused (symlink swapped in at backup name) — config stays as written" >&2
+      elif chmod 644 "$RTMP" && mv -f "$RTMP" "$CONF"; then
+        RTMP_OK=1
       else
-        chmod 644 "$RTMP" && mv -f "$RTMP" "$CONF" || rm -f "$RTMP"
+        rm -f "$RTMP"
+        echo "error: restore rename failed — config stays as written" >&2
       fi
       systemctl restart t2fanrd.service || true
       # $CONF.t2center-bak is FIRST-TOUCH never
       # refreshed), so this restores the PRISTINE pre-t2center config, not
       # the last working profile — say exactly that.
-      echo "error: t2fanrd restart failed — pristine (first-touch) backup restored, earlier applied profiles are gone from the config" >&2
+      # echo ran UNCONDITIONALLY — the restore
+      # branches above can all fail ("config stays as written") yet the
+      # message still claimed the pristine backup was restored. Report the
+      # actual on-disk outcome, not the intended one.
+      if [ "$RTMP_OK" = 1 ]; then
+        echo "error: t2fanrd restart failed — pristine (first-touch) backup restored, earlier applied profiles are gone from the config" >&2
+      else
+        echo "error: t2fanrd restart failed AND restore incomplete — config left as written, investigate" >&2
+      fi
     elif [ ! -f "$CONF.t2center-bak" ]; then
       # first-ever apply has no backup — then the honest
       # rollback is removing OUR config entirely (t2fand defaults return).

@@ -545,7 +545,12 @@ pub fn build(state: &Rc<AppState>) -> gtk::Widget {
     // boot wait-loop while systemctl still says active — the page showed a
     // healthy green switch for a service doing NOTHING. config_ok=1/0 from
     // the helper tells the two apart.
-    let config_ok = kv.iter().find(|(k, _)| k == "config_ok").map(|(_, v)| v == "1").unwrap_or(true);
+    // helper too old to emit config_ok
+    // defaulted the WARN indicator to healthy (fail-open) — a wedged daemon
+    // behind a version-skewed helper rendered green. Fail closed like the
+    // `service` key above does (config_absent keeps the legit no-profile
+    // bootstrap case from warning, below).
+    let config_ok = kv.iter().find(|(k, _)| k == "config_ok").map(|(_, v)| v == "1").unwrap_or(false);
     // honorable mention, became the DEFAULT state
     // first-install autostart): no profile file yet -> helper says config_ok=0
     // while the daemon runs perfectly fine on built-in defaults. Only a
@@ -686,12 +691,19 @@ pub fn build(state: &Rc<AppState>) -> gtk::Widget {
             // `running` is the PAGE-BUILD state
             // service can have started/stopped since. The capture decision
             // uses a fresh is-active readback (cheap, no pkexec).
+            // ALS side must come from
+            // live cfg snapshot that the apply sent (and that take_over
+            // below evaluates) — with the page-build ac/batt, a display-ALS
+            // toggle between page build and Apply made take_over=false while
+            // pre_takeover stayed true: the USER pref was never captured and
+            // a stale one got written back on disable (the self-poisoning
+            // class this block exists to prevent).
             let svc_now = std::process::Command::new("/usr/bin/systemctl")
                 .args(["is-active", "--quiet", "t2center-backlightd"])
                 .status()
                 .map(|s| s.success())
                 .unwrap_or(running);
-            let pre_takeover = ac.als_display && batt.als_display && svc_now;
+            let pre_takeover = cfg.ac.als_display && cfg.battery.als_display && svc_now;
             if !pre_takeover {
                 if let Some(cur) = gnome_ambient_get() {
                     let mut acf = st2.config.borrow_mut();
