@@ -236,6 +236,8 @@ pub fn exec_command(req: &CtlReq, uid: u32) -> CtlReply {
     c.env("PKEXEC_UID", uid.to_string());
     c.stdout(std::process::Stdio::piped());
     c.stderr(std::process::Stdio::piped());
+    // group leader: the timeout kill must reach every grandchild
+    std::os::unix::process::CommandExt::process_group(&mut c, 0);
     // daemon-side execution budget, strictly SHORTER than the client's
     // (ctl::CLIENT_TIMEOUT*): the daemon always kills and answers before
     // the client's read timeout fires, so "client timed out" can never
@@ -262,8 +264,19 @@ pub fn exec_command(req: &CtlReq, uid: u32) -> CtlReply {
             Ok(Some(st)) => break st,
             Ok(None) => {
                 if start.elapsed() >= budget {
+                    // the helper is a script that spawns grandchildren
+                    // (grub/initramfs tools); killing only its pid would
+                    // leave them running as root past the slot release.
+                    // process_group(0) below makes the helper a group
+                    // leader, so the negative pid reaches the whole tree.
+                    let _ = unsafe {
+                        libc::kill(-(child.id() as i32), libc::SIGKILL)
+                    };
                     let _ = child.kill();
                     let _ = child.wait();
+                    // fully quiesce the drain threads before the reply
+                    let _ = out_h.join();
+                    let _ = err_h.join();
                     return CtlReply {
                         ok: false,
                         stdout: String::new(),
@@ -512,9 +525,50 @@ impl Drop for SlotGuard {
     }
 }
 
+/// Serialise a reply, but never past a hard wire budget: the client
+/// refuses lines above 256 KiB and would misclassify the result of a
+/// successful command as a transport failure. Both fields can hit the
+/// per-field cap at the same time, so the COMBINED line gets its own
+/// bound — shrink the larger field by halves until the serialisation
+/// fits (terminates: each pass at least halves one non-empty field).
+fn fit_wire(r: &mut CtlReply) {
+    const WIRE_BUDGET: usize = 200_000;
+    loop {
+        let probe = match serde_json::to_string(r) {
+            Ok(s) => s,
+            Err(_) => return,
+        };
+        if probe.len() <= WIRE_BUDGET {
+            return;
+        }
+        let (big, small) =
+            if r.stdout.chars().count() >= r.stderr.chars().count() {
+                (&mut r.stdout, &r.stderr)
+            } else {
+                (&mut r.stderr, &r.stdout)
+            };
+        let half = big.chars().count() / 2;
+        if half == 0 && small.chars().count() == 0 {
+            return; // nothing left to shave
+        }
+        *big = big.chars().take(half).collect();
+    }
+}
+
 fn write_reply(stream: &mut UnixStream, reply: &CtlReply) -> std::io::Result<()> {
     use std::io::Write;
-    let mut line = serde_json::to_string(reply).unwrap_or_else(|_| "{\"ok\":false}".into());
+    let mut reply = reply.clone();
+    fit_wire(&mut reply);
+    // bound the write too: a peer that passes the gates but stops reading
+    // would otherwise wedge this worker (and its slot) in write_all once
+    // the socket send buffer fills — the framing RCVTIMEO guards reads
+    // only, so the reply path needs its own SNDTIMEO.
+    ctl::set_sock_timeout(
+        stream.as_raw_fd(),
+        libc::SO_SNDTIMEO,
+        std::time::Duration::from_secs(10),
+    );
+    let mut line = serde_json::to_string(&reply).unwrap_or_else(|_| "{\"ok\":false}".into());
     line.push('\n');
     stream.write_all(line.as_bytes())?;
     stream.flush()

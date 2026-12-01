@@ -87,6 +87,14 @@ if [ -L /etc/systemd/system/t2centerd.service ] && \
    [ "$(readlink /etc/systemd/system/t2centerd.service)" = /dev/null ]; then
   CTL_PREV_MASK=1
 fi
+# a --runtime mask lives in /run and clears at reboot: enabling the unit
+# anyway would silently undo the operator's opt-out after the next boot.
+# Same discipline as the RUNTIME_MASKED block for t2center-backlightd.
+CTL_RUNTIME_MASK=0
+if [ -L /run/systemd/system/t2centerd.service ] && \
+   [ "$(readlink /run/systemd/system/t2centerd.service)" = /dev/null ]; then
+  CTL_RUNTIME_MASK=1
+fi
 # follow-up: `install -Dm` UNLINKS a masked
 # unit's /dev/null symlink — the operator's explicit opt-out died silently.
 # Detect the mask BEFORE the unit lands, re-arm it right after.
@@ -384,6 +392,10 @@ if [ "$CTL_PREV_MASK" = 1 ]; then
 # reinstalls — re-arm it (install -Dm unlinked it) and keep it masked.
   ln -sf /dev/null /etc/systemd/system/t2centerd.service
   systemctl daemon-reload || echo "warning: daemon-reload after ctl mask re-arm failed" >&2
+  CTL_STATE=masked
+elif [ "$CTL_RUNTIME_MASK" = 1 ]; then
+# a runtime mask must survive this install until the reboot: do not
+# enable or start, the /run symlink was not touched by install -Dm.
   CTL_STATE=masked
 else
   if ! systemctl enable t2centerd >/dev/null 2>&1; then
