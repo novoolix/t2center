@@ -221,7 +221,8 @@ impl Cap {
 // the switch promised dimming the profile would never deliver. The
 // switch is the intent: an active switch with a never-selection gets
 // the factory default (60 s) instead of silently never-dimming.
-// dd_touched-on-open claim: — selected_notify only
+// opening the dropdown must not arm the change handler:
+// selected_notify only
 // fires on an ACTUAL selection change, opening does not set it.
         if self.sw_dim.is_active() && p.dim_after == 0 {
             p.dim_after = 60;
