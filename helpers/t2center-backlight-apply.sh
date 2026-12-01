@@ -11,14 +11,26 @@ set -u
 # Poll the state for a bounded window instead of trusting one read.
 unit_active() {
   # One "active" sample proves nothing: under Restart=always a crashing
-  # unit cycles active/failed and ANY single hit reads as success.
-  # Require a stable pair instead - active here and still active 2s
-  # later - and keep polling (to 15s total) while it never even
-  # reaches active, so slow cold starts still pass.
-  for _ in 1 2 3 4 5 6 7 8 9 10 11 12 13 14 15 16 17 18 19 20 21 22 23 24 25 26 27 28 29 30; do
+  # unit cycles active/failed and any single hit reads as success.
+  # Authority = the MAIN PID does not change across a 2s gap: a
+  # restart always forks a new PID, a healthy daemon keeps its old
+  # one - two is-active samples can straddle a flap, a PID cannot.
+  # The window is a wall-clock deadline (15s), not an iteration
+  # count: a flapping unit spends real time in the confirm sleeps,
+  # and a fixed count silently drifted to ~60s. The 2s confirm costs
+  # every success path two seconds; verification is the point.
+  local _end=$(( $(date +%s) + 15 )) _p1
+  while [ "$(date +%s)" -lt "$_end" ]; do
     if systemctl is-active --quiet "$1"; then
-      sleep 2
-      systemctl is-active --quiet "$1" && return 0
+      _p1=$(systemctl show "$1" -p ExecMainPID --value)
+      if [ -n "$_p1" ] && [ "$_p1" != 0 ]; then
+        sleep 2
+        if systemctl is-active --quiet "$1" && [ "$(systemctl show "$1" -p ExecMainPID --value)" = "$_p1" ]; then
+          return 0
+        fi
+      else
+        sleep 0.5
+      fi
     else
       sleep 0.5
     fi
@@ -394,24 +406,38 @@ import json,os,stat,sys
 # /etc/t2center cannot repoint the read, because the kernel already
 # pinned the directory for us - the parent-chain guarantee the shell
 # path_no_symlink walk can only promise at check time.
+def _unreadable():
+    print("config_unreadable=1"); sys.exit(0)
+dfd=None
 try:
     dfd=os.open("/etc/t2center",os.O_RDONLY|os.O_DIRECTORY|os.O_NOFOLLOW)
     _pd=os.fstat(dfd)
     if not stat.S_ISDIR(_pd.st_mode) or _pd.st_uid!=0 or (_pd.st_mode & 0o022):
-        os.close(dfd)
-        print("config_unreadable=1"); sys.exit(0)
+        _unreadable()
     fd=os.open("backlight.json",os.O_RDONLY|os.O_NOFOLLOW|os.O_NONBLOCK,dir_fd=dfd)
-    os.close(dfd)
-    if not stat.S_ISREG(os.fstat(fd).st_mode): sys.exit(1)
+    try:
+        _pf=os.fstat(fd)
+        if not stat.S_ISREG(_pf.st_mode): _unreadable()
+# the config FILE gets the same owner/mode invariant as its directory:
+# a 644 root file is normal, a world-writable or foreign-owned one is
+# tamper evidence and the dump must not bless it as a readable profile.
+        if _pf.st_uid!=0 or (_pf.st_mode & 0o022): _unreadable()
 # the 262144 parity check below was
 # dead because the read stayed capped at 65537 — a valid 64-256 KiB
 # profile was truncated, failed json.loads and reported bogus
 # config_invalid. Read cap+1 so the parity check can actually fire.
-    with os.fdopen(fd,"rb") as f: raw=f.read(262145)
+        with os.fdopen(fd,"rb") as f: raw=f.read(262145)
+    finally:
+        try: os.close(fd)
+        except OSError: pass
 except OSError:
 # absent/unreadable stays distinguishable from parse failure
 # emit the marker and an empty body, never a bogus size verdict
-    print("config_unreadable=1"); sys.exit(0)
+    _unreadable()
+finally:
+    if dfd is not None:
+        try: os.close(dfd)
+        except OSError: pass
 print("config_present=1")
 if len(raw)>262144: # daemon cap parity
     print("config_too_large=%d"%len(raw)); sys.exit(0)
