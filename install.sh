@@ -114,6 +114,11 @@ profile_json_ok() {
   python3 - /etc/t2center/backlight.json <<'PYEOF' 2>/dev/null
 import json, os, stat as _st, sys
 try:
+    # documented, not widened: only the immediate parent
+    # lstat-ed — /etc itself is never checked here or in config_schema_ok.
+    # A symlinked /etc breaks pkexec, systemd and every other root path of
+    # the machine before this gate matters; chain-walking to / buys nothing
+    # and would diverge from the helper gate this mirror must equal.
     _pd = os.lstat(os.path.dirname(sys.argv[1]))
     if _st.S_ISLNK(_pd.st_mode) or _pd.st_uid != 0 or (_pd.st_mode & 0o022):
         sys.exit(1)
@@ -163,6 +168,16 @@ for side in ("ac", "battery"):
                   ("als_dark", 1000000), ("als_mid", 1000000), ("als_full", 1000000)):
         if p.get(k, 0) > hi:
             sys.exit(1)
+    # gate parity: config_schema_ok also floors
+    # disp_cap>=20 and rejects a dead night window; without these,
+    # install.sh starts the daemon on a profile its own status gate
+    # reports broken (daemon clamps, so no wait-loop, but the two
+    # gates' accepted sets diverged — the drift class pinned by the
+    # schema-parity regression test below.
+    if p.get("disp_cap",100)<20:
+        sys.exit(1)
+    if p.get("night_cap",0)>0 and p.get("night_from",0)==p.get("night_to",0):
+        sys.exit(1)
 sys.exit(0)
 PYEOF
 }
@@ -183,6 +198,14 @@ if systemctl is-active --quiet t2center-backlightd 2>/dev/null \
     # AND stop legs partially failed) must fall through to the opt-out
     # branch, not get restarted and reported daemon=up.
     # no 2>/dev/null here — a systemd error must be visible.
+    # two START branches gate on the profile
+    # RESTART branch used to restart blind. The wait-loop state pre-exists
+    # (a running daemon with a deleted profile was already in it), and
+    # refusing the restart would instead strand the OLD binary — so the
+    # restart stays, but the operator must not read "daemon=up" as healthy.
+    if ! [ -f /etc/t2center/backlight.json ] || ! profile_json_ok; then
+      echo "note: t2center-backlightd restarted but has no valid profile (missing/corrupt) — it idles in the config wait-loop until one is applied in the Beleuchtung page" >&2
+    fi
     systemctl restart t2center-backlightd \
         || { DAEMON_STATE=down; echo "warning: t2center-backlightd restart failed — old binary stays loaded until reboot" >&2; }
 elif systemctl is-enabled --quiet t2center-backlightd 2>/dev/null \
@@ -203,7 +226,11 @@ elif systemctl is-enabled --quiet t2center-backlightd 2>/dev/null \
     else
       DAEMON_STATE=armed  # enabled, intentionally not started (no profile)
       if [ -f /etc/t2center/backlight.json ]; then
-        echo "warning: /etc/t2center/backlight.json exists but fails the schema gate (corrupt?) — daemon stays enabled but was NOT started; re-apply the profile in the Beleuchtung page" >&2
+        if ! command -v python3 >/dev/null 2>&1; then
+          echo "warning: python3 missing — cannot validate /etc/t2center/backlight.json; daemon stays enabled but was NOT started (install python3 or apply a profile in the Beleuchtung page)" >&2
+        else
+          echo "warning: /etc/t2center/backlight.json exists but fails the schema gate (corrupt?) — daemon stays enabled but was NOT started; re-apply the profile in the Beleuchtung page" >&2
+        fi
       else
         echo "note: no lighting profile — daemon stays enabled but was not started; apply a profile in the Beleuchtung page" >&2
       fi
@@ -238,7 +265,11 @@ else
       # ): a mask outside /etc/systemd/system (e.g.
       # vendor mask in /lib) never set MASKED_WAS and is-enabled no longer
       # says masked here — PREV_EN=masked would claim "disabled". Own wording.
-      if [ "$PREV_EN" = "masked" ]; then
+      # systemctl mask --runtime records
+      # "masked-runtime" under /run — it fell to the generic "disabled"
+      # wording, contradicting this branch's own "a mask must read as
+      # masked" invariant (line above).
+      if [ "$PREV_EN" = "masked" ] || [ "$PREV_EN" = "masked-runtime" ]; then
         echo "note: t2center-backlightd was masked outside the standard path (pre-install state=masked) — staying disabled; run systemctl enable to opt back in" >&2
       else
       echo "note: t2center-backlightd was disabled outside the GUI (pre-install state=$PREV_EN) — staying disabled; run systemctl enable to opt back in" >&2
@@ -267,7 +298,11 @@ else
     else
       DAEMON_STATE=armed  # enabled, intentionally not started yet
       if [ -f /etc/t2center/backlight.json ]; then
-        echo "warning: /etc/t2center/backlight.json exists but fails the schema gate (corrupt?) — daemon enabled but NOT started; re-apply the profile in the Beleuchtung page" >&2
+        if ! command -v python3 >/dev/null 2>&1; then
+          echo "warning: python3 missing — cannot validate /etc/t2center/backlight.json; daemon enabled but NOT started (install python3 or apply a profile in the Beleuchtung page)" >&2
+        else
+          echo "warning: /etc/t2center/backlight.json exists but fails the schema gate (corrupt?) — daemon enabled but NOT started; re-apply the profile in the Beleuchtung page" >&2
+        fi
       else
         echo "note: no lighting profile yet — daemon enabled but not started; it starts when you apply one in the Beleuchtung page"
       fi

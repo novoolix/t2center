@@ -103,8 +103,14 @@ PSTAT
     [ ! -L "$TLP_CONF" ] || { echo "REFUSED: $TLP_CONF is a symlink" >&2; exit 4; }
     # Intel/kernel factory: turbo on, no perf cap, RAPL constraints 0 = uncapped.
     # Remove our TLP drop-in (backup kept) so TLP falls back to its defaults.
-    echo 0 > "$PSTATE/no_turbo"
-    echo 100 > "$PSTATE/max_perf_pct"
+    # reset wrote the intel_pstate nodes bare
+    # under set -eu a missing/no_turbo node (driver inactive, other T2
+    # model) aborted the whole factory reset at this line with NO
+    # diagnostic, after the guards above had already run (half state).
+    # Mirror the preset discipline; || true because each node is
+    # best-effort on foreign kernels (RAPL lines below already do).
+    [ -w "$PSTATE/no_turbo" ] && echo 0 >"$PSTATE/no_turbo" || true
+    [ -w "$PSTATE/max_perf_pct" ] && echo 100 >"$PSTATE/max_perf_pct" || true
     echo 0 > "$RAPL/constraint_0_power_limit_uw" 2>/dev/null || true
     echo 0 > "$RAPL/constraint_1_power_limit_uw" 2>/dev/null || true
     if [ -f "$TLP_CONF" ]; then
@@ -187,12 +193,14 @@ if [ -n "$TLPTMP" ]; then
 fi
 
 # --- intel_pstate (turbo + perf cap) ---
-[ -w "$PSTATE/no_turbo" ] && echo "$NO_TURBO" >"$PSTATE/no_turbo"
-[ -w "$PSTATE/max_perf_pct" ] && echo "$MAXPCT" >"$PSTATE/max_perf_pct"
+# standalone `[ -w ] && echo` AND-list returns NON-ZERO when the node is
+# missing -> set -eu kills preset right there. Same best-effort || true.
+[ -w "$PSTATE/no_turbo" ] && echo "$NO_TURBO" >"$PSTATE/no_turbo" || true
+[ -w "$PSTATE/max_perf_pct" ] && echo "$MAXPCT" >"$PSTATE/max_perf_pct" || true
 
 # --- RAPL package PL1/PL2 (t2 kernel: files named *_power_limit_uw) ---
-[ -w "$RAPL/constraint_0_power_limit_uw" ] && echo "$PL1" >"$RAPL/constraint_0_power_limit_uw"
-[ -w "$RAPL/constraint_1_power_limit_uw" ] && echo "$PL2" >"$RAPL/constraint_1_power_limit_uw"
+[ -w "$RAPL/constraint_0_power_limit_uw" ] && echo "$PL1" >"$RAPL/constraint_0_power_limit_uw" || true
+[ -w "$RAPL/constraint_1_power_limit_uw" ] && echo "$PL2" >"$RAPL/constraint_1_power_limit_uw" || true
 
 # --- apply TLP immediately if present ---
 if command -v tlp >/dev/null 2>&1; then

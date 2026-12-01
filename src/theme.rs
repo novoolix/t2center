@@ -91,11 +91,9 @@ pub fn apply_accent(cfg: &AppConfig) {
         eprintln!("t2center: apply_accent called off the GTK main thread — skipped");
         return;
     }
-    debug_assert!(
-        gtk::glib::MainContext::default().is_owner(),
-        "apply_accent must run on the GTK main thread"
-    );
-    // pub fn must not panic on a headless/early
+    // hard guard above already returns off-thread
+    // so a debug_assert! of the same predicate was dead code — removed;
+    // runtime bail is the single authoritative check. the pub fn must not panic on a headless/early
     // call — bail like the off-thread guard above (accent just stays).
     let display = match gdk::Display::default() {
         Some(d) => d,

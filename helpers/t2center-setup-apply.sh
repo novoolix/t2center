@@ -44,7 +44,14 @@ case "$CMD" in
       rm -f "$KTMP"; echo "repo key fetch failed" >&2; exit 4
     fi
     DRTMP=$(mktemp) || { rm -f "$KTMP"; echo "temp create failed" >&2; exit 4; }
-    if ! gpg --dearmor -o "$DRTMP" "$KTMP"; then
+    # of hardening wave: mktemp
+    # pre-creates DRTMP; plain gpg --dearmor then either prompts
+    # "File exists. Overwrite?" on /dev/tty (no tty under pkexec/GUI ->
+    # rc=2, the repo-add verb died EVERY run) or refuses outright under
+    # --batch. --yes makes the overwrite silent; invalid input still
+    # fails (checksum/parse error -> rc!=0), and the fingerprint gate
+    # below stays authoritative.
+    if ! gpg --batch --yes --no-tty --dearmor -o "$DRTMP" "$KTMP"; then
       rm -f "$KTMP" "$DRTMP"; echo "repo key dearmor failed" >&2; exit 4
     fi
     rm -f "$KTMP"
