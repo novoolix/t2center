@@ -70,7 +70,7 @@ dash-gpu-off = "wyłączona"
 dash-gpu-on = "aktywna"
 dash-gpu-sleep = "wstrzymana"
 
-# M6 audio DSP
+# audio DSP
 ad-default-sink = "Aktywne wyjście"
 ad-default-sink-body = "Do którego wyjścia system wysyła audio."
 ad-conf-state = "Plik konfiguracyjny DSP"
@@ -437,7 +437,7 @@ tp-title = "Touchpad"
 tp-toggles-group = "Gesty i stuknięcia"
 tp-toggles-group-body = "Kliknięcie stuknięciem, kierunek przewijania i ochrona przy pisaniu."
 
-# --- GPU module (M9) ---
+# GPU module
 gpu-actions-group = "Przełącz dGPU"
 gpu-actions-group-body = "Zapisuje /etc/modprobe.d/blacklist-amdgpu.conf i przebudowuje initramfs przez uprzywilejowany helper (pkexec)."
 gpu-applied-off = "dGPU wyłączona przy następnym starcie — wymagany restart."
@@ -473,7 +473,7 @@ gpu-val-notloaded = "nie załadowany"
 gpu-val-panel-amd = "dGPU AMD"
 gpu-val-panel-intel = "iGPU Intel"
 
-# --- GPU reboot prompt ---
+# GPU reboot prompt
 gpu-reboot-now-title = "Zmiana zastosowana — uruchomić ponownie?"
 gpu-reboot-now-body = "Ustawienie dGPU działa dopiero po restarcie. Restart teraz zamyka wszystkie okna — najpierw zapisz pracę."
 gpu-reboot-now-btn = "Uruchom ponownie"
@@ -482,12 +482,12 @@ gpu-reboot-failed = "Restart nieudany"
 gpu-pending-title = "Oczekuje restart"
 gpu-pending-caption = "Zapisane ustawienie dGPU różni się od stanu bieżącego — tylko restart je zastosuje."
 
-# --- GPU off-button visibility ---
+# GPU off-button visibility
 gpu-off-hidden-title = "Wyłączanie tu niepotrzebne"
 gpu-off-hidden-caption = "Ekran jest na GPU Intel — włączona, bezczynna dGPU parkuje w D3hot. Brak powodu, by ją wyłączać."
 gpu-off-hidden-body = "Wyłączenie zostawiłoby kartę w D0 bez PM — mierzalnie goręcej. Przycisk pojawia się tylko, gdy ekran obsługuje karta AMD albo karta sprawia problemy."
 
-# ---------- M14: setup assistant ----------
+# setup assistant
 nav-setup = "Konfiguracja"
 setup-sub = "Sprawdza, czy stos T2 Linux (jądro, sterowniki, demony) jest zainstalowany i kompletny — instaluje brakujące elementy."
 setup-group = "Komponenty T2 Linux"

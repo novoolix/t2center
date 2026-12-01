@@ -61,7 +61,7 @@ fn install_swatch_css() {
     DONE.with(|d| {
         d.set(()).ok();
     });
-    // guard: only first call installs
+// guard: only first call installs
     static INSTALLED: std::sync::Once = std::sync::Once::new();
     INSTALLED.call_once(|| {
         let mut css = String::new();
@@ -105,7 +105,7 @@ pub fn build(state: &Rc<AppState>) -> adw::PreferencesDialog {
     let dlg = adw::PreferencesDialog::new();
     dlg.set_search_enabled(false);
 
-    // ---------- Appearance page ----------
+// Appearance page
     let page = adw::PreferencesPage::new();
     page.set_name(Some("appearance"));
     page.set_visible(true);
@@ -163,12 +163,12 @@ pub fn build(state: &Rc<AppState>) -> adw::PreferencesDialog {
     group.add(&lang_row);
     page.add(&group);
 
-    // ---------- Accent group ----------
+// Accent group
     let accent_group = adw::PreferencesGroup::new();
     accent_group.set_title(&tr("accent"));
     accent_group.set_description(Some(&tr("accent-caption")));
 
-    // Swatch flow (FlowBox; AdwWrapBox would need 1.6)
+// Swatch flow (FlowBox; AdwWrapBox would need 1.6)
     let flow = gtk::FlowBox::new();
     flow.set_selection_mode(gtk::SelectionMode::None);
     flow.set_max_children_per_line(10);
@@ -179,7 +179,7 @@ pub fn build(state: &Rc<AppState>) -> adw::PreferencesDialog {
         child.set_child(Some(&swatch_button(state, hex)));
         flow.append(&child);
     }
-    // Custom color via GtkColorDialog (portal-safe, native).
+// Custom color via GtkColorDialog (portal-safe, native).
     let custom = gtk::Button::builder()
         .label(tr("accent-custom"))
         .css_classes(["flat"])
@@ -214,7 +214,7 @@ pub fn build(state: &Rc<AppState>) -> adw::PreferencesDialog {
     flow.append(&custom_child);
     accent_group.add(&flow);
 
-    // Reset button row with inline caption + info popover (UI rule 3).
+// Reset button row with inline caption + info popover (UI rule 3).
     let reset_row = adw::ActionRow::builder()
         .title(tr("accent-reset"))
         .subtitle(tr("accent-reset-caption"))
@@ -238,7 +238,7 @@ pub fn build(state: &Rc<AppState>) -> adw::PreferencesDialog {
 
     dlg.add(&page);
 
-    // Diagnostics page (user wish: user-reportable app errors) ----------
+// Diagnostics page (user-reportable app errors)
     let dpage = adw::PreferencesPage::new();
     dpage.set_visible(true);
     dpage.set_name(Some("diagnostics"));
@@ -280,7 +280,7 @@ pub fn build(state: &Rc<AppState>) -> adw::PreferencesDialog {
         let st = state.clone();
         rep_btn.connect_clicked(move |btn| {
             let text = crate::diag::build_report();
-            // always keep a file copy so the user can attach it anywhere
+// always keep a file copy so the user can attach it anywhere
             let path = crate::diag::log_path().with_file_name("report.txt");
             let saved = std::fs::write(&path, &text).is_ok();
             crate::diag::clipboard_copy(btn, &text);
@@ -310,7 +310,7 @@ pub fn build(state: &Rc<AppState>) -> adw::PreferencesDialog {
     dpage.add(&dgroup);
     dlg.add(&dpage);
 
-    // About page (user wish: author, license, repo, updates) ----------
+// About page (author, license, repo, updates)
     let apage = adw::PreferencesPage::new();
     apage.set_visible(true);
     apage.set_name(Some("about"));
@@ -354,9 +354,9 @@ pub fn build(state: &Rc<AppState>) -> adw::PreferencesDialog {
 
     let agroup = adw::PreferencesGroup::new();
     agroup.set_title(&tr("about-group"));
-    // one in-flight xdg-open per About page — a new click destroys
-    // the old poll timer and reaps the old launcher instead of stacking
-    // children+timers until each 2-min cap expires.
+// one in-flight xdg-open per About page — a new click destroys
+// the old poll timer and reaps the old launcher instead of stacking
+// children+timers until each 2-min cap expires.
     let xdg_slot: std::rc::Rc<std::cell::RefCell<
         Option<(gtk::glib::SourceId,
                 std::rc::Rc<std::cell::Cell<Option<std::process::Child>>>)>,
@@ -364,65 +364,65 @@ pub fn build(state: &Rc<AppState>) -> adw::PreferencesDialog {
     let open_url = |url: &'static str| -> gtk::Button {
         let st_open = state.clone();
         let slot = xdg_slot.clone();
-        // clone the About group (GObject weak anchor) per button
+// clone the About group (GObject weak anchor) per button
         let ag_about = agroup.clone();
         let b = gtk::Button::builder().label(tr("about-open")).valign(gtk::Align::Center).build();
         b.connect_clicked(move |_| {
-            // absolute path a failed spawn must not be silent
-            // spawn that SUCCEEDS but exits non-zero no
-            // handler for the URL) was still silent. status() waits — xdg-open
-            // returns after handing off, so this never blocks the UI thread
-            // beyond the handoff.
-            // status BLOCKS the GTK main thread until
-            // child exits — true hand-off only for DES handlers; browser or
-            // terminal handlers keep xdg-open alive and froze the whole UI.
-            // spawn() + a non-blocking reap: failure only if the SPAWN itself
-            // fails; a slow handler must never freeze the page.
-            // teardown of the PREVIOUS in-flight launch.
-            // "SourceId,destroy is not
-            // available" claim below was wrong — glib's SourceId::remove()
-            // is used right here in audio.rs:514. Destroy the old timer
-            // EXPLICITLY instead of waiting for its next cooperative check.
-            // The launcher child is only a starter — killing it never closes
-            // the browser/terminal window it opened.
+// absolute path + a failed spawn must not be silent
+// a spawn that SUCCEEDS but exits non-zero no
+// handler for the URL was still silent. status waits — xdg-open
+// returns after handing off, so this never blocks the UI thread
+// beyond the handoff.
+// status BLOCKS the GTK main thread until the
+// child exits — true hand-off only for DES handlers; browser or
+// terminal handlers keep xdg-open alive and froze the whole UI.
+// spawn + a non-blocking reap: failure only if the SPAWN itself
+// fails; a slow handler must never freeze the page.
+// teardown of the PREVIOUS in-flight launch.
+// the "SourceId::destroy is not
+// available" claim below was wrong — glib's SourceId::remove
+// is used right here in audio.rs:514. Destroy the old timer
+// EXPLICITLY instead of waiting for its next cooperative check.
+// The launcher child is only a starter — killing it never closes
+// the browser/terminal window it opened.
             if let Some((prev_id, prev_rx)) = slot.borrow_mut().take() {
                 let _ = prev_id.remove(); // hard-cancel, no idle poll
                 if let Some(mut c) = prev_rx.take() {
-                    // wait BLOCKS the GTK thread — never block.
-                    // kill could terminate a browser
-                    // terminal window the user is actively using (handlers
-                    // that exec the app in-place). Reap-if-already-dead only;
-                    // a still-running launcher is dropped and the ignored
-                    // SIGCHLD reaps it whenever it exits on its own.
+// wait BLOCKS the GTK thread — never block.
+// kill could terminate a browser/
+// terminal window the user is actively using handlers
+// that exec the app in-place. Reap-if-already-dead only
+// a still-running launcher is dropped and the ignored
+// SIGCHLD reaps it whenever it exits on its own.
                     let _ = c.try_wait();
                 }
             }
             match std::process::Command::new("/usr/bin/xdg-open").arg(url).spawn() {
                 Ok(child) => {
                     let rx = std::rc::Rc::new(std::cell::Cell::new(Some(child)));
-                    // bound the poll at ~2 min. std leaves SIGCHLD
-                    // ignored, so an unreaped exited child cannot zombie —
-                    // NO kill is needed any more (a handler the user still
-                    // uses must not be executed away).
+// bound the poll at ~2 min. std leaves SIGCHLD
+// ignored, so an unreaped exited child cannot zombie
+// NO kill is needed any more a handler the user still
+// uses must not be executed away.
                     let polls = std::rc::Rc::new(std::cell::Cell::new(0u32));
                     let slot2 = slot.clone();
-                    // closing the About dialog while
-                    // slow handler kept xdg-open alive left this timer
-                    // polling a detached page for the full 2-min budget.
-                    // slot_weak could never detect it (the timer itself holds
-                    // slot strong), so the anchor is the About group's GObject
-                    // weak ref: it finalizes with the dialog. upgrade()=None
-                    // => page gone => Break now, not on budget exhaustion.
+// closing the About dialog while a
+// slow handler kept xdg-open alive left this timer
+// polling a detached page for the full 2-min budget.
+// slot_weak could never detect it the timer itself holds
+// slot strong, so the anchor is the About group's GObject
+// weak ref: it finalizes with the dialog. upgrade=None
+// => page gone => Break now, not on budget exhaustion.
                     let group_weak = ag_about.downgrade();
                     let rx2 = rx.clone();
                     let to = gtk::glib::timeout_add_local(
                         std::time::Duration::from_millis(500),
                         move || {
-                            // superseded by a newer click? stop quietly.
-                            // distinguish "slot emptied" dialog
-                            // torn down / no owner) from "slot holds another
-                            // run" — both stop, but the comment documents why
-                            // the teardown case must not idle on budget.
+// superseded by a newer click? stop quietly.
+// distinguish "slot emptied" dialog
+// torn down / no owner from "slot holds another
+// run" — both stop, but the comment documents why
+// the teardown case must not idle on budget.
                             if group_weak.upgrade().is_none() {
                                 return gtk::glib::ControlFlow::Break;
                             }
@@ -449,7 +449,7 @@ pub fn build(state: &Rc<AppState>) -> adw::PreferencesDialog {
                                 keep = gtk::glib::ControlFlow::Break;
                             }
                             if keep == gtk::glib::ControlFlow::Break {
-                                // clear the slot when it still points at US
+// clear the slot when it still points at US
                                 let cur = slot2.borrow_mut().take();
                                 if let Some((id, r)) = cur {
                                     if !std::rc::Rc::ptr_eq(&r, &rx2) {

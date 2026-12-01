@@ -1,10 +1,10 @@
-//! M7: Touch Bar module (tiny-dfr). Full editor over /etc/tiny-dfr/config.toml:
+//! Touch Bar module (tiny-dfr). Full editor over /etc/tiny-dfr/config.toml
 //! per-button kind/label/action, add/remove/reorder rows, presets, guarded
 //! apply (no empty layers — an empty layer panics tiny-dfr). Applying
 //! regenerates the config, stages it in a world-readable temp file and lets
 //! the pkexec helper install it (with backup) and `systemctl restart tiny-dfr`
-//! (STATIC unit: restart, never enable). Reset loads the FACTORY layout into
-//! /etc (copy, never delete).
+//! STATIC unit: restart, never enable. Reset loads the FACTORY layout into
+//! etc (copy, never delete).
 use crate::app::AppState;
 use crate::i18n::tr;
 use crate::privexec;
@@ -16,8 +16,8 @@ use std::rc::Rc;
 
 const KINDS: [&str; 4] = ["Text", "Icon", "Time", "Battery"];
 
-/// Key codes tiny-dfr accepts (factory config vocabulary + modifier keys for
-/// combos). Anything outside this list would make the daemon reject the
+/// Key codes tiny-dfr accepts factory config vocabulary + modifier keys for
+/// combos. Anything outside this list would make the daemon reject the
 /// config — so the editor blocks it before applying.
 const ACTION_KEYS: &[&str] = &[
     "F1", "F2", "F3", "F4", "F5", "F6", "F7", "F8", "F9", "F10", "F11", "F12",
@@ -48,7 +48,7 @@ fn mk_btn(kind: &'static str, label: &str, action: &str, stretch: i32) -> Btn {
 }
 
 impl Btn {
-    /// Text button with no label and no action = spacer slot.
+/// Text button with no label and no action = spacer slot.
     fn is_spacer(&self) -> bool {
         *self.kind.borrow() == "Text" && self.label.borrow().is_empty() && self.action.borrow().is_empty()
     }
@@ -62,7 +62,7 @@ impl Btn {
         let act = {
             let a = self.action.borrow();
             if a.contains('+') {
-                // combo -> array form, e.g. ["LeftCtrl", "LeftAlt", "F1"]
+// combo -> array form, e.g. ["LeftCtrl", "LeftAlt", "F1"]
                 let parts: Vec<String> = a
                     .split('+')
                     .map(|p| format!("\"{}\"", esc(p.trim())))
@@ -81,7 +81,7 @@ impl Btn {
     }
 }
 
-/// Extract the `{ ... }` button lines between `Key = [` and `]`.
+/// Extract the `{... }` button lines between `Key = [` and `]`.
 fn parse_layer(content: &str, key: &str) -> Vec<Btn> {
     let mut out = Vec::new();
     let mut inside = false;
@@ -103,7 +103,7 @@ fn parse_layer(content: &str, key: &str) -> Vec<Btn> {
             let mut label = String::new();
             let mut action = String::new();
             let mut stretch = 1;
-            // split on commas that are neither inside quotes nor inside [..]
+// split on commas that are neither inside quotes nor inside [..]
             let mut depth = 0i32;
             let mut bracket = 0i32;
             let mut cur = String::new();
@@ -179,10 +179,10 @@ fn parse_flag(content: &str, key: &str) -> Option<String> {
 }
 
 fn factory_content() -> String {
-    // T2 Center's OWN default layout (full set: F1-F12 + Print + Sleep + clock
-    // + battery / 11 media icons + clock). The tiny-dfr package template only
-    // has bare F-keys + 12 media icons — users consider THAT incomplete, so
-    // the app ships and resets to its own factory file.
+// T2 Center's OWN default layout full set: F1-F12 + Print + Sleep + clock
+// + battery / 11 media icons + clock. The tiny-dfr package template only
+// has bare F-keys + 12 media icons — users consider THAT incomplete, so
+// the app ships and resets to its own factory file.
     for p in ["/usr/local/lib/t2center/factory/touchbar.toml", "factory/touchbar.toml"] {
         if let Ok(s) = std::fs::read_to_string(p) {
             return s;
@@ -302,7 +302,7 @@ fn action_options(current: &str) -> Vec<String> {
 }
 
 /// One editable layer: model + group widget + the widgets currently shown.
-/// Each row is a real GtkGrid (one fixed-width track per column) so GTK —
+/// Each row is a real GtkGrid (one fixed-width track per column) so GTK
 /// not guesswork — guarantees column alignment across all rows.
 struct LayerCtl {
     model: Rc<RefCell<Vec<Btn>>>,
@@ -332,12 +332,12 @@ impl LayerCtl {
         let used: i32 = model.iter().map(|b| b.stretch.borrow().max(1)).sum();
         self.group.set_title(&format!("{} — {used}/24", tr(self.title_key)));
 
-        // ONE GtkGrid for header + all rows: GTK computes column widths from
-        // all cells, so every column is perfectly aligned by construction.
+// ONE GtkGrid for header + all rows: GTK computes column widths
+// all cells, so every column is perfectly aligned by construction.
         let grid = gtk::Grid::builder().column_homogeneous(false).column_spacing(6).row_spacing(6).build();
         grid.add_css_class("tb-grid");
 
-        // ---- header (row 0) ----
+// header (row 0)
         let hcell = |txt: &str, w: i32, col: i32| {
             let l = gtk::Label::builder().label(txt).xalign(0.0).build();
             l.add_css_class("caption");
@@ -355,12 +355,12 @@ impl LayerCtl {
             hcell("", 24, 6 + c);
         }
 
-        // ---- data rows (row 1..) ----
+// data rows (row 1..)
         for (i, b) in model.iter().enumerate() {
             self.place_cells(&grid, b.clone(), i, (i + 1) as i32);
         }
 
-        // ---- trailing "+ add button" row ----
+// trailing "+ add button" row
         let y = (model.len() + 1) as i32;
         let ab = gtk::Button::builder().label(tr("tb-add-btn")).valign(gtk::Align::Center).build();
         ab.add_css_class("suggested-action");
@@ -378,17 +378,17 @@ impl LayerCtl {
         self.rows.borrow_mut().push(grid.upcast());
     }
 
-    /// Attach one button's cells to `grid` at row `y`. Column layout:
-    /// 0=# 1=ⓘ 2=kind 3=display 4=action 5=width 6..9=up/down/dup/delete.
+/// Attach one button's cells to `grid` at row `y`. Column layout
+/// 0=# 1=ⓘ 2=kind 3=display 4=action 5=width 6..9=up/down/dup/delete.
     fn place_cells(self: &Rc<Self>, grid: &gtk::Grid, b: Btn, idx: usize, y: i32) {
         let num = gtk::Label::builder().label(format!("{}", idx + 1)).xalign(0.0).build();
         num.add_css_class("dim-label");
         grid.attach(&num, 0, y, 1, 1);
-        // per-kind help popover (what this kind of button means / allows)
+// per-kind help popover (what this kind of button means / allows)
         let ib = info::info_button(kind_help_key(&b.kind.borrow()), false);
         ib.add_css_class("tb-col-info");
         grid.attach(&ib, 1, y, 1, 1);
-        // kind dropdown
+// kind dropdown
         let kl0 = tr("tb-kind-text");
         let kl1 = tr("tb-kind-icon");
         let kl2 = tr("tb-kind-time");
@@ -406,15 +406,15 @@ impl LayerCtl {
             dd.connect_selected_notify(move |_| {
                 let pos = dd2.selected() as usize % KINDS.len();
                 *kcell.borrow_mut() = KINDS[pos];
-                // defer so we never remove the widget that is emitting right now
+// defer so we never remove the widget that is emitting right now
                 if let Some(c) = weak.upgrade() {
                     glib::timeout_add_local_once(std::time::Duration::from_millis(0), move || c.redraw());
                 }
             });
         }
         grid.attach(&dd, 2, y, 1, 1);
-        // display widget: free label for Text buttons; fixed vocabulary for
-        // Icon/Time/Battery (an entry there would invite invalid values)
+// display widget: free label for Text buttons; fixed vocabulary for
+// Icon/Time/Battery (an entry there would invite invalid values)
         let kind_now = *b.kind.borrow();
         if kind_now == "Text" {
             let lbl = gtk::Entry::builder()
@@ -454,7 +454,7 @@ impl LayerCtl {
             dd_disp.add_css_class("tb-col-disp");
             grid.attach(&dd_disp, 3, y, 1, 1);
         }
-        // action dropdown: every key code tiny-dfr accepts (searchable)
+// action dropdown: every key code tiny-dfr accepts (searchable)
         let aopts = action_options(&b.action.borrow());
         let astrs: Vec<&str> = aopts.iter().map(|s| s.as_str()).collect();
         let dd_act = gtk::DropDown::from_strings(&astrs);
@@ -477,7 +477,7 @@ impl LayerCtl {
         dd_act.set_tooltip_text(Some(&tr("tb-field-action")));
         dd_act.add_css_class("tb-col-act");
         grid.attach(&dd_act, 4, y, 1, 1);
-        // stretch (button width): 1 = normal, 2 = wide, 3/4 = extra wide
+// stretch (button width): 1 = normal, 2 = wide, 3/4 = extra wide
         let s1 = tr("tb-stretch-1");
         let s2 = tr("tb-stretch-2");
         let s3 = tr("tb-stretch-3");
@@ -496,7 +496,7 @@ impl LayerCtl {
             });
         }
         grid.attach(&dd_st, 5, y, 1, 1);
-        // reorder + delete
+// reorder + delete
         for (i_col, (icon, delta)) in [("go-up-symbolic", -1isize), ("go-down-symbolic", 1isize)]
             .into_iter()
             .enumerate()
@@ -634,9 +634,9 @@ pub fn build(state: &Rc<AppState>) -> gtk::Widget {
     let service = get("service");
     let conf_found = get("conf") == "found";
 
-    // Editor model. An empty/missing personal conf must NOT show as an empty
-    // editor: the daemon falls back to /usr/share, and so does the editor —
-    // otherwise a careless Apply writes empty layers and panics tiny-dfr.
+// Editor model. An empty/missing personal conf must NOT show as an empty
+// editor: the daemon falls back to /usr/share, and so does the editor
+// otherwise a careless Apply writes empty layers and panics tiny-dfr.
     let factory = factory_content();
     let content = std::fs::read_to_string("/etc/tiny-dfr/config.toml").unwrap_or_default();
     let mut primary = parse_layer(&content, "PrimaryLayerKeys");
@@ -647,8 +647,8 @@ pub fn build(state: &Rc<AppState>) -> gtk::Widget {
     if media.is_empty() {
         media = parse_layer(&factory, "MediaLayerKeys");
     }
-    // QA hook (env-only): patch the model before display, e.g.
-    // T2CENTER_TB_PATCH="p:0:Text:HELLO:F1:2" (layer idx kind label action stretch)
+// QA hook (env-only): patch the model before display, e.g.
+// T2CENTER_TB_PATCH="p:0:Text:HELLO:F1:2" (layer idx kind label action stretch)
     if let Ok(spec) = crate::qa_hook("T2CENTER_TB_PATCH") {
         let parts: Vec<String> = spec.split(':').map(String::from).collect();
         if parts.len() == 6 {
@@ -671,8 +671,8 @@ pub fn build(state: &Rc<AppState>) -> gtk::Widget {
         .and_then(|v| v.parse::<i32>().ok())
         .unwrap_or(200);
 
-    // ---- status ----
-    // no group title — the page heading already names this page (user ask)
+// status
+// no group title — the page heading already names this page
     let g_st = adw::PreferencesGroup::builder().build();
     for (key, _body, val) in [
         ("tb-service", tr("tb-service-body"), service),
@@ -696,7 +696,7 @@ pub fn build(state: &Rc<AppState>) -> gtk::Widget {
     }
     outer.append(&g_st);
 
-    // ---- layer flags ----
+// layer flags
     let mld_cell = Rc::new(std::cell::Cell::new(mld));
     let dp_cell = Rc::new(std::cell::Cell::new(dp));
     let g_lay = adw::PreferencesGroup::builder()
@@ -743,7 +743,7 @@ pub fn build(state: &Rc<AppState>) -> gtk::Widget {
     g_lay.add(&r_dp);
     outer.append(&g_lay);
 
-    // ---- presets ----
+// presets
     let g_pr = adw::PreferencesGroup::builder()
         .title(tr("tb-preset-group"))
         .description(tr("tb-preset-body"))
@@ -760,8 +760,8 @@ pub fn build(state: &Rc<AppState>) -> gtk::Widget {
     g_pr.add(&r_pr);
     outer.append(&g_pr);
 
-    // ---- button editors (full add/remove/reorder); each group carries its
-    // own column-header row (LayerCtl::build_header) so captions stay visible
+// button editors (full add/remove/reorder); each group carries its
+// own column-header row (LayerCtl::build_header) so captions stay visible
     let g_primary = adw::PreferencesGroup::builder().description(tr("tb-primary-body")).build();
     let g_media = adw::PreferencesGroup::builder().description(tr("tb-media-body")).build();
     let ctl_p = LayerCtl::new(primary, &g_primary, "tb-primary-group");
@@ -769,7 +769,7 @@ pub fn build(state: &Rc<AppState>) -> gtk::Widget {
     outer.append(&g_primary);
     outer.append(&g_media);
 
-    // preset load applies to both editors
+// preset load applies to both editors
     {
         let (cp, cm) = (ctl_p.clone(), ctl_m.clone());
         let stp = state.clone();
@@ -781,7 +781,7 @@ pub fn build(state: &Rc<AppState>) -> gtk::Widget {
         });
     }
 
-    // ---- apply ----
+// apply
     let g_ap = adw::PreferencesGroup::builder().title(tr("tb-done-group")).build();
     let arow = adw::ActionRow::builder()
         .title(tr("tb-apply"))
@@ -805,7 +805,7 @@ pub fn build(state: &Rc<AppState>) -> gtk::Widget {
         alert.set_response_appearance("apply", adw::ResponseAppearance::Suggested);
         alert.set_default_response(Some("apply"));
         alert.set_close_response("cancel");
-        // snapshot the switches now (Cell isn't Clone; values are Copy)
+// snapshot the switches now (Cell isn't Clone; values are Copy)
         let (mld_v, dp_v) = (mld_c.get(), dp_c.get());
         alert.connect_response(None, move |_, resp| {
             if resp != "apply" {
@@ -818,17 +818,18 @@ pub fn build(state: &Rc<AppState>) -> gtk::Widget {
                 return;
             }
             let cfg = build_config(mld_v, dp_v, &p, &m);
-            // QA hook (env-only): dump the generated config before the helper
-            // so the model→config path is testable without root.
+// QA hook (env-only): dump the generated config before the helper
+// so the model→config path is testable without root.
             if let Ok(d) = crate::qa_hook("T2CENTER_TB_DUMP") {
                 let _ = std::fs::write(d, &cfg);
             }
-            // at the fixed /tmp shape the helper accepts — never fs::write
-            // (world-readable, follows pre-planted symlinks)
-            // touchbar staged ONE create_new — an EEXIST at
-            // the predicted name (planted or racing) killed the Apply, while
-            // lighting.rs drew a fresh name up to 3x. Same bounded retry here
-            // (nanos changes per attempt, helper glob accepts PID+nanos).
+// stage owner-only (0600, O_EXCL, O_NOFOLLOW)
+// at the fixed /tmp shape the helper accepts — never fs::write
+// world-readable, follows pre-planted symlinks
+// touchbar staged ONE create_new — an EEXIST at
+// the predicted name (planted or racing) killed the Apply, while
+// lighting.rs drew a fresh name up to 3x. Same bounded retry here
+// nanos changes per attempt, helper glob accepts PID+nanos.
             let mut staged: Option<std::path::PathBuf> = None;
             let mut stage_err: Option<std::io::Error> = None;
             for _ in 0u8..3 {
@@ -840,7 +841,7 @@ pub fn build(state: &Rc<AppState>) -> gtk::Widget {
                     .join(format!("t2center-touchbar-{}-{}.toml", std::process::id(), nanos));
                 use std::fs::OpenOptions;
                 use std::os::unix::fs::OpenOptionsExt;
-                // no pre-open unlink (squat window)
+// no pre-open unlink (squat window)
                 match OpenOptions::new()
                     .write(true)
                     .create_new(true)
@@ -872,10 +873,10 @@ pub fn build(state: &Rc<AppState>) -> gtk::Widget {
                     return;
                 }
             };
-            // Drop guard reaps the staged file on EVERY exit
-            // path between staging and helper completion (early returns
-            // used to leak it; a planted symlink at the name is unlinked,
-            // not followed).
+// Drop guard reaps the staged file on EVERY exit
+// path between staging and helper completion early returns
+// used to leak it; a planted symlink at the name is unlinked
+// not followed.
             let _staged = crate::StagedTmp(tmp.clone());
             let res = privexec::run_helper(
                 "t2center-touchbar-apply.sh",
@@ -907,8 +908,8 @@ pub fn build(state: &Rc<AppState>) -> gtk::Widget {
     });
     arow.add_suffix(&apply_btn);
     g_ap.add(&arow);
-    // factory reset: LOAD the factory layout into the editor (never a delete —
-    // the helper's reset also copies instead of removing since 0.4.9)
+// factory reset: LOAD the factory layout into the editor never a delete
+// the helper's reset also copies instead of removing since 0.4.9
     let r_reset = adw::ActionRow::builder()
         .title(tr("pw-reset"))
         .subtitle(tr("tb-reset-caption"))
@@ -931,8 +932,8 @@ pub fn build(state: &Rc<AppState>) -> gtk::Widget {
     r_reset.add_suffix(&info::info_button("pw-reset-body", true));
     r_reset.add_suffix(&b_reset);
     g_ap.add(&r_reset);
-    // emergency: restart the tiny-dfr daemon without touching the config
-    // (fixes a black/frozen bar after a bad layout or daemon hiccup)
+// emergency: restart the tiny-dfr daemon without touching the config
+// fixes a black/frozen bar after a bad layout or daemon hiccup
     let r_rs = adw::ActionRow::builder()
         .title(tr("tb-restart-svc"))
         .subtitle(tr("tb-restart-svc-body"))
@@ -953,8 +954,8 @@ pub fn build(state: &Rc<AppState>) -> gtk::Widget {
     }
     r_rs.add_suffix(&b_rs);
     g_ap.add(&r_rs);
-    // deep repair: the OLED panel (USB) itself can wedge (kernel -110 errors);
-    // restarting the daemon alone does not help there -> re-enumerate USB.
+// deep repair: the OLED panel (USB) itself can wedge (kernel -110 errors)
+// restarting the daemon alone does not help there -> re-enumerate USB.
     let r_rp = adw::ActionRow::builder()
         .title(tr("tb-repair"))
         .subtitle(tr("tb-repair-body"))
@@ -998,9 +999,9 @@ mod tests {
         let p = parse_layer(SAMPLE, "PrimaryLayerKeys");
         assert_eq!(p.len(), 5);
         assert_eq!(*p[1].label.borrow(), "SCEEN");
-        // combo array joined with " + " for the editor
+// combo array joined with " + " for the editor
         assert_eq!(*p[2].action.borrow(), "LeftCtrl + LeftAlt + F1");
-        // pure Stretch entry = spacer (Text kind, empty label+action)
+// pure Stretch entry = spacer (Text kind, empty label+action)
         assert!(p[3].is_spacer());
         assert_eq!(*p[3].stretch.borrow(), 3);
         assert_eq!(*p[4].action.borrow(), "Time");
@@ -1029,33 +1030,33 @@ mod tests {
     fn validate_blocks_empty_oversized_unknown_actions() {
         let ok_btn = || mk_btn("Text", "X", "F1", 1);
         let one = vec![ok_btn()];
-        // empty layer panics tiny-dfr: must never leave the app
+// empty layer panics tiny-dfr: must never leave the app
         assert!(validate_layers(&[], &one).is_err());
         assert!(validate_layers(&one, &[]).is_err());
-        // 25 stretch-units break rendering (>24)
+// 25 stretch-units break rendering (>24)
         let many = (0..25).map(|_| ok_btn()).collect::<Vec<_>>();
         assert!(validate_layers(&many, &one).is_err());
         let ok24 = (0..24).map(|_| ok_btn()).collect::<Vec<_>>();
         assert!(validate_layers(&ok24, &one).is_ok());
-        // unknown action key rejected, valid combo accepted
+// unknown action key, valid combo accepted
         let bad = vec![mk_btn("Text", "X", "Nonsense", 1)];
         assert!(validate_layers(&bad, &one).is_err());
         let combo = vec![mk_btn("Text", "TTY1", "LeftCtrl + LeftAlt + F1", 1)];
         assert!(validate_layers(&combo, &one).is_ok());
-        // battery mode must be one of the three words
+// battery mode must be one of the three words
         let bat = vec![mk_btn("Battery", "prozent", "Battery", 1)];
         assert!(validate_layers(&bat, &one).is_err());
         let bat2 = vec![mk_btn("Battery", "both", "Battery", 1)];
         assert!(validate_layers(&bat2, &one).is_ok());
-        // spacer rows never need an action
+// spacer rows never need an action
         let sp = vec![mk_btn("Text", "", "", 3), ok_btn()];
         assert!(validate_layers(&sp, &one).is_ok());
     }
 
     #[test]
     fn spacer_toml_has_no_empty_strings() {
-        // Text="" Action="" would render an empty button whose action is
-        // undefined; the daemon form is a bare { Stretch = n }.
+// Text="" Action="" would render an empty button whose action is
+// undefined; the daemon form is a bare { Stretch = n }.
         let b = mk_btn("Text", "", "", 3);
         assert_eq!(b.toml(), "{ Stretch = 3 }");
     }

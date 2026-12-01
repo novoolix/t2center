@@ -3,7 +3,7 @@
 use std::time::Instant;
 
 fn bench(name: &str, f: impl Fn() -> String, n: u32) {
-    // warmup
+// warmup
     let _ = f();
     let t = Instant::now();
     for _ in 0..n {

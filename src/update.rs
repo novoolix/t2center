@@ -12,8 +12,8 @@ pub fn current() -> &'static str {
 }
 
 /// semver triple parse (x.y.z, ignores pre-release suffixes). Pre-release
-/// builds compare equal to their stable release; we publish no -rc channels,
-/// prerelease users are expected to use the manual check .
+/// builds compare equal to their stable release; we publish no -rc channels
+/// so prerelease users are expected to use the manual check.
 pub fn parse(s: &str) -> Option<(u32, u32, u32)> {
     let s = s.trim().trim_start_matches('v');
     let core = s.split('-').next()?;
@@ -21,7 +21,7 @@ pub fn parse(s: &str) -> Option<(u32, u32, u32)> {
     let a = it.next()?.parse().ok()?;
     let b = it.next()?.parse().ok()?;
     let c = it.next().unwrap_or("0").parse().ok()?;
-    // fail closed on x.y.z.w instead of silently truncating
+// fail closed on x.y.z.w instead of silently truncating
     if it.next().is_some() {
         return None;
     }
@@ -36,21 +36,21 @@ pub fn is_update(cur: &str, latest: &str) -> Option<bool> {
     if l != c {
         return Some(l > c);
     }
-    // same-triple comparisons were blind in BOTH
-    // directions: 0.8.5-rc1 never saw 0.8.5 advertised (l > c false) and a
-    // stable user saw a -rc as "current". On an equal triple a release
-    // outranks any pre-release (semver precedence), pre-vs-pre compares
-    // the sanitized tag lexicographically.
+// same-triple comparisons were blind in BOTH
+// directions: 0.8.5-rc1 never saw 0.8.5 advertised (l > c false) and a
+// stable user saw a -rc as "current". On an equal triple a release
+// outranks any pre-release (semver precedence), pre-vs-pre compares
+// the sanitized tag lexicographically.
     let pc = cur.split_once('-').map(|(_, t)| sanitize_pre(t)).unwrap_or_default();
     let pl = latest.split_once('-').map(|(_, t)| sanitize_pre(t)).unwrap_or_default();
     match (pc.is_empty(), pl.is_empty()) {
         (false, true) => Some(true), // on an rc, the stable release lands
         (true, false) => Some(false), // never "update" into an rc
         (true, true) => Some(false), // same stable triple = current
-        // bare lexicographic tag compare broke semver
-        // precedence for multi-digit tags — rc10 vs rc9 compared "1" < "9"
-        // and hid a NEWER release. semver splits pre-release tags on '.' and
-        // compares identifiers numerically where numeric, lexically otherwise.
+// a bare lexicographic tag compare broke semver
+// precedence for multi-digit tags — rc10 vs rc9 compared "1" < "9"
+// and hid a NEWER release. semver splits pre-release tags on '.' and
+// compares identifiers numerically where numeric, lexically otherwise.
         (false, false) => Some(pre_ident_gt(&pl, &pc)),
     }
 }
@@ -58,7 +58,7 @@ pub fn is_update(cur: &str, latest: &str) -> Option<bool> {
 /// semver pre-release precedence: is `a` strictly newer than `b`?
 /// Dot-separated identifiers; numeric ones compare as integers, others
 /// lexically; numeric sorts below alphanumeric; a longer tag wins when all
-/// shared identifiers are equal. .
+/// shared identifiers are equal..
 /// Pragmatic extension: an alphanumeric identifier is split into its
 /// letter prefix + trailing digit run (rc10 vs rc9 -> ("rc",10) vs ("rc",9))
 /// so the "beta2 < beta11" class of tags compares numerically too — the
@@ -82,11 +82,11 @@ fn pre_ident_gt(a: &str, b: &str) -> bool {
 /// for FULLY canonical letters-then-digits identifiers ("rc10"); everything
 /// else keeps semver's lexical rule over the WHOLE identifier.
 enum Ident<'a> {
-    /// pure digits: compared numerically, ranks below alphanumeric (semver)
+/// pure digits: compared numerically, ranks below alphanumeric (semver)
     Num(u64),
-    /// canonical letters+DIGITS, e.g. "rc10": whole, letter prefix, number
+/// canonical letters+DIGITS, e.g. "rc10": whole, letter prefix, number
     Tag(&'a str, &'a str, u64),
-    /// everything else ("rc", "a1b"): alphanumeric, strictly lexical
+/// everything else ("rc", "a1b"): alphanumeric, strictly lexical
     Alpha(&'a str),
 }
 
@@ -113,15 +113,15 @@ fn ident_cmp(x: &Ident<'_>, y: &Ident<'_>) -> std::cmp::Ordering {
     use std::cmp::Ordering;
     match (x, y) {
         (Ident::Num(a), Ident::Num(b)) => a.cmp(b),
-        // semver: numeric identifiers always rank BELOW alphanumeric ones
+// semver: numeric identifiers always rank BELOW alphanumeric ones
         (Ident::Num(_), _) => Ordering::Less,
         (_, Ident::Num(_)) => Ordering::Greater,
-        // both canonical letters+digits: prefix first, then the NUMBER
-        // rc9 < rc10 — the case demanded
+// both canonical letters+digits: prefix first, then the NUMBER
+// rc9 < rc10 — the case demanded
         (Ident::Tag(_, pa, na), Ident::Tag(_, pb, nb)) => pa.cmp(pb).then(na.cmp(nb)),
-        // any other alphanumeric pair (incl. Tag-vs-Alpha "rc2" vs "rc" and
-        // trap pair "a2b" vs "a1b": strict semver lexical over
-        // the WHOLE identifier — never prefix-truncated
+// any other alphanumeric pair incl. Tag-vs-Alpha "rc2" vs "rc" and
+// the trap pair "a2b" vs "a1b": strict semver lexical over
+// the WHOLE identifier — never prefix-truncated
         (Ident::Tag(sa, ..), Ident::Alpha(sb))
         | (Ident::Alpha(sa), Ident::Tag(sb, ..))
         | (Ident::Alpha(sa), Ident::Alpha(sb)) => sa.cmp(sb),
@@ -132,11 +132,11 @@ fn ident_cmp(x: &Ident<'_>, y: &Ident<'_>) -> std::cmp::Ordering {
 /// strip stray leading/trailing dots ("0.7.1-." -> "").
 /// filter+trim FIRST, then cap at 16: the old order let a run
 /// of dots eat the whole budget and silently collapse the tag
-/// ("0.9.0-................abc" -> "0.9.0"). Redundant round-trips removed.
+/// "0.9.0-................abc" -> "0.9.0". Redundant round-trips removed.
 pub fn sanitize_pre(t: &str) -> String {
-    // dot RUNS survived ("a..b") and reached the toast
-    // verbatim; an empty identifier also skewed pre_ident_gt. Collapse runs:
-    // the sanitizer now round-trips on dots.
+// dot RUNS survived ("a..b") and reached the toast
+// verbatim; an empty identifier also skewed pre_ident_gt. Collapse runs
+// the sanitizer now round-trips on dots.
     t.chars()
         .filter(|c| c.is_ascii_alphanumeric() || *c == '.')
         .collect::<String>()
@@ -145,27 +145,27 @@ pub fn sanitize_pre(t: &str) -> String {
         .collect::<Vec<_>>()
         .join(".")
         .chars()
-        // two distinct long tags truncated at 16 compared
-        // EQUAL -> silent "no update". 64 keeps toast hygiene and makes a
-        // collision require 64 identical leading chars.
+// two distinct long tags truncated at 16 compared
+// EQUAL -> silent "no update". 64 keeps toast hygiene and makes a
+// collision require 64 identical leading chars.
         .take(64)
         .collect::<String>()
 }
 
 pub fn fetch_latest() -> Option<String> {
-    // absolute path: no PATH search in a GUI-launched process
-    // no signature/pin for the bare VERSION file
-    // DELIBERATE decision: the value only ever feeds a toast, never an
-    // auto-download or executed code. If that ever changes, pin + sign HERE.
-    // --max-filesize caps a hostile mirror's payload (VERSION is <100 B).
+// absolute path: no PATH search in a GUI-launched process
+// no signature/pin for the bare VERSION file is a
+// DELIBERATE decision: the value only ever feeds a toast, never an
+// auto-download or executed code. If that ever changes, pin + sign HERE.
+// max-filesize caps a hostile mirror's payload (VERSION is <100 B).
     let out = Command::new("/usr/bin/curl")
-        // L was unbounded, a hostile mirror could chain
-        // redirects through arbitrary hosts. Two hops cover any legitimate
-        // CDN move; payload stays capped and parse-gated regardless.
-        // proto-redir =https,https keeps
-        // every hop on HTTPS (no https->http downgrade via redirect) —
-        // combined with the cap+parse gate the payload cannot be steered
-        // onto cleartext by a malicious or broken CDN hop.
+// L was unbounded, a hostile mirror could chain
+// redirects through arbitrary hosts. Two hops cover any legitimate
+// CDN move; payload stays capped and parse-gated regardless.
+// proto-redir =https,https keeps
+// every hop on HTTPS (no https->http downgrade via redirect)
+// combined with the cap+parse gate the payload cannot be steered
+// onto cleartext by a malicious or broken CDN hop.
         .args(["-fsSL", "--max-time", "4", "--max-filesize", "4096", "--max-redirs", "2", "--proto-redir", "=https,https", VERSION_URL])
         .output()
         .ok()?;
@@ -174,10 +174,10 @@ pub fn fetch_latest() -> Option<String> {
     }
     let s = String::from_utf8_lossy(&out.stdout).trim().to_string();
     let (a, b, c) = parse(&s)?;
-    // parse validated only the core but Some(s) returned
-    // RAW fetched string — a mirror could smuggle 4 KiB of junk into the
-    // toast behind a valid "0.9.0" prefix. Rebuild canonically; a
-    // pre-release tag is kept only sanitized and short.
+// parse validated only the core but Some(s) returned the
+// RAW fetched string — a mirror could smuggle 4 KiB of junk into the
+// toast behind a valid "0.9.0" prefix. Rebuild canonically; a
+// pre-release tag is kept only sanitized and short.
     let pre = s.split_once('-').map(|(_, t)| sanitize_pre(t)).unwrap_or_default();
     Some(if pre.is_empty() {
         format!("{a}.{b}.{c}")
@@ -192,8 +192,8 @@ mod tests {
 
     #[test]
     fn version_marker_matches_package() {
-        // VERSION (the update source) must never drift from
-        // Cargo.toml — cargo test runs with the crate root as cwd
+// VERSION (the update source) must never drift
+// Cargo.toml — cargo test runs with the crate root as cwd
         let v = std::fs::read_to_string(concat!(env!("CARGO_MANIFEST_DIR"), "/VERSION"))
             .unwrap_or_default();
         assert_eq!(v.trim(), env!("CARGO_PKG_VERSION"));
@@ -201,13 +201,13 @@ mod tests {
 
     #[test]
     fn prerelease_precedence() {
-        // the exact cases the triple-only compare got wrong:
+// the exact cases the triple-only compare got wrong
         assert_eq!(is_update("0.8.5-rc1", "0.8.5"), Some(true));
         assert_eq!(is_update("0.8.5", "0.8.5-rc1"), Some(false));
         assert_eq!(is_update("0.8.5-rc1", "0.8.5-rc2"), Some(true));
         assert_eq!(is_update("0.8.5", "0.8.5"), Some(false));
         assert_eq!(is_update("0.8.4", "0.8.5"), Some(true));
-        // multi-digit tags broke the old lex compare
+// multi-digit tags broke the old lex compare
         assert_eq!(is_update("0.8.5-rc9", "0.8.5-rc10"), Some(true));
         assert_eq!(is_update("0.8.5-rc10", "0.8.5-rc9"), Some(false));
         assert_eq!(is_update("0.8.5-rc.2", "0.8.5-rc.10"), Some(true));
@@ -218,20 +218,20 @@ mod tests {
         assert!(pre_ident_gt("rc10", "rc9"));
         assert!(!pre_ident_gt("rc9", "rc10"));
         assert!(pre_ident_gt("rc.10", "rc.2"));
-        // numeric ranks below alphanumeric (semver rule 11)
+// numeric ranks below alphanumeric (semver rule 11)
         assert!(!pre_ident_gt("1", "rc"));
         assert!(pre_ident_gt("rc", "1"));
-        // longer tag with equal prefix is newer
+// longer tag with equal prefix is newer
         assert!(pre_ident_gt("rc.1.1", "rc.1"));
         assert!(!pre_ident_gt("rc.1", "rc.1.1"));
         assert!(!pre_ident_gt("rc1", "rc1"));
-        // non-canonical identifiers
-        // with an INTERIOR digit must not collapse to their prefix — strict
-        // semver lexical over the whole identifier keeps them apart.
+// non-canonical identifiers
+// with an INTERIOR digit must not collapse to their prefix — strict
+// semver lexical over the whole identifier keeps them apart.
         assert!(pre_ident_gt("a2b", "a1b"));
         assert!(!pre_ident_gt("a1b", "a2b"));
-        // bare prefix vs pref+digits — semver lexical
-        // "rc2" > "rc" (NOT inverted by the old (None, Some) arm).
+// bare prefix vs pref+digits — semver lexical
+// "rc2" > "rc" (NOT inverted by the old (None, Some) arm).
         assert!(pre_ident_gt("rc2", "rc"));
         assert!(!pre_ident_gt("rc", "rc2"));
     }
@@ -239,8 +239,8 @@ mod tests {
     #[test]
     fn sanitize_collapses_dot_runs() {
         assert_eq!(sanitize_pre("a..b"), "a.b");
-        // NOTE: sanitize_pre only ever sees the tag AFTER the first '-',
-        // and the hyphen filter folds any stray '-' into a dot separator.
+// NOTE: sanitize_pre only ever sees the tag AFTER the first '-'
+// and the hyphen filter folds any stray '-' into a dot separator.
         assert_eq!(sanitize_pre(".....rc2"), "rc2");
         assert_eq!(sanitize_pre("rc.1..2"), "rc.1.2");
         assert_eq!(sanitize_pre("...."), "");
@@ -248,12 +248,12 @@ mod tests {
 
     #[test]
     fn dot_run_keeps_tag() {
-        // filter+trim BEFORE the cap, or a dot run eats the 16-char budget.
+// filter+trim BEFORE the cap, or a dot run eats the 16-char budget.
         assert_eq!(sanitize_pre("................abc"), "abc");
         assert_eq!(sanitize_pre("rc.1"), "rc.1");
         assert_eq!(sanitize_pre("-.-"), "");
-        // cap exists for toast hygiene only; it moved
-        // 16 -> 64 so distinct long tags cannot collide as "no update".
+// the cap exists for toast hygiene only; it moved
+// 16 -> 64 so distinct long tags cannot collide as "no update".
         assert_eq!(sanitize_pre("abcdefghijklmnopqrstuvwxyz").len(), 26);
         assert_eq!(sanitize_pre(&"a".repeat(100)).len(), 64);
     }
@@ -266,7 +266,7 @@ mod tests {
         assert_eq!(parse("junk"), None);
         assert_eq!(parse("1.2.3.4"), None);
         assert_eq!(is_update("0.6.1", "0.6.2"), Some(true));
-        // numeric compare, NOT lexical (0.10 > 0.6)
+// numeric compare, NOT lexical (0.10 > 0.6)
         assert_eq!(is_update("0.6.1", "0.10.0"), Some(true));
         assert_eq!(is_update("0.6.1", "0.6.1"), Some(false));
         assert_eq!(is_update("0.7.0", "0.6.9"), Some(false));

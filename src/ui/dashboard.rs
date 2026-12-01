@@ -1,4 +1,4 @@
-//! M2 live dashboard: real sensor values, 60 s sparklines, 1 s refresh.
+//! live dashboard: real sensor values, 60 s sparklines, 1 s refresh.
 //! Read-only: no pkexec needed for any source. Missing hardware -> card
 //! shows an "n/a" pill instead of crashing.
 use crate::i18n::tr;
@@ -24,18 +24,18 @@ struct LiveCard {
     root: gtk::Box,
     value: gtk::Label,
     unit: gtk::Label,
-    /// small context line under the big value (Wh, wear, runtime est.)
+/// small context line under the big value (Wh, wear, runtime est.)
     subtitle: gtk::Label,
     status: gtk::Label,
     area: gtk::DrawingArea,
     history: Rc<RefCell<VecDeque<f64>>>,
-    /// Some((lo, hi)): draw with a fixed scale (e.g. battery 0..100) so a
-    /// flat signal still sits at its real position instead of auto-range
-    /// pinning a constant value to the bottom.
+/// Some((lo, hi)): draw with a fixed scale (e.g. battery 0..100) so a
+/// flat signal still sits at its real position instead of auto-range
+/// pinning a constant value to the bottom.
     fixed_scale: Rc<RefCell<Option<(f64, f64)>>>,
-    /// grey out the whole card (incl. the curve) while the device is off
+/// grey out the whole card (incl. the curve) while the device is off
     dim: Rc<Cell<bool>>,
-    /// last rendered text/classes — unchanged values skip CSS/text churn
+/// last rendered text/classes — unchanged values skip CSS/text churn
     last_text: Rc<RefCell<String>>,
     last_cls: Rc<RefCell<String>>,
 }
@@ -73,10 +73,10 @@ impl LiveCard {
         card.append(&row);
 
         let subtitle = gtk::Label::builder().label("").halign(gtk::Align::Start).wrap(true).xalign(0.0).build();
-        // HARD cap: an uncapped wrap-label (battery: capacity + wear + grade
-        // + runtime) blows the card's natural width so the FlowBox fits only
-        // ONE card per line -> 6 tall rows (user: "riesig, einer pro zeile").
-        // 20 chars keeps >=3 columns at normal window widths.
+// HARD cap: an uncapped wrap-label battery: capacity + wear + grade
+// + runtime blows the card's natural width so the FlowBox fits only
+// ONE card per line -> 6 tall rows (user: "riesig, einer pro zeile").
+// 20 chars keeps >=3 columns at normal window widths.
         subtitle.set_max_width_chars(20);
         subtitle.set_width_chars(-1);
         subtitle.add_css_class("caption");
@@ -98,8 +98,8 @@ impl LiveCard {
                 if hist.len() < 2 {
                     return;
                 }
-                // StyleContext sampling is deprecated in 4.10 but there is no
-                // paint-time color-resolution replacement in GTK 4.14.
+// StyleContext sampling is deprecated in 4.10 but there is no
+// paint-time color-resolution replacement in GTK 4.14.
                 #[allow(deprecated)]
                 let rgba = wgt.style_context().color();
                 let fixed = *fs.borrow();
@@ -121,8 +121,8 @@ impl LiveCard {
                 cr.set_line_width(2.0);
                 for (i, v) in hist.iter().enumerate() {
                     let x = (i as f64 / (n as f64 - 1.0)) * (w as f64 - 4.0) + 2.0;
-                    // clamp to the axis band: guard-band overshoots (energy_now
-                    // > energy_full) and >100C samples must not leave the card
+// clamp to the axis band: guard-band overshoots energy_now
+// > energy_full and >100C samples must not leave the card
                     let t = ((v - lo) / span).clamp(0.0, 1.0);
                     let y = h as f64 - 4.0 - t * (h as f64 - 8.0);
                     if i == 0 {
@@ -152,8 +152,8 @@ impl LiveCard {
     }
 
     fn set(&self, value_text: &str, unit: &str, status_key: &str, cls: &str, sample: Option<f64>) {
-        // unchanged display (the common case: idle machine) => skip text/CSS
-        // churn entirely; the sparkline still scrolls with the new sample
+// unchanged display (the common case: idle machine) => skip text/CSS
+// churn entirely; the sparkline still scrolls with the new sample
         let key = format!("{value_text}\u{1}{unit}\u{1}{status_key}");
         if *self.last_text.borrow() != key {
             *self.last_text.borrow_mut() = key;
@@ -167,8 +167,8 @@ impl LiveCard {
                 self.status.remove_css_class(old);
             }
             self.status.add_css_class(cls);
-            // the status class drives whole-card dimming: a disabled device is
-            // grey EVERYWHERE (pill, big value, unit, curve) — colour says "off"
+// the status class drives whole-card dimming: a disabled device is
+// grey EVERYWHERE (pill, big value, unit, curve) — colour says "off"
             let off = cls == "t2-pill-off";
             self.dim.set(off);
             if off {
@@ -206,8 +206,8 @@ pub fn build(nav: Box<dyn Fn(&str)>) -> gtk::Widget {
     outer.set_margin_start(18);
     outer.set_margin_end(18);
 
-    // one single "live" concept: green pill INLINE in front of the caption
-    // text on the SAME row (user: "(live) Sensorwerte ..."), no second badge
+// one single "live" concept: green pill INLINE in front of the caption
+// text on the SAME row (user: " Sensorwerte..."), no second badge
     let head_row = gtk::Box::new(gtk::Orientation::Horizontal, 8);
     head_row.set_halign(gtk::Align::Start);
     head_row.set_valign(gtk::Align::Center);
@@ -222,9 +222,9 @@ pub fn build(nav: Box<dyn Fn(&str)>) -> gtk::Widget {
     head_row.append(&sub);
     outer.append(&head_row);
 
-    // ---------- card grid ----------
+// card grid
     let grid = gtk::FlowBox::new();
-    // single-click activatable (cards are links to their module page)
+// single-click activatable (cards are links to their module page)
     grid.set_selection_mode(gtk::SelectionMode::Single);
     grid.set_activate_on_single_click(true);
     grid.set_max_children_per_line(6);
@@ -234,44 +234,44 @@ pub fn build(nav: Box<dyn Fn(&str)>) -> gtk::Widget {
     grid.set_row_spacing(12);
 
     let temp = Rc::new(LiveCard::new("dash-card-temp", "°C"));
-    // fixed axes: auto-range stretched 1 °C jitter / idle freq noise across
-    // the whole chart (user: "curve jumps but the value is constant").
+// fixed axes: auto-range stretched 1 °C jitter / idle freq noise across
+// the whole chart (user: "curve jumps but the value is constant").
     temp.fixed_scale.replace(Some((20.0, 100.0)));
     let cpu = Rc::new(LiveCard::new("dash-card-cpu", "GHz"));
-    // NOTE: no floor() — 0.8 GHz floored to 0 squashed the curve upward.
-    // scaling_max moves with battery/TDP, so refresh_tick re-reads the
-    // bounds; a frozen build-time axis re-created the "curve sticks" bug.
+// NOTE: no floor — 0.8 GHz floored to 0 squashed the curve upward.
+// scaling_max moves with battery/TDP, so refresh_tick re-reads the
+// bounds; a frozen build-time axis re-created the "curve sticks" bug.
     if let Some((lo, hi)) = sensors::cpu_freq_bounds_ghz() {
         cpu.fixed_scale.replace(Some((lo, hi)));
     }
     let batt = Rc::new(LiveCard::new("dash-card-batt", "Wh"));
-    // axis is set from capacity at first tick (0..full Wh) so the curve
-    // shows the same quantity as the big Wh label
-    // capacity axis arrives with the first real tick (None -> auto range)
+// axis is set from capacity at first tick (0..full Wh) so the curve
+// shows the same quantity as the big Wh label
+// capacity axis arrives with the first real tick (None -> auto range)
     let gpu = Rc::new(LiveCard::new("dash-card-gpu", ""));
 
-    // Fan cards follow the HARDWARE: the T2 hwmon exposes one fanN_input per
-    // installed fan (16" models: two, 13"/mini: one). Build as many live
-    // cards as there are tachometers — no hardcoded single fan.
+// Fan cards follow the HARDWARE: the T2 hwmon exposes one fanN_input
+// installed fan (16" models: two, 13"/mini: one). Build as many live
+// cards as there are tachometers — no hardcoded single fan.
     let n_fans = sensors::fan_rpms().len().max(1);
     let fan_cards: Vec<Rc<LiveCard>> = (1..=n_fans)
         .map(|i| Rc::new(LiveCard::new(&format!("fn-live-f{i}"), "rpm")))
         .collect();
 
-    // every card links to its module page (user: "alle graphen klickbar ...
-    // zu dem passenden menuepunkt verlinken"): temp->specs (sensors live in
-    // the specs detail), cpu/batt->power, gpu->gpu, fan cards->fan.
+// every card links to its module page user: "alle graphen klickbar...
+// zu dem passenden menuepunkt verlinken"): temp->specs (sensors live in
+// the specs detail, cpu/batt->power, gpu->gpu, fan cards->fan.
     let mut dests: Vec<(&Rc<LiveCard>, &'static str)> =
         vec![(&temp, "specs"), (&cpu, "power"), (&batt, "power"), (&gpu, "gpu")];
     for c in fan_cards.iter() {
         dests.push((c, "fan"));
     }
     for (c, _page) in &dests {
-        // small chevron = visual affordance that the card is a link
+// small chevron = visual affordance that the card is a link
         let chevron = gtk::Image::from_icon_name("pan-end-symbolic");
         chevron.add_css_class("t2-card-link");
-        // inert so it never steals the card's click (no pass-through API
-        // before GTK 4.16)
+// inert so it never steals the card's click no pass-through API
+// before GTK 4.16
         chevron.set_can_target(false);
         let ov = gtk::Overlay::new();
         ov.set_child(Some(&c.root));
@@ -289,7 +289,7 @@ pub fn build(nav: Box<dyn Fn(&str)>) -> gtk::Widget {
         let g = grid.clone();
         let pages: Vec<&'static str> = dests.iter().map(|(_, p)| *p).collect();
         grid.connect_child_activated(move |_g, child| {
-            // append order == dests order: resolve by child index
+// append order == dests order: resolve by child index
             let idx = child.index();
             let page = if idx >= 0 {
                 pages.get(idx as usize).copied().unwrap_or("")
@@ -299,13 +299,13 @@ pub fn build(nav: Box<dyn Fn(&str)>) -> gtk::Widget {
             if !page.is_empty() {
                 (nav)(page);
             }
-            // this is a link, not a selectable list — never keep a selection
+// this is a link, not a selectable list — never keep a selection
             g.unselect_child(child);
         });
     }
     outer.append(&grid);
 
-    // Footer: where the data comes from (info popover, never a tooltip).
+// Footer: where the data comes from (info popover, never a tooltip).
     let note = gtk::Box::new(gtk::Orientation::Horizontal, 8);
     note.append(&info::caption("dash-graph-caption"));
     outer.append(&note);
@@ -313,7 +313,7 @@ pub fn build(nav: Box<dyn Fn(&str)>) -> gtk::Widget {
     note.append(&info::caption("dash-source-caption"));
     let (info_btn, info_pop) = info::info_button_ex("dash-source-body", false);
     note.append(&info_btn);
-    // test hook: open the popover shortly after show (screenshot QA)
+// test hook: open the popover shortly after show (screenshot QA)
     if crate::qa_hook("T2CENTER_TEST_OPEN_POPOVER").is_ok() {
         gtk::glib::timeout_add_local_once(std::time::Duration::from_millis(900), move || {
             info_pop.popup();
@@ -322,12 +322,12 @@ pub fn build(nav: Box<dyn Fn(&str)>) -> gtk::Widget {
     note.set_margin_top(6);
     outer.append(&note);
 
-    // ---------- cross-module advisories (contradictory settings) ----------
+// cross-module advisories (contradictory settings)
     let adv_box = crate::ui::advisory::banner_card();
     outer.append(&adv_box.inner);
     adv_box.update(&crate::ui::advisory::live());
 
-    // M17: untested OS/kernel combo -> persistent red hint right up top
+// untested OS/kernel combo -> persistent red hint right up top
     let hw = crate::hwprobe::probe();
     if !hw.os_supported || !hw.kernel_t2 {
         let warn = gtk::Box::builder().orientation(gtk::Orientation::Horizontal).spacing(8).build();
@@ -337,10 +337,10 @@ pub fn build(nav: Box<dyn Fn(&str)>) -> gtk::Widget {
         let img = gtk::Image::builder().icon_name("dialog-warning-symbolic").build();
         img.add_css_class("error");
         warn.append(&img);
-        // bug, an unsupported OS AND a non-t2 kernel showed
-        // only the OS message — the actionable kernel hint (install
-        // linux-t2) was silently dropped exactly on the machines that need
-        // it most. Both hints now render.
+// an unsupported OS AND a non-t2 kernel showed
+// only the OS message — the actionable kernel hint install
+// linux-t2 was silently dropped exactly on the machines that need
+// it most. Both hints now render.
         for key in [
             if !hw.os_supported { Some("hw-os-unsupported") } else { None },
             if !hw.kernel_t2 { Some("hw-kernel-unsupported") } else { None },
@@ -355,13 +355,13 @@ pub fn build(nav: Box<dyn Fn(&str)>) -> gtk::Widget {
         outer.insert_child_after(&warn, Some(&head_row));
     }
 
-    // ---------- refresh: re-derive all values every second ----------
+// refresh: re-derive all values every second
     let cards = Cards { temp, cpu, batt, gpu, fans: fan_cards };
     refresh_tick(&cards);
     let weak_temp = cards.temp.root.downgrade();
     let weak_gpu = cards.gpu.root.downgrade();
     glib::timeout_add_local(std::time::Duration::from_millis(1000), move || {
-        // After a UI rebuild the old page's widgets are gone -> stop ticking.
+// After a UI rebuild the old page's widgets are gone -> stop ticking.
         if weak_temp.upgrade().is_none() || weak_gpu.upgrade().is_none() {
             return glib::ControlFlow::Break;
         }
@@ -373,14 +373,14 @@ pub fn build(nav: Box<dyn Fn(&str)>) -> gtk::Widget {
     outer.upcast()
 }
 
-/// Tick body (same logic as the initial refresh; kept as a free fn so the
-/// timeout closure can call it without moving the original closure out).
+/// Tick body same logic as the initial refresh; kept as a free fn so the
+/// timeout closure can call it without moving the original closure out.
 struct Cards {
     temp: Rc<LiveCard>,
     cpu: Rc<LiveCard>,
     batt: Rc<LiveCard>,
     gpu: Rc<LiveCard>,
-    /// one card per physical fan detected at build time
+/// one card per physical fan detected at build time
     fans: Vec<Rc<LiveCard>>,
 }
 
@@ -390,13 +390,14 @@ fn refresh_tick(cards: &Cards) {
     match sensors::cpu_package_temp() {
         Some(t) => {
             let (pk, pc) = temp_pill(t);
-            // axis follows the VISIBLE window (last minute): recomputed
-            // from the history each tick, so an outlier only stretches the
-            // axis while it is on screen and the axis rebases once it ages
-            // out. Fixed sanity clamp: no macsmc glitch sample (0/150 deg)
+// axis follows the VISIBLE window (last minute): recomputed
+// from the history each tick, so an outlier only stretches the
+// axis while it is on screen and the axis rebases once it ages
+// out. Fixed sanity clamp: no macsmc glitch sample (0/150 deg)
+// ever warps the chart.
             {
-                // glitch samples (macsmc can emit 0/150 deg) never take
-                // part in the axis, or one tick warps the whole chart
+// glitch samples (macsmc can emit 0/150 deg) never take
+// part in the axis, or one tick warps the whole chart
                 let sane = |v: f64| (5.0..=120.0).contains(&v);
                 let h = temp.history.borrow();
                 let (mut lo, mut hi) = (t, t);
@@ -425,20 +426,20 @@ fn refresh_tick(cards: &Cards) {
             None => card.set("–", "rpm", "pill-na", "t2-pill-off", None),
         }
     }
-    // governor ceiling moves (battery/TDP) — axis = the REAL bounds, set
-    // fresh each tick with a sanity clamp. NOT hysteresis: bounds are not
-    // samples, and an expand-only ratchet re-creates the "curve sticks at
-    // // bottom" bug after one AC spike
+// governor ceiling moves (battery/TDP) — axis = the REAL bounds, set
+// fresh each tick with a sanity clamp. NOT hysteresis: bounds are not
+// samples, and an expand-only ratchet re-creates the "curve sticks at
+// the bottom" bug after one AC spike.
     if let Some((lo, hi)) = sensors::cpu_freq_bounds_ghz() {
-        // axis covers bounds AND the visible samples (cur_freq can briefly
-        // exceed scaling_max) so the curve never glues itself to an edge;
-        // // recomputed fresh each tick — no ratchet
+// axis covers bounds AND the visible samples cur_freq can briefly
+// exceed scaling_max so the curve never glues itself to an edge
+// recomputed fresh each tick — no ratchet.
         let lo = lo.clamp(0.4, 6.0);
         let mut hi = hi.clamp(0.4, 6.0);
         {
             let h = cpu.history.borrow();
             for &v in h.iter() {
-                // bounds carry the low end; visible samples can only raise hi
+// bounds carry the low end; visible samples can only raise hi
                 if v > hi && v < 6.5 { hi = v; }
             }
         }
@@ -446,8 +447,8 @@ fn refresh_tick(cards: &Cards) {
         cpu.fixed_scale.replace(Some((lo, hi)));
     }
     match sensors::cpu_avg_freq_mhz() {
-        // sample in GHz — the fixed axis is GHz (raw MHz would pin the
-        // line far above the chart)
+// sample in GHz — the fixed axis is GHz raw MHz would pin the
+// line far above the chart
         Some(m) => cpu.set(
             &format!("{:.1}", m / 1000.0),
             "GHz",
@@ -465,12 +466,12 @@ fn refresh_tick(cards: &Cards) {
                 "Discharging" => ("pill-discharging", "t2-pill-warn"),
                 _ => ("pill-na", "t2-pill-off"),
             };
-            // big value = current charge in Wh, ONE decimal, shown ONCE.
-            // subtitle = the NOT-yet-shown extras only (capacity, wear,
-            // grade, runtime) — no value repeated twice (user 20:58).
-            // minutes_left already picks the status-correct source
-            // (time_to_empty/time_to_full, else power_now per status) —
-            // a second estimate from AC draw showed nonsense while charging.
+// big value = current charge in Wh, ONE decimal, shown ONCE.
+// subtitle = the NOT-yet-shown extras only capacity, wear
+// grade, runtime — no value repeated twice user 20:58.
+// minutes_left already picks the status-correct source
+// time_to_empty/time_to_full, else power_now per status
+// a second estimate from AC draw showed nonsense while charging.
             let est = b
                 .minutes_left
                 .map(|m| {
@@ -486,16 +487,16 @@ fn refresh_tick(cards: &Cards) {
                 Some(v) => format!("{:.0} % {}", v, tr(sensors::soh_grade(v))),
                 None => tr("pill-na").to_string(),
             };
-            // unknown capacity -> "–", never fake "full = current level"
+// unknown capacity -> "–", never fake "full = current level"
             let full_txt = match b.energy_full_wh {
                 Some(f) => format!("{} {:.1} Wh", tr("dash-batt-full-of"), f),
-                // unknown capacity -> omit the segment entirely; a bare
-                // preposition ("von") reads broken in all 16 languages
+// unknown capacity -> omit the segment entirely; a bare
+// preposition ("von") reads broken in all 16 languages
                 None => String::new(),
             };
-            // one fact once: wear% is the complement of SoH% -> the card
-            // shows SoH only (user: no doubled values). The specs page
-            // intentionally lists both as separate detail rows.
+// one fact once: wear% is the complement of SoH% -> the card
+// shows SoH only (user: no doubled values). The specs page
+// intentionally lists both as separate detail rows.
             let head = if full_txt.is_empty() {
                 String::new()
             } else {

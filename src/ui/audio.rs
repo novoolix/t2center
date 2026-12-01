@@ -1,9 +1,9 @@
-//! M6: Audio-DSP module. GUI over ~/.config/pipewire/pipewire.conf.d/
+//! Audio-DSP module. GUI over ~/.config/pipewire/pipewire.conf.d/
 //! 10-t2_161_speakers.conf (LV2 multiband compressor controls). Changes are
 //! applied in two steps: rewrite the conf (+ backup) for persistence, then
-//! push the values live with `pw-cli set-param <dsp-node> Props` (verified:
+//! push the values live with `pw-cli set-param <dsp-node> Props` verified
 //! filter-chain accepts `params` and applies them immediately, no PipeWire
-//! restart — a restart would tear down every playing stream). Only if the
+//! restart — a restart would tear down every playing stream. Only if the
 //! live push fails do we fall back to restarting pipewire/wireplumber.
 //! Output switching (DSP sink vs raw ALSA sink) goes through wpctl
 //! set-default; WirePlumber moves running streams to the new default
@@ -22,7 +22,7 @@ pub const DSP_SINK_NAME: &str = "effect_input.filter-chain-speakers";
 pub const RAW_SINK_NAME: &str = "alsa_output.pci-0000_04_00.3.Speakers";
 const CONF_RELPATH: &str = ".config/pipewire/pipewire.conf.d/10-t2_161_speakers.conf";
 
-/// (band index, has split frequency)
+/// band index, has split frequency
 const BANDS: [(u32, bool); 4] = [(0, false), (1, true), (2, true), (7, true)];
 
 pub fn conf_path() -> Option<PathBuf> {
@@ -62,7 +62,7 @@ pub fn set_control(content: &mut String, key: &str, value: &str) -> bool {
                 if t[..eq].trim() == key {
                     let rhs = &t[eq + 1..];
                     let comment = rhs.find('#').map(|i| rhs[i..].to_string()).unwrap_or_default();
-                    // prefix keeps indentation + "key =" — replace only the value part
+// prefix keeps indentation + "key =" — replace only the value part
                     out.push_str(&line[..line.len() - rhs.len()]);
                     out.push(' ');
                     out.push_str(value);
@@ -102,7 +102,7 @@ pub fn parse_wpctl_sinks(status: &str) -> (Option<u32>, Option<String>, Vec<(u32
     for line in status.lines() {
         let t = line.trim_end();
         let trimmed = t.trim();
-        // box-drawing frame precedes section headers: "├─ Sinks:"
+// box-drawing frame precedes section headers: "├─ Sinks:"
         let bare = trimmed.trim_start_matches(['│', '├', '└', '─', ' ']);
         if bare.starts_with("Sinks:") {
             in_sinks = true;
@@ -114,7 +114,7 @@ pub fn parse_wpctl_sinks(status: &str) -> (Option<u32>, Option<String>, Vec<(u32
         if !in_sinks {
             continue;
         }
-        // lines look like: "  *   39. MacBook Pro T2 DSP Speakers    [vol: 0.88]"
+// lines look like: " * 39. MacBook Pro T2 DSP Speakers [vol: 0.88]"
         let body = bare;
         let is_default = body.starts_with('*');
         let body = body.trim_start_matches('*').trim();
@@ -138,9 +138,9 @@ fn wpctl_status() -> Option<String> {
 }
 
 fn find_sink_id(sinks: &[(u32, String)], needle: &str) -> Option<(u32, String)> {
-    // match by description keyword: DSP chain vs raw Apple device.
-    // exact first: "Apple Audio Device" (the Speakers port) must win over
-    // "(Codec Output)" / "(Bridge Loopback)" variants that share the prefix.
+// match by description keyword: DSP chain vs raw Apple device.
+// exact first: "Apple Audio Device" (the Speakers port) must win over
+// "(Codec Output)" / "(Bridge Loopback)" variants that share the prefix.
     let l = needle.to_lowercase();
     sinks
         .iter()
@@ -157,8 +157,8 @@ fn value_label(text: &str) -> gtk::Label {
     l
 }
 
-/// key -> updater that snaps one editor control (slider/switch + label +
-/// store) to a value parsed from conf text. Used by the factory reset so
+/// key -> updater that snaps one editor control slider/switch + label +
+/// store to a value parsed from conf text. Used by the factory reset so
 /// the visible controls match the file on disk.
 type RegMap = Rc<RefCell<HashMap<String, Rc<dyn Fn(f64)>>>>;
 
@@ -264,7 +264,7 @@ fn log_hz_row(
     regs: &RegMap,
     dirty: &Dirty,
 ) -> adw::ActionRow {
-    // linear slider 0..300 maps to 10 Hz .. 10^(0+3)*10 = 100 kHz; clamp 20k
+// linear slider 0..300 maps to 10 Hz.. 10^(0+3)*10 = 100 kHz; clamp 20k
     let row = adw::ActionRow::builder()
         .title(tr(title_key))
         .subtitle(tr(body_key))
@@ -304,7 +304,7 @@ fn log_hz_row(
     row
 }
 
-/// (min, max, unit) for a band control
+/// min, max, unit for a band control
 struct Spec {
     lo: f64,
     hi: f64,
@@ -455,7 +455,7 @@ fn persist_conf(store: &HashMap<String, f64>, content: &str) -> Result<String, S
     let path = conf_path().ok_or_else(|| "conf not found".to_string())?;
     let mut text = content.to_string();
     for (k, v) in store {
-        // bm_* are booleans written as 0/1
+// bm_* are booleans written as 0/1
         let s = if k.starts_with("bm_") {
             if *v >= 0.5 { "1".to_string() } else { "0".to_string() }
         } else {
@@ -463,7 +463,7 @@ fn persist_conf(store: &HashMap<String, f64>, content: &str) -> Result<String, S
         };
         set_control(&mut text, k, &s);
     }
-    // backup once per session pattern like other helpers
+// backup once per session pattern like other helpers
     if let Err(e) = std::fs::copy(&path, path.with_file_name(format!("{}.t2center-bak", path.file_name().map(|s| s.to_string_lossy().into_owned()).unwrap_or_default()))) {
         eprintln!("backup failed: {e}");
     }
@@ -479,14 +479,14 @@ fn persist_and_push(store: &HashMap<String, f64>, content: &str) -> Result<Strin
     Ok(text)
 }
 
-/// Explicit Apply: persist + live push; only if the live push fails (PipeWire
-/// down / node gone) restart pipewire+wireplumber as fallback and re-assert
+/// Explicit Apply: persist + live push; only if the live push fails PipeWire
+/// down / node gone restart pipewire+wireplumber as fallback and re-assert
 /// the DSP default.
 fn write_conf_and_apply(store: &HashMap<String, f64>, content: &str) -> Result<(), String> {
     if persist_and_push(store, content).is_ok() {
         return Ok(());
     }
-    // fallback: full restart (interrupts streams, only if live push failed)
+// fallback: full restart
     let out = std::process::Command::new("systemctl")
         .args(["--user", "restart", "pipewire", "wireplumber"])
         .output()
@@ -498,7 +498,7 @@ fn write_conf_and_apply(store: &HashMap<String, f64>, content: &str) -> Result<(
     Ok(())
 }
 
-/// Debouncer: editor changes apply themselves ~350 ms after the last one —
+/// Debouncer: editor changes apply themselves ~350 ms after the last one
 /// persist to conf + push live, no button, no restart.
 #[derive(Clone)]
 struct Dirty {
@@ -524,8 +524,8 @@ impl Dirty {
     }
 }
 
-/// On T2 the built-in speakers only play through the DSP filter chain (raw
-/// ALSA sink is silent). After a PipeWire/WirePlumber restart the saved
+/// On T2 the built-in speakers only play through the DSP filter chain raw
+/// ALSA sink is silent. After a PipeWire/WirePlumber restart the saved
 /// default may come back as the raw sink — re-assert the DSP sink then.
 /// Returns Some(true) if the DSP sink became/kept the default, Some(false)
 /// if no DSP sink appeared within the timeout, None if nothing changed.
@@ -558,8 +558,8 @@ pub fn build(state: &Rc<AppState>) -> gtk::Widget {
     outer.set_margin_start(18);
     outer.set_margin_end(18);
 
-    // ---- live status ----
-    // no group title — the page heading already names this page (user ask)
+// live status
+// no group title — the page heading already names this page
     let g_status = adw::PreferencesGroup::builder().build();
     let content = conf_path()
         .and_then(|p| std::fs::read_to_string(p).ok())
@@ -592,14 +592,14 @@ pub fn build(state: &Rc<AppState>) -> gtk::Widget {
     g_status.add(&r_conf);
     outer.append(&g_status);
 
-    // ---- output switching (wpctl) ----
+// output switching (wpctl)
     let g_sw = adw::PreferencesGroup::builder()
         .title(tr("ad-group-switch"))
         .description(tr("ad-group-switch-body"))
         .build();
-    // (label, body, sink-name needle, is_dsp) — needle must match the sink
-    // description as wpctl reports it ("Apple Audio Device" is the Speakers
-    // port; the Codec Output/Bridge Loopback variants are not speakers).
+// label, body, sink-name needle, is_dsp — needle must match the sink
+// description as wpctl reports it "Apple Audio Device" is the Speakers
+// port; the Codec Output/Bridge Loopback variants are not speakers.
     for (label_key, body_key, needle, is_dsp) in [
         ("ad-sink-dsp", "ad-sink-dsp-body", "dsp", true),
         ("ad-sink-raw", "ad-sink-raw-body", "apple audio device", false),
@@ -646,11 +646,11 @@ pub fn build(state: &Rc<AppState>) -> gtk::Widget {
     }
     outer.append(&g_sw);
 
-    // ---- editor state ----
+// editor state
     let get = |k: &str, d: f64| parse_control(&content, k).unwrap_or(d);
     let store: Rc<RefCell<HashMap<String, f64>>> = Rc::new(RefCell::new(collect_store(&content)));
     let content_cell: Rc<RefCell<String>> = Rc::new(RefCell::new(content.clone()));
-    // auto-apply: ~350 ms after the last editor change -> persist + live push
+// auto-apply: ~350 ms after the last editor change -> persist + live push
     let dirty = Dirty::new({
         let st = state.clone();
         let store = store.clone();
@@ -666,7 +666,7 @@ pub fn build(state: &Rc<AppState>) -> gtk::Widget {
     });
     let _ = get; // used by row constructors below
 
-    // ---- preamp / mix ----
+// preamp / mix
     let regs: RegMap = Rc::new(RefCell::new(HashMap::new()));
     let g_pre = adw::PreferencesGroup::builder()
         .title(tr("ad-group-preamp"))
@@ -678,7 +678,7 @@ pub fn build(state: &Rc<AppState>) -> gtk::Widget {
     g_pre.add(&pct_row("ad-gwet", "ad-gwet-body", get("g_wet", 1.0), &store, "g_wet", &regs, &dirty));
     outer.append(&g_pre);
 
-    // ---- bands ----
+// bands
     let bands_snapshot = content.clone();
     for (b, has_f) in BANDS {
         let g = adw::PreferencesGroup::builder()
@@ -689,7 +689,7 @@ pub fn build(state: &Rc<AppState>) -> gtk::Widget {
         }
         g.add(&band_row("ad-band-th", "ad-band-th-body", parse_control(&bands_snapshot, &format!("al_{b}")).unwrap_or(0.25), Spec { lo: 0.001, hi: 1.0, unit: "dB" }, &store, Box::leak(format!("al_{b}").into_boxed_str()) as &'static str, &regs, &dirty));
         g.add(&band_row("ad-band-ratio", "ad-band-ratio-body", parse_control(&bands_snapshot, &format!("cr_{b}")).unwrap_or(2.0), Spec { lo: 1.0, hi: 20.0, unit: "1:n" }, &store, Box::leak(format!("cr_{b}").into_boxed_str()) as &'static str, &regs, &dirty));
-        // mute switch
+// mute switch
         let mrow = adw::ActionRow::builder()
             .title(tr("ad-band-mute"))
             .subtitle(tr("ad-band-mute-body"))
@@ -720,7 +720,7 @@ pub fn build(state: &Rc<AppState>) -> gtk::Widget {
         outer.append(&g);
     }
 
-    // ---- apply ----
+// apply
     let g_apply = adw::PreferencesGroup::builder()
         .title(tr("pw-presets-group"))
         .build();
@@ -753,7 +753,7 @@ pub fn build(state: &Rc<AppState>) -> gtk::Widget {
     arow.add_suffix(&info::info_button("ad-apply-body", false));
     arow.add_suffix(&apply_btn);
     g_apply.add(&arow);
-    // factory reset: restore the shipped DSP conf (repo factory/ snapshot)
+// factory reset: restore the shipped DSP conf (repo factory/ snapshot)
     let r_reset = adw::ActionRow::builder()
         .title(tr("pw-reset"))
         .subtitle(tr("pw-reset-caption"))
@@ -765,10 +765,10 @@ pub fn build(state: &Rc<AppState>) -> gtk::Widget {
         let regs2 = regs.clone();
         let cc3 = content_cell.clone();
         b_reset.connect_clicked(move |_| {
-            // factory snapshot locations, in order: installed
-            // (/usr/local/lib/t2center/factory, next to helpers/), dev CWD
-            // (repo run from its root), dev relative to the binary
-            // (target/debug -> ../../factory).
+// factory snapshot locations, in order: installed
+// usr/local/lib/t2center/factory, next to helpers/, dev CWD
+// repo run from its root, dev relative to the binary
+// target/debug ->../../factory.
             let mut candidates: Vec<PathBuf> = Vec::new();
             if let Some(dir) = crate::privexec::helper_path("t2center-power-apply.sh")
                 .and_then(|h| std::path::Path::new(&h).parent().map(|p| p.to_path_buf()))
@@ -790,29 +790,29 @@ pub fn build(state: &Rc<AppState>) -> gtk::Widget {
                 st2.toast(&format!("{}: {e}", tr("pw-apply-failed")));
                 return;
             }
-            // snap all sliders/switches to the restored factory values so the
-            // visible controls match the file (user-reported: they stayed put)
+// snap all sliders/switches to the restored factory values so the
+// visible controls match the file (user-reported: they stayed put)
             if let Ok(txt) = std::fs::read_to_string(&src) {
                 let updaters = regs2.borrow().clone();
                 for (key, upd) in updaters {
                     match parse_control(&txt, &key) {
                         Some(x) => upd(x),
-                        // absent keys mean the factory default; band mutes
-                        // are not in the stock conf at all -> off
+// absent keys mean the factory default; band mutes
+// are not in the stock conf at all -> off
                         None if key.starts_with("bm_") => upd(0.0),
                         None => {}
                     }
                 }
-                // push factory values into the running chain (no restart)
+// push factory values into the running chain (no restart)
                 let _ = apply_live(&collect_store(&txt));
-                // re-base the editor text so later auto-applies build on
-                // factory values, not the pre-reset modified text
+// re-base the editor text so later auto-applies build on
+// factory values, not the pre-reset modified text
                 *cc3.borrow_mut() = txt.clone();
             }
             if dsp_node_id().is_some() {
                 st2.toast(&tr("pw-reset-applied"));
             } else {
-                // chain not running at all -> restart to bring it up
+// chain not running at all -> restart to bring it up
                 let out = std::process::Command::new("systemctl").args(["--user", "restart", "pipewire", "wireplumber"]).output();
                 match out {
                     Ok(o) if o.status.success() => {
@@ -830,7 +830,7 @@ pub fn build(state: &Rc<AppState>) -> gtk::Widget {
     g_apply.add(&r_reset);
     outer.append(&g_apply);
 
-    // QA hook: click apply through the real button path
+// QA hook: click apply through the real button path
     if crate::qa_hook("T2CENTER_TEST_APPLY").as_deref() == Ok("audio") {
         let b = apply_btn.clone();
         glib::timeout_add_local_once(std::time::Duration::from_millis(1500), move || {
@@ -855,7 +855,7 @@ mod tests {
         let mut c = SAMPLE.to_string();
         assert!(set_control(&mut c, "al_1", "0.177828"));
         assert_eq!(parse_control(&c, "al_1"), Some(0.177828));
-        // comment preserved
+// comment preserved
         assert!(c.contains("al_1 = 0.177828 #-12 db"));
         assert!(set_control(&mut c, "bm_1", "1"));
         assert_eq!(parse_control(&c, "bm_1"), Some(1.0));
@@ -899,7 +899,7 @@ mod tests {
         assert!(p.starts_with("{ \"params\": [ "));
         assert!(p.contains("\"compressor:bm_1\", 0.000000"));
         assert!(p.contains("\"compressor:g_in\", 1.500000"));
-        // sorted: bm_1 before g_in
+// sorted: bm_1 before g_in
         assert!(p.find("bm_1").unwrap() < p.find("g_in").unwrap());
     }
 
@@ -910,7 +910,7 @@ mod tests {
         assert_eq!(m.get("al_1"), Some(&0.251189));
         assert_eq!(m.get("cr_1"), Some(&2.0));
         assert_eq!(m.get("bm_1"), Some(&0.0));
-        // absent keys get UI defaults
+// absent keys get UI defaults
         assert_eq!(m.get("al_0"), Some(&0.25));
         assert_eq!(m.get("sf_1"), Some(&100.0));
     }

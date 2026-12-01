@@ -22,8 +22,8 @@ qa-hooks = []
 [profile.release]
 lto = true
 strip = true
-# explicit pin stays as defense it alone
-# rewritable per; the primary QA-hook gate is now
+# the explicit pin stays as defense it alone was
+# rewritable; the primary QA-hook gate is now the
 # qa-hooks feature in lib.rs::qa_hook — a release build only gets hooks if
 # someone passes --features qa-hooks on purpose, never by profile drift.
 debug-assertions = false

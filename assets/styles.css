@@ -1,10 +1,6 @@
-/* T2 Center design system — GTK4 (4.14) CSS.
-   GTK 4.14 has NO var()/color-mix() support (parser errors) — named colors
-   (@name, @define-color) and alpha() are the correct primitives, matching
-   libadwaita 1.5 internals. No GTK3-isms, no filter:brightness.
-   Card surfaces come from the libadwaita `.card` class; we only add motion. */
+/* T2 Center design system — GTK4 (4.14) CSS. GTK 4.14 has NO var/color-mix support (parser errors) — named colors (@name, @define-color) and alpha are the correct primitives, matching libadwaita 1.5 internals. No GTK3-isms, no filter:brightness. Card surfaces come from the libadwaita `.card` class; we only add motion. */
 
-/* ---------- cards: hover lift (accent inset ring makes it visible in dark too) ---------- */
+/* cards: hover lift (accent inset ring makes it visible in dark too) */
 .t2-card {
     border-radius: 12px;
     /* inner breathing room: text/labels must never touch the card edge */
@@ -45,7 +41,7 @@
     font-weight: 600;
 }
 
-/* ---------- status pills ---------- */
+/* status pills */
 .t2-pill {
     border-radius: 999px;
     padding: 3px 10px;
@@ -65,13 +61,12 @@
     background-color: alpha(@yellow_2, 0.4);
 }
 .t2-pill-off {
-    /* visible grey: alpha over window_fg is a valid GTK color — @dim_label_color
-       is an Adwaita-internal name GTK silently drops (that was the bug) */
+    /* visible grey: alpha over window_fg is a valid GTK color — @dim_label_color is an Adwaita-internal name GTK silently drops (that was the bug) */
     color: alpha(@window_fg_color, 0.45);
     background-color: alpha(@window_fg_color, 0.10);
 }
 
-/* ---------- sidebar polish ---------- */
+/* sidebar polish */
 list.navigation-sidebar row {
     border-radius: 8px;
     margin: 2px 8px;
@@ -81,12 +76,12 @@ list.navigation-sidebar row {
 list.navigation-sidebar row:hover:not(:selected) {
     background-color: alpha(@accent_bg_color, 0.12);
 }
-/* active menu item: its icon reads accent (user ask) */
+/* active menu item: its icon reads accent */
 list.navigation-sidebar row:selected image.t2-nav-icon {
     color: @accent_bg_color;
 }
 
-/* ---------- accent swatches in Settings ---------- */
+/* accent swatches in Settings */
 .t2-swatch {
     min-width: 26px;
     min-height: 26px;
@@ -100,29 +95,28 @@ list.navigation-sidebar row:selected image.t2-nav-icon {
     border-color: @accent_bg_color;
 }
 
-/* ---------- info popover text ---------- */
+/* info popover text */
 .t2-popover-text {
     margin: 10px 12px;
 }
 
-/* ---------- header quick-theme button ---------- */
+/* header quick-theme button */
 .t2-theme-btn {
     min-width: 34px;
 }
 
-/* ---------- app name in the header: bigger, accent-colored ---------- */
+/* app name in the header: bigger, accent-colored */
 .t2-app-title {
     color: @accent_bg_color;
     font-weight: 800;
 }
 
-/* ---------- sidebar "Einrichtung" self-check status ---------- */
+/* sidebar "Einrichtung" self-check status */
 /* all set up: grey (calm); something missing: red (attention) */
 image.t2-nav-ok, label.t2-nav-ok {
     opacity: 0.55;
 }
-/* higher-specificity + later than the row:selected nav-icon rule (line 85)
-   SELECTED setup row still shows red when something is missing */
+/* higher-specificity + later than the row:selected nav-icon rule (line 85) so a SELECTED setup row still shows red when something is missing */
 list.navigation-sidebar row image.t2-nav-icon.t2-nav-missing,
 list.navigation-sidebar row:selected image.t2-nav-icon.t2-nav-missing,
 image.t2-nav-missing {
@@ -132,10 +126,7 @@ label.t2-nav-missing {
     color: @error_color;
 }
 
-/* disabled device: whole card grey (GPU/dGPU off etc.).
-   selectors must match the classes the widgets ACTUALLY carry (t2-value/
-   t2-unit/caption) — the old .t2-big/.t2-card-title names existed nowhere,
-   so dimming silently never applied. */
+/* disabled device: whole card grey (GPU/dGPU off etc.). selectors must match the classes the widgets ACTUALLY carry (t2-value/ t2-unit/caption) — the old.t2-big/.t2-card-title names existed nowhere, so dimming silently never applied. */
 .t2-card-dim .t2-value,
 .t2-card-dim .t2-unit {
     color: alpha(@window_fg_color, 0.45);
@@ -161,9 +152,7 @@ flowboxchild.activatable:hover .t2-card-link {
     color: @accent_bg_color;
 }
 
-/* ---- touchbar editor grid: fixed column widths so every row aligns.
-   Suffix widgets take natural width by default, which drifts per row.
-   Dropdowns use a smaller font so the columns need less horizontal room. ---- */
+/* touchbar editor grid: fixed column widths so every row aligns. Suffix widgets take natural width by default, which drifts per row. Dropdowns use a smaller font so the columns need less horizontal room. */
 dropdown.tb-col-kind,
 dropdown.tb-col-disp,
 dropdown.tb-col-act,
@@ -185,8 +174,7 @@ dropdown.tb-col-act {
 dropdown.tb-col-str {
     min-width: 92px;
 }
-/* the 4 tool buttons (up/down/duplicate/delete): pack tight — GTK circle
-   buttons carry generous padding + a theme min-width, both overridden here */
+/* the 4 tool buttons (up/down/duplicate/delete): pack tight — GTK circle buttons carry generous padding + a theme min-width, both overridden here */
 button.tb-col-ico {
     min-width: 24px;
     min-height: 24px;

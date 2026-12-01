@@ -70,7 +70,7 @@ dash-gpu-off = "已禁用"
 dash-gpu-on = "工作中"
 dash-gpu-sleep = "已暂停"
 
-# M6 audio DSP
+# audio DSP
 ad-default-sink = "当前输出"
 ad-default-sink-body = "系统当前将音频发送到哪个输出。"
 ad-conf-state = "DSP 配置文件"
@@ -437,7 +437,7 @@ tp-title = "触摸板"
 tp-toggles-group = "手势与轻点"
 tp-toggles-group-body = "轻点单击、滚动方向和打字保护。"
 
-# --- GPU module (M9) ---
+# GPU module
 gpu-actions-group = "切换 dGPU"
 gpu-actions-group-body = "通过特权助手 (pkexec) 写入 /etc/modprobe.d/blacklist-amdgpu.conf 并重建 initramfs。"
 gpu-applied-off = "dGPU 已在下次启动时禁用 — 需要重启生效。"
@@ -473,7 +473,7 @@ gpu-val-notloaded = "未加载"
 gpu-val-panel-amd = "AMD 独显"
 gpu-val-panel-intel = "Intel 核显"
 
-# --- GPU reboot prompt ---
+# GPU reboot prompt
 gpu-reboot-now-title = "更改已应用 — 现在重启？"
 gpu-reboot-now-body = "dGPU 设置仅在重启后生效。立即重启会关闭所有窗口 — 请先保存工作。"
 gpu-reboot-now-btn = "立即重启"
@@ -482,12 +482,12 @@ gpu-reboot-failed = "重启失败"
 gpu-pending-title = "等待重启"
 gpu-pending-caption = "已保存的 dGPU 设置与当前运行状态不一致 — 只有重启才会生效。"
 
-# --- GPU off-button visibility ---
+# GPU off-button visibility
 gpu-off-hidden-title = "此处无需禁用"
 gpu-off-hidden-caption = "屏幕在 Intel GPU 上 — 已启用的空闲 dGPU 停在 D3hot。没有理由禁用。"
 gpu-off-hidden-body = "禁用会使显卡在无运行时时电源管理下停留在 D0 — 实测更热。仅当屏幕确由 AMD 显卡驱动或显卡出问题时才显示禁用按钮。"
 
-# ---------- M14: setup assistant ----------
+# setup assistant
 nav-setup = "安装向导"
 setup-sub = "检查 T2 Linux 组件（内核、驱动、守护进程）是否已安装完整，并安装缺失项。"
 setup-group = "T2 Linux 组件"

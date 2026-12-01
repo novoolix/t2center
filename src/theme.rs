@@ -1,8 +1,8 @@
 //! Theme + accent-color handling.
 //! Accent is applied by re-defining libadwaita's *named colors*
-//! (@accent_bg_color, @accent_color, @accent_fg_color) through an
-//! app-priority GtkCssProvider. GTK 4.14 has no var()/--css-variable support
-//! (parser errors); libadwaita 1.5 itself is built entirely on
+//! @accent_bg_color, @accent_color, @accent_fg_color through an
+//! app-priority GtkCssProvider. GTK 4.14 has no var/--css-variable support
+//! parser errors; libadwaita 1.5 itself is built entirely on
 //! @define-color/@name, so overriding the named colors propagates into
 //! switches, sliders, suggested-action buttons and focus rings — in light AND
 //! dark (libadwaita re-defines them per scheme).
@@ -33,7 +33,7 @@ pub fn accent_css(hex: &str) -> String {
     let Some((r, g, b)) = parse_hex(hex) else {
         return String::new();
     };
-    // Contrast text color for accent-background widgets.
+// Contrast text color for accent-background widgets.
     let fg = if luminance(r, g, b) > 0.55 {
         "#242424"
     } else {
@@ -66,36 +66,36 @@ pub fn apply_scheme(cfg: &AppConfig) {
 
 /// Install/replace the app-wide accent CSS provider.
 pub fn apply_accent(cfg: &AppConfig) {
-    // v0.8.5 user report, Settings -> accent reset
-    // did nothing. Every call STACKED a new CssProvider on the display and
-    // never removed the previous one, so the previous accent's
-    // @define-color block stayed registered at APPLICATION priority; an
-    // empty (default) re-apply added an empty provider that could not undo
-    // the stale one — reset was structurally impossible, and every accent
-    // click leaked a provider for the process lifetime. One provider now:
-    // registered once, CSS replaced in place on every apply.
+// v0.8.5 user report,: Settings -> accent reset
+// did nothing. Every call STACKED a new CssProvider on the display and
+// never removed the previous one, so the previous accent's
+// @define-color block stayed registered at APPLICATION priority; an
+// empty (default) re-apply added an empty provider that could not undo
+// the stale one — reset was structurally impossible, and every accent
+// click leaked a provider for the process lifetime. One provider now
+// registered once, CSS replaced in place on every apply.
     thread_local! {
         static PROVIDER: std::cell::RefCell<Option<gtk::CssProvider>> =
             const { std::cell::RefCell::new(None) };
     }
-    // documented invariant, now asserted: the slot
-    // thread-local but the registration is DISPLAY-wide — a second thread
-    // calling this would stack a second provider and resurrect the v0.8.5
-    // leak. Every call site is GTK signal code (main thread); the assert
-    // makes any future off-thread call fail loudly in debug instead.
-    // release sets debug-assertions=false, so
-    // debug-only assert compiled the invariant away — an off-thread call in
-    // production would silently stack a second provider (the v0.8.5 leak).
-    // Hard runtime guard instead: bail out (accent just does not re-apply).
+// the slot is
+// thread-local but the registration is DISPLAY-wide — a second thread
+// calling this would stack a second provider and resurrect the v0.8.5
+// leak. Every call site is GTK signal code (main thread); the assert
+// makes any future off-thread call fail loudly in debug instead.
+// release sets debug-assertions=false, so the
+// debug-only assert compiled the invariant away — an off-thread call in
+// production would silently stack a second provider (the v0.8.5 leak).
+// Hard runtime guard instead: bail out (accent just does not re-apply).
     if !gtk::glib::MainContext::default().is_owner() {
         eprintln!("t2center: apply_accent called off the GTK main thread — skipped");
         return;
     }
-    // hard guard above already returns off-thread
-    // so a debug_assert! of the same predicate was dead code — removed;
-    // the runtime bail is the single authoritative check.
-    // pub fn must not panic on a headless/early
-    // call — bail like the off-thread guard above (accent just stays).
+// the hard guard above already returns off-thread
+// so a debug_assert! of the same predicate was dead code — removed
+// the runtime bail is the single authoritative check.
+// the pub fn must not panic on a headless/early
+// call — bail like the off-thread guard above (accent just stays).
     let display = match gdk::Display::default() {
         Some(d) => d,
         None => {
@@ -106,9 +106,9 @@ pub fn apply_accent(cfg: &AppConfig) {
     PROVIDER.with(|slot| {
         let mut slot = slot.borrow_mut();
         if let Some(p) = slot.as_ref() {
-            // replace the CSS of the ALREADY registered provider: empty CSS
-            // removes every rule it contributed, so libadwaita's own accent
-            // definitions show through again = true reset.
+// replace the CSS of the ALREADY registered provider: empty CSS
+// removes every rule it contributed, so libadwaita's own accent
+// definitions show through again = true reset.
             let css = accent_css(&cfg.accent);
             p.load_from_string(if css.is_empty() { "/* default */" } else { &css });
             return;

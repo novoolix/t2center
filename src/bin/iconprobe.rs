@@ -1,4 +1,4 @@
-// QA probe: does the icon theme find our custom symbolic icons?
+// QA probe: does the icon theme find custom symbolic icons?
 fn main() {
     gtk::init().unwrap();
     let theme = gtk::IconTheme::for_display(&gtk::gdk::Display::default().unwrap());

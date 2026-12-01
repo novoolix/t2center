@@ -1,5 +1,5 @@
-//! M9: dGPU module. Live AMD dGPU state (PCI presence/power, driver loaded,
-//! blacklist file, EFI gpu-power-prefs mux, panel owner) + on/off toggle.
+//! dGPU module. Live AMD dGPU state PCI presence/power, driver loaded
+//! blacklist file, EFI gpu-power-prefs mux, panel owner + on/off toggle.
 //! Toggle = pkexec helper flips /etc/modprobe.d/blacklist-amdgpu.conf +
 //! update-initramfs; the real power change needs a reboot, which the app
 //! NEVER performs — it only tells the user. Safety: the helper refuses to
@@ -36,8 +36,8 @@ fn kv_row(title_key: &str, caption_key: &str) -> (adw::ActionRow, gtk::Label) {
 fn refresh(l: &Live) {
     let (present, power, blacklisted) = sensors::dgpu_state();
     let loaded = sensors::amdgpu_loaded();
-    // Effective state: blacklist wins at boot; runtime power_state only
-    // matters while the driver is bound.
+// Effective state: blacklist wins at boot; runtime power_state only
+// matters while the driver is bound.
     let state_txt = if blacklisted {
         tr("dash-gpu-off")
     } else if !present {
@@ -64,8 +64,8 @@ fn refresh(l: &Live) {
     }
 }
 
-/// After a successful apply: modal "reboot now?" dialog (user explicitly
-/// asked for a real window, not a toast). "Jetzt neu starten" goes through
+/// After a successful apply: modal "reboot now?" dialog user explicitly
+/// asked for a real window, not a toast. "Jetzt neu starten" goes through
 /// systemd-logind over D-Bus with interactive auth — GNOME shows its native
 /// polkit prompt; no helper script or custom policy file needed.
 fn offer_reboot(state: &Rc<AppState>) {
@@ -106,7 +106,7 @@ fn reboot_via_logind(st: &Rc<AppState>) {
             return;
         }
     };
-    // logind honours InteractiveAuth=true by popping the desktop auth agent.
+// logind honours InteractiveAuth=true by popping the desktop auth agent.
     match conn.call_sync(
         Some("org.freedesktop.login1"),
         "/org/freedesktop/login1",
@@ -192,7 +192,7 @@ fn toggle_row(
             }
         }
     });
-    // Only the direction that would change something is sensitive.
+// Only the direction that would change something is sensitive.
     let (_, _, blacklisted) = sensors::dgpu_state();
     let would_change = if visible_off { !blacklisted } else { blacklisted };
     btn.set_sensitive(would_change);
@@ -200,8 +200,8 @@ fn toggle_row(
     (row, btn)
 }
 
-/// After an apply, refresh at least the state label (full page refresh comes
-/// with the next UI rebuild).
+/// After an apply, refresh at least the state label full page refresh comes
+/// with the next UI rebuild.
 fn refresh_labels(state_lbl: &gtk::Label) {
     let (present, power, blacklisted) = sensors::dgpu_state();
     let txt = if blacklisted {
@@ -232,7 +232,7 @@ pub fn build(state: &Rc<AppState>) -> gtk::Widget {
     sub.add_css_class("dim-label");
     outer.append(&sub);
 
-    // ---------- live status ----------
+// live status
     let live_group = adw::PreferencesGroup::builder()
         .title(tr("gpu-live-group"))
         .description(tr("gpu-live-group-body"))
@@ -255,7 +255,7 @@ pub fn build(state: &Rc<AppState>) -> gtk::Widget {
     };
     refresh(&live);
 
-    // live tick while the page is alive (same guard as the dashboard)
+// live tick while the page is alive (same guard as the dashboard)
     {
         let weak = v_state.downgrade();
         let l2 = Live {
@@ -273,9 +273,9 @@ pub fn build(state: &Rc<AppState>) -> gtk::Widget {
         });
     }
 
-    // ---------- pending reboot banner ----------
-    // Desired boot state (blacklist file) differs from runtime state (driver
-    // loaded): an apply hasn't been rebooted into yet. Offer the reboot here.
+// pending reboot banner
+// Desired boot state blacklist file differs from runtime state driver
+// loaded: an apply hasn't been rebooted into yet. Offer the reboot here.
     let (_, _, blacklisted0) = sensors::dgpu_state();
     let loaded0 = sensors::amdgpu_loaded();
     if blacklisted0 == loaded0 {
@@ -298,7 +298,7 @@ pub fn build(state: &Rc<AppState>) -> gtk::Widget {
         outer.append(&pend);
     }
 
-    // ---------- reboot note ----------
+// reboot note
     let note = adw::PreferencesGroup::new();
     let reboot_row = adw::ActionRow::builder()
         .title(tr("gpu-reboot-title"))
@@ -308,17 +308,17 @@ pub fn build(state: &Rc<AppState>) -> gtk::Widget {
     note.add(&reboot_row);
     outer.append(&note);
 
-    // ---------- toggles ----------
+// toggles
     let actions = adw::PreferencesGroup::builder()
         .title(tr("gpu-actions-group"))
         .description(tr("gpu-actions-group-body"))
         .build();
-    // On an Intel-muxed machine (panel on i915), disabling the dGPU saves
-    // nothing: driverless means no runtime PM, and the card idles in D0 on
-    // the shared heatsink (measured on MacBookPro16,1: disable -> hotter +
-    // fans on, enable/D3hot -> coolest). The off lever is real ONLY while
-    // the AMD card drives the panel (unmuxed state). So the button is shown
-    // only when it can actually help; helper still supports "off" for it.
+// On an Intel-muxed machine (panel on i915), disabling the dGPU saves
+// nothing: driverless means no runtime PM, and the card idles in D0 on
+// the shared heatsink measured on MacBookPro16,1: disable -> hotter +
+// fans on, enable/D3hot -> coolest. The off lever is real ONLY while
+// the AMD card drives the panel (unmuxed state). So the button is shown
+// only when it can actually help; helper still supports "off" for it.
     let panel_amd = sensors::panel_driver().as_deref() == Some("amdgpu");
     if panel_amd {
         let (r_off, _b1) = toggle_row(state, "off", "off", &live, true);

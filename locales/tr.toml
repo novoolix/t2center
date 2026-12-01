@@ -70,7 +70,7 @@ dash-gpu-off = "devre dışı"
 dash-gpu-on = "etkin"
 dash-gpu-sleep = "askıda"
 
-# M6 audio DSP
+# audio DSP
 ad-default-sink = "Etkin çıkış"
 ad-default-sink-body = "Sistemin sesi hangi çıkışa gönderdiği."
 ad-conf-state = "DSP yapılandırma dosyası"
@@ -437,7 +437,7 @@ tp-title = "Touchpad"
 tp-toggles-group = "Hareketler ve dokunuşlar"
 tp-toggles-group-body = "Dokunarak tıklama, kaydırma yönü ve yazma koruması."
 
-# --- GPU module (M9) ---
+# GPU module
 gpu-actions-group = "dGPU'yu değiştir"
 gpu-actions-group-body = "/etc/modprobe.d/blacklist-amdgpu.conf yazar ve ayrıcalıklı yardımcıyla (pkexec) initramfs'i yeniden derler."
 gpu-applied-off = "dGPU sonraki açılış için devre dışı — yeniden başlatma gerekli."
@@ -473,7 +473,7 @@ gpu-val-notloaded = "yüklü değil"
 gpu-val-panel-amd = "AMD dGPU"
 gpu-val-panel-intel = "Intel iGPU"
 
-# --- GPU reboot prompt ---
+# GPU reboot prompt
 gpu-reboot-now-title = "Değişiklik uygulandı — şimdi yeniden başlatılsın mı?"
 gpu-reboot-now-body = "dGPU ayarı yalnızca yeniden başlatmadan sonra etkili olur. Şimdi yeniden başlatmak tüm pencereleri kapatır — önce işlerinizi kaydedin."
 gpu-reboot-now-btn = "Şimdi yeniden başlat"
@@ -482,12 +482,12 @@ gpu-reboot-failed = "Yeniden başlatma başarısız"
 gpu-pending-title = "Yeniden başlatma bekliyor"
 gpu-pending-caption = "Kaydedilen dGPU ayarı çalışan durumdan farklı — yalnızca yeniden başlatma uygular."
 
-# --- GPU off-button visibility ---
+# GPU off-button visibility
 gpu-off-hidden-title = "Devre dışı bırakmak burada gerekmiyor"
 gpu-off-hidden-caption = "Ekran Intel GPU'da — etkin ve boşta dGPU D3hot'ta park eder. Devre dışı bırakmak için neden yok."
 gpu-off-hidden-body = "Devre dışı bırakmak kartı çalışma zamanı PM olmadan D0'da bırakırdı — ölçülebilir şekilde daha sıcak. Düğme yalnızca ekranı AMD kartı sürdüğünde veya kart sorun çıkardığında görünür."
 
-# ---------- M14: setup assistant ----------
+# setup assistant
 nav-setup = "Kurulum"
 setup-sub = "T2 Linux yığınının (çekirdek, sürücüler, daemon'lar) yüklü ve eksiksiz olup olmadığını denetler — eksik olanları yükler."
 setup-group = "T2 Linux bileşenleri"

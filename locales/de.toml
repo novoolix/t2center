@@ -200,7 +200,7 @@ fn-confirm-apply = "Anwenden"
 fn-applied = "Lüftereinstellungen angewendet — t2fanrd neu gestartet"
 fn-apply-failed = "Lüftereinstellungen konnten nicht angewendet werden"
 
-# M6 audio DSP
+# audio DSP
 ad-default-sink = "Aktiver Ausgang"
 ad-default-sink-body = "Wohin das System aktuell Audio sendet."
 ad-conf-state = "DSP-Konfigurationsdatei"
@@ -435,7 +435,7 @@ sp-ram-free = "frei"
 
 sp-ram-used = "belegt"
 
-# --- GPU module (M9) ---
+# GPU module
 gpu-actions-group = "dGPU umschalten"
 gpu-actions-group-body = "Schreibt /etc/modprobe.d/blacklist-amdgpu.conf und baut das initramfs über einen privilegierten Helfer (pkexec) neu."
 gpu-applied-off = "dGPU für nächsten Boot deaktiviert — Neustart erforderlich."
@@ -471,7 +471,7 @@ gpu-val-notloaded = "nicht geladen"
 gpu-val-panel-amd = "AMD-dGPU"
 gpu-val-panel-intel = "Intel-iGPU"
 
-# --- GPU reboot prompt ---
+# GPU reboot prompt
 gpu-reboot-now-title = "Änderungen übernommen — neu starten?"
 gpu-reboot-now-body = "Die dGPU-Einstellung wird erst nach einem Neustart wirksam. Jetzt neu starten schließt alle Fenster — vorher speichern nicht vergessen."
 gpu-reboot-now-btn = "Jetzt neu starten"
@@ -480,12 +480,12 @@ gpu-reboot-failed = "Neustart fehlgeschlagen"
 gpu-pending-title = "Ausstehender Neustart"
 gpu-pending-caption = "Die gespeicherte dGPU-Einstellung weicht vom laufenden Zustand ab — erst der Neustart aktiviert sie."
 
-# --- GPU off-button visibility ---
+# GPU off-button visibility
 gpu-off-hidden-title = "Deaktivieren hier nicht nötig"
 gpu-off-hidden-caption = "Das Display hängt an der Intel-GPU — die aktivierte, untätige dGPU parkt im Stromsparmodus (D3hot). Kein Grund zum Deaktivieren."
 gpu-off-hidden-body = "Deaktivieren (Treiberauszug) würde die Karte ohne Runtime-Power-Management in D0 altern lassen — messbar wärmer auf diesem Gerät. Der Deaktivieren-Knopf erscheint nur, solange das Display tatsächlich an der AMD-Karte hängt (z. B. nach einem macOS-Start, der den Mux zurücksetzt) oder die Karte Probleme macht."
 
-# ---------- M14: setup assistant ----------
+# setup assistant
 nav-setup = "Einrichtung"
 setup-sub = "Prüft, ob der T2-Linux-Stack (Kernel, Treiber, Daemons) installiert und vollständig ist — und installiert, was fehlt."
 setup-group = "T2-Linux-Komponenten"

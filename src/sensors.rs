@@ -1,9 +1,8 @@
 // Live hardware sensors (read-only; no root needed for any of these paths).
-//
-// Discovery is by hwmon `name` (hwmon numbering is not stable across boots),
-// not by fixed hwmonN paths. Key sensors on macsmc_hwmon (T2):
-//   temp12 = TCXC (CPU max package core), temp16 = TC0P (CPU proximity),
-//   fan1/fan2 = the two T2 fans. coretemp gives per-core temps as fallback.
+// Discovery is by hwmon `name` (hwmon numbering is not stable across boots)
+// not by fixed hwmonN paths. Key sensors on macsmc_hwmon (T2)
+// temp12 = TCXC (CPU max package core), temp16 = TC0P (CPU proximity)
+// fan1/fan2 = the two T2 fans. coretemp gives per-core temps as fallback.
 
 use std::fs;
 
@@ -48,7 +47,7 @@ fn hwmon_discover(name: &str) -> Option<String> {
             }
         }
     }
-    // Prefer the lexicographically first for determinism.
+// Prefer the lexicographically first for determinism.
     entries.sort();
     entries.into_iter().next()
 }
@@ -74,7 +73,7 @@ pub fn cpu_package_temp() -> Option<f64> {
             return Some(v);
         }
     }
-    // Fallback: coretemp "Package id 0", else max over core temps.
+// Fallback: coretemp "Package id 0", else max over core temps.
     if let Some(dir) = hwmon_by_name("coretemp") {
         if let Some(v) = temp_by_label(&dir, "Package id 0") {
             return Some(v);
@@ -97,8 +96,8 @@ pub fn cpu_package_temp() -> Option<f64> {
 }
 
 /// Fan tachometer values from macsmc_hwmon, one entry per fan the hardware
-/// actually exposes (fan1..fanN_input — discovered, not hardcoded: 16" models
-/// have two fans, 13"/mini have one, iMacs up to three).
+/// actually exposes fan1..fanN_input — discovered, not hardcoded: 16" models
+/// have two fans, 13"/mini have one, iMacs up to three.
 pub fn fan_rpms() -> Vec<u32> {
     let Some(dir) = hwmon_by_name("macsmc_hwmon") else {
         return Vec::new();
@@ -125,7 +124,7 @@ fn fan_indices(dir: &str) -> Vec<u32> {
     idx
 }
 
-/// (capacity %, status string) — None if no battery (iMac/MP).
+/// capacity %, status string — None if no battery iMac/MP.
 pub fn battery() -> Option<(u32, String)> {
     let cap = read_i64("/sys/class/power_supply/macsmc-battery/capacity")?;
     let status = read_trimmed("/sys/class/power_supply/macsmc-battery/status")
@@ -135,25 +134,25 @@ pub fn battery() -> Option<(u32, String)> {
 
 /// Full battery readout for the dashboard card and specs page.
 /// Kernel power_supply units: energy = µWh, power = µW.
-/// Health (state of health) = energy_full / energy_full_design (same ratio
-/// UPower reports as "capacity"); wear = 100 - health. Runtime estimate from
-/// energy_now / power_now while discharging (kernel TIME_TO_EMPTY is 0 on
-/// macsmc, so we compute it ourselves when the driver does not fill it).
+/// Health state of health = energy_full / energy_full_design same ratio
+/// UPower reports as "capacity"; wear = 100 - health. Runtime estimate
+/// energy_now / power_now while discharging kernel TIME_TO_EMPTY is 0 on
+/// macsmc, so we compute it ourselves when the driver does not fill it.
 #[derive(Clone, Debug)]
 pub struct BattInfo {
     pub status: String,
     pub energy_now_wh: f64,
     pub energy_full_wh: Option<f64>,
-    /// None when energy_full_design is unavailable — never fake a design figure.
+/// None when energy_full_design is unavailable — never fake a design figure.
     pub design_wh: Option<f64>,
     pub power_w: f64,
     pub cycles: Option<i64>,
     pub health: String,
     pub wear_pct: Option<f64>,
-    /// Estimated minutes to empty (discharging) or to full (charging).
+/// Estimated minutes to empty (discharging) or to full (charging).
     pub minutes_left: Option<i64>,
-    /// State of health in percent (energy_full / energy_full_design).
-    /// None when design capacity is unknown — never fake 100 %/0 % wear.
+/// State of health in percent (energy_full / energy_full_design).
+/// None when design capacity is unknown — never fake 100 %/0 % wear.
     pub soh_pct: Option<f64>,
 }
 
@@ -177,23 +176,23 @@ pub fn battery_info() -> Option<BattInfo> {
     let base = "/sys/class/power_supply/macsmc-battery";
     let status = read_trimmed(&format!("{base}/status")).unwrap_or_else(|| "Unknown".into());
     let energy_now_wh = read_i64(&format!("{base}/energy_now"))? as f64 / 1_000_000.0;
-    // energy_full==0 is an uncalibrated placeholder, not a capacity
+// energy_full==0 is an uncalibrated placeholder, not a capacity
     let energy_full_wh = read_i64(&format!("{base}/energy_full"))
         .map(|v| v as f64 / 1_000_000.0)
         .filter(|v| *v > 0.0);
     let design_wh = read_i64(&format!("{base}/energy_full_design"))
         .map(|v| v as f64 / 1_000_000.0)
-        // 0 is the uncalibrated-driver placeholder, never a "0 Wh Original"
+// 0 is the uncalibrated-driver placeholder, never a "0 Wh Original"
         .filter(|v| *v > 0.0);
     let power_w = read_i64(&format!("{base}/power_now"))
         .map(|v| v as f64 / 1_000_000.0)
         .unwrap_or(0.0);
     let cycles = read_i64(&format!("{base}/cycle_count"));
     let health = read_trimmed(&format!("{base}/health")).unwrap_or_else(|| "Unknown".into());
-    // both readings must genuinely exist; guard band can push energy_full
-    // over design -> cap SoH at 100, wear >= 0
-    // both readings must genuinely exist (energy_full==0 = uncalibrated, not
-    // "0% health"); guard band can push energy_full over design -> cap at 100
+// both readings must genuinely exist; guard band can push energy_full
+// over design -> cap SoH at 100, wear >= 0
+// both readings must genuinely exist energy_full==0 = uncalibrated, not
+// "0% health"; guard band can push energy_full over design -> cap at 100
     let soh_raw = match (energy_full_wh, design_wh) {
         (Some(f), Some(d)) if d > 0.0 && f > 0.0 => Some((f / d * 100.0).clamp(1.0, 100.0)),
         _ => None,
@@ -201,21 +200,21 @@ pub fn battery_info() -> Option<BattInfo> {
     let wear_pct = soh_raw.map(|soh| (100.0 - soh).clamp(0.0, 100.0));
     let tte = read_i64(&format!("{base}/time_to_empty_now")).unwrap_or(0);
     let ttf = read_i64(&format!("{base}/time_to_full_now")).unwrap_or(0);
-    // bind the time source to the STATUS so number and runtime/charge-time
-    // label can never disagree (a stale tte while charging must not win)
+// bind the time source to the STATUS so number and runtime/charge-time
+// label can never disagree (a stale tte while charging must not win)
     let charging = status.eq_ignore_ascii_case("Charging");
     let minutes_left = if charging {
         if ttf > 0 {
             Some(ttf / 60)
         } else if power_w.abs() > 0.1 {
-            // battery-reported charge watt only — the AC adapter reading
-            // includes system draw and would fake a too-short time.
-            // NO `?` here: it would poison the whole battery_info() (card
-            // vanishes) just because the time ESTIMATE lacks a capacity.
+// battery-reported charge watt only — the AC adapter reading
+// includes system draw and would fake a too-short time.
+// NO `?` here: it would poison the whole battery_info card
+// vanishes just because the time ESTIMATE lacks a capacity.
             match energy_full_wh {
-                // guard band: energy_now can exceed energy_full -> no real
-                // gap, no fake "1 min". CV-phase current taper inflates the
-                // estimate -> 12 h sanity cap.
+// guard band: energy_now can exceed energy_full -> no real
+// gap, no fake "1 min". CV-phase current taper inflates the
+// estimate -> 12 h sanity cap.
                 Some(full) if full - energy_now_wh > 0.0 =>
                     Some(((full - energy_now_wh) / power_w.abs() * 60.0)
                         .clamp(1.0, 720.0) as i64),
@@ -233,13 +232,13 @@ pub fn battery_info() -> Option<BattInfo> {
         && energy_now_wh > 0.0
         && status.eq_ignore_ascii_case("Discharging")
     {
-        // magnitude: some drivers sign power_now negative on discharge;
-        // energy_now == 0 is the driver placeholder -> no "1 min" fake
+// magnitude: some drivers sign power_now negative on discharge
+// energy_now == 0 is the driver placeholder -> no "1 min" fake
         Some((energy_now_wh / power_w.abs() * 60.0).clamp(1.0, 1440.0) as i64)
     } else {
         None
     };
-    // 0 min is a sysfs placeholder, not an estimate -> show nothing
+// 0 min is a sysfs placeholder, not an estimate -> show nothing
     let minutes_left = minutes_left.filter(|m| *m > 0);
     Some(BattInfo {
         status,
@@ -255,13 +254,13 @@ pub fn battery_info() -> Option<BattInfo> {
     })
 }
 
-/// Current frequency operating range (GHz) from cpufreq scaling bounds —
+/// Current frequency operating range (GHz) from cpufreq scaling bounds
 /// used to plot the CPU-takt sparkline at its REAL scale instead of
 /// auto-ranging noise to full height.
 pub fn cpu_freq_bounds_ghz() -> Option<(f64, f64)> {
-    // aggregate over ALL cores with cpufreq: the average samples every core,
-    // so the axis must span what the average can reach (a single core can be
-    // heterogeneous or offline). kHz -> GHz.
+// aggregate over ALL cores with cpufreq: the average samples every core
+// so the axis must span what the average can reach a single core can be
+// heterogeneous or offline. kHz -> GHz.
     let rd = std::fs::read_dir("/sys/devices/system/cpu").ok()?;
     let mut lo_a = f64::INFINITY;
     let mut hi_a = 0.0f64;
@@ -274,10 +273,10 @@ pub fn cpu_freq_bounds_ghz() -> Option<(f64, f64)> {
             continue;
         }
         let base = format!("/sys/devices/system/cpu/{name}/cpufreq");
-        // scaling_max_freq = the governor's CURRENT ceiling (battery/TDP
-        // throttled), matching what scaling_cur_freq can actually reach;
-        // cpuinfo_max_freq only as fallback -> axis top stays honest so the
-        // curve does not stick in the lower third under throttling.
+// scaling_max_freq = the governor's CURRENT ceiling battery/TDP
+// throttled, matching what scaling_cur_freq can actually reach
+// cpuinfo_max_freq only as fallback -> axis top stays honest so the
+// curve does not stick in the lower third under throttling.
         let hi = read_trimmed(&format!("{base}/scaling_max_freq"))
             .and_then(|v| v.parse::<f64>().ok())
             .or_else(|| {
@@ -350,7 +349,7 @@ pub fn amdgpu_loaded() -> bool {
 }
 
 /// EFI gpu-power-prefs mux value (gmux boot order): byte after the 4-byte
-/// attribute header. Some(1) = Intel-first (safe to switch the dGPU off),
+/// attribute header. Some(1) = Intel-first (safe to switch the dGPU off)
 /// Some(7) = AMD-first, None = variable not readable/absent.
 pub fn gpu_mux() -> Option<u8> {
     let rd = fs::read_dir("/sys/firmware/efi/efivars").ok()?;
@@ -366,12 +365,12 @@ pub fn gpu_mux() -> Option<u8> {
     None
 }
 
-/// Driver that owns the internal eDP panel ("i915" | "amdgpu" | ...).
+/// Driver that owns the internal eDP panel ("i915" | "amdgpu" |...).
 pub fn panel_driver() -> Option<String> {
     let rd = fs::read_dir("/sys/class/drm").ok()?;
     for e in rd.flatten() {
         let name = e.file_name().to_string_lossy().to_string();
-        // connector dirs look like card1-eDP-1; the driver lives on the card
+// connector dirs look like card1-eDP-1; the driver lives on the card
         let card = name.split('-').next()?;
         if !name.contains("-eDP-") {
             continue;
@@ -396,7 +395,7 @@ pub struct PowerState {
 pub fn power_state() -> PowerState {
     let no_turbo = read_i64("/sys/devices/system/cpu/intel_pstate/no_turbo").unwrap_or(0) == 1;
     let max_perf_pct = read_i64("/sys/devices/system/cpu/intel_pstate/max_perf_pct").unwrap_or(100) as u32;
-    // EPP of cpu0 (AC state while plugged in)
+// EPP of cpu0 (AC state while plugged in)
     let epp_ac = read_trimmed("/sys/devices/system/cpu/cpu0/cpufreq/energy_performance_preference")
         .unwrap_or_default();
     let pl1_uw = read_i64("/sys/class/powercap/intel-rapl:0/constraint_0_power_limit_uw").unwrap_or(0);
@@ -458,7 +457,7 @@ pub fn fan_conf() -> Option<(FanCfg, FanCfg)> {
     let text = fs::read_to_string("/etc/t2fand.conf").ok()?;
     let mut out: [Option<FanCfg>; 2] = [None, None];
     let mut cur: Option<&mut Option<FanCfg>> = None;
-    // borrow-checker-friendly: two passes over lines
+// borrow-checker-friendly: two passes over lines
     let mut section = String::new();
     let mut vals: [Vec<(String, String)>; 2] = Default::default();
     for line in text.lines() {
@@ -515,7 +514,7 @@ mod tests {
 
     #[test]
     fn hwmon_discovery_finds_macsmc_on_this_machine_or_is_empty() {
-        // CI-safe: only assert the function runs and returns a consistent shape.
+// CI-safe: only assert the function runs and returns a consistent shape.
         let d = hwmon_by_name("macsmc_hwmon");
         if let Some(dir) = d {
             assert!(std::path::Path::new(&format!("{dir}/name")).exists());

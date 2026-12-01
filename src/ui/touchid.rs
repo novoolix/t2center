@@ -1,9 +1,9 @@
-//! M8: Touch ID module. Front-end for the t2-touchid daemon (kait2en variant
+//! Touch ID module. Front-end for the t2-touchid daemon kait2en variant
 //! on this box). Everything here is user-level D-Bus (fprintd-list/-enroll/
-//! -delete) or plain systemctl status reads — no root, no polkit. The
-//! SEP-keybag caveat (macOS login needed after real power loss/hibernate) is
+//! delete or plain systemctl status reads — no root, no polkit. The
+//! SEP-keybag caveat is
 //! surfaced as a persistent info popover, and the alternative daemon
-//! (jmurth1234 research variant) is detected but never auto-installed.
+//! jmurth1234 research variant is detected but never auto-installed.
 use crate::app::AppState;
 use crate::i18n::tr;
 use crate::ui::info;
@@ -11,11 +11,11 @@ use adw::prelude::*;
 use gtk::glib;
 use std::rc::Rc;
 
-// every external here resolves through
+// every external here resolves through the
 // caller-influenced PATH. The GUI never runs as root, so this is not an
 // escalation path, but an attacker who can shape PATH of the desktop
-// session hijacks enroll/connect/reset UX. Absolute paths (all verified
-// present: /usr/bin/nmcli, /usr/sbin/ip, /usr/bin/fprintd-*).
+// session hijacks enroll/connect/reset UX. Absolute paths all verified
+// present: /usr/bin/nmcli, /usr/sbin/ip, /usr/bin/fprintd-*.
 fn svc(name: &str) -> String {
     std::process::Command::new("/usr/bin/systemctl")
         .args(["is-active", "--quiet", name])
@@ -45,8 +45,8 @@ pub fn enrolled_fingers(user: &str) -> Vec<String> {
 }
 
 /// True if the kait2en daemon auto-binds macOS fingers to `user`
-/// (T2_TOUCHID_BIND_USER in /etc/kait2en/t2-touchid.conf or the package
-/// template). Manual enrollment is then unnecessary.
+/// T2_TOUCHID_BIND_USER in /etc/kait2en/t2-touchid.conf or the package
+/// template. Manual enrollment is then unnecessary.
 pub fn autobind_for(user: &str) -> bool {
     for path in ["/etc/kait2en/t2-touchid.conf", "/usr/share/kait2en/t2-touchid.conf"] {
         if let Ok(txt) = std::fs::read_to_string(path) {
@@ -58,8 +58,8 @@ pub fn autobind_for(user: &str) -> bool {
     false
 }
 
-/// Parse T2_TOUCHID_BIND_USER= out of a t2-touchid config (last wins,
-/// comments never match since they start with '#').
+/// Parse T2_TOUCHID_BIND_USER= out of a t2-touchid config last wins
+/// comments never match since they start with '#'.
 fn bind_user_matches(txt: &str, user: &str) -> bool {
     txt.lines()
         .filter_map(|l| l.trim().strip_prefix("T2_TOUCHID_BIND_USER="))
@@ -69,7 +69,7 @@ fn bind_user_matches(txt: &str, user: &str) -> bool {
 }
 
 /// The kait2en daemon talks to the sensor over the T2 bridge network
-/// (t2_ncm). No link-local IPv6 there means enroll/verify WILL time out —
+/// t2_ncm. No link-local IPv6 there means enroll/verify WILL time out
 /// the exact failure users hit silently. None if the iface does not exist.
 pub fn bridge_ready() -> Option<bool> {
     let ok = std::process::Command::new("/usr/sbin/ip")
@@ -87,8 +87,8 @@ pub fn bridge_ready() -> Option<bool> {
         .map(|o| String::from_utf8_lossy(&o.stdout).contains("inet6 fe80"))
 }
 
-/// Which Touch ID daemon owns the machine (both claim the fprintd D-Bus name,
-/// so exactly one can be active).
+/// Which Touch ID daemon owns the machine both claim the fprintd D-Bus name
+/// so exactly one can be active.
 pub fn daemon_variant() -> &'static str {
     if svc("kait2en-t2-touchid") == "active" {
         "kait2en"
@@ -114,8 +114,8 @@ fn start_enroll(st: &Rc<AppState>) {
     let st5 = st.clone();
     glib::timeout_add_local(std::time::Duration::from_millis(500), move || {
         if started.elapsed().as_secs() > 60 {
-            // kill failed or process unkillable (D-state): stop watching
-            // and leave a trace in the app log for diagnostics
+// kill failed or process unkillable (D-state): stop watching
+// and leave a trace in the app log for diagnostics
             crate::diag::log("touchid", "enroll watcher gave up after 60s; child may still hold the sensor");
             return glib::ControlFlow::Break;
         }
@@ -143,8 +143,8 @@ fn start_enroll(st: &Rc<AppState>) {
             return glib::ControlFlow::Break;
         }
         if started.elapsed().as_secs() > 45 && !killed.get() {
-            // SIGKILL the sensor holder once, then keep polling until
-            // reaped (no main-loop sleeps; kill() is async). One toast.
+// SIGKILL the sensor holder once, then keep polling until
+// reaped (no main-loop sleeps; kill is async). One toast.
             if let Some(ch) = child.borrow_mut().as_mut() {
                 let _ = ch.kill();
             }
@@ -162,7 +162,7 @@ pub fn build(state: &Rc<AppState>) -> gtk::Widget {
     outer.set_margin_start(18);
     outer.set_margin_end(18);
 
-    // absolute path (no-PATH rule)
+// absolute path (own no-PATH rule)
     let user = std::process::Command::new("/usr/bin/whoami")
         .output()
         .ok()
@@ -174,8 +174,8 @@ pub fn build(state: &Rc<AppState>) -> gtk::Widget {
     let fprintd = svc("fprintd");
     let fingers = enrolled_fingers(&user);
 
-    // ---- status ----
-    // no group title — the page heading already names this page (user ask)
+// status
+// no group title — the page heading already names this page
     let g = adw::PreferencesGroup::builder().build();
     let mk = |key: &str, val: String, warn_body: Option<&'static str>| {
         let row = adw::ActionRow::builder()
@@ -203,9 +203,9 @@ pub fn build(state: &Rc<AppState>) -> gtk::Widget {
     g.add(&mk("fprintd", fprintd.to_string(), if fprintd != "active" { Some("ti-warn-inactive") } else { None }));
     let finger_txt = if fingers.is_empty() { tr("ti-none") } else { fingers.join(", ") };
     g.add(&mk("fingers", finger_txt, if fingers.is_empty() { Some("ti-warn-noenroll") } else { None }));
-    // T2 bridge network: without link-local IPv6 on t2_ncm the daemon cannot
-    // reach the sensor — enrollment fails with a bare timeout. Repairable
-    // user-level via nmcli (no root).
+// T2 bridge network: without link-local IPv6 on t2_ncm the daemon cannot
+// reach the sensor — enrollment fails with a bare timeout. Repairable
+// user-level via nmcli (no root).
     let bridge = bridge_ready();
     let bridge_val = match bridge {
         Some(true) => tr("ti-bridge-ok"),
@@ -238,8 +238,8 @@ pub fn build(state: &Rc<AppState>) -> gtk::Widget {
         r_bridge.add_suffix(&b_conn);
     }
     g.add(&r_bridge);
-    // autobind: with T2_TOUCHID_BIND_USER set the daemon binds every
-    // macOS-enrolled finger itself — manual enroll is usually unnecessary.
+// autobind: with T2_TOUCHID_BIND_USER set the daemon binds every
+// macOS-enrolled finger itself — manual enroll is usually unnecessary.
     if variant == "kait2en" && autobind_for(&user) {
         let arow = adw::ActionRow::builder()
             .title(tr("ti-autobind"))
@@ -250,7 +250,7 @@ pub fn build(state: &Rc<AppState>) -> gtk::Widget {
     }
     outer.append(&g);
 
-    // ---- solution comparison (always visible, before any activation) ----
+// solution comparison (always visible, before any activation)
     let gc = adw::PreferencesGroup::builder()
         .title(tr("ti-cmp-title"))
         .description(tr("ti-cmp-body"))
@@ -301,7 +301,7 @@ pub fn build(state: &Rc<AppState>) -> gtk::Widget {
     }
     outer.append(&gc);
 
-    // ---- SEP keybag caveat (always shown, warning-styled) ----
+// SEP keybag caveat
     let caveat = adw::PreferencesGroup::builder().build();
     let crow = adw::ActionRow::builder()
         .title(tr("ti-sep-title"))
@@ -314,10 +314,10 @@ pub fn build(state: &Rc<AppState>) -> gtk::Widget {
     caveat.add(&crow);
     outer.append(&caveat);
 
-    // ---- actions ----
+// actions
     let ga = adw::PreferencesGroup::builder().title(tr("pw-presets-group")).build();
 
-    // enroll: fprintd-enroll is user-level (kait2en binds the macOS identity)
+// enroll: fprintd-enroll is user-level (kait2en binds the macOS identity)
     let erow = adw::ActionRow::builder()
         .title(tr("ti-enroll"))
         .subtitle(tr("ti-enroll-caption"))
@@ -327,9 +327,9 @@ pub fn build(state: &Rc<AppState>) -> gtk::Widget {
     {
         let st2 = state.clone();
         ebtn.connect_clicked(move |_| {
-            // Guide the user before anything runs: kait2en does not do a
-            // multi-scan enrollment — ONE touch of an already-enrolled
-            // (macOS) finger is the whole job. Saying so is what was missing.
+// Guide the user before anything runs: kait2en does not do a
+// multi-scan enrollment — ONE touch of an already-enrolled
+// macOS finger is the whole job. Saying so is what was missing.
             let guide_key = if bridge_ready() == Some(false) {
                 "ti-enroll-guide-bridge"
             } else {
@@ -358,7 +358,7 @@ pub fn build(state: &Rc<AppState>) -> gtk::Widget {
     erow.add_suffix(&ebtn);
     ga.add(&erow);
 
-    // reset = drop the Linux-side binding (macOS enrollment untouched)
+// reset = drop the Linux-side binding (macOS enrollment untouched)
     let rrow = adw::ActionRow::builder()
         .title(tr("pw-reset"))
         .subtitle(tr("ti-reset-caption"))
@@ -412,7 +412,7 @@ mod tests {
 
     #[test]
     fn parse_fingers() {
-        // shape check via the real helper on enrolled text:
+// shape check via the real helper on enrolled text
         let sample = "found 1 devices\nDevice at ...\nUsing device ...\n - #0: right-middle-finger\n - #1: right-index-finger\n";
         let got: Vec<String> = sample
             .lines()
@@ -429,8 +429,8 @@ mod tests {
     #[test]
     fn bind_user_last_wins_and_comments_never_match() {
         use super::bind_user_matches;
-        // The package template comments T2_TOUCHID_BIND_USER=... then the
-        // real value follows; only the last uncommented line may decide.
+// The package template comments T2_TOUCHID_BIND_USER=... then the
+// real value follows; only the last uncommented line may decide.
         let conf = "# Linux account ... \n# T2_TOUCHID_BIND_USER=none\nT2_TOUCHID_BIND_USER=novoolix\n";
         assert!(bind_user_matches(conf, "novoolix"));
         assert!(!bind_user_matches(conf, "none"));

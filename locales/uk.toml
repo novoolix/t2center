@@ -70,7 +70,7 @@ dash-gpu-off = "вимкнено"
 dash-gpu-on = "активна"
 dash-gpu-sleep = "призупинено"
 
-# M6 audio DSP
+# audio DSP
 ad-default-sink = "Активний вихід"
 ad-default-sink-body = "На який вихід система подає звук."
 ad-conf-state = "Файл конфігурації DSP"
@@ -437,7 +437,7 @@ tp-title = "Сенсорна панель"
 tp-toggles-group = "Жести та дотики"
 tp-toggles-group-body = "Клік дотиком, напрямок прокручування та захист під час набору."
 
-# --- GPU module (M9) ---
+# GPU module
 gpu-actions-group = "Перемкнути dGPU"
 gpu-actions-group-body = "Записує /etc/modprobe.d/blacklist-amdgpu.conf і перебудовує initramfs через привілейований помічник (pkexec)."
 gpu-applied-off = "dGPU вимкнено на наступне завантаження — потрібне перезавантаження."
@@ -473,7 +473,7 @@ gpu-val-notloaded = "не завантажено"
 gpu-val-panel-amd = "dGPU AMD"
 gpu-val-panel-intel = "iGPU Intel"
 
-# --- GPU reboot prompt ---
+# GPU reboot prompt
 gpu-reboot-now-title = "Зміну застосовано — перезавантажити?"
 gpu-reboot-now-body = "Параметр dGPU діє лише після перезавантаження. Перезавантаження закриє всі вікна — спершу збережіть роботу."
 gpu-reboot-now-btn = "Перезавантажити зараз"
@@ -482,12 +482,12 @@ gpu-reboot-failed = "Помилка перезавантаження"
 gpu-pending-title = "Очікує перезавантаження"
 gpu-pending-caption = "Збережений параметр dGPU відрізняється від поточного стану — лише перезавантаження застосує його."
 
-# --- GPU off-button visibility ---
+# GPU off-button visibility
 gpu-off-hidden-title = "Вимкнення тут не потрібне"
 gpu-off-hidden-caption = "Екран на Intel-GPU — увімкнена бездіяльна dGPU паркується в D3hot. Причини вимикати немає."
 gpu-off-hidden-body = "Вимкнення залишило б карту в D0 без динамічного керування — вимірювано гарячіше. Кнопка з'являється, лише коли екран веде AMD-карта або при збоях."
 
-# ---------- M14: setup assistant ----------
+# setup assistant
 nav-setup = "Налаштування"
 setup-sub = "Перевіряє, чи стек T2 Linux (ядро, драйвери, демони) встановлений і повний — встановлює відсутнє."
 setup-group = "Компоненти T2 Linux"

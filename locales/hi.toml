@@ -70,7 +70,7 @@ dash-gpu-off = "निष्क्रिय"
 dash-gpu-on = "सक्रिय"
 dash-gpu-sleep = "निलंबित"
 
-# M6 audio DSP
+# audio DSP
 ad-default-sink = "सक्रिय आउटपुट"
 ad-default-sink-body = "सिस्टम वर्तमान में ऑडियो किस सिंक को भेजता है।"
 ad-conf-state = "DSP कॉन्फ़िग फ़ाइल"
@@ -437,7 +437,7 @@ tp-title = "टचपैड"
 tp-toggles-group = "जेस्चर और टैप"
 tp-toggles-group-body = "टैप-क्लिक, स्क्रॉल दिशा और टाइपिंग सुरक्षा।"
 
-# --- GPU module (M9) ---
+# GPU module
 gpu-actions-group = "dGPU बदलें"
 gpu-actions-group-body = "/etc/modprobe.d/blacklist-amdgpu.conf लिखता है और विशेषहाधिकार सहायक (pkexec) से initramfs दोबारा बनाता है।"
 gpu-applied-off = "अगले बूट के लिए dGPU अक्षम — रीबूट आवश्यक।"
@@ -473,7 +473,7 @@ gpu-val-notloaded = "लोडेड नहीं"
 gpu-val-panel-amd = "AMD dGPU"
 gpu-val-panel-intel = "Intel iGPU"
 
-# --- GPU reboot prompt ---
+# GPU reboot prompt
 gpu-reboot-now-title = "परिवर्तन लागू — अब रीबूट करें?"
 gpu-reboot-now-body = "dGPU सेटिंग रीबूट के बाद ही लागू होती है। अभी रीबूट से सभी विंडो बंद होंगी — पहले अपना कार्य सहेजें।"
 gpu-reboot-now-btn = "अभी रीबूट करें"
@@ -482,12 +482,12 @@ gpu-reboot-failed = "रीबूट विफल"
 gpu-pending-title = "रीबूट लंबित"
 gpu-pending-caption = "सहेजी गई dGPU सेटिंग वर्तमान स्थिति से भिन्न है — केवल रीबूट उसे लागू करता है।"
 
-# --- GPU off-button visibility ---
+# GPU off-button visibility
 gpu-off-hidden-title = "यहाँ अक्षम करना ज़रूरी नहीं"
 gpu-off-hidden-caption = "डिस्प्ले Intel GPU पर है — सक्षम निष्क्रिय dGPU D3hot में रुकी है। अक्षम करने का कारण नहीं।"
 gpu-off-hidden-body = "अक्षम करने पर कार्ड बिना रनटाइम PM के D0 में रहेगा — मापने योग्य अधिक गर्म। बटन तभी दिखता है जब डिस्प्ले AMD कार्ड चला रहा हो या कार्ड में समस्या हो।"
 
-# ---------- M14: setup assistant ----------
+# setup assistant
 nav-setup = "सेटअप"
 setup-sub = "जाँचता है कि T2 Linux स्टैक (कर्नेल, ड्राइवर, डेमेन) इंस्टॉल और पूर्ण है या नहीं — जो गायब है वह इंस्टॉल करता है।"
 setup-group = "T2 Linux घटक"

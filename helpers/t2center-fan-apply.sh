@@ -1,10 +1,10 @@
 #!/bin/sh
 # t2center fan-curve helper (pkexec). Writes /etc/t2fand.conf and restarts t2fanrd.
-# Usage:
-#   t2center-fan-apply.sh status
-#   t2center-fan-apply.sh preset <quiet|standard|full>
-#   t2center-fan-apply.sh set <low1> <high1> <curve1> <full1> <low2> <high2> <curve2> <full2>
-# curve: linear|exponential|logarithmic ; full: true|false
+# Usage
+# t2center-fan-apply.sh status
+# t2center-fan-apply.sh preset <quiet|standard|full>
+# t2center-fan-apply.sh set <low1> <high1> <curve1> <full1> <low2> <high2> <curve2> <full2>
+# curve: linear|exponential|logarithmic; full: true|false
 set -eu
 # pkexec inherits the caller's env incl. PATH — as root
 # here, never resolve commands through it
@@ -18,22 +18,22 @@ CMD="${1:-}"
 dirs_root_owned() {
   local d u m
   for d in /etc; do
-    # DEAD symlink fails -e so the -L gate
-    # below never saw it — the dir slipped through the invariant. Catch
-    # every symlink BEFORE the existence skip.
+# a DEAD symlink fails -e (it follows) so the -L gate
+# below never saw it — the dir slipped through the invariant. Catch
+# every symlink BEFORE the existence skip.
     if [ -L "$d" ]; then echo "reject: $d is a symlink — remove it before applying" >&2; return 1; fi
     [ -e "$d" ] || continue
-    # old duplicate -L block lived here
-    # unreachable behind the gate above; removed as dead code.
+# the old duplicate -L block lived here
+# unreachable behind the gate above; removed as dead code.
     u=$(stat -c '%u' "$d" 2>/dev/null)
     if [ "$u" != "0" ]; then
       echo "reject: $d is not root-owned (uid=$u) — fix ownership before applying" >&2
       return 1
     fi
-    # LIVE rc=2): the gate used ${m: -2} (bash
-    # fan/gpu which are #!/bin/sh dash -> "Bad substitution" killed EVERY
-    # fan preset/set/reset (exit 2). find -perm tests the actual write
-    # bits directly; shell-independent and cannot misread a mode string.
+# the gate used ${m: -2} (bash) in
+# fan/gpu which are #!/bin/sh dash -> "Bad substitution" killed EVERY
+# fan preset/set/reset (exit 2). find -perm tests the actual write
+# bits directly; shell-independent and cannot misread a mode string.
     if find "$d" -maxdepth 0 -perm /g+w,o+w 2>/dev/null | grep -Fxq "$d"; then
       m=$(stat -c '%a' "$d" 2>/dev/null)
       echo "reject: $d mode $m is group/world-writable — chmod go-w $d before applying" >&2
@@ -48,18 +48,18 @@ valid_curve() {
 }
 
 write_conf() {
-  # args: low1 high1 curve1 full1 low2 high2 curve2 full2
-  # fan helper was the one writer pair without
-  # project symlink discipline on its target, and cp -a re-clobbered the
-  # pristine backup on every apply (TLP class).
+# args: low1 high1 curve1 full1 low2 high2 curve2 full2
+# the fan helper was the one writer pair without the
+# project symlink discipline on its target, and cp -a re-clobbered the
+# pristine backup on every apply (TLP class).
   if [ -L "$CONF" ]; then
     echo "REFUSED: $CONF is a symlink" >&2
     return 4
   fi
-  # bak -L check used to sit INSIDE
-  # `[ ! -e bak ]` gate — a live symlink passes -e (it follows), so the
-  # gate closed, the guard never ran, and the pristine backup was silently
-  # skipped. Guard BEFORE the gate, exactly like the gpu helper's fix.
+# the bak -L check used to sit INSIDE the
+# `[ ! -e bak ]` gate — a live symlink passes -e (it follows), so the
+# gate closed, the guard never ran, and the pristine backup was silently
+# skipped. Guard BEFORE the gate, exactly like the gpu helper's fix.
   if [ -L "$CONF.t2center-bak" ]; then
     echo "REFUSED: $CONF.t2center-bak is a symlink — remove it before applying" >&2
     return 4
@@ -67,9 +67,9 @@ write_conf() {
   if [ -f "$CONF" ] && [ ! -e "$CONF.t2center-bak" ]; then
     cp -a "$CONF" "$CONF.t2center-bak"
   fi
-  # L "$CONF" ] cat > in place still leaves a plant
-  # window between guard and write. Write to a random-name mktemp (atomic
-  # O_EXCL) and rename — same discipline as every other writer here.
+# [ -L "$CONF" ] + cat > in place still leaves a plant
+# window between guard and write. Write to a random-name mktemp atomic
+# O_EXCL and rename — same discipline as every other writer here.
   FTMP=$(mktemp "$CONF.t2c.XXXXXX") || { echo "temp create failed" >&2; return 4; }
   cat > "$FTMP" <<EOF
 [Fan1]
@@ -85,16 +85,16 @@ speed_curve=$7
 always_full_speed=$8
 EOF
   chmod 644 "$FTMP" && mv -f "$FTMP" "$CONF" || { rm -f "$FTMP"; echo "write failed" >&2; return 4; }
-  # under set -e a failed restart used to abort AFTER
-  # new config was already written — the caller saw a bare exit and the
-  # fan ran with an unverified profile. Restore the previous file on
-  # restart failure so the reported failure matches the actual state.
+# under set -e a failed restart used to abort AFTER the
+# new config was already written — the caller saw a bare exit and the
+# fan ran with an unverified profile. Restore the previous file on
+# restart failure so the reported failure matches the actual state.
   if ! systemctl restart t2fanrd.service; then
     if [ -f "$CONF.t2center-bak" ] && [ ! -L "$CONF.t2center-bak" ]; then
-      # restore source got the same no-symlink guard
-      # guard and cp were decoupled — cp -a COPIES a link
-      # planted in between (as a link) onto $CONF. Single O_NOFOLLOW read into
-      # a temp, atomic rename: a swapped link dies with ELOOP, never lands.
+# the restore source got the same no-symlink guard
+# the guard and cp were decoupled — cp -a COPIES a link
+# planted in between (as a link) onto $CONF. Single O_NOFOLLOW read into
+# a temp, atomic rename: a swapped link dies with ELOOP, never lands.
       RTMP_OK=0
       if ! RTMP=$(mktemp "$CONF.t2c.restore.XXXXXX"); then
         echo "error: restore temp create failed — config stays as written" >&2
@@ -118,21 +118,21 @@ with os.fdopen(os.open(dst, os.O_WRONLY | os.O_TRUNC | os.O_NOFOLLOW), 'wb') as 
         echo "error: restore rename failed — config stays as written" >&2
       fi
       systemctl restart t2fanrd.service || true
-      # $CONF.t2center-bak is FIRST-TOUCH never
-      # refreshed), so this restores the PRISTINE pre-t2center config, not
-      # the last working profile — say exactly that.
-      # echo ran UNCONDITIONALLY — the restore
-      # branches above can all fail ("config stays as written") yet the
-      # message still claimed the pristine backup was restored. Report the
-      # actual on-disk outcome, not the intended one.
+# $CONF.t2center-bak is FIRST-TOUCH never
+# refreshed, so this restores the PRISTINE pre-t2center config, not
+# the last working profile — say exactly that.
+# this echo ran UNCONDITIONALLY — the restore
+# branches above can all fail ("config stays as written") yet the
+# message still claimed the pristine backup was restored. Report the
+# actual on-disk outcome, not the intended one.
       if [ "$RTMP_OK" = 1 ]; then
         echo "error: t2fanrd restart failed — pristine (first-touch) backup restored, earlier applied profiles are gone from the config" >&2
       else
         echo "error: t2fanrd restart failed AND restore incomplete — config left as written, investigate" >&2
       fi
     elif [ ! -f "$CONF.t2center-bak" ]; then
-      # first-ever apply has no backup — then the honest
-      # rollback is removing OUR config entirely (t2fand defaults return).
+# first-ever apply has no backup — then the honest
+# rollback is removing OUR config entirely (t2fand defaults return).
       rm -f "$CONF"
       systemctl restart t2fanrd.service || true
       echo "error: t2fanrd restart failed — config removed, defaults active" >&2
@@ -146,21 +146,21 @@ with os.fdopen(os.open(dst, os.O_WRONLY | os.O_TRUNC | os.O_NOFOLLOW), 'wb') as 
 
 case "$CMD" in
   status)
-    # every other verb gates the dir invariant, but
-    # status read opened $CONF with O_NOFOLLOW alone — the parent dir
-    # (/etc) was never checked, so a world-writable /etc with a planted
-    # chain still streamed its content into the GUI. Same rc=3 refusal as
-    # the write verbs (/etc non-root-owned is system breakage anyway).
+# every other verb gates the dir invariant, but the
+# status read opened $CONF with O_NOFOLLOW alone — the parent dir
+# etc was never checked, so a world-writable /etc with a planted
+# chain still streamed its content into the GUI. Same rc=3 refusal as
+# the write verbs (/etc non-root-owned is system breakage anyway).
     dirs_root_owned || exit 3
-    # plain cat follows a planted symlink at $CONF
-    # streams any root-readable file into the GUI — same guard as the
-    # backlight/touchbar status verbs.
-    # L ] test then cat re-resolves the path — a symlink
-    # planted between test and open still leaks. One open, O_NOFOLLOW
-    # (ELOOP = the planted-link refusal, same rc=4 contract as before).
-    # of read: path via argv, never
-    # interpolated into the -c payload. cap parity
-    # set verbs — over-262144 streams nothing, reports honestly on stderr.
+# plain cat follows a planted symlink at $CONF and
+# streams any root-readable file into the GUI — same guard as the
+# backlight/touchbar status verbs.
+# [ -L ] test then cat re-resolves the path — a symlink
+# planted between test and open still leaks. One open, O_NOFOLLOW
+# ELOOP = the planted-link refusal, same rc=4 contract as before.
+# path via argv, never
+# interpolated into the -c payload.: cap parity with the
+# set verbs — over-262144 streams nothing, reports honestly on stderr.
     python3 -I -c "
 import os,stat,sys
 try:
@@ -173,9 +173,9 @@ try:
     sys.stdout.buffer.write(d)
 except OSError as e:
     if e.errno==40: print('[symlink %s — fix before reading]' % sys.argv[1],file=sys.stderr); sys.exit(4)
-    # of read: EACCES/other errno
-    # claimed '[missing]' — an unreadable profile reads as absent in the
-    # status output. Absent stays on stdout, unreadable on stderr.
+# EACCES/other errno
+# claimed '[missing]' — an unreadable profile reads as absent in the
+# status output. Absent stays on stdout, unreadable on stderr.
     if e.errno==2: print('[missing %s]' % sys.argv[1])
     else: print('[unreadable %s (errno %d) — fix perms before reading]' % (sys.argv[1], e.errno), file=sys.stderr); sys.exit(6)
 " "$CONF" || exit $?
@@ -193,11 +193,11 @@ except OSError as e:
     exit 0
     ;;
   reset)
-    # preset and set got the dirs_root_owned gate
-    # wave but reset shared write_conf without it — backup copy and temp
-    # rename still ran against a potentially compromised /etc/fancon.
+# preset and set got the dirs_root_owned gate in this
+# wave but reset shared write_conf without it — backup copy and temp
+# rename still ran against a potentially compromised /etc/fancon.
     dirs_root_owned || exit 3
-    # t2fanrd factory defaults (src/config.rs Default): 55/75 linear false
+# t2fanrd factory defaults (src/config.rs Default): 55/75 linear false
     write_conf 55 75 linear false 55 75 linear false
     echo "RESET factory defaults (55/75 linear)"
     exit 0
@@ -210,23 +210,22 @@ except OSError as e:
     for n in "$2" "$3" "$6" "$7"; do
       case "$n" in ''|*[!0-9]*) echo "bad number: $n" >&2; exit 2 ;; esac
     done
-    # digits alone let nonsense through > 9000 degC
-    # -> t2fand mis-throttles the fans of a hot machine). sane bounds and
-    # low<high ordering, mirroring the strict input discipline everywhere.
-    # whitelist accepts "080"; test(1) reads
-    # decimal but $((080)) is an ILLEGAL OCTAL in dash/bash -> the set verb
-    # died with rc=2 and no message, and the raw string would have been
-    # written into the config anyway. Canonise decimal-only BEFORE any
-    # arithmetic and before write_conf (sed, no arithmetic; "0000" -> "0").
+# digits alone let nonsense through low>high, 9000 degC
+# > t2fand mis-throttles the fans of a hot machine. sane bounds and
+# low<high ordering, mirroring the strict input discipline everywhere.
+# the whitelist accepts "080"; test(1) reads it
+# decimal but $((080)) is an ILLEGAL OCTAL in dash/bash -> the set verb
+# died with rc=2 and no message, and the raw string would have been
+# written into the config anyway. Canonise decimal-only BEFORE any
+# arithmetic and before write_conf (sed, no arithmetic; "0000" -> "0").
     canon() {
       case "$1" in 0|[1-9]*) printf %s "$1" ;; ?*) printf %s "$1" | sed -E 's/^0+([0-9])/\1/; s/^0+$/0/' ;; esac
     }
     lo1=$(canon "$2"); hi1=$(canon "$3"); lo2=$(canon "$6"); hi2=$(canon "$7")
     for pair in "$lo1:$hi1" "$lo2:$hi2"; do
       lo=${pair%%:*}; hi=${pair##*:}
-      # upper bound let nonsense like =0/hi=1 through
-      # (a 0 C trip point never fires = fan pinned low on a hot machine).
-      # sane operating band for the T2 sensors plus a minimum low->high span.
+# only an upper bound let nonsense like low=0/hi=1 through
+# sane operating band for the T2 sensors plus a minimum low->high span.
       [ "$lo" -ge 20 ] && [ "$lo" -le 150 ] && [ "$hi" -ge 20 ] && [ "$hi" -le 150 ] || { echo "temp out of range (20-150 C): $lo/$hi" >&2; exit 2; }
       [ "$lo" -lt "$hi" ] || { echo "low_temp must be < high_temp: $lo/$hi" >&2; exit 2; }
       [ $((hi - lo)) -ge 5 ] || { echo "high_temp must be at least 5 C above low_temp: $lo/$hi" >&2; exit 2; }

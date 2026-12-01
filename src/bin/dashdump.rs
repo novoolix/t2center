@@ -5,7 +5,7 @@ fn main() {
         println!("NO-BATTERY");
         return;
     };
-    // mirror dashboard.rs exactly
+// mirror dashboard.rs exactly
     let est = b.minutes_left
         .map(|m| {
             let lbl = if b.status.eq_ignore_ascii_case("Charging") {

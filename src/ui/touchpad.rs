@@ -1,4 +1,4 @@
-//! M3: Touchpad module — pure gsettings (org.gnome.desktop.peripherals.touchpad),
+//! Touchpad module — pure gsettings (org.gnome.desktop.peripherals.touchpad)
 //! no root. Changes apply instantly; every control has a caption + info popover.
 use crate::app::AppState;
 use crate::i18n::tr;
@@ -29,7 +29,7 @@ pub fn touchpad_present() -> bool {
 }
 
 fn settings() -> Option<gio::Settings> {
-    // Settings::new panics on unknown schemas -> look the schema up first.
+// Settings::new panics on unknown schemas -> look the schema up first.
     let found = gio::SettingsSchemaSource::default()
         .and_then(|s| s.lookup(TP, true))
         .is_some();
@@ -86,14 +86,14 @@ pub fn build(state: &Rc<AppState>) -> gtk::Widget {
     };
 
     let st_for_reset = st.clone();
-    // user report 01.12: the "defaults" button reset gsettings but the
-    // sliders/switches kept showing the old positions (values only correct
-    // after an app restart). The reset now snaps every widget; this flag
-    // suppresses the write-back handlers while we sync widgets from conf,
-    // so snapping cannot toast-spam or write stale values back.
+// user report 01.12: the "defaults" button reset gsettings but the
+// sliders/switches kept showing the old positions values only correct
+// after an app restart. The reset now snaps every widget; this flag
+// suppresses the write-back handlers while we sync widgets from conf
+// so snapping cannot toast-spam or write stale values back.
     let sync = Rc::new(std::cell::Cell::new(false));
 
-    // ---------- pointer speed ----------
+// pointer speed
     let speed_group = adw::PreferencesGroup::builder()
         .title(tr("tp-speed-group"))
         .description(tr("tp-speed-group-body"))
@@ -106,7 +106,7 @@ pub fn build(state: &Rc<AppState>) -> gtk::Widget {
     speed.set_value(st.double("speed"));
     speed.set_hexpand(true);
     speed.set_size_request(220, -1);
-    // always-visible readout: "slow <-o-> fast" plus percent offset
+// always-visible readout: "slow <-o-> fast" plus percent offset
     let speed_val = gtk::Label::builder()
         .label(format!("{:+.0} %", st.double("speed") * 100.0))
         .build();
@@ -134,8 +134,8 @@ pub fn build(state: &Rc<AppState>) -> gtk::Widget {
     if crate::qa_hook("T2CENTER_TEST_OPEN_POPOVER").is_ok() {
         let w_ref = speed_row.clone();
         gtk::glib::timeout_add_local_once(std::time::Duration::from_millis(2500), move || {
-            // bring the window on top first; Wayland only maps grabbing
-            // popups for the topmost window (QA hook only).
+// bring the window on top first; Wayland only maps grabbing
+// popups for the topmost window (QA hook only).
             if let Some(root) = w_ref.root() {
                 if let Some(win) = root.downcast_ref::<adw::Window>() {
                     win.present();
@@ -148,7 +148,7 @@ pub fn build(state: &Rc<AppState>) -> gtk::Widget {
     let stt = state.clone();
     let sync_sp = sync.clone();
     speed.connect_value_changed(move |s| {
-        // during a programmatic snap (defaults button) do not write back
+// during a programmatic snap (defaults button) do not write back
         if sync_sp.get() {
             return;
         }
@@ -158,7 +158,7 @@ pub fn build(state: &Rc<AppState>) -> gtk::Widget {
     speed_group.add(&speed_row);
     outer.append(&speed_group);
 
-    // ---------- acceleration profile ----------
+// acceleration profile
     let profile_group = adw::PreferencesGroup::builder()
         .title(tr("tp-profile-group"))
         .description(tr("tp-profile-group-body"))
@@ -167,7 +167,7 @@ pub fn build(state: &Rc<AppState>) -> gtk::Widget {
         .title(tr("tp-profile"))
         .subtitle(tr("tp-profile-caption"))
         .build();
-    // gsettings enum order: default, flat, adaptive
+// gsettings enum order: default, flat, adaptive
     profile.set_model(Some(&gtk::StringList::new(&[
         tr("tp-profile-default").as_str(),
         tr("tp-profile-flat").as_str(),
@@ -197,7 +197,7 @@ pub fn build(state: &Rc<AppState>) -> gtk::Widget {
     profile_group.add(&profile);
     outer.append(&profile_group);
 
-    // ---------- toggles ----------
+// toggles
     let toggles = adw::PreferencesGroup::builder()
         .title(tr("tp-toggles-group"))
         .description(tr("tp-toggles-group-body"))
@@ -247,7 +247,7 @@ pub fn build(state: &Rc<AppState>) -> gtk::Widget {
 
     outer.append(&toggles);
 
-    // ---------- defaults ----------
+// defaults
     let defaults_group = adw::PreferencesGroup::new();
     let def_row = adw::ActionRow::builder()
         .title(tr("tp-defaults"))
@@ -265,10 +265,10 @@ pub fn build(state: &Rc<AppState>) -> gtk::Widget {
         st_for_reset.reset("natural-scroll");
         st_for_reset.reset("tap-to-click");
         st_for_reset.reset("disable-while-typing");
-        // user report 01.12: snap the visible controls to the freshly
-        // reset gsettings values so the user SEES the defaults loaded
-        // (read-back after reset = schema defaults; the sync flag keeps
-        // the write-back handlers from re-writing or toast-spamming).
+// user report 01.12: snap the visible controls to the freshly
+// reset gsettings values so the user SEES the defaults loaded
+// read-back after reset = schema defaults; the sync flag keeps
+// the write-back handlers from re-writing or toast-spamming.
         sync_rst.set(true);
         speed.set_value(st_for_reset.double("speed"));
         speed_val.set_text(&format!("{:+.0} %", st_for_reset.double("speed") * 100.0));
@@ -288,8 +288,8 @@ pub fn build(state: &Rc<AppState>) -> gtk::Widget {
     defaults_group.add(&def_row);
     outer.append(&defaults_group);
 
-    // QA hook: press the Reset button a moment after show to prove the
-    // apply -> gsettings write -> toast path end to end (env-only).
+// QA hook: press the Reset button a moment after show to prove the
+// apply -> gsettings write -> toast path end to end (env-only).
     if crate::qa_hook("T2CENTER_TEST_APPLY").as_deref() == Ok("touchpad") {
         let btn = def_btn.clone();
         gtk::glib::timeout_add_local_once(std::time::Duration::from_millis(1200), move || {

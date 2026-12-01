@@ -1,6 +1,6 @@
-//! M4: Power dashboard. Shows live caps (turbo, max_perf_pct, EPP, RAPL
+//! Power dashboard. Shows live caps turbo, max_perf_pct, EPP, RAPL
 //! PL1/PL2, TLP state) and applies one of three presets (cool/balanced/
-//! performance) that write TLP drop-in + intel_pstate + RAPL in one go via
+//! performance that write TLP drop-in + intel_pstate + RAPL in one go
 //! a pkexec helper. Applying shows a confirm dialog first (risk control).
 use crate::app::AppState;
 use crate::i18n::tr;
@@ -63,12 +63,12 @@ fn preset_row(state: &Rc<AppState>, key: &str, preset: &'static str) -> (adw::Ac
         });
         if let Some(win) = st.window.borrow().as_ref() {
             alert.present(Some(win));
-            // QA hook: confirm automatically so the dialog -> helper -> toast
-            // route runs headless (headless, no interactive polkit)
+// QA hook: confirm automatically so the dialog -> helper -> toast
+// route runs headless (path, no interactive polkit).
             if crate::qa_hook("T2CENTER_TEST_APPLY").is_ok() {
-                // AlertDialog has no programmatic respond(); click the
-                // suggested ("Apply") response button, retrying until the
-                // dialog's native surface has mapped its buttons.
+// AlertDialog has no programmatic respond; click the
+// suggested ("Apply") response button, retrying until the
+// dialog's native surface has mapped its buttons.
                 let a2 = alert.clone();
                 let attempts = std::rc::Rc::new(std::cell::Cell::new(0u32));
                 gtk::glib::timeout_add_local(
@@ -105,7 +105,7 @@ pub fn build(state: &Rc<AppState>) -> gtk::Widget {
     sub.add_css_class("dim-label");
     outer.append(&sub);
 
-    // ---------- live status ----------
+// live status
     let status_group = adw::PreferencesGroup::builder()
         .title(tr("pw-status-group"))
         .description(tr("pw-status-group-body"))
@@ -120,7 +120,7 @@ pub fn build(state: &Rc<AppState>) -> gtk::Widget {
     }
     outer.append(&status_group);
 
-    // keep refs for refresh: store labels in the AppState power slot
+// keep refs for refresh: store labels in the AppState power slot
     state.set_power_labels(&[
         ("turbo", &v_turbo),
         ("cap", &v_cap),
@@ -129,12 +129,12 @@ pub fn build(state: &Rc<AppState>) -> gtk::Widget {
         ("pl2", &v_pl2),
     ]);
 
-    // ---------- advisories (contradictory power+fan combos) ----------
+// advisories (contradictory power+fan combos)
     let adv_box = crate::ui::advisory::banner_card();
     outer.append(&adv_box.inner);
     adv_box.update(&crate::ui::advisory::live());
 
-    // ---------- presets ----------
+// presets
     let presets = adw::PreferencesGroup::builder()
         .title(tr("pw-presets-group"))
         .description(tr("pw-presets-group-body"))
@@ -145,7 +145,7 @@ pub fn build(state: &Rc<AppState>) -> gtk::Widget {
     presets.add(&r_cool);
     presets.add(&r_bal);
     presets.add(&r_perf);
-    // one-click factory reset: uncaps pstate+RAPL, removes the TLP drop-in
+// one-click factory reset: uncaps pstate+RAPL, removes the TLP drop-in
     let r_reset = adw::ActionRow::builder()
         .title(tr("pw-reset"))
         .subtitle(tr("pw-reset-caption"))
@@ -188,7 +188,7 @@ pub fn build(state: &Rc<AppState>) -> gtk::Widget {
     presets.add(&r_reset);
     outer.append(&presets);
 
-    // QA hook: click the requested preset's Apply button after show.
+// QA hook: click the requested preset's Apply button after show.
     if let Ok(preset) = crate::qa_hook("T2CENTER_TEST_APPLY") {
         let btn = match preset.as_str() {
             "cool" => b_cool.clone(),
@@ -201,7 +201,7 @@ pub fn build(state: &Rc<AppState>) -> gtk::Widget {
         });
     }
 
-    // live package power draw row (helper-readable; energy_uj is root-only)
+// live package power draw row (helper-readable; energy_uj is root-only)
     let (r_draw, v_draw) = kv_row("pw-draw", "pw-draw-caption");
     let draw_group = adw::PreferencesGroup::new();
     draw_group.add(&r_draw);
@@ -260,9 +260,9 @@ fn refresh_into(
     };
     v_pl1.set_text(&fmt_pl(ps.pl1_w));
     v_pl2.set_text(&fmt_pl(ps.pl2_w));
-    // package draw requires reading root-only energy_uj -> helper status
-    // energy_uj is root-readable only; NEVER shell out to a helper from the
-    // refresh loop (it would block the UI / pop a polkit dialog unattended).
+// package draw requires reading root-only energy_uj -> helper status
+// energy_uj is root-readable only; NEVER shell out to a helper from the
+// refresh loop (it would block the UI / pop a polkit dialog unattended).
     match sensors::package_power_w() {
         Some(w) => v_draw.set_text(&format!("{w:.1} W")),
         None => v_draw.set_text(&tr("pw-draw-na")),
