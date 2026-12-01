@@ -7,6 +7,17 @@
 # pkexec inherits the caller's env incl. PATH — as root
 # here, never resolve commands through it
 set -u
+# A synchronous restart job can still leave a unit briefly "activating"
+# (crash-loop backoff under Restart=always), and a single is-active read
+# would then report a false hard failure and roll back a good config.
+# Poll the state for a bounded window instead of trusting one read.
+unit_active() {
+  for _ in 1 2 3 4 5 6 7 8 9 10; do
+    systemctl is-active --quiet "$1" && return 0
+    sleep 0.5
+  done
+  return 1
+}
 PATH=/usr/sbin:/usr/bin:/sbin:/bin
 CONF=/etc/tiny-dfr/config.toml
 
@@ -334,14 +345,13 @@ except FileExistsError:
 # reopen. unlink never follows links, and a re-plant in the window
 # makes the reopen EEXIST again and refuse. Never write through
 # anything we did not create.
-    import time as _t
     try:
         _st = os.lstat(tmp)
     except FileNotFoundError:
         _st = None
-    if _st is not None and (not __import__("stat").S_ISREG(_st.st_mode)
+    if _st is not None and (not stat.S_ISREG(_st.st_mode)
                             or _st.st_uid != os.getuid()
-                            or _t.time() - _st.st_mtime < 3600):
+                            or time.time() - _st.st_mtime < 3600):
         sys.exit("refusing: staged temp already exists (planted, foreign or live): " + tmp)
     if _st is not None:
         os.unlink(tmp)
@@ -413,8 +423,8 @@ TOMCHK
 # the target. rename does not follow a planted link; the link is
 # replaced by our regular file instead of being fed through it.
       python3 -I -c "
-import os,stat,sys,time
-src,dst,tmp=sys.argv[1],sys.argv[2],sys.argv[3]
+import os, stat, sys, time
+src, dst, tmp = sys.argv[1], sys.argv[2], sys.argv[3]
 fd=os.open(src,os.O_RDONLY|os.O_NOFOLLOW)
 if not stat.S_ISREG(os.fstat(fd).st_mode): sys.exit(3)
 data=b''
@@ -435,13 +445,13 @@ except FileExistsError:
     if _st is not None and (not stat.S_ISREG(_st.st_mode)
                             or _st.st_uid!=os.getuid()
                             or time.time()-_st.st_mtime<3600):
-        sys.exit(5)
+        sys.exit('refusing: snapshot temp already exists (planted, foreign or live): ' + tmp)
     if _st is not None:
         os.unlink(tmp)
     try:
         fd=os.open(tmp,flags,0o600)
     except FileExistsError:
-        sys.exit(6)
+        sys.exit('snapshot temp reappeared after reaping a stale leftover: ' + tmp)
 while data:
     data=data[os.write(fd,data):]
 os.chmod(fd,0o644)
@@ -458,7 +468,7 @@ os.replace(tmp,dst)
     systemctl restart tiny-dfr || { echo "config installed, but tiny-dfr restart failed (service=$(systemctl is-active tiny-dfr 2>/dev/null))" >&2; tb_rollback; exit 1; }
 # exit 0 from a systemd job is NOT proof — the
 # is-active readback is the authority.
-    systemctl is-active --quiet tiny-dfr || { echo "error: tiny-dfr not active after restart (service=$(systemctl is-active tiny-dfr 2>/dev/null))" >&2; tb_rollback; exit 7; }
+    unit_active tiny-dfr || { echo "error: tiny-dfr not active after restart (service=$(systemctl is-active tiny-dfr 2>/dev/null))" >&2; tb_rollback; exit 7; }
     echo "APPLIED service=$(systemctl is-active tiny-dfr 2>/dev/null)"
     ;;
   reset)
@@ -632,14 +642,13 @@ except FileExistsError:
 # reopen. unlink never follows links, and a re-plant in the window
 # makes the reopen EEXIST again and refuse. Never write through
 # anything we did not create.
-    import time as _t
     try:
         _st = os.lstat(tmp)
     except FileNotFoundError:
         _st = None
-    if _st is not None and (not __import__("stat").S_ISREG(_st.st_mode)
+    if _st is not None and (not stat.S_ISREG(_st.st_mode)
                             or _st.st_uid != os.getuid()
-                            or _t.time() - _st.st_mtime < 3600):
+                            or time.time() - _st.st_mtime < 3600):
         sys.exit("refusing: staged temp already exists (planted, foreign or live): " + tmp)
     if _st is not None:
         os.unlink(tmp)
@@ -676,8 +685,8 @@ FACTCHK
 # the target. rename does not follow a planted link; the link is
 # replaced by our regular file instead of being fed through it.
       python3 -I -c "
-import os,stat,sys,time
-src,dst,tmp=sys.argv[1],sys.argv[2],sys.argv[3]
+import os, stat, sys, time
+src, dst, tmp = sys.argv[1], sys.argv[2], sys.argv[3]
 fd=os.open(src,os.O_RDONLY|os.O_NOFOLLOW)
 if not stat.S_ISREG(os.fstat(fd).st_mode): sys.exit(3)
 data=b''
@@ -698,13 +707,13 @@ except FileExistsError:
     if _st is not None and (not stat.S_ISREG(_st.st_mode)
                             or _st.st_uid!=os.getuid()
                             or time.time()-_st.st_mtime<3600):
-        sys.exit(5)
+        sys.exit('refusing: snapshot temp already exists (planted, foreign or live): ' + tmp)
     if _st is not None:
         os.unlink(tmp)
     try:
         fd=os.open(tmp,flags,0o600)
     except FileExistsError:
-        sys.exit(6)
+        sys.exit('snapshot temp reappeared after reaping a stale leftover: ' + tmp)
 while data:
     data=data[os.write(fd,data):]
 os.chmod(fd,0o644)
@@ -717,7 +726,7 @@ os.replace(tmp,dst)
 # same rollback as `set` when the restart dies.
     systemctl restart tiny-dfr || { echo "factory config installed, but tiny-dfr restart failed (service=$(systemctl is-active tiny-dfr 2>/dev/null))" >&2; tb_rollback; exit 1; }
 # same is-active authority rule as `set`/`restart`
-    systemctl is-active --quiet tiny-dfr || { echo "error: tiny-dfr not active after restart (service=$(systemctl is-active tiny-dfr 2>/dev/null))" >&2; tb_rollback; exit 7; }
+    unit_active tiny-dfr || { echo "error: tiny-dfr not active after restart (service=$(systemctl is-active tiny-dfr 2>/dev/null))" >&2; tb_rollback; exit 7; }
     echo "RESET factory config loaded (backup: $CONF.t2center-bak)"
     ;;
   restart)
@@ -725,7 +734,7 @@ os.replace(tmp,dst)
 # same class as the backlight helper: a failed systemd
 # job used to exit 0 and the GUI toasted success on a dead tiny-dfr.
     systemctl restart tiny-dfr || { echo "error: tiny-dfr failed to restart (service=$(systemctl is-active tiny-dfr 2>/dev/null))" >&2; exit 7; }
-    systemctl is-active --quiet tiny-dfr || { echo "error: tiny-dfr not active after restart (service=$(systemctl is-active tiny-dfr 2>/dev/null))" >&2; exit 7; }
+    unit_active tiny-dfr || { echo "error: tiny-dfr not active after restart (service=$(systemctl is-active tiny-dfr 2>/dev/null))" >&2; exit 7; }
     echo "RESTARTED service=$(systemctl is-active tiny-dfr 2>/dev/null)"
     ;;
   repair)
@@ -750,7 +759,7 @@ os.replace(tmp,dst)
       cat "$BL/max_brightness" > "$BL/brightness" || true
     fi
     systemctl restart tiny-dfr || { echo "error: tiny-dfr failed to restart (service=$(systemctl is-active tiny-dfr 2>/dev/null))" >&2; exit 7; }
-    systemctl is-active --quiet tiny-dfr || { echo "error: tiny-dfr not active after repair (service=$(systemctl is-active tiny-dfr 2>/dev/null))" >&2; exit 7; }
+    unit_active tiny-dfr || { echo "error: tiny-dfr not active after repair (service=$(systemctl is-active tiny-dfr 2>/dev/null))" >&2; exit 7; }
     echo "REPAIRED usb=re-enumerated service=$(systemctl is-active tiny-dfr 2>/dev/null)"
     ;;
   *)

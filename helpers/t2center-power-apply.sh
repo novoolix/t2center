@@ -228,6 +228,11 @@ fi
 if [ -n "$TLPTMP" ]; then
   set_key() {
     k="$1"; v="$2"
+# both sides land inside a sed expression, so anything outside a
+# conservative charset (a delimiter or & in a value would rewrite the
+# file in unintended ways) is refused instead of escaped by hand.
+    case "$k" in (*[!A-Za-z0-9_]*|"") echo "reject: bad key name" >&2; rm -f "$TLPTMP"; exit 4;; esac
+    case "$v" in (*[!A-Za-z0-9_.+-]*|"") echo "reject: bad value for $k" >&2; rm -f "$TLPTMP"; exit 4;; esac
     if grep -q "^${k}=" "$TLPTMP"; then
       sed -i "s|^${k}=.*|${k}=${v}|" "$TLPTMP"
     else

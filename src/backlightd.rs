@@ -1245,12 +1245,12 @@ fn set_tb_idle(dim_after: u64, last: &mut (u64, bool), skip_until: &mut Option<s
 // compares them directly: a parse fallback would fabricate a value
 // (and -1 is a legal sysfs sentinel for "disabled"), and an unreadable
 // node means "not verifiable", not "did not land".
-                    let want_dim: i64 = d.parse().unwrap_or(i64::MIN);
-                    let want_idle: i64 = i.parse().unwrap_or(i64::MIN);
+                    let want_dim = d.parse::<i64>().ok();
+                    let want_idle = i.parse::<i64>().ok();
                     let got_dim = read_sys("/sys/module/hid_appletb_kbd/parameters/dim_timeout");
                     let got_idle = read_sys("/sys/module/hid_appletb_kbd/parameters/idle_timeout");
-                    if got_dim.is_some() && got_idle.is_some()
-                        && (got_dim != Some(want_dim) || got_idle != Some(want_idle))
+                    if (matches!(want_dim, Some(w) if got_dim.is_some() && got_dim != Some(w)))
+                        || (matches!(want_idle, Some(w) if got_idle.is_some() && got_idle != Some(w)))
                     {
                         eprintln!(
                             "t2center-backlightd: kernel dim/idle restore did not land (wanted {d}/{i}, got {:?}/{:?}) — params may stay daemon-tuned",
