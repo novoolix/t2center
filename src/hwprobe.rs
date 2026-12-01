@@ -258,6 +258,22 @@ fn t2_model(product: &str) -> bool {
 /// stay on the feature line for everything outside this list.
 /// "T2" != "Touch ID" — Mac mini 8,x has the T2 chip but
 /// no fingerprint sensor at all. Only T2 MacBooks (Pro/Air) ship Touch ID.
+/// Ambient light sensor: every MacBook Pro 13,x (2016) onward and every
+/// MacBook Air 7,x (2018, T2) onward ships one. needs
+/// as the DMI corroboration so an early-autostart probe cannot cache the
+/// ALS page away forever when iio modules load after the OnceLock.
+fn dmi_macbook_2016_plus(product: &str) -> bool {
+    if let Some(rest) = product.strip_prefix("MacBookPro") {
+        let id: u32 = rest.split(',').next().unwrap_or("").parse().unwrap_or(0);
+        id >= 13
+    } else if let Some(rest) = product.strip_prefix("MacBookAir") {
+        let id: u32 = rest.split(',').next().unwrap_or("").parse().unwrap_or(0);
+        id >= 7
+    } else {
+        false
+    }
+}
+
 fn touchid_model(product: &str) -> bool {
     product.starts_with("MacBook") && t2_model(product)
 }
@@ -314,7 +330,11 @@ fn detect() -> Hw {
         // as corroboration for non-MacBook-class kernels.
         (Feature::KbdBacklight, product.starts_with("MacBook")
             || kbd_backlight_present()),
-        (Feature::AlsSensor, als_present()),
+        // ALS stayed a pure runtime probe — the OnceLock
+        // cached false forever when the session autostarted before t2-iio
+        // modules loaded, hiding the ALS controls with no re-probe. OR the
+        // DMI fact: every 2016+ MacBook Pro/Air ships an ambient sensor.
+        (Feature::AlsSensor, als_present() || dmi_macbook_2016_plus(&product)),
         (Feature::Dgpu, dgpu_present()),
         (Feature::Fans, fan_count() > 0),
         // 8104 is a generic T2/SEP USB device
@@ -327,7 +347,10 @@ fn detect() -> Hw {
         } else {
             touchid_model(&product)
         }),
-        (Feature::BridgeAudio, bridge_audio_present()),
+        // same autostart race as ALS — t2bce modules may
+        // load after probe. OR the DMI fact (only T2 Macs have bridge
+        // audio; the T2 chip itself is a DMI-model fact).
+        (Feature::BridgeAudio, bridge_audio_present() || t2_model(&product)),
         // same model gate — every MacBook (Pro/Air) has a trackpad
         // runtime USB/LED state must not decide feature presence permanently.
         (Feature::Trackpad, product.starts_with("MacBook")
@@ -379,6 +402,12 @@ mod tests {
         assert!(t2_model("Macmini8,1")); // T2 mini: NO Touch ID, NO Touch Bar
         assert!(!tb_model("Macmini8,1"));
         // mini has no fingerprint sensor — Touch ID is a MacBook fact
+        // ALS DMI corroboration must never claim old pre-2016 kit
+        assert!(dmi_macbook_2016_plus("MacBookPro16,1"));
+        assert!(dmi_macbook_2016_plus("MacBookPro13,1")); // 2016
+        assert!(dmi_macbook_2016_plus("MacBookAir7,1")); // 2018 T2
+        assert!(!dmi_macbook_2016_plus("MacBookAir6,2")); // 2014 pre-ALS-policy
+        assert!(!dmi_macbook_2016_plus("Macmini8,1"));
         assert!(touchid_model("MacBookPro16,1"));
         assert!(touchid_model("MacBookAir8,1"));
         assert!(!touchid_model("Macmini8,1"));

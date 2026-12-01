@@ -50,6 +50,12 @@ pub fn helper_path(name: &str) -> Option<String> {
         })
         .unwrap_or(false);
     if let Some(dev) = from_exe.as_ref().filter(|p| p.exists()) {
+        // deliberately WITHOUT chain_trusted. The dev
+        // path is reachable ONLY for an executable under target/<profile>/;
+        // an attacker who can write the repo helpers can equally write the
+        // binary being run, so the trust boundary is the developer's own
+        // build tree. Production never reaches here (installed exe resolves
+        // the chain-checked INSTALLED path below).
         if exe_is_dev {
             if let Ok(abs) = std::fs::canonicalize(dev) {
                 return Some(abs.to_string_lossy().into_owned());
