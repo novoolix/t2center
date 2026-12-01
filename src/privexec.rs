@@ -95,7 +95,14 @@ pub fn helper_path(name: &str) -> Option<String> {
 // the helpers DIR — a name like "sub/evil.sh" joined an unchecked
 // intermediate dir. Verify the file's REAL parent identical for a
 // bare name, covers sub-dir joins too.
-        if chain_trusted(p.parent().unwrap_or_else(|| std::path::Path::new(INSTALLED))) && file_trusted(&p) {
+        if chain_trusted(p.parent().unwrap_or_else(|| std::path::Path::new(INSTALLED))) && file_trusted(&p)
+// file_trusted's lstat gate only excludes symlinks — a planted
+// DIRECTORY or FIFO at the helper path passed it. The helper is invoked
+// through its shebang interpreter: sh happily OPENs a FIFO and executes
+// whatever bytes the planting process feeds it = root code execution.
+// Require a REAL regular file at the resolved path, not just "not a
+// symlink".
+&& p.metadata().map(|m| m.is_file()).unwrap_or(false) {
             return Some(p.to_string_lossy().into_owned());
         }
         eprintln!("t2center: refusing untrusted helper at {} (chain or file not root-owned / writable by group or other)", p.display());

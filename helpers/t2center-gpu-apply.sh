@@ -117,34 +117,16 @@ EOF
     ;;
   on)
     dirs_root_owned || exit 3
-    if [ -f "$BL" ]; then
-# cp -a preserves a planted symlink into the undo
-# backup, so restoring would recreate the link instead of the real
-# file. The `off` verb refuses this since; `on` lacked the guard.
-      [ ! -L "$BL" ] || { echo "REFUSED: $BL is a symlink" >&2; exit 4; }
-# first-touch the off-verb stores the ORIGINAL blacklist
-# 'on' must not clobber it with the already-blacklisted-turned state
-      if [ -L "$BL.t2center-bak" ]; then
-        echo "REFUSED: $BL.t2center-bak is a symlink — remove it before applying" >&2; exit 4
-      fi
-      if [ ! -e "$BL.t2center-bak" ]; then
-        cp -a "$BL" "$BL.t2center-bak"
-      fi
-      rm -f "$BL"
-    fi
-# Self-guard: any leftover switcheroo-off unit would switch the card OFF
-# again at boot (external outputs dead despite the un-blacklist).
-    if systemctl is-enabled amdgpu-off.service 2>/dev/null | grep -qx enabled; then
-      systemctl disable --now amdgpu-off.service >/dev/null 2>&1 || true
-      rm -f /etc/systemd/system/amdgpu-off.service
-      systemctl mask amdgpu-off.service >/dev/null 2>&1 || true
-    fi
+# grub mitigation FIRST: every grub failure exits 4, so it runs while the
+# blacklist is untouched a refusal stays a clean no-op instead of an
+# un-blacklisted card without the phantom-connector mitigation.
+# the guard must precede the grep: grep followed a planted link and
+# only refused the WRITE, so a symlinked grub was read for the decision.
+    [ ! -L /etc/default/grub ] || { echo "REFUSED: /etc/default/grub is a symlink" >&2; exit 4; }
 # Phantom connector guard: after the gmux routes eDP to Intel, amdgpu
 # still reports a connected eDP-2 with no EDID (commit-fail spam).
     if ! grep -q 'video=eDP-2:d' /etc/default/grub; then
-# same rule — sed -i without a symlink guard replaces
-# a planted link with a regular file.
-      [ ! -L /etc/default/grub ] || { echo "REFUSED: /etc/default/grub is a symlink" >&2; exit 4; }
+# the /etc/default/grub symlink guard now runs BEFORE the grep
 # sed -i re-resolves the path and
 # writes in place. Edit a temp copy, atomic rename — same discipline
 # as the blacklist write in the `off` verb.
@@ -175,6 +157,30 @@ EOF
 # loader stale, nobody told. Actionable error instead.
       update-grub || { echo "error: update-grub failed — /etc/default/grub written but bootloader NOT regenerated" >&2; exit 4; }
     fi
+    if [ -f "$BL" ]; then
+# cp -a preserves a planted symlink into the undo
+# backup, so restoring would recreate the link instead of the real
+# file. The `off` verb refuses this since; `on` lacked the guard.
+      [ ! -L "$BL" ] || { echo "REFUSED: $BL is a symlink" >&2; exit 4; }
+# first-touch the off-verb stores the ORIGINAL blacklist
+# 'on' must not clobber it with the already-blacklisted-turned state
+      if [ -L "$BL.t2center-bak" ]; then
+        echo "REFUSED: $BL.t2center-bak is a symlink — remove it before applying" >&2; exit 4
+      fi
+      if [ ! -e "$BL.t2center-bak" ]; then
+        cp -a "$BL" "$BL.t2center-bak"
+      fi
+      rm -f "$BL"
+    fi
+
+# Self-guard: any leftover switcheroo-off unit would switch the card OFF
+# again at boot (external outputs dead despite the un-blacklist).
+    if systemctl is-enabled amdgpu-off.service 2>/dev/null | grep -qx enabled; then
+      systemctl disable --now amdgpu-off.service >/dev/null 2>&1 || true
+      rm -f /etc/systemd/system/amdgpu-off.service
+      systemctl mask amdgpu-off.service >/dev/null 2>&1 || true
+    fi
+
     ;;
   *)
     echo "usage: $0 <on|off|status>" >&2

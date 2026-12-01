@@ -28,7 +28,7 @@ dirs_root_owned() {
 # broke READ-only verbs (status etc.) on legacy machines with odd /var/lib
 # perms — the lock dir is now guarded exactly where its lock is opened
 # dir_lock_ok below, called before every exec 8>, not everywhere.
-  for d in /etc/t2center /etc/tiny-dfr; do
+  for d in /etc /etc/t2center /etc/tiny-dfr; do
 # a DEAD symlink fails -e (it follows) so the -L gate
 # below never saw it — the dir slipped through the invariant. Catch
 # every symlink BEFORE the existence skip.
@@ -133,7 +133,13 @@ try:
         raw = _f.read(262145)
     if len(raw) > 262144: # parity with daemon CONFIG_MAX_BYTES
         sys.exit(1)
+# exit 1 = proven content-invalid, exit 2 = the gate could not read the
+# file (EACCES, transient IO). repair uses the split: a profile nobody
+# could READ must not trigger the permanent disable+opt-out that only a
+# proven schema defect earns.
     cfg=json.loads(raw)
+except OSError:
+    sys.exit(2)
 except Exception:
     sys.exit(1)
 if not isinstance(cfg,dict):
@@ -583,7 +589,17 @@ JSONCHK
 # prints what it checked.
     ERR=0
     CFG_OK=0
-    if config_schema_ok "$CONF"; then CFG_OK=1; else echo "repair: config unreadable/invalid" >&2; ERR=1; fi
+# 0 ok / 1 proven schema defect / 2 unreadable or untestable. Without
+# python3 the gate itself fails and used to count as "invalid" — the
+# repair then DISABLED a daemon whose profile was never examined.
+    if ! command -v python3 >/dev/null 2>&1; then
+      SC=2
+    else
+      config_schema_ok "$CONF"; SC=$?
+    fi
+    if [ "$SC" = 0 ]; then CFG_OK=1
+    elif [ "$SC" = 2 ]; then CFG_OK=2; echo "repair: config unreadable or untestable (not proven invalid)" >&2; ERR=1
+    else CFG_OK=0; echo "repair: config fails schema check" >&2; ERR=1; fi
     systemctl reset-failed "$SVC" >/dev/null 2>&1 || true
     if [ "$CFG_OK" = 1 ]; then
 # same readback authority rule as the other verbs — this verb
@@ -594,6 +610,12 @@ JSONCHK
       else
         echo "repair: service failed to start" >&2; ERR=1
       fi
+    elif [ "$CFG_OK" = 2 ]; then
+# unreadable != corrupt: stop the unit so it cannot act on a half-read
+# state, but do NOT disable it and do NOT write the user-disabled
+# marker a chmod fix restores service without the app re-apply dance.
+      systemctl stop "$SVC" 2>/dev/null || true
+      echo "repair: daemon stopped but stays enabled (profile unreadable — fix perms, then Start)" >&2
     else
 # restarting WITHOUT a valid profile activates
 # Config::default = silent aggressive dimming — leave it stopped.

@@ -84,6 +84,16 @@ if [ -L /etc/systemd/system/t2center-backlightd.service ] && \
    [ "$(readlink /etc/systemd/system/t2center-backlightd.service)" = /dev/null ]; then
   MASKED_WAS=1
 fi
+# a runtime mask lives in /run/systemd/system and was invisible to the
+# check above: install wrote the real unit, the /run mask still shadowed
+# it, and the operator saw a "successful" install with a dead daemon.
+# Detect it too; the re-arm below covers /etc, /run clears itself on
+# reboot but re-arms it now so the state the user set survives this boot.
+RUNTIME_MASKED=0
+if [ -L /run/systemd/system/t2center-backlightd.service ] && \
+   [ "$(readlink /run/systemd/system/t2center-backlightd.service)" = /dev/null ]; then
+  RUNTIME_MASKED=1
+fi
 # every systemd arm below is non-fatal, yet the script
 # always ended with daemon=1 — a failed enable/start looked like success.
 DAEMON_STATE=up
@@ -188,6 +198,11 @@ if [ "$MASKED_WAS" = 1 ]; then
   ln -sf /dev/null /etc/systemd/system/t2center-backlightd.service
   systemctl daemon-reload || true
   echo "note: t2center-backlightd was masked — mask re-armed (unmask manually to use it)" >&2
+fi
+if [ "$RUNTIME_MASKED" = 1 ]; then
+  ln -sf /dev/null /run/systemd/system/t2center-backlightd.service
+  systemctl daemon-reload || true
+  echo "note: t2center-backlightd was runtime-masked (systemctl mask --runtime) — re-armed until reboot" >&2
 fi
 # after the new StartLimitBurst cap a flapped unit stays
 # failed across reinstalls — clear the counter so restart below works.

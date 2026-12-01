@@ -103,8 +103,16 @@ import os,sys,stat
 src,dst = sys.argv[1], sys.argv[2]
 fd = os.open(src, os.O_RDONLY | os.O_NOFOLLOW)
 if not stat.S_ISREG(os.fstat(fd).st_mode): sys.exit(3)
-data = os.read(fd, 262145)
-if len(data) > 262144: sys.exit(4)
+data = b''
+while True:
+    # os.read() may return fewer bytes than requested; the old single
+    # read truncated the rollback source and wrote a partial config as
+    # root. Loop until EOF, with the cap checked after every chunk so a
+    # grown stream is refused, never installed.
+    chunk = os.read(fd, 262145 - len(data))
+    if not chunk: break
+    data += chunk
+    if len(data) > 262144: sys.exit(4)
 os.close(fd)
 with os.fdopen(os.open(dst, os.O_WRONLY | os.O_TRUNC | os.O_NOFOLLOW), 'wb') as f:
     f.write(data)
@@ -166,10 +174,16 @@ import os,stat,sys
 try:
     fd=os.open(sys.argv[1],os.O_RDONLY|os.O_NOFOLLOW)
     if not stat.S_ISREG(os.fstat(fd).st_mode): sys.exit(4)
-    d=os.read(fd,262145)
+    # loop the read: a single os.read can return short, which read as a
+    # truncated profile in the GUI. Cap parity kept per chunk.
+    d=b''
+    while True:
+        c=os.read(fd,262145-len(d))
+        if not c: break
+        d+=c
+        if len(d)>262144:
+            print('[config over 262144 bytes — refusing to stream]',file=sys.stderr); sys.exit(5)
     os.close(fd)
-    if len(d)>262144:
-        print('[config over 262144 bytes — refusing to stream]',file=sys.stderr); sys.exit(5)
     sys.stdout.buffer.write(d)
 except OSError as e:
     if e.errno==40: print('[symlink %s — fix before reading]' % sys.argv[1],file=sys.stderr); sys.exit(4)
