@@ -649,7 +649,7 @@ pub fn build(state: &Rc<AppState>) -> gtk::Widget {
     }
     // QA hook (env-only): patch the model before display, e.g.
     // T2CENTER_TB_PATCH="p:0:Text:HELLO:F1:2" (layer idx kind label action stretch)
-    if let Ok(spec) = std::env::var("T2CENTER_TB_PATCH") {
+    if let Ok(spec) = crate::qa_hook("T2CENTER_TB_PATCH") {
         let parts: Vec<String> = spec.split(':').map(String::from).collect();
         if parts.len() == 6 {
             let idx: usize = parts[1].parse().unwrap_or(0);
@@ -820,7 +820,7 @@ pub fn build(state: &Rc<AppState>) -> gtk::Widget {
             let cfg = build_config(mld_v, dp_v, &p, &m);
             // QA hook (env-only): dump the generated config before the helper
             // so the model→config path is testable without root.
-            if let Ok(d) = std::env::var("T2CENTER_TB_DUMP") {
+            if let Ok(d) = crate::qa_hook("T2CENTER_TB_DUMP") {
                 let _ = std::fs::write(d, &cfg);
             }
             // at the fixed /tmp shape the helper accepts — never fs::write

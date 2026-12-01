@@ -428,7 +428,13 @@ JSONCHK
     echo "APPLIED service=$(systemctl is-active $SVC 2>/dev/null)"
     ;;
   start)
-    dirs_root_owned || exit 3
+   dirs_root_owned || exit 3
+   # unit declares ReadWritePaths=/etc/tiny-dfr
+   # /etc/t2center — if /etc/tiny-dfr was removed (tiny-dfr deinstalled or
+   # hand-cleaned), systemctl start dies with 226/NAMESPACE and
+   # Restart=always flaps. set got this bootstrap in the other
+   # starters were missed — same mktemp-era asymmetry class.
+   install -d -m 755 /etc/tiny-dfr /etc/t2center
     # saved profile the daemon falls back
     # Config::default() and silently rewrites tiny-dfr + kernel dim params —
     # an unattended "Start" must not do that; use the Beleuchtung page
@@ -463,6 +469,10 @@ JSONCHK
     ;;
   repair)
     dirs_root_owned || exit 3
+    # same bootstrap as start — repair is exactly the verb
+    # that runs after a 226/NAMESPACE flap, so it must create the
+    # ReadWritePaths dirs before restarting the unit.
+    install -d -m 755 /etc/tiny-dfr /etc/t2center
     # self-heal: fix unit state, restart daemon (the daemon itself re-asserts
     # the hid_appletb_kbd params on start), and make sure the config parses;
     # prints what it checked.

@@ -465,7 +465,7 @@ fn build_content(state: &Rc<AppState>, win: &Window) {
         .max()
         .unwrap_or(120)
         + CHROME;
-    if std::env::var("T2CENTER_SIDEBAR_DEBUG").is_ok() {
+    if crate::qa_hook("T2CENTER_SIDEBAR_DEBUG").is_ok() {
         let per: Vec<i32> = nav_widgets
             .iter()
             .map(|(lbl, _)| lbl.measure(gtk::Orientation::Horizontal, -1).1)
@@ -928,8 +928,8 @@ fn load_styles_css() {
     }
 }
 
-/// QA-only handle to the live AppState (main thread). Set once in
-/// build_shell; read by the T2CENTER_TEST_REBUILD_MS timer.
+// QA-only handle to the live AppState (main thread). Set once in
+// build_shell; read by the T2CENTER_TEST_REBUILD_MS timer.
 thread_local! {
     static LAST_STATE: std::cell::RefCell<Option<Rc<AppState>>> = const { std::cell::RefCell::new(None) };
 }
