@@ -697,21 +697,37 @@ else
     # numeric parse treats every real value as unknown and the guard
     # silently never fires. Sum the unit tokens to whole seconds.
     CTL_RESTART_SEC=$(systemctl show -p RestartSec --value t2centerd 2>/dev/null | awk '
-      function secs(tok) {
-        # ORDER MATTERS: multi-letter and s-suffixed units BEFORE the
-        # bare s$/y$/w$ catch-alls (weeks would otherwise hit s$), and
-        # a value like [2][months] arrives as TWO tokens: join them.
-        if (tok ~ /us$/)        return substr(tok,1,length(tok)-2)/1000000
-        if (tok ~ /ms$/)        return substr(tok,1,length(tok)-2)/1000
-        if (tok ~ /min$/)       return substr(tok,1,length(tok)-3)*60
-        if (tok ~ /weeks?$/)    return substr(tok,1,length(tok)-((tok ~ /s$/) ? 5 : 4))*604800
-        if (tok ~ /months?$/)   return substr(tok,1,length(tok)-((tok ~ /s$/) ? 6 : 5))*2592000
-        if (tok ~ /years?$/)    return substr(tok,1,length(tok)-((tok ~ /s$/) ? 5 : 4))*31536000
-        if (tok ~ /s$/)         return substr(tok,1,length(tok)-1)
-        if (tok ~ /h$/)         return substr(tok,1,length(tok)-1)*3600
-        if (tok ~ /d$/)         return substr(tok,1,length(tok)-1)*86400
-        if (tok ~ /w$/)         return substr(tok,1,length(tok)-1)*604800
-        if (tok ~ /y$/)         return substr(tok,1,length(tok)-1)*31536000
+      function unitsec(n, un) {
+        if (un == "")             return n
+        if (un == "us")           return n / 1000000
+        if (un == "ms")           return n / 1000
+        if (un == "s" || un == "sec" || un == "second") return n
+        if (un == "min" || un == "minute")              return n * 60
+        if (un == "h" || un == "hr" || un == "hour")    return n * 3600
+        if (un == "d" || un == "day")                   return n * 86400
+        if (un == "w" || un == "week")                  return n * 604800
+        if (un == "mo" || un == "month")                return n * 2592000
+        if (un == "y" || un == "yr" || un == "year")    return n * 31536000
+        return -1
+      }
+      function secs(tok, m, n, un, v) {
+        # a value like [2][months] arrives as TWO tokens and is joined
+        # by the loop below; the UNIT is then looked up in a fixed
+        # table and never guessed from the tail. A bare s$ catchall
+        # once turned "2days" into "2day", awk coerced that to the
+        # number 0, and the probe windows were silently trusted for a
+        # days-long restart interval. Exact unit match first, then ONE
+        # optional plural s (so "ms" stays ms and "days" finds day);
+        # anything unknown returns -1 = untrusted, never a number.
+        # match() RETURNS the start position (always 1 for ^...), the
+        # LENGTH lives in RLENGTH — using the return value silently
+        # truncated every multi-digit value to its first digit.
+        if (match(tok, /^[0-9]+/) == 0) return -1
+        n = substr(tok, 1, RLENGTH) + 0
+        un = substr(tok, RLENGTH + 1)
+        v = unitsec(n, un)
+        if (v >= 0 || un == "") return v
+        if (un ~ /s$/) return unitsec(n, substr(un, 1, length(un) - 1))
         return -1
       }
       { if ($0 ~ /infinity/) { print "inf"; exit }

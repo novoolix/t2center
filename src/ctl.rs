@@ -460,6 +460,15 @@ pub fn try_daemon(name: &str, args: &[&str]) -> Option<PrivResult> {
         // between installed daemon and this binary, or a direct wire
         // caller, can land here past the client-side pre-check. Treat
         // it like "daemon not available" instead of a hard failure.
+        // ONLY reject[12] falls back, deliberately. The other
+        // pre-spawn refusals are not routing skew: reject[3] means the
+        // SAME verb is already running in the daemon, and answering it
+        // by running the verb through pkexec would execute it a SECOND
+        // time at root — the one double-mutation this whole design
+        // forbids. reject[5]-[8] (malformed/framing) and reject[9]-[10]
+        // (resource) say the wire or the daemon is broken, not that it
+        // did nothing safe; falling back would hide that from the
+        // operator. A hard ok=false is the honest answer for those.
         Ok(r) if !r.ok && r.stderr.starts_with("reject[12]:") => {
             crate::diag::log_error(&format!(
                 "daemon refuses {cmd} (rollout marker skew) — falling back to direct helper spawn"
