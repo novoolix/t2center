@@ -452,7 +452,13 @@ if [ "$CTL_PREV_MASK" = 1 ]; then
     echo "warning: t2centerd refuses to stop even on SIGKILL — the masked unit is still running this boot; kill it directly (kill -9 ${CTL_PID:-<MainPID>})" >&2
   fi
   ln -sf /dev/null /etc/systemd/system/t2centerd.service || true
-  rm -f /etc/tmpfiles.d/t2centerd-restore.conf /var/lib/t2center/units/t2centerd.service
+# the restore rule and the parked copy are the LAST fallback if this
+# mask symlink did not land (read-only /etc late in the run): deleting
+# them before verifying the link leaves an unmasked boot with no
+# scaffolding left at all. Drop them only once the mask is real.
+  if [ "$(readlink /etc/systemd/system/t2centerd.service 2>/dev/null)" = /dev/null ]; then
+    rm -f /etc/tmpfiles.d/t2centerd-restore.conf /var/lib/t2center/units/t2centerd.service
+  fi
   CTL_RELOAD_OK=1
   systemctl daemon-reload || { CTL_RELOAD_OK=0; echo "warning: daemon-reload after ctl mask re-arm failed" >&2; }
 # report what is on disk, not what the arm intended: a read-only /etc
@@ -572,8 +578,16 @@ elif [ "$CTL_RUNTIME_MASK" = 1 ]; then
   else
     # rule could not be staged (read-only /etc/tmpfiles.d, fs error):
     # no park, no partial state — persistent mask and say how to undo.
-    rm -f /etc/tmpfiles.d/t2centerd-restore.conf
+    # an OLDER restore rule from a previous runtime mask stays exactly
+    # as it is until this persistent mask verifiably landed: the rule is
+    # type C (copies only when the target is ABSENT), so while the
+    # /dev/null symlink stands at the target it is harmless, and if the
+    # symlink could NOT be written it is the only thing keeping the
+    # parked unit restorable.
     ln -sf /dev/null /etc/systemd/system/t2centerd.service || true
+    if [ "$(readlink /etc/systemd/system/t2centerd.service 2>/dev/null)" = /dev/null ]; then
+      rm -f /etc/tmpfiles.d/t2centerd-restore.conf
+    fi
     systemctl daemon-reload \
       || echo "warning: daemon-reload after ctl mask re-arm failed — the mask is on disk but may only take effect at the next daemon-reload/reboot" >&2
     if [ "$(readlink /etc/systemd/system/t2centerd.service 2>/dev/null)" = /dev/null ]; then
@@ -719,7 +733,9 @@ PYEOF
               ''|*[!0-9]*) [ "$CTL_ACT1" = x ] && CTL_ACT1="$_bal_v";;
               *)           [ "$CTL_N1" = x ] && CTL_N1="$_bal_v";;
             esac
-          done <<< "${CTL_STATE_LINE:-}"
+          done <<CTL_SPLIT_EOF
+${CTL_STATE_LINE:-}
+CTL_SPLIT_EOF
           if [ "$CTL_N1" = "$CTL_N0" ] && [ "$CTL_ACT1" = active ]; then
             CTL_STATE=up
             break
@@ -769,7 +785,9 @@ PYEOF2
           ''|*[!0-9]*) [ "$CTL_PAT_ACT1" = x ] && CTL_PAT_ACT1="$_bal_pv";;
           *)           [ "$CTL_PAT_N1" = x ] && CTL_PAT_N1="$_bal_pv";;
         esac
-      done <<< "${CTL_PAT_LINE:-}"
+      done <<CTL_PAT_EOF
+${CTL_PAT_LINE:-}
+CTL_PAT_EOF
       if [ -n "$CTL_PAT_FIRST" ] && [ $(( SECONDS - CTL_PAT_FIRST )) -ge 4 ] \
          && [ "$CTL_PAT_N1" = "$CTL_PAT_N0" ] && [ "$CTL_PAT_ACT1" = active ]; then
         CTL_STATE=up

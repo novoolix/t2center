@@ -25,6 +25,9 @@ use std::sync::Mutex;
 pub const SOCKET_DIR: &str = "/run/t2center-ctl";
 /// one wire line in, one reply out; a 64 KiB line covers every real
 /// payload (the config bodies travel via staged files, never the socket).
+/// Hard ceiling for one request LINE including its newline: admitted
+/// CONTENT is at most LINE_CAP-1 bytes (the newline counts toward the
+/// cap — stated here because the boundary check counts it).
 pub const LINE_CAP: u64 = 65536;
 const OUT_CAP: usize = 131072;
 /// concurrent command threads; everything beyond is refused outright
@@ -316,7 +319,11 @@ pub fn peer_is_admin(uid: u32) -> bool {
                 continue; // group absent on this system
             }
             found_any = true;
-            if gids.contains(&grst.gr_gid) {
+            // the passwd record's PRIMARY gid counts as membership even
+            // though getgrouplist does not promise to repeat it
+            // (glibc's man page is explicit); an account whose login
+            // group IS sudo/wheel is a real deployment.
+            if gids.contains(&grst.gr_gid) || pwst.pw_gid == grst.gr_gid {
                 return true;
             }
         }
