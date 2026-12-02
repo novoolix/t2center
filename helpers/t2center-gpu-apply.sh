@@ -157,7 +157,14 @@ grub_recover() {
     return 1
   fi
   rm -f "$GRUBCFG.t2center-bak.new"
-  if [ -f "$GRUBCFG.t2center-bak" ] && [ ! -L "$GRUBCFG" ] && [ ! -L "$GRUBCFG.t2center-bak" ]; then
+# a symlink at the snapshot name is never a snapshot: refuse outright.
+# Silently skipping (as the combined -f/-L condition used to) hides the
+# plant, and an mv through it would make grub.cfg itself the link.
+  if [ -L "$GRUBCFG.t2center-bak" ]; then
+    echo "error: $GRUBCFG.t2center-bak is a symlink — remove it before applying" >&2
+    return 1
+  fi
+  if [ -f "$GRUBCFG.t2center-bak" ] && [ ! -L "$GRUBCFG" ]; then
     if ! grub_cfg_sane "$GRUBCFG"; then
       if mv -f "$GRUBCFG.t2center-bak" "$GRUBCFG"; then
         echo "note: previous grub.cfg regeneration was interrupted — restored from the snapshot" >&2
@@ -330,10 +337,15 @@ EOF
 # untouched; only a successful regeneration retires it. The snapshot
 # itself lands via temp+rename: a kill inside a direct cp would leave a
 # half-written snapshot standing in for the good config.
-      if [ -f "$GRUBCFG" ] && [ ! -f "$GRUBCFG.t2center-bak" ]; then
-        [ ! -L "$GRUBCFG" ] || { echo "REFUSED: $GRUBCFG is a symlink" >&2; exit 4; }
-        [ ! -L "$GRUBCFG.t2center-bak" ] || { echo "REFUSED: $GRUBCFG.t2center-bak is a symlink" >&2; exit 4; }
-        [ ! -L "$GRUBCFG.t2center-bak.new" ] || { echo "REFUSED: $GRUBCFG.t2center-bak.new is a symlink" >&2; exit 4; }
+# refusal FIRST, first-touch skip second: -f follows links, so the old
+# condition silently skipped the snapshot whenever a symlink at the bak
+# name pointed at a regular file. The guards must fire regardless of
+# the link target. (grub_recover above already refuses any symlink at
+# these names; this is the same discipline repeated at the write site.)
+      [ ! -L "$GRUBCFG" ] || { echo "REFUSED: $GRUBCFG is a symlink" >&2; exit 4; }
+      [ ! -L "$GRUBCFG.t2center-bak" ] || { echo "REFUSED: $GRUBCFG.t2center-bak is a symlink" >&2; exit 4; }
+      [ ! -L "$GRUBCFG.t2center-bak.new" ] || { echo "REFUSED: $GRUBCFG.t2center-bak.new is a symlink" >&2; exit 4; }
+      if [ -f "$GRUBCFG" ] && [ ! -e "$GRUBCFG.t2center-bak" ]; then
         cp -p "$GRUBCFG" "$GRUBCFG.t2center-bak.new" \
           && mv -f "$GRUBCFG.t2center-bak.new" "$GRUBCFG.t2center-bak" \
           || { rm -f "$GRUBCFG.t2center-bak.new"; echo "error: cannot snapshot grub.cfg before regenerating it" >&2; exit 4; }
@@ -353,6 +365,10 @@ EOF
 # phantom-connector state the verb exists to prevent. Say what to do.
         if [ ! -f "$GRUBCFG.t2center-bak" ]; then
           echo "error: update-grub failed — no pre-run snapshot of grub.cfg existed to restore; regenerate with update-grub once the cause is fixed" >&2
+        elif [ -L "$GRUBCFG.t2center-bak" ]; then
+# mv does not follow the link, it REPLACES grub.cfg with it: the boot
+# config would become a pointer to whatever the planted link names.
+          echo "error: update-grub failed AND $GRUBCFG.t2center-bak is a symlink — not restoring through it; remove the link and recover manually" >&2
         elif mv -f "$GRUBCFG.t2center-bak" "$GRUBCFG"; then
           echo "error: update-grub failed — grub.cfg restored from the pre-run snapshot; /etc/default/grub ALREADY has the new video= setting, so re-running the verb alone will NOT regenerate grub.cfg: fix the cause, run update-grub manually, then re-run the verb to verify" >&2
         else

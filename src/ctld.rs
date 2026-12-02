@@ -992,7 +992,10 @@ pub fn handle_conn(mut stream: UnixStream) {
         Ok(ms) => ms.parse::<u64>().unwrap_or(10_000),
         Err(_) => 10_000,
     };
-    let per_read = window / 5;
+    // window/5 must never floor to 0: a 0 SO_RCVTIMEO means "no
+    // timeout" on Linux and would silently unbind the per-read half of
+    // the framing window the dev hook exists to shorten.
+    let per_read = (window / 5).max(1);
     if ctl::set_sock_timeout(
         stream.as_raw_fd(),
         libc::SO_RCVTIMEO,

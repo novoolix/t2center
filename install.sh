@@ -434,41 +434,42 @@ elif [ "$CTL_RUNTIME_MASK" = 1 ]; then
 # is moved out neither Restart=always nor a manual systemctl stop can
 # reach it anymore. Stop it first (best effort: it may not be running).
   systemctl stop t2centerd 2>/dev/null || true
+# The restore rule is staged BEFORE the unit is parked: a kill between
+# the two used to leave a parked unit with no rule — the silent-loss
+# class this branch exists to prevent. A staged rule whose target is
+# still in /etc is harmless (type C copies only when the target is
+# absent, and the real unit IS the target at that moment).
   if install -d /var/lib/t2center/units 2>/dev/null && \
-     mv -f /etc/systemd/system/t2centerd.service /var/lib/t2center/units/t2centerd.service; then
-    # type C (not C+): copies only when the target is ABSENT — a later
-    # persistent `systemctl mask` leaves a /dev/null symlink at the
-    # target that this rule must never replace with the real unit.
-    if printf 'C /etc/systemd/system/t2centerd.service 0644 root root - /var/lib/t2center/units/t2centerd.service\n' > /etc/tmpfiles.d/t2centerd-restore.conf && \
-       [ -f /var/lib/t2center/units/t2centerd.service ]; then
+     printf 'C /etc/systemd/system/t2centerd.service 0644 root root - /var/lib/t2center/units/t2centerd.service\n' > /etc/tmpfiles.d/t2centerd-restore.conf; then
+# type C (not C+): copies only when the target is ABSENT — a later
+# persistent `systemctl mask` leaves a /dev/null symlink at the
+# target that this rule must never replace with the real unit.
+    if mv -f /etc/systemd/system/t2centerd.service /var/lib/t2center/units/t2centerd.service; then
       ln -sf /dev/null /run/systemd/system/t2centerd.service
       systemctl daemon-reload \
         || echo "warning: daemon-reload after ctl runtime-mask re-arm failed — the mask is on disk but may only take effect at the next daemon-reload/reboot" >&2
       CTL_STATE=masked
     else
-# a parked unit WITHOUT its restore rule is the silent-loss class this
-# whole branch exists to prevent: next boot finds no unit in /etc and
-# no rule to bring it back, and the script still reported masked.
-# Un-stage the park and fall back to the persistent mask (fail closed:
-# masked state is real, nothing half-armed stays on disk).
+# parking failed after the rule was staged: un-stage it (a rule whose
+# source never appears is only noise) and fail closed to the
+# persistent mask — a real unit left in /etc would shadow the /run
+# mask and the script would still report masked.
       rm -f /etc/tmpfiles.d/t2centerd-restore.conf
-      mv -f /var/lib/t2center/units/t2centerd.service /etc/systemd/system/t2centerd.service 2>/dev/null || true
       ln -sf /dev/null /etc/systemd/system/t2centerd.service
       systemctl daemon-reload \
         || echo "warning: daemon-reload after ctl mask re-arm failed — the mask is on disk but may only take effect at the next daemon-reload/reboot" >&2
       CTL_STATE=masked
-      echo "warning: could not stage the runtime-mask restore rule — masked persistently instead; run 'systemctl unmask t2centerd' then 'systemctl mask --runtime t2centerd' to restore runtime-only masking" >&2
+      echo "warning: could not park the unit for a runtime mask — masked persistently instead; run 'systemctl unmask t2centerd' to undo" >&2
     fi
   else
-    # parking failed (read-only /var, filesystem error): a real unit
-    # left in /etc would shadow the /run mask and the script would
-    # still report masked — the silent mask loss this branch exists to
-    # prevent. Fail closed: mask persistently and say how to undo it.
+    # rule could not be staged (read-only /etc/tmpfiles.d, fs error):
+    # no park, no partial state — persistent mask and say how to undo.
+    rm -f /etc/tmpfiles.d/t2centerd-restore.conf
     ln -sf /dev/null /etc/systemd/system/t2centerd.service
     systemctl daemon-reload \
       || echo "warning: daemon-reload after ctl mask re-arm failed — the mask is on disk but may only take effect at the next daemon-reload/reboot" >&2
     CTL_STATE=masked
-    echo "warning: could not park the unit for a runtime mask — masked persistently instead; run 'systemctl unmask t2centerd' then 'systemctl mask --runtime t2centerd' to restore runtime-only masking" >&2
+    echo "warning: could not stage the runtime-mask restore rule — masked persistently instead; run 'systemctl unmask t2centerd' then 'systemctl mask --runtime t2centerd' to restore runtime-only masking" >&2
   fi
 else
 # any restore scaffolding from a past runtime-mask state is obsolete the
