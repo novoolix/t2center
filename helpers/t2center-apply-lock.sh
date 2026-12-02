@@ -54,7 +54,27 @@ helper_apply_lock() {
 # octal 700 alone is not the whole story: a POSIX ACL can grant write
 # to others while %a still reads 700. Strip any ACL first (a no-op
 # when none exists) so the mode check means what it says.
-  setfacl -b /run/lock/t2center 2>/dev/null || true
+# the strip silently collapses on a box without the acl package:
+# an ACL-granted write would then survive a clean-looking 700. If
+# setfacl exists, strip and verify. Without it, fall back to getfacl
+# (same package, but be explicit) — and when even that is missing,
+# refuse rather than trust the bare mode bits.
+  if command -v setfacl >/dev/null 2>&1; then
+    setfacl -b /run/lock/t2center 2>/dev/null || true
+    if command -v getfacl >/dev/null 2>&1; then
+      case "$(getfacl -p /run/lock/t2center 2>/dev/null | grep '^group\|^other\|^user:' | grep -v '^group::\|^other::\|^user::')" in
+        *[rw]*)
+          echo "reject: /run/lock/t2center still carries a POSIX ACL — refusing to change anything" >&2
+          return 1;;
+      esac
+    fi
+  elif command -v getfacl >/dev/null 2>&1; then
+    case "$(getfacl -p /run/lock/t2center 2>/dev/null | grep '^group\|^other\|^user:' | grep -v '^group::\|^other::\|^user::')" in
+      *[rw]*)
+        echo "reject: /run/lock/t2center carries a POSIX ACL and setfacl is unavailable to strip it — refusing to change anything" >&2
+        return 1;;
+    esac
+  fi
   if [ "$(stat -c '%a' /run/lock/t2center)" != "700" ]; then
     chmod 700 /run/lock/t2center 2>/dev/null || true
     if [ "$(stat -c '%a' /run/lock/t2center)" != "700" ]; then
