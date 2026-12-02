@@ -91,18 +91,23 @@ lock_gpu() {
 # local user may pre-seed this directory and the owner gate would then
 # refuse gpu FOREVER — a trivial persistent DoS on the whole verb. This
 # script runs as root: reclaim the path instead of reporting defeat.
-# Only reached when it is NOT a symlink and NOT root-owned, so rm -rf
-# cannot follow an attacker link, and root is exempt from the sticky
-# bit. Then create it properly.
-    if [ "$(id -u)" = 0 ] && [ ! -L /run/lock/t2center ]; then
-      rm -rf /run/lock/t2center 2>/dev/null || true
-      mkdir -m 700 /run/lock/t2center 2>/dev/null || true
+# Check-then-act on an attacker-writable parent is its own race, so the
+# reclaim never rm's the checked path: rename it away first (rename(2)
+# never FOLLOWS the final component — a planted symlink is moved as a
+# link, touching nothing inside it; and a root-owned live dir can never
+# land here because the sticky bit bars a user from renaming it).
+# Only our own foreign-owned tree ends up under the quarantine name,
+# and it is deleted below the live path, out of the way.
+    if [ "$(id -u)" = 0 ]; then
+      mv -f /run/lock/t2center "/run/lock/t2center.quarantine.$$" 2>/dev/null || true
     fi
   fi
+  mkdir -m 700 /run/lock/t2center 2>/dev/null || true
   if [ ! -d /run/lock/t2center ] || [ "$(stat -c '%u' /run/lock/t2center)" != "0" ]; then
     echo "reject: /run/lock/t2center missing or not root-owned — refusing to change anything" >&2
     return 1
   fi
+  [ -d "/run/lock/t2center.quarantine.$$" ] && rm -rf "/run/lock/t2center.quarantine.$$"
 # the whole anti-truncation defence rests on this dir being 0700, but
 # mkdir -m only applies at creation: a dir left behind 0755/0777 by an
 # older version would reopen the plant-symlink window. Normalise the
