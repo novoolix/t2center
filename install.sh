@@ -648,9 +648,10 @@ else
 # use — so poll THAT, not is-active.
     echo "note: probing the daemon socket for its first answer..." >&2
 # probe path derived from the UNIT itself, not a third hardcoding:
-# RuntimeDirectory is the single source the daemon's SOCKET_PATH is
-# built under. If a refactor moves either, the probe follows it
-# instead of silently failing safe on a stale literal.
+# RuntimeDirectory names the dir the unit mounts, and the daemon's
+# ctl.sock lives under it — two definitions (unit + ctld), one probe
+# read from the unit. If a refactor moves the unit's dir, the probe
+# follows instead of silently failing safe on a stale literal.
     CTL_RT_DIR=$(systemctl show -p RuntimeDirectory --value t2centerd 2>/dev/null || true)
     [ -n "$CTL_RT_DIR" ] && [ "$CTL_RT_DIR" != none ] || CTL_RT_DIR=t2center-ctl
     CTL_PROBE_SOCK=/run/$CTL_RT_DIR/ctl.sock
@@ -821,4 +822,13 @@ gtk-update-icon-cache -q /usr/share/icons/hicolor 2>/dev/null || true
 # find, not ls-with-glob: with nullglob an unmatched glob leaves ls
 # with NO arguments and it lists the CWD instead of reporting 0.
 INSTALLED_HELPERS=$(find /usr/local/lib/t2center/helpers -maxdepth 1 -name '*.sh' 2>/dev/null | wc -l)
-echo "INSTALLED bin=/usr/local/bin/t2center helpers=$INSTALLED_HELPERS daemon=$DAEMON_STATE ctld=$CTL_STATE service=2 policy=1 desktop=1 icon=1 actions=custom"
+# services counted from disk like helpers: the hardcoded 2 went stale
+# the day a unit failed to install, and the line promised what was not
+# there. A masked unit still EXISTS on disk (/dev/null symlink) — the
+# honest reading of "installed"; enabled/running state is what
+# daemon=/ctld= carry.
+INSTALLED_UNITS=0
+for _u in /etc/systemd/system/t2center-backlightd.service /etc/systemd/system/t2centerd.service; do
+  [ -e "$_u" ] && INSTALLED_UNITS=$((INSTALLED_UNITS+1))
+done
+echo "INSTALLED bin=/usr/local/bin/t2center helpers=$INSTALLED_HELPERS daemon=$DAEMON_STATE ctld=$CTL_STATE service=$INSTALLED_UNITS policy=1 desktop=1 icon=1 actions=custom"
