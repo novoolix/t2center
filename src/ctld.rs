@@ -164,6 +164,30 @@ pub fn session_live(uid: u32) -> bool {
 /// the daemon. Residual risk is the same the old route had: code already
 /// running as this user could call the package manager's privilege
 /// escalator directly with its own credentials.
+/// One bounded grow-and-retry around an NSS _r call: directory-backed
+/// maps (LDAP/AD via SSSD) hand out records well past one page and the
+/// call answers ERANGE; a fixed buffer would lock a legitimate admin
+/// out of every mutating verb on exactly those accounts. The buffer is
+/// returned because the record's string fields POINT INTO it — the
+/// caller must keep it alive as long as it uses the record.
+fn nss_grow(cap_in: usize, max: usize, mut call: impl FnMut(&mut [u8]) -> libc::c_int) -> Option<Vec<u8>> {
+    let mut cap = cap_in;
+    loop {
+        let mut buf = vec![0u8; cap];
+        let rc = call(&mut buf);
+        if rc == 0 {
+            return Some(buf);
+        }
+        if rc != libc::ERANGE || cap >= max {
+            return None;
+        }
+        cap *= 2;
+    }
+}
+
+static NO_ADMINGROUP_WARNED: std::sync::atomic::AtomicBool =
+    std::sync::atomic::AtomicBool::new(false);
+
 pub fn peer_is_admin(uid: u32) -> bool {
     if uid == 0 {
         return true;
@@ -171,60 +195,85 @@ pub fn peer_is_admin(uid: u32) -> bool {
     unsafe {
         // getpwuid_r / getgrnam_r, not the plain forms: worker threads
         // resolve identities concurrently and the non-reentrant calls
-        // share one static buffer
-        let mut pw: libc::passwd = std::mem::zeroed();
-        let mut pbuf = [0u8; 4096];
-        let mut out: *mut libc::passwd = std::ptr::null_mut();
-        let rc = libc::getpwuid_r(
-            uid,
-            &mut pw,
-            pbuf.as_mut_ptr() as *mut libc::c_char,
-            pbuf.len(),
-            &mut out,
-        );
-        if rc != 0 || out.is_null() {
-            return false;
+        // share one static buffer. ERANGE grows the buffer (see above).
+        let mut pwst: libc::passwd = std::mem::zeroed();
+        let mut outpw: *mut libc::passwd = std::ptr::null_mut();
+        let pbuf = nss_grow(4096, 262_144, |buf| {
+            outpw = std::ptr::null_mut();
+            libc::getpwuid_r(
+                uid,
+                &mut pwst,
+                buf.as_mut_ptr() as *mut libc::c_char,
+                buf.len(),
+                &mut outpw,
+            )
+        });
+        if pbuf.is_none() || outpw.is_null() {
+            return false; // unreadable record, or no passwd entry at all
         }
-        // probe list: getgrouplist answers -1 and writes the needed
-        // count into n when the buffer is too small; a single retry
-        // covers every real account
+        let _pbuf = pbuf.unwrap(); // pwst's fields point into it: keep alive
+        // getgrouplist answers -1 and writes the needed count into n
+        // when the buffer is too small; retry at the reported size with
+        // a generous ceiling (huge group memberships exist on AD-backed
+        // hosts; beyond it fail closed but say so in the log).
         let mut small: [libc::gid_t; 32] = [0; 32];
         let mut n: libc::c_int = small.len() as libc::c_int;
         let gids: Vec<libc::gid_t> =
-            if libc::getgrouplist(pw.pw_name, pw.pw_gid, small.as_mut_ptr(), &mut n) >= 0 {
+            if libc::getgrouplist(pwst.pw_name, pwst.pw_gid, small.as_mut_ptr(), &mut n) >= 0 {
                 small[..n as usize].to_vec()
-            } else if n > 0 && (n as usize) <= 4096 {
+            } else if n > 0 && (n as usize) <= 65_536 {
                 let mut big = vec![0u32; n as usize];
                 let mut n2 = n;
-                if libc::getgrouplist(pw.pw_name, pw.pw_gid, big.as_mut_ptr(), &mut n2) >= 0 {
+                if libc::getgrouplist(pwst.pw_name, pwst.pw_gid, big.as_mut_ptr(), &mut n2) >= 0 {
                     big[..n2 as usize].to_vec()
                 } else {
                     return false;
                 }
             } else {
+                dlog("error", "getgrouplist reported an implausible group count; refusing");
                 return false;
             };
+        let mut found_any = false;
         for gname in ["sudo", "wheel"] {
             let cname = match std::ffi::CString::new(gname) {
                 Ok(c) => c,
                 Err(_) => continue,
             };
-            let mut gr: libc::group = std::mem::zeroed();
-            let mut gbuf = [0u8; 4096];
-            let mut gout: *mut libc::group = std::ptr::null_mut();
-            let rc = libc::getgrnam_r(
-                cname.as_ptr(),
-                &mut gr,
-                gbuf.as_mut_ptr() as *mut libc::c_char,
-                gbuf.len(),
-                &mut gout,
-            );
-            if rc != 0 || gout.is_null() {
-                continue; // group absent on this system
+            let mut grst: libc::group = std::mem::zeroed();
+            let mut outgr: *mut libc::group = std::ptr::null_mut();
+            let gbuf = nss_grow(4096, 262_144, |buf| {
+                outgr = std::ptr::null_mut();
+                libc::getgrnam_r(
+                    cname.as_ptr(),
+                    &mut grst,
+                    buf.as_mut_ptr() as *mut libc::c_char,
+                    buf.len(),
+                    &mut outgr,
+                )
+            });
+            match gbuf {
+                None => continue, // unreadable group entry: treat as absent
+                Some(_b) => {
+                    if outgr.is_null() {
+                        continue; // group absent on this system
+                    }
+                }
             }
-            if gids.contains(&gr.gr_gid) {
+            found_any = true;
+            if gids.contains(&grst.gr_gid) {
                 return true;
             }
+        }
+        // neither admin group exists on this system at all: failing closed
+        // is safe but every mutating verb is now silently dead — say so
+        // once, the deployment (and the user-facing log) needs the cause
+        if !found_any
+            && !NO_ADMINGROUP_WARNED.swap(true, std::sync::atomic::Ordering::Relaxed)
+        {
+            dlog(
+                "error",
+                "no sudo or wheel group on this system: mutating verbs stay refused for every uid",
+            );
         }
         false
     }
@@ -277,10 +326,11 @@ fn flat_tmp_shape(p: &str, base: &str, ext: &str) -> bool {
 /// component (a symlink there is ELOOP, never opened), O_NONBLOCK (a
 /// FIFO cannot pin the open), then fstat ON THE OPENED FD so the
 /// described inode is the opened inode. Owner must be the requesting
-/// peer, the file must be regular and bounded. A re-swap between this
-/// check and the helper open is still harmless — the helper reads on its
-/// own fd and the kernel pins fd to inode — but this gate exists so a
-/// doomed root process never starts at all.
+/// peer, the file must be regular and bounded. This gate is a PRE-FILTER
+/// only: the fd closes here and the helper re-opens the PATH, so a swap
+/// in that window is NOT caught by this check. The real trust boundary
+/// is the helper's own O_NOFOLLOW-open + fstat on ITS fd; this one only
+/// keeps a doomed root process from starting at all.
 fn staged_payload_ok(path: &str, peer_uid: u32) -> Result<(), String> {
     let cpath = match std::ffi::CString::new(path) {
         Ok(c) => c,
@@ -730,14 +780,7 @@ pub fn run() -> std::io::Result<()> {
                 let slot = ACTIVE.fetch_add(1, Ordering::SeqCst);
                 if slot >= MAX_CONC {
                     ACTIVE.fetch_sub(1, Ordering::SeqCst);
-                    let _ = write_reply(
-                        &mut stream,
-                        &CtlReply {
-                            ok: false,
-                            stdout: String::new(),
-                            stderr: "reject[3]: daemon busy, retry later".into(),
-                        },
-                    );
+                    write_reject(&mut stream, "reject[3]: daemon busy, retry later");
                     continue;
                 }
                 // per-identity share on top of the global cap: read the
@@ -748,14 +791,7 @@ pub fn run() -> std::io::Result<()> {
                 let peer_uid = peer_cred(&stream).map(|c| c.0);
                 if peer_uid.is_some_and(|u| !claim_uid_slot(u)) {
                     ACTIVE.fetch_sub(1, Ordering::SeqCst);
-                    let _ = write_reply(
-                        &mut stream,
-                        &CtlReply {
-                            ok: false,
-                            stdout: String::new(),
-                            stderr: "reject[10]: too many connections from this user".into(),
-                        },
-                    );
+                    write_reject(&mut stream, "reject[10]: too many connections from this user");
                     continue;
                 }
                 // released on every exit path: the worker carries the
@@ -773,14 +809,7 @@ pub fn run() -> std::io::Result<()> {
                         if let Some(u) = peer_uid {
                             release_uid_slot(u);
                         }
-                        let _ = write_reply(
-                            &mut stream,
-                            &CtlReply {
-                                ok: false,
-                                stdout: String::new(),
-                                stderr: "reject[9]: cannot start worker".into(),
-                            },
-                        );
+                        write_reject(&mut stream, "reject[9]: cannot start worker");
                         continue;
                     }
                 };
@@ -799,14 +828,7 @@ pub fn run() -> std::io::Result<()> {
                     if let Some(u) = peer_uid {
                         release_uid_slot(u);
                     }
-                    let _ = write_reply(
-                        &mut stream,
-                        &CtlReply {
-                            ok: false,
-                            stdout: String::new(),
-                            stderr: "reject[9]: cannot start worker".into(),
-                        },
-                    );
+                    write_reject(&mut stream, "reject[9]: cannot start worker");
                 }
             }
             Err(e)
@@ -973,7 +995,29 @@ fn fit_wire(r: &mut CtlReply) {
     }
 }
 
+/// Refusal on the ACCEPT thread (busy / over-share / no worker). The
+/// reply is a few dozen bytes, but a peer that set a tiny receive buffer
+/// and never reads could still stall the single accept thread until the
+/// normal 10 s SNDTIMEO fires — during which every other user waits.
+/// A refusal is disposable: 1 s and it is gone.
+fn write_reject(stream: &mut UnixStream, msg: &str) {
+    let r = CtlReply {
+        ok: false,
+        stdout: String::new(),
+        stderr: msg.to_string(),
+    };
+    let _ = write_reply_timeout(stream, &r, std::time::Duration::from_millis(1000));
+}
+
 fn write_reply(stream: &mut UnixStream, reply: &CtlReply) -> std::io::Result<()> {
+    write_reply_timeout(stream, reply, std::time::Duration::from_secs(10))
+}
+
+fn write_reply_timeout(
+    stream: &mut UnixStream,
+    reply: &CtlReply,
+    sndtimeo: std::time::Duration,
+) -> std::io::Result<()> {
     use std::io::Write;
     let mut reply = reply.clone();
     fit_wire(&mut reply);
@@ -983,11 +1027,7 @@ fn write_reply(stream: &mut UnixStream, reply: &CtlReply) -> std::io::Result<()>
     // only, so the reply path needs its own SNDTIMEO. If even that
     // cannot be armed, give up the write: caller treats a failed reply
     // as a dead peer, and a never-ending block is the worse failure.
-    ctl::set_sock_timeout(
-        stream.as_raw_fd(),
-        libc::SO_SNDTIMEO,
-        std::time::Duration::from_secs(10),
-    )?;
+    ctl::set_sock_timeout(stream.as_raw_fd(), libc::SO_SNDTIMEO, sndtimeo)?;
     let mut line = serde_json::to_string(&reply).unwrap_or_else(|_| "{\"ok\":false}".into());
     line.push('\n');
     stream.write_all(line.as_bytes())?;
