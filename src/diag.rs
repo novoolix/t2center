@@ -65,21 +65,31 @@ pub fn log(kind: &str, msg: &str) {
     if let Some(dir) = path.parent() {
         let _ = std::fs::create_dir_all(dir);
     }
-    // poisoned is fine here: nothing in this critical section can
-    // corrupt state worth refusing over
-    let _guard = LOG_LOCK.lock().unwrap_or_else(|p| p.into_inner());
+// the cross-process flock is taken BEFORE the in-process mutex, and
+// its retry sleeps never happen while the mutex is held: holding
+// LOG_LOCK across sleep(5ms) would let one EBUSY sidecar stall every
+// OTHER thread's log() in this process — the mutex is far cheaper to
+// wait for when the expensive wait happens outside it. Lock order is
+// always sidecar -> mutex, so no cycle is possible.
 // the mutex only serialises THIS process: the daemon and the GUI both
 // append to the same path, and their rotation check-then-rename pairs
 // can still interleave across processes (second rename fails, both
 // append to a fresh file — the exact audit loss the mutex exists to
 // stop). flock on a sidecar file serialises across processes;
 // flock failure is non-fatal, the write itself never blocks on it.
-    let xguard = match std::fs::OpenOptions::new()
+    // 0600, not the umask default: the sidecar is world-WRITABLE under
+    // a 022 umask and any local user can open it and hold LOCK_EX,
+    // parking every log() writer's retry budget for 100 ms per call.
+    // Permissions cost nothing here and remove the cheap stall.
+    use std::os::unix::fs::OpenOptionsExt;
+    let sidecar_open = std::fs::OpenOptions::new()
         .create(true)
         .truncate(false)
         .read(true)
         .write(true)
-        .open(path.with_file_name("app.log.lock"))
+        .mode(0o600)
+        .open(path.with_file_name("app.log.lock"));
+    let xguard = match sidecar_open
     {
         Ok(f) => {
             // LOCK_NB with a bounded retry: this runs on the GTK main
@@ -113,6 +123,9 @@ pub fn log(kind: &str, msg: &str) {
         }
         Err(_) => None,
     };
+    // poisoned is fine here: nothing in this critical section can
+    // corrupt state worth refusing over
+    let _guard = LOG_LOCK.lock().unwrap_or_else(|p| p.into_inner());
 // crude rotation: restart the file when it grew past ~256 KB.
 // Skipped when the cross-process lock was not taken: the holder is
 // almost certainly rotating right now, and racing its rename is the

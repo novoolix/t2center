@@ -139,7 +139,11 @@ grub_cfg_sane() {
       # config broken and roll a fresh generation back to a stale snapshot.
       # [[:space:]] not \s: this parser runs under whatever awk the
       # #!/bin/sh resolves to and \s is a GNU extension.
-      if ($1 !~ /^multiboot/ && $2 !~ /\.efi([[:space:]]|$)/) needs_init[depth] = 1
+      # $2 is the path token alone (awk splits on whitespace, kernel
+      # args land in later fields), so anchoring the whole path at
+      # \.efi$ is exact: a merely .efi-SUFFIXED ordinary kernel name
+      # cannot masquerade as a UKI.
+      if ($1 !~ /^multiboot/ && $2 !~ /\.efi$/) needs_init[depth] = 1
       next
     }
     /^[[:space:]]*\}/ {
@@ -311,7 +315,10 @@ case "$ACT" in
     elif [ -e "$GRUBCFG.t2center-bak" ]; then
       echo "grub_recovery_pending=1"
       echo "warning: a previous grub.cfg regeneration was interrupted — the next gpu on/off run restores the snapshot automatically (or remove $GRUBCFG.t2center-bak after verifying grub.cfg by hand)" >&2
-    elif ! grub_cfg_sane "$GRUBCFG" || ! grub_preamble_ok "$GRUBCFG"; then
+    elif [ -r "$GRUBCFG" ] && { ! grub_cfg_sane "$GRUBCFG" || ! grub_preamble_ok "$GRUBCFG"; }; then
+      # the readability guard matters: a non-root invocation (or a
+      # 0600 cfg this reader cannot open) would make awk see an empty
+      # file and report a damaged config that may be perfectly fine
 # a both-damaged recovery CONSUMES the snapshot (mv IS the restore),
 # so the bak-based signal goes silent exactly when the live file may
 # still be the damaged one — read the live config itself as a second
