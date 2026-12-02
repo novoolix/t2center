@@ -67,6 +67,33 @@ panel_drv() {
   echo unknown
 }
 
+# Cross-route serialization: the daemon holds a per-command lock, but
+# the pkexec fallback and manual root runs have none — two gpu applies
+# racing the same blacklist/snapshot paths is exactly the interleaving
+# the snapshot exists to survive. One flock, every route.
+lock_gpu() {
+  mkdir -p /run/lock 2>/dev/null || true
+# dash exits the script on a failed exec redirection, so verify the
+# open in a subshell first — the reject then comes out as a message.
+  if ! ( exec 9>/run/lock/t2center-gpu.apply.lock ) 2>/dev/null; then
+    echo "reject: cannot open the gpu apply lock — refusing to change anything" >&2
+    return 1
+  fi
+  exec 9>/run/lock/t2center-gpu.apply.lock
+  if ! flock -n 9; then
+    echo "reject: another gpu apply run is active — refusing to change anything" >&2
+    return 1
+  fi
+  return 0
+}
+
+# a grub.cfg that update-grub exit code says SUCCESS for can still be
+# truncated (it is written via 'cat $cfg.new > $cfg'). The snapshot is
+# only retired when the regenerated config actually looks bootable.
+grub_cfg_sane() {
+  [ -s "$1" ] && grep -qE '^[[:space:]]*menuentry ' "$1"
+}
+
 case "$ACT" in
   status)
     [ -f "$BL" ] && echo "blacklisted=1" || echo "blacklisted=0"
@@ -77,6 +104,7 @@ case "$ACT" in
     ;;
   off)
     dirs_root_owned || exit 3
+    lock_gpu || exit 5
 # Safety: if the panel currently hangs on the AMD card, blacklisting the
 # driver would black the screen on next boot. Refuse unless mux is
 # confirmed Intel-first AND the panel is not driven by amdgpu.
@@ -117,6 +145,33 @@ EOF
     ;;
   on)
     dirs_root_owned || exit 3
+    lock_gpu || exit 5
+# AUTO-RECOVERY from an interrupted regeneration: a hard budget kill
+# during update-grub runs no handler, so the failure branch below never
+# restores. The snapshot survives (first-touch), but the mitigation
+# guard further down would then skip this whole block on the next run
+# and the machine boots on the half-written config. So inspect the
+# surviving snapshot unconditionally before anything else: damaged
+# live cfg + intact snapshot -> rename it back and FORCE a regeneration
+# (the defaults file already carries the mitigation, so the plain guard
+# would never rerun update-grub and the restored stale cfg would boot
+# unmitigated); live cfg sane + stale snapshot (killed after success,
+# before retirement) -> retire it.
+    GRUBCFG=/boot/grub/grub.cfg
+    GRUB_NEEDS_REGEN=0
+    if [ -f "$GRUBCFG.t2center-bak" ] && [ ! -L "$GRUBCFG" ] && [ ! -L "$GRUBCFG.t2center-bak" ]; then
+      if ! grub_cfg_sane "$GRUBCFG"; then
+        if mv -f "$GRUBCFG.t2center-bak" "$GRUBCFG"; then
+          echo "note: previous grub.cfg regeneration was interrupted — restored from the snapshot, regenerating now" >&2
+          GRUB_NEEDS_REGEN=1
+        else
+          echo "error: grub.cfg was damaged by an interrupted regeneration and restoring the snapshot failed — recover manually from $GRUBCFG.t2center-bak before touching the dGPU" >&2
+          exit 4
+        fi
+      else
+        rm -f "$GRUBCFG.t2center-bak"
+      fi
+    fi
 # EVERY refusal check of BOTH mutations runs before the FIRST mutation.
 # A refusal at any point now leaves the system exactly as it was:
 # no grub rewrite, no bootloader regeneration, no blacklist touch.
@@ -133,7 +188,12 @@ EOF
 # on the symlinked blacklist = half-applied 'on').
 # Phantom connector guard: after the gmux routes eDP to Intel, amdgpu
 # still reports a connected eDP-2 with no EDID (commit-fail spam).
-    if ! grep -q 'video=eDP-2:d' /etc/default/grub; then
+# Forced regeneration after interrupted-run recovery must happen even
+# when the mitigation line is already present: the restored cfg
+# predates it, so skipping on the mitigation alone would boot
+# unmitigated — the exact state this block exists to prevent.
+    if ! grep -q 'video=eDP-2:d' /etc/default/grub || [ "$GRUB_NEEDS_REGEN" = 1 ]; then
+      if ! grep -q 'video=eDP-2:d' /etc/default/grub; then
 # the /etc/default/grub symlink guard now runs BEFORE the grep
 # sed -i re-resolves the path and
 # writes in place. Edit a temp copy, atomic rename — same discipline
@@ -167,10 +227,12 @@ EOF
 # committing it and before update-grub.
       grep -q 'video=eDP-2:d' "$GRTMP" || { rm -f "$GRTMP"; echo "error: GRUB_CMDLINE_LINUX_DEFAULT line missing or unquoted in /etc/default/grub — refusing to un-blacklist without the mitigation" >&2; exit 4; }
       chmod "$GMODE" "$GRTMP" && mv -f "$GRTMP" /etc/default/grub || { rm -f "$GRTMP"; echo "grub write failed" >&2; exit 4; }
+      fi
 # set -e let a failing update-grub abort with NO message
 # after /etc/default/grub was already renamed — config edited, boot
 # loader stale, nobody told. Actionable error instead.
-      GRUBCFG=/boot/grub/grub.cfg
+# The regeneration runs for BOTH entry reasons: mitigation newly written,
+# or forced after an interrupted run (GRUB_NEEDS_REGEN).
 # update-grub regenerates /boot/grub/grub.cfg via 'cat $cfg.new > $cfg':
 # truncate-then-write, NOT atomic. A hard budget kill landing inside
 # that window leaves a half-written grub.cfg and the machine may not
@@ -218,7 +280,22 @@ EOF
         fi
         exit 4
       }
-      rm -f "$GRUBCFG.t2center-bak"
+      if grub_cfg_sane "$GRUBCFG"; then
+        rm -f "$GRUBCFG.t2center-bak"
+      else
+# update-grub said success but the regenerated cfg is empty or has no
+# menu entries — a partial write. Exit code alone is not proof of a
+# bootable config, so put the snapshot back (same atomic rename as the
+# failure branch) instead of leaving a broken cfg as the live one.
+        if [ -f "$GRUBCFG.t2center-bak" ] && [ ! -L "$GRUBCFG.t2center-bak" ] && mv -f "$GRUBCFG.t2center-bak" "$GRUBCFG"; then
+          echo "error: update-grub exited 0 but wrote a truncated grub.cfg — restored from the snapshot; run update-grub manually once the cause is fixed" >&2
+        elif [ -f "$GRUBCFG.t2center-bak" ]; then
+          echo "error: update-grub exited 0 but wrote a truncated grub.cfg — recover manually from $GRUBCFG.t2center-bak" >&2
+        else
+          echo "error: update-grub exited 0 but wrote a truncated grub.cfg — no snapshot existed (no grub.cfg before this run); regenerate with update-grub once the cause is fixed" >&2
+        fi
+        exit 4
+      fi
     fi
     if [ -f "$BL" ]; then
 # cp -a preserves a planted symlink into the undo
