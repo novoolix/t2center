@@ -118,7 +118,7 @@ pub fn log(kind: &str, msg: &str) {
     // evict — the audit loss the sidecar lock exists to prevent.
     // Rotation stays gated. The audit still survives such an outage
     // the bounded way: appends continue (the log itself is usually
-    // still openable) up to the 1 MiB drop ceiling, and the drop
+    // still openable) up to the 4 MiB drop ceiling, and the drop
     // announces itself once per outage instead of going silent.
     // the Option binding is what keeps the flocking descriptor alive
     // until the rename below; the gate itself reads lock_held.
@@ -211,13 +211,18 @@ pub fn log(kind: &str, msg: &str) {
 // A foreign-held sidecar must NEVER be answered with an unguarded
 // rename: whoever owns that file can hold LOCK_EX deliberately and
 // steer every rename we attempt — the audit loss this lock exists to
-// prevent. Bounded growth is still guaranteed the other way: when the
-// lock is out of reach and the log already sits past a hard ceiling,
-// appends are DROPPED until the blockage clears, instead of either
-// rotating into a race or growing without end.
+// prevent. What must be gated is the RENAME, not the append: O_APPEND
+// writes are single atomic appends, so while the lock is out of reach
+// records keep going into the main log and the file simply grows past
+// its usual rotation size until the holder releases and the next
+// locked call rotates. An unbounded growth (and an attacker holding
+// the sidecar deliberately) is still bounded by the hard ceiling
+// below: only past 4 MiB — 16x the normal rotation point — are appends
+// dropped, so a transient blockage loses nothing while a sustained
+// hostile hold cannot fill the disk.
     static DROP_ARMED: std::sync::atomic::AtomicBool =
         std::sync::atomic::AtomicBool::new(true);
-    let drop_appends = !lock_held && path.metadata().map(|m| m.len() > 1024 * 1024).unwrap_or(false);
+    let drop_appends = !lock_held && path.metadata().map(|m| m.len() > 4 * 1024 * 1024).unwrap_or(false);
     if let Ok(mut f) = std::fs::OpenOptions::new().create(true).append(true).open(&path) {
         if drop_appends {
             // a dropped audit record must never be indistinguishable
@@ -230,7 +235,7 @@ pub fn log(kind: &str, msg: &str) {
             // blocked here, so double-announce is the accepted bound;
             // swallowing a later outage is not.
             if DROP_ARMED.swap(false, Ordering::Relaxed) {
-                eprintln!("t2center: app.log appends dropped (over 1 MiB and its sidecar lock is held by another process) — clear whoever holds ~/.local/state/t2center/app.log.lock to resume auditing");
+                eprintln!("t2center: app.log appends dropped (over 4 MiB and its sidecar lock is held by another process) — clear whoever holds ~/.local/state/t2center/app.log.lock to resume auditing");
             }
             // the record is not simply gone: mirror it into a small
             // outbox file that sits OUTSIDE the contested sidecar's
