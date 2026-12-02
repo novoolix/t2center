@@ -908,12 +908,12 @@ pub fn handle_conn(mut stream: UnixStream) {
     let cred = match peer_cred(&stream) {
         Some(c) => c,
         None => {
-            let _ = write_reply(&mut stream, &reply_err(1, "no peer credentials"));
+            answer(&mut stream, &reply_err(1, "no peer credentials"));
             return;
         }
     };
     if !peer_allowed(cred.0) || !session_live(cred.0) {
-        let _ = write_reply(&mut stream, &reply_err(2, "peer uid not allowed"));
+        answer(&mut stream, &reply_err(2, "peer uid not allowed"));
         return;
     }
     // slot accounting happens in the accept loop BEFORE this thread
@@ -945,7 +945,7 @@ pub fn handle_conn(mut stream: UnixStream) {
     )
     .is_err()
     {
-        let _ = write_reply(&mut stream, &reply_err(8, "cannot arm framing timeout"));
+        answer(&mut stream, &reply_err(8, "cannot arm framing timeout"));
         return;
     }
     // ONE line, never read-to-EOF: the client stays connected waiting for
@@ -981,7 +981,7 @@ pub fn handle_conn(mut stream: UnixStream) {
             Err(_) => break reply_err(4, "read failed"),
         }
     };
-    let _ = write_reply(&mut stream, &framing);
+    answer(&mut stream, &framing);
 }
 
 fn exec_or_malformed(
@@ -1039,6 +1039,17 @@ fn fit_wire(r: &mut CtlReply) {
             cut -= 1;
         }
         *big = big[..cut].to_string();
+    }
+}
+
+/// Worker-thread answer with the daemon's own diagnosis attached: a
+/// reply that cannot be written (SO_SNDTIMEO arming failed, peer died,
+/// serialization) leaves the peer at EOF, which the client reads as a
+/// transport failure — without this line journald cannot tell a dead
+/// peer from a daemon that failed its own transport.
+fn answer(stream: &mut UnixStream, reply: &CtlReply) {
+    if let Err(e) = write_reply(stream, reply) {
+        dlog("error", &format!("reply write failed: {e}"));
     }
 }
 

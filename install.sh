@@ -432,7 +432,8 @@ elif [ "$CTL_RUNTIME_MASK" = 1 ]; then
     # target that this rule must never replace with the real unit.
     printf 'C /etc/systemd/system/t2centerd.service 0644 root root - /var/lib/t2center/units/t2centerd.service\n' > /etc/tmpfiles.d/t2centerd-restore.conf
     ln -sf /dev/null /run/systemd/system/t2centerd.service
-    systemctl daemon-reload || true
+    systemctl daemon-reload \
+      || echo "warning: daemon-reload after ctl runtime-mask re-arm failed — the mask is on disk but may only take effect at the next daemon-reload/reboot" >&2
     CTL_STATE=masked
   else
     # parking failed (read-only /var, filesystem error): a real unit
@@ -440,7 +441,8 @@ elif [ "$CTL_RUNTIME_MASK" = 1 ]; then
     # still report masked — the silent mask loss this branch exists to
     # prevent. Fail closed: mask persistently and say how to undo it.
     ln -sf /dev/null /etc/systemd/system/t2centerd.service
-    systemctl daemon-reload || true
+    systemctl daemon-reload \
+      || echo "warning: daemon-reload after ctl mask re-arm failed — the mask is on disk but may only take effect at the next daemon-reload/reboot" >&2
     CTL_STATE=masked
     echo "warning: could not park the unit for a runtime mask — masked persistently instead; run 'systemctl unmask t2centerd' then 'systemctl mask --runtime t2centerd' to restore runtime-only masking" >&2
   fi
