@@ -881,6 +881,7 @@ JSONCHK
       install -d -m 700 /var/lib/t2center
       [ -e /var/lib/t2center/tinydfr.lock ] || install -m 600 /dev/null /var/lib/t2center/tinydfr.lock
       chmod 600 /var/lib/t2center/tinydfr.lock 2>/dev/null || true
+      command -v flock >/dev/null 2>&1 || { echo "reject: flock (util-linux) is missing — cannot take the touchbar writer lock" >&2; exit 5; }
       exec 8>/var/lib/t2center/tinydfr.lock
       flock -w 10 8 || { echo "reject: touchbar writer lock busy — refusing to stop, nothing changed" >&2; exit 5; }
       LOCK_HELD=1

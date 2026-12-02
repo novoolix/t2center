@@ -196,6 +196,16 @@ helper_apply_lock() {
     echo "reject: cannot open the apply lock — refusing to change anything" >&2
     return 1
   fi
+# flock (util-linux) IS the lock: without the binary the busy check
+# below would answer with rc 127 (command not found), every apply
+# would fall into the "another run is active" refusal and the message
+# would send the operator hunting for a concurrent process that never
+# existed. Name the real cause, same as the acl-tools check above.
+  if ! command -v flock >/dev/null 2>&1; then
+    echo "reject: flock (util-linux) is missing — the apply lock cannot exist without it; refusing to change anything" >&2
+    exec 9<&-
+    return 1
+  fi
 # if the REAL open fails after the subshell test passed (EMFILE, or the
 # path changed between the two opens), the bare exec trips the CALLER's
 # set -e: under fan's set -eu the script aborts with the shell's rc=2

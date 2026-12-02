@@ -65,12 +65,12 @@ pub fn log(kind: &str, msg: &str) {
     if let Some(dir) = path.parent() {
         let _ = std::fs::create_dir_all(dir);
     }
-// the cross-process flock is taken BEFORE the in-process mutex, and
-// its retry sleeps never happen while the mutex is held: holding
-// LOG_LOCK across sleep(5ms) would let one EBUSY sidecar stall every
-// OTHER thread's log() in this process — the mutex is far cheaper to
-// wait for when the expensive wait happens outside it. Lock order is
-// always sidecar -> mutex, so no cycle is possible.
+// Lock order is mutex -> sidecar: the in-process mutex serialises
+// every thread here, so the cross-process flock needs no retry sleep
+// at all (one LOCK_NB try). The older order — flock first with a
+// 100 ms sleep budget — burned those milliseconds on the GTK main
+// thread even when the only competitor was a sibling thread the
+// mutex alone could have serialised.
 // the mutex only serialises THIS process: the daemon and the GUI both
 // append to the same path, and their rotation check-then-rename pairs
 // can still interleave across processes (second rename fails, both
@@ -106,39 +106,35 @@ pub fn log(kind: &str, msg: &str) {
     let mut lock_held = false;
     // the Option binding is what keeps the flocking descriptor alive
     // until the rename below; the gate itself reads lock_held.
+    // the in-process mutex is taken FIRST (below): it already
+    // serialises every thread of this process, so the cross-process
+    // flock needs NO sleep-retry at all — one LOCK_NB attempt. A loss
+    // means a foreign process holds the sidecar (mid-rotation); this
+    // call skips rotation, the next log line retries. Same guarantee,
+    // zero slept milliseconds on the GTK main thread.
+    let _guard = LOG_LOCK.lock().unwrap_or_else(|p| p.into_inner());
     let _sidecar = match sidecar_open
     {
         Ok(f) => {
             use std::os::unix::fs::PermissionsExt;
-            let _ = f.set_permissions(std::fs::Permissions::from_mode(0o600));
-            // LOCK_NB with a bounded retry: this runs on the GTK main
-            // thread via the log-capture hook, and a blocking LOCK_EX
-            // would hang the whole UI for as long as another process
-            // (a wedged daemon mid-rotation) holds the sidecar. EINTR
-            // is retried inside the budget; a persistent EBUSY gives
-            // up the CROSS-process guarantee for this one call only.
-            let deadline = std::time::Instant::now()
-                + std::time::Duration::from_millis(100);
-            loop {
-                let rc = unsafe { libc::flock(f.as_raw_fd(), libc::LOCK_EX | libc::LOCK_NB) };
-                if rc == 0 {
-                    lock_held = true;
-                    break Some(f);
-                }
-                let e = std::io::Error::last_os_error();
-                if e.raw_os_error() == Some(libc::EINTR)
-                    || e.raw_os_error() == Some(libc::EAGAIN)
-                {
-                    // BOTH interrupt kinds stay inside the budget: a
-                    // signal storm would otherwise spin this loop on the
-                    // GTK main thread forever while holding LOG_LOCK —
-                    // the freeze the non-blocking contract prevents.
-                    if std::time::Instant::now() < deadline {
-                        std::thread::sleep(std::time::Duration::from_millis(5));
-                        continue;
-                    }
-                }
-                break None;
+            // 0600 needs enforcing only until it has succeeded once in
+            // this process: mode(0o600) covers a NEW file, and the
+            // first attempt also fixes a sidecar an older build left
+            // world-writable. Re-fchmod-ing every log line was a hot
+            // path syscall for nothing.
+            static MODED: std::sync::atomic::AtomicBool =
+                std::sync::atomic::AtomicBool::new(false);
+            if !MODED.load(Ordering::Relaxed)
+                && f.set_permissions(std::fs::Permissions::from_mode(0o600)).is_ok()
+            {
+                MODED.store(true, Ordering::Relaxed);
+            }
+            let rc = unsafe { libc::flock(f.as_raw_fd(), libc::LOCK_EX | libc::LOCK_NB) };
+            if rc == 0 {
+                lock_held = true;
+                Some(f)
+            } else {
+                None
             }
         }
         // the sidecar could not be opened: rotation may only proceed
@@ -152,9 +148,6 @@ pub fn log(kind: &str, msg: &str) {
         }
         Err(_) => None,
     };
-    // poisoned is fine here: nothing in this critical section can
-    // corrupt state worth refusing over
-    let _guard = LOG_LOCK.lock().unwrap_or_else(|p| p.into_inner());
 // crude rotation: restart the file when it grew past ~256 KB.
 // Skipped when the cross-process lock was not taken: the holder is
 // almost certainly rotating right now, and racing its rename is the
@@ -164,21 +157,21 @@ pub fn log(kind: &str, msg: &str) {
         && path.metadata().map(|m| m.len() > 256 * 1024).unwrap_or(false)
     {
         let _ = std::fs::rename(&path, path.with_file_name("app.log.old"));
-    } else if !lock_held
-        && !sidecar_absent
-        && path.metadata().map(|m| m.len() > 512 * 1024).unwrap_or(false)
-    {
-        // the sidecar exists but its lock could not be taken (another
-        // process holds it, or it is openable only by its owner):
-        // rotating past a live holder risks one interleaved rename,
-        // but refusing FOREVER lets a holder that never releases grow
-        // app.log without any bound — the audit file must stay bounded
-        // even under a stuck or hostile holder. Past the doubled
-        // ceiling the growth bound wins; the normal path (lock held)
-        // still rotates at the normal ceiling without the race.
-        let _ = std::fs::rename(&path, path.with_file_name("app.log.old"));
     }
+// A foreign-held sidecar must NEVER be answered with an unguarded
+// rename: whoever owns that file can hold LOCK_EX deliberately and
+// steer every rename we attempt — the audit loss this lock exists to
+// prevent. Bounded growth is still guaranteed the other way: when the
+// lock is out of reach and the log already sits past a hard ceiling,
+// appends are DROPPED until the blockage clears, instead of either
+// rotating into a race or growing without end.
+    let drop_appends = !lock_held
+        && !sidecar_absent
+        && path.metadata().map(|m| m.len() > 1024 * 1024).unwrap_or(false);
     if let Ok(mut f) = std::fs::OpenOptions::new().create(true).append(true).open(&path) {
+        if drop_appends {
+            return;
+        }
         let now = std::time::SystemTime::now()
             .duration_since(std::time::UNIX_EPOCH)
             .map(|d| d.as_secs())
