@@ -144,6 +144,12 @@ grub_cfg_sane() {
       # \.efi$ is exact: a merely .efi-SUFFIXED ordinary kernel name
       # cannot masquerade as a UKI.
       if ($1 !~ /^multiboot/ && $2 !~ /\.efi$/) needs_init[depth] = 1
+      # a kernel line may carry the initramfs ITSELF as an initrd=
+      # argument (grub honours this form); that satisfies the initrd
+      # requirement without a separate initrd command — without this,
+      # such a perfectly bootable stanza reads as damage and a good
+      # live config would be rolled back to a stale snapshot.
+      if ($0 ~ /(^|[[:space:]])initrd=/) initrd[depth] = 1
       next
     }
     /^[[:space:]]*\}/ {

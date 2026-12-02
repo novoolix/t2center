@@ -731,6 +731,21 @@ PYEOF
           # and auto-respawn cannot slip between two separate probes
           # (read NRestarts, then is-active lands in the respawn's
           # brief active window and the pair falsely proves calm).
+          # the rest-proof windows below are 4 s (the NRestarts
+          # quiet span and the no-python3 sleep): they only separate
+          # a healthy daemon from a crash-loop while RestartSec stays
+          # below them, because one respawn lands after RestartSec.
+          # Read it from the unit instead of trusting the margin:
+          # drift now FAILS LOUD at install instead of silently
+          # accepting a crash-looping daemon as healthy.
+          CTL_RESTART_SEC=$(systemctl show -p RestartSec --value t2centerd 2>/dev/null || true)
+          case "$CTL_RESTART_SEC" in
+            ''|*[!0-9]*) ;; # unknown: keep the windows, stay with the old behaviour
+            *) if [ "$CTL_RESTART_SEC" -ge 4 ]; then
+                 echo "error: t2centerd RestartSec=${CTL_RESTART_SEC}s is >= the 4s rest-proof window — the health probe could no longer tell a crash-loop from a healthy daemon; raise the probe windows (search 'rest-proof windows')" >&2
+                 exit 1
+               fi;;
+          esac
           CTL_STATE_LINE=$(systemctl show -p NRestarts -p ActiveState --value t2centerd 2>/dev/null || true)
           # ONE systemctl read for both facts (a crash+respawn cannot
           # slip between two probes). --value prints one line per
