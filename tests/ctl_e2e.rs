@@ -120,6 +120,33 @@ fn staged_file_helpers_gate_the_opened_fd() {
     }
 }
 
+/// Invariant behind the daemon's timeout kill: the helper is spawned as a
+/// process-group leader and the kill targets the negative pgid, so the
+/// whole tree dies at the budget. That containment only holds while no
+/// helper detaches children from the group. No routed helper daemonizes;
+/// this gate fails if one ever starts to.
+#[test]
+fn helpers_never_detach_from_the_process_group() {
+    for helper in [
+        "helpers/t2center-power-apply.sh",
+        "helpers/t2center-fan-apply.sh",
+        "helpers/t2center-backlight-apply.sh",
+        "helpers/t2center-touchbar-apply.sh",
+        "helpers/t2center-gpu-apply.sh",
+    ] {
+        let src = std::fs::read_to_string(
+            std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join(helper),
+        )
+        .expect("helper source must be readable");
+        for detach in ["setsid", "nohup", "disown", "systemd-run"] {
+            assert!(
+                !src.contains(detach),
+                "{helper}: {detach} would escape the daemon's group kill"
+            );
+        }
+    }
+}
+
 /// A peer that dribbles bytes with fresh gaps under the per-read timeout
 /// must NOT pin the framing loop forever: the total window bounds the
 /// whole request line. This is the slot-exhaustion DoS a plain
