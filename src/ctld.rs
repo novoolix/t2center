@@ -1209,10 +1209,18 @@ pub fn handle_conn(mut stream: UnixStream) {
         return;
     }
     if !session_live(cred.0) {
-        answer(
-            &mut stream,
-            &reply_err(2, "no active login session for the peer uid (logind reports none)"),
-        );
+        // name the missing signal: a uid logind does not track at all
+        // (no user record: non-logind init, kiosk/container setups) is
+        // a different operator problem than a tracked user with no
+        // active session (logged out, or linger-only). One shared
+        // message sends both to the wrong fix.
+        let rec = format!("/run/systemd/users/{}", cred.0);
+        let msg = if std::fs::metadata(&rec).is_ok() {
+            "no active login session for the peer uid (logind tracks the user, none is active)"
+        } else {
+            "logind does not track the peer uid at all — the live-session gate cannot pass; this box needs logind or the root CLI path"
+        };
+        answer(&mut stream, &reply_err(2, msg));
         return;
     }
     // slot accounting happens in the accept loop BEFORE this thread

@@ -38,7 +38,19 @@ helper_apply_lock() {
       echo "reject: invalid apply verb tag" >&2
       return 1;;
   esac
-  if [ -L /run/lock/t2center ] || [ ! -d /run/lock/t2center ] || [ "$(stat -c '%u' /run/lock/t2center)" != "0" ]; then
+  # mkdir WITHOUT -p is the arbiter between CONCURRENT root helpers.
+  # The old order (check foreign -> quarantine -> mkdir) raced against a
+  # second helper doing the same thing at the same moment: different
+  # verbs run in parallel (the daemon's per-verb mutex does not cover
+  # cross-verb, the polkit route not at all), so B could pass the
+  # missing/foreign check while A had just created the live dir, then
+  # mv A's fresh root-owned dir into its quarantine and unlink A's lock
+  # file mid-run — both proceeding with divergent lock states. Exactly
+  # one mkdir succeeds; a process whose mkdir FAILED may quarantine only
+  # a path that is STILL foreign on re-read, so a just-created live dir
+  # is never moved.
+  if ! mkdir -m 700 /run/lock/t2center 2>/dev/null; then
+    if [ -L /run/lock/t2center ] || [ ! -d /run/lock/t2center ] || [ "$(stat -c '%u' /run/lock/t2center)" != "0" ]; then
 # /run/lock is 1777: on a fresh box (or after /run/lock was cleared) any
 # local user may pre-seed this path — either as a directory they own or
 # as a plain symlink — and an owner gate alone would then refuse the
@@ -53,15 +65,19 @@ helper_apply_lock() {
 # creation fails if anything is already there — an attacker can never
 # pre-plant a symlink at the destination. mv then moves the foreign
 # tree (or link) INTO the fresh private dir, and the whole dir goes
-# away below the live path, out of every later check.
+# away below the live path, out of every later check. A concurrent
+# helper's mv may race this one: exactly one mv finds the path, the
+# other's mv simply fails (guarded) and its mkdir below then either
+# wins or loses to the winner's dir — the final recheck decides.
     if [ "$(id -u)" = 0 ]; then
       _bal_qd=$(mktemp -d /run/lock/.t2c-quar.XXXXXXXX 2>/dev/null) || _bal_qd=""
       [ -n "$_bal_qd" ] && { if mv -f /run/lock/t2center "$_bal_qd/t2center" 2>/dev/null; then
           echo "note: /run/lock/t2center was foreign-owned or a symlink — it was quarantined into $_bal_qd and removed; every apply verb recreates it root-owned" >&2
         fi; rm -rf "$_bal_qd" 2>/dev/null || true; }
     fi
+    fi
+    mkdir -m 700 /run/lock/t2center 2>/dev/null || true
   fi
-  mkdir -m 700 /run/lock/t2center 2>/dev/null || true
   if [ -L /run/lock/t2center ] || [ ! -d /run/lock/t2center ] || [ "$(stat -c '%u' /run/lock/t2center)" != "0" ]; then
 # reclaim above failed (not root, or /run unwritable): refuse rather
 # than run under a path someone else can steer.
@@ -136,13 +152,23 @@ helper_apply_lock() {
   # mode-700 gate below governs them directly.
   _bal_acl=$(printf '%s\n' "$_bal_gout" | awk -F: '
     { line=$0; sub(/^default:/,"",line) }
-    (line ~ /^(user|group):[^:]+:/) {
-      # named entries come out of getfacl as `group:staff:rw-` (3
-      # fields, perms last); the double-colon form seen in some manual
-      # setfacl spellings splits wider but still keeps the permissions
-      # in the FINAL field. Testing a fixed index (4) missed every real
-      # entry: match on the last field instead, which is the permission
-      # column in both spellings.
+    # named user/group entries come out of getfacl as `group:staff:rw-`
+    # (3 fields, perms last); the double-colon form seen in some manual
+    # setfacl spellings splits wider but still keeps the permissions
+    # in the FINAL field. Testing a fixed index (4) missed every real
+    # entry: match on the last field instead, which is the permission
+    # column in both spellings.
+    # mask:: joins the audit, other:: deliberately does not: the base
+    # user::/group::/other:: lines exist on EVERY dir, ACL or not, so
+    # auditing other:: would reject every healthy one — its write bits
+    # are exactly the mode bits the 0700 gate below governs. mask:: is
+    # different: getfacl only prints it when an EXTENDED ACL is in
+    # effect, and after the unconditional -bk strip none should remain
+    # at all — a surviving mask:: (or a stripped default:mask::, which
+    # the sub above normalises into the same shape) proves the strip
+    # did not take and is the upper bound every named entry acts
+    # through, so it must refuse.
+    (line ~ /^(user|group):[^:]+:/ || line ~ /^mask::/) {
       n=split(line,f,":")
       if (n >= 3 && f[n] ~ /w/) print line
     }')
@@ -229,22 +255,22 @@ helper_apply_lock() {
 # fail-closed with a less precise code, and no || guard here could
 # distinguish a refusal from a plant anyway.
   exec 9<>"$_bal_lock"
-# FD_CLOEXEC on the lock fd: the flock belongs to THIS descriptor, and
-# every long-lived child this helper spawns (update-grub, mkinitramfs,
-# systemctl restart jobs) would otherwise inherit it and park the
-# flocked inode until the grandchild exits — the next apply is then
-# refused and the holder scan names a process long gone. Closing on
-# exec weakens nothing: our own flock stays held on fd 9 for as long
-# as this process lives. Needs python3 (fan/power verbs already
-# require it); without it the fd stays inherited — the same
-# conservative straggler behaviour as before.
-  if [ -x /usr/bin/python3 ]; then
-    python3 -I -c "import fcntl,sys; fcntl.fcntl(9, fcntl.F_SETFD, fcntl.fcntl(9, fcntl.F_GETFD) | fcntl.FD_CLOEXEC)" 2>/dev/null || true
-  fi
-# the lock FD (without FD_CLOEXEC on minimal boxes) is inherited by every child (update-grub, mkinitramfs,
-# service restarts), so a straggler grandchild keeps it held until IT
-# exits. That errs conservative: a later apply is refused instead of
-# two racing. To keep the conservative case ACTIONABLE rather than
+# INHERITANCE DISCIPLINE — read before adding any spawn below.
+# bash has no way to mark fd 9 FD_CLOEXEC: a helper process (python,
+# perl, …) that fcntl-s its own inherited copy only flags the COPY in
+# its own fd table — the parent shell's descriptor, and every LATER
+# child of the shell, stay unflagged. (An earlier `python3 -c` fcntl
+# call sat here; it changed nothing and has been removed rather than
+# left as a false comfort.)
+# The working pattern is the explicit subshell close: any LONG-LIVED
+# child (update-grub, mkinitramfs, systemctl restart jobs, service
+# starts) must be spawned as `( 9<&-; cmd )` so it never carries the
+# flocked descriptor — otherwise it parks the inode until IT exits and
+# the next apply is refused while the holder scan names a dead PID.
+# Short-lived children (echo, stat, validators) inherit harmlessly:
+# they exit before anyone waits on the lock.
+# If a straggler still holds an inherited fd 9, the case errs
+# conservative: a later apply is refused instead of two racing. To keep the conservative case ACTIONABLE rather than
 # mystifying, the holder records itself in the lock file right after
 # acquisition (content is informational only — the lock lives on the
 # inode), and a busy refusal names the recorded holder so the operator

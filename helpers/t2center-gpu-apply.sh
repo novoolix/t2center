@@ -374,8 +374,17 @@ grub_recover() {
 # flag a forced regeneration and KEEP the snapshot (retirement needs
 # a count that did not drop, so the recovery copy survives one run
 # for the operator to inspect).
-      GRUB_NEEDS_REGEN=1
-      echo "note: live grub.cfg carries fewer entries than the snapshot — may be a legitimate prune or a lost tail; forcing a regeneration and keeping the snapshot for this run; it retires only if the regeneration lands a complete config, and the snapshot is restored if it does not" >&2
+# The flag and its message are only true on a route that REGENERATES:
+# the off route calls grub_recover with REGEN_DECISION=0, never
+# consumes GRUB_NEEDS_REGEN, and must not promise a regeneration that
+# will never run — there, keep the snapshot and say plainly that
+# nothing is being forced.
+      if [ "$REGEN_DECISION" = 1 ]; then
+        GRUB_NEEDS_REGEN=1
+        echo "note: live grub.cfg carries fewer entries than the snapshot — may be a legitimate prune or a lost tail; forcing a regeneration and keeping the snapshot for this run; it retires only if the regeneration lands a complete config, and the snapshot is restored if it does not" >&2
+      else
+        echo "note: live grub.cfg carries fewer entries than the snapshot — may be a legitimate prune or a lost tail; keeping the snapshot untouched, this route performs no regeneration" >&2
+      fi
     else
       rm -f "$GRUBCFG.t2center-bak"
     fi

@@ -169,6 +169,42 @@ if [ "$CTL_PREV_MASK" = 1 ]; then
     done
   fi
   ln -sf /dev/null /etc/systemd/system/t2centerd.service || true
+elif [ "$CTL_RUNTIME_MASK" = 1 ]; then
+# install -Dm above just wrote the REAL unit into /etc, and /etc
+# outranks the operator's /run `mask --runtime`: every daemon-reload
+# between this point and the full runtime-mask arm in the control
+# daemon section far below resolves the unit UNMASKED — a stale enable
+# symlink in multi-user.target.wants resolves to the freshly written
+# file again, and the runtime-masked daemon silently comes back. Close
+# the window HERE: stop the old daemon while systemd still tracks the
+# unit (once the unit is parked, neither stop nor Restart= can reach
+# the orphan anymore), re-arm the /run symlink, and park the unit the
+# same way the section below does. Every step below re-reads current
+# state and repeats idempotently.
+  systemctl stop t2centerd 2>/dev/null || true
+  if systemctl is-active --quiet t2centerd 2>/dev/null; then
+    echo "note: t2centerd still active under the old unit — escalating to SIGKILL before re-arming the runtime mask" >&2
+    systemctl kill --kill-who=all -s SIGKILL t2centerd 2>/dev/null || true
+    _kill_settle=0
+    while [ "$_kill_settle" -lt 4 ] && systemctl is-active --quiet t2centerd 2>/dev/null; do
+      sleep 0.5; _kill_settle=$((_kill_settle+1))
+    done
+  fi
+  if systemctl is-active --quiet t2centerd 2>/dev/null; then
+    CTL_PID=$(systemctl show -p MainPID --value t2centerd 2>/dev/null || echo "")
+    echo "warning: t2centerd refuses to stop even on SIGKILL — kill it directly (kill -9 ${CTL_PID:-<MainPID>}) before the runtime mask parks its unit" >&2
+  fi
+# the restore rule goes down BEFORE the park, same as the section
+# below: a kill between rule and park must never leave a parked unit
+# with no way back (type C copies only when the target is absent).
+# If the rule cannot be staged, skip the early park entirely — the
+# full section below then handles the un-parked state with its own
+# failure arms, instead of this window inventing a worse one.
+  if install -d /var/lib/t2center/units 2>/dev/null && \
+     printf 'C /etc/systemd/system/t2centerd.service 0644 root root - /var/lib/t2center/units/t2centerd.service\n' > /etc/tmpfiles.d/t2centerd-restore.conf; then
+    ln -sf /dev/null /run/systemd/system/t2centerd.service || true
+    mv -f /etc/systemd/system/t2centerd.service /var/lib/t2center/units/t2centerd.service 2>/dev/null || true
+  fi
 fi
 install -Dm 755 "$CTL" /usr/local/bin/t2centerd
 # install.sh:40: a failed reload on an invalid unit used to pass
@@ -572,7 +608,17 @@ elif [ "$CTL_RUNTIME_MASK" = 1 ]; then
     # operator's mask was briefly not in effect. With the symlink
     # already in /run, every reload in between sees the unit masked.
     ln -sf /dev/null /run/systemd/system/t2centerd.service || true
-    if mv -f /etc/systemd/system/t2centerd.service /var/lib/t2center/units/t2centerd.service; then
+# idempotence with the early park next to the install -Dm: if the unit
+# was already moved in this run, mv would "fail" on a missing source
+# and this arm would fail closed to a PERSISTENT /etc mask — the wrong
+# opt-out semantics for a runtime mask. An already-parked copy with no
+# /etc unit is the success state of the early park, not a failure.
+    if [ ! -e /etc/systemd/system/t2centerd.service ] && \
+       [ -f /var/lib/t2center/units/t2centerd.service ]; then
+      CTL_RELOAD_OK=1
+      systemctl daemon-reload \
+        || { CTL_RELOAD_OK=0; echo "warning: daemon-reload after ctl runtime-mask re-arm failed — the mask is on disk but may only take effect at the next daemon-reload/reboot" >&2; }
+    elif mv -f /etc/systemd/system/t2centerd.service /var/lib/t2center/units/t2centerd.service; then
       CTL_RELOAD_OK=1
       systemctl daemon-reload \
         || { CTL_RELOAD_OK=0; echo "warning: daemon-reload after ctl runtime-mask re-arm failed — the mask is on disk but may only take effect at the next daemon-reload/reboot" >&2; }
