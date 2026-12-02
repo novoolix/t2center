@@ -247,6 +247,10 @@ pub fn peer_is_admin(uid: u32) -> bool {
             )
         });
         if pbuf.is_none() || outpw.is_null() {
+            // distinct cause in the log: an operator facing "not in an
+            // admin group" must be able to tell a resolver outage from
+            // a genuinely non-admin account
+            dlog("error", &format!("passwd lookup failed for uid {uid}; refusing"));
             return false; // unreadable record, or no passwd entry at all
         }
         let _pbuf = pbuf.unwrap(); // pwst's fields point into it: keep alive
@@ -1005,8 +1009,19 @@ pub fn handle_conn(mut stream: UnixStream) {
     // cred.2 is the kernel-stamped pid at connect(): pairing it with
     // the uid in the audit line answers WHICH process acted, not just
     // which account — the one gap a uid-only journal leaves.
-    if !peer_allowed(cred.0) || !session_live(cred.0) {
-        answer(&mut stream, &reply_err(2, "peer uid not allowed"));
+    // one combined refusal used to hide WHICH gate tripped: a missing
+    // logind record (a legitimately logged-in admin on a box logind does
+    // not track) reads identical to "system account, never allowed".
+    // Name the gate that actually refused.
+    if !peer_allowed(cred.0) {
+        answer(&mut stream, &reply_err(2, "peer uid outside the allowed range"));
+        return;
+    }
+    if !session_live(cred.0) {
+        answer(
+            &mut stream,
+            &reply_err(2, "no active login session for the peer uid (logind reports none)"),
+        );
         return;
     }
     // slot accounting happens in the accept loop BEFORE this thread
