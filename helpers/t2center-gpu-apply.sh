@@ -202,6 +202,15 @@ grub_recover() {
     echo "error: $GRUBCFG.t2center-bak is a symlink — remove it before applying" >&2
     return 1
   fi
+# same bar for the LIVE name: the sanity walk, preamble probe and the
+# video= grep below all READ $GRUBCFG, and a planted symlink there
+# steers the whole recovery decision through the attacker's file.
+# dirs_root_owned gates directories only — a regular file swapped in
+# passes it — so the link gate must sit HERE, before the first read.
+  if [ -L "$GRUBCFG" ]; then
+    echo "error: $GRUBCFG is a symlink — remove it before applying" >&2
+    return 1
+  fi
   if [ -f "$GRUBCFG.t2center-bak" ] && [ ! -L "$GRUBCFG" ]; then
 # the snapshot was captured FIRST-TOUCH from a live config that an
 # earlier interrupted run may already have half-written, so it is not
