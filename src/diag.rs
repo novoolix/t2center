@@ -104,6 +104,18 @@ pub fn log(kind: &str, msg: &str) {
     // then waits for the lock like always.
     let mut sidecar_absent = false;
     let mut lock_held = false;
+    // the sidecar open FAILED for a reason other than "not there"
+    // (foreign-owned file, unwritable state dir). That state is not
+    // transient like a flock held mid-rotation: it survives process
+    // exit, so a drop-until-cleared rule would disable auditing
+    // forever and silently. The sidecar cannot be locked by US in
+    // this state, and its (foreign) owner cannot be rotated past
+    // either — but refusing everything punishes the audit log for a
+    // file we can neither fix nor race. Treat it exactly like the
+    // provably-absent case: rotate unguarded, keep appending. The
+    // rename race this tolerates is the one documented in the absent
+    // branch, and losing at most one rotation beats losing every
+    // record from here on.
     // the Option binding is what keeps the flocking descriptor alive
     // until the rename below; the gate itself reads lock_held.
     // the in-process mutex is taken FIRST (below): it already
@@ -146,7 +158,13 @@ pub fn log(kind: &str, msg: &str) {
             sidecar_absent = true;
             None
         }
-        Err(_) => None,
+        // not ENOENT but still unusable for us: rotation proceeds
+        // unguarded (see the rationale above); the audit must not die
+        // because one sidecar went foreign.
+        Err(_) => {
+            sidecar_absent = true;
+            None
+        }
     };
 // crude rotation: restart the file when it grew past ~256 KB.
 // Skipped when the cross-process lock was not taken: the holder is
@@ -165,26 +183,28 @@ pub fn log(kind: &str, msg: &str) {
 // lock is out of reach and the log already sits past a hard ceiling,
 // appends are DROPPED until the blockage clears, instead of either
 // rotating into a race or growing without end.
+    static DROP_ARMED: std::sync::atomic::AtomicBool =
+        std::sync::atomic::AtomicBool::new(true);
     let drop_appends = !lock_held
         && !sidecar_absent
         && path.metadata().map(|m| m.len() > 1024 * 1024).unwrap_or(false);
     if let Ok(mut f) = std::fs::OpenOptions::new().create(true).append(true).open(&path) {
         if drop_appends {
             // a dropped audit record must never be indistinguishable
-            // from a written one: the drop itself is surfaced once (the
-            // condition persists as long as the blockage does, so a
-            // per-record echo would turn the flood it prevents into a
-            // stderr flood) on stderr, which journald shows even when
-            // this very log is the blocked file.
-            use std::sync::Once;
-            static DROP_ONCE: Once = Once::new();
-            let mut announced = false;
-            DROP_ONCE.call_once(|| {
+            // from a written one. The announcement arms once per
+            // OUTAGE, not once per process: after the blockage
+            // clears, the next successful LOCKED append re-arms it,
+            // so a second outage is surfaced again instead of being
+            // swallowed by a lifetime-long Once.
+            if DROP_ARMED.swap(false, Ordering::Relaxed) {
                 eprintln!("t2center: app.log appends dropped (over 1 MiB and its sidecar lock is held by another process) — clear whoever holds ~/.local/state/t2center/app.log.lock to resume auditing");
-                announced = true;
-            });
-            let _ = announced;
+            }
             return;
+        }
+        if lock_held {
+            // a locked append proves the outage window closed: re-arm
+            // the announcement for the next one.
+            DROP_ARMED.store(true, Ordering::Relaxed);
         }
         let now = std::time::SystemTime::now()
             .duration_since(std::time::UNIX_EPOCH)

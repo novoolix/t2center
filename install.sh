@@ -698,7 +698,8 @@ else
 # fallback, patient round) leaves the marker withdrawn and all verbs
 # on the proven polkit route until the probe windows are raised
 # (search 'rest-proof windows').
-    # systemd 255 prints timespan properties in HUMAN units ("3s",
+    # PINNED against systemd 255 (Ubuntu 24.04 noble), which is what
+    # this installer targets: 255 prints timespan properties in HUMAN units ("3s",
     # "100ms", "1min 30s", "infinity") — never bare integers. A purely
     # numeric parse treats every real value as unknown and the guard
     # silently never fires. Sum the unit tokens to whole seconds.

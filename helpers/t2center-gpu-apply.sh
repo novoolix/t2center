@@ -462,7 +462,9 @@ case "$ACT" in
       while [ "$_gs_i" -lt 4 ]; do
         sleep 0.5
         _gs_now=$(stat -c %Y "$GRUBCFG" 2>/dev/null)
-        if [ "$_gs_now" = "$_gs_prev" ]; then _gs_stable=1; break; fi
+        # a vanished file reads as two empty strings comparing equal:
+        # that is not quiesced, it is gone — never call it stable.
+        if [ -n "$_gs_now" ] && [ "$_gs_now" = "$_gs_prev" ]; then _gs_stable=1; break; fi
         _gs_prev="$_gs_now"; _gs_i=$((_gs_i+1))
       done
       if grub_cfg_sane "$GRUBCFG" && grub_preamble_ok "$GRUBCFG"; then
@@ -657,6 +659,13 @@ EOF
       [ ! -L "$GRUBCFG.t2center-bak" ] || { echo "REFUSED: $GRUBCFG.t2center-bak is a symlink" >&2; exit 4; }
       [ ! -L "$GRUBCFG.t2center-bak.new" ] || { echo "REFUSED: $GRUBCFG.t2center-bak.new is a symlink" >&2; exit 4; }
       if [ -f "$GRUBCFG" ] && [ ! -e "$GRUBCFG.t2center-bak" ]; then
+        # remember whether what we are snapshotting passed sanity: the
+        # forced-regeneration branches may have just restored an
+        # ALSO-damaged copy (both-damaged), and if update-grub then
+        # fails, this very copy goes back live. The restore message
+        # must not call that a good config — an operator reading it
+        # would stop looking.
+        if grub_cfg_sane "$GRUBCFG"; then _recap_sane=1; else _recap_sane=0; fi
         cp -p "$GRUBCFG" "$GRUBCFG.t2center-bak.new" \
           && mv -f "$GRUBCFG.t2center-bak.new" "$GRUBCFG.t2center-bak" \
           || { rm -f "$GRUBCFG.t2center-bak.new"; echo "error: cannot snapshot grub.cfg before regenerating it" >&2; exit 4; }
@@ -687,7 +696,11 @@ EOF
 # config would become a pointer to whatever the planted link names.
           echo "error: update-grub failed AND $GRUBCFG.t2center-bak is a symlink — not restoring through it; remove the link and recover manually" >&2
         elif mv -f "$GRUBCFG.t2center-bak" "$GRUBCFG"; then
-          echo "error: update-grub failed — grub.cfg restored from the pre-run snapshot; /etc/default/grub ALREADY has the new video= setting: find and fix the update-grub cause, then re-run the verb (the recovery path compares defaults vs live cfg and regenerates) and verify grub.cfg carries video=eDP-2:d" >&2
+          if [ "${_recap_sane:-1}" = 0 ]; then
+            echo "error: update-grub failed — the pre-run copy put back is the one a damaged recovery had restored, and it FAILS the sanity check: the live grub.cfg is not proven bootable; run update-grub manually and verify the boot menu" >&2
+          else
+            echo "error: update-grub failed — grub.cfg restored from the pre-run snapshot; /etc/default/grub ALREADY has the new video= setting: find and fix the update-grub cause, then re-run the verb (the recovery path compares defaults vs live cfg and regenerates) and verify grub.cfg carries video=eDP-2:d" >&2
+          fi
         else
           echo "error: update-grub failed AND restoring grub.cfg failed — recover manually from $GRUBCFG.t2center-bak or regenerate with update-grub" >&2
         fi
@@ -724,7 +737,11 @@ EOF
 # back (same atomic rename as the failure branch) instead of leaving a
 # broken or unmitigated cfg as the live one.
         if [ -f "$GRUBCFG.t2center-bak" ] && [ ! -L "$GRUBCFG.t2center-bak" ] && mv -f "$GRUBCFG.t2center-bak" "$GRUBCFG"; then
-          echo "error: update-grub exited 0 but wrote a grub.cfg without a bootable menu or without the video= mitigation — restored from the snapshot; run update-grub manually once the cause is fixed" >&2
+          if [ "${_recap_sane:-1}" = 0 ]; then
+            echo "error: update-grub exited 0 but wrote a grub.cfg without a bootable menu or without the video= mitigation — put the pre-run copy back, but that copy itself FAILED the sanity check (it came from a damaged recovery): the live config is not proven bootable, run update-grub manually and verify the boot menu" >&2
+          else
+            echo "error: update-grub exited 0 but wrote a grub.cfg without a bootable menu or without the video= mitigation — restored from the snapshot; run update-grub manually once the cause is fixed" >&2
+          fi
         elif [ -f "$GRUBCFG.t2center-bak" ]; then
           echo "error: update-grub exited 0 but wrote a grub.cfg without a bootable menu or without the video= mitigation — recover manually from $GRUBCFG.t2center-bak" >&2
         else

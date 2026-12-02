@@ -560,7 +560,14 @@ mod tests {
         let _ = std::fs::remove_file(&sock);
         // env is process-global and tests run as threads: arm the hooks
         // only for this test and put the previous values back, or the QA
-        // master switch leaks into every later test in this binary
+        // master switch leaks into every later test in this binary.
+        // The RAII guard narrows the window but cannot close it while a
+        // SECOND test arms different values concurrently — so the
+        // invariant is one env-arming test per binary, held by a
+        // process-wide lock: any future test that needs QA env hooks
+        // shares THIS lock instead of racing the env.
+        static QA_ENV_LOCK: std::sync::Mutex<()> = std::sync::Mutex::new(());
+        let _env_guard = QA_ENV_LOCK.lock().unwrap_or_else(|p| p.into_inner());
         struct EnvRestore {
             saved: Vec<(&'static str, Option<String>)>,
         }
