@@ -95,11 +95,19 @@ pub fn log(kind: &str, msg: &str) {
     // local user park every log writer for the retry budget. fchmod
     // closes that regardless of who created the file; a failed chmod
     // on a foreign-owned sidecar must not stop logging.
+    // sidecar_up records whether the sidecar COULD be opened at all:
+    // the flock lives on a sidecar descriptor, so when the sidecar is
+    // absent (read-only home, not-yet-writable at early boot) NO other
+    // process can hold the lock either, and skipping rotation then
+    // would let the log grow unboundedly. Rotation is skipped only on
+    // a genuine lock collision — the holder is mid-rename there.
+    let mut sidecar_up = false;
     let xguard = match sidecar_open
     {
         Ok(f) => {
             use std::os::unix::fs::PermissionsExt;
             let _ = f.set_permissions(std::fs::Permissions::from_mode(0o600));
+            sidecar_up = true;
             // LOCK_NB with a bounded retry: this runs on the GTK main
             // thread via the log-capture hook, and a blocking LOCK_EX
             // would hang the whole UI for as long as another process
@@ -139,7 +147,7 @@ pub fn log(kind: &str, msg: &str) {
 // almost certainly rotating right now, and racing its rename is the
 // audit-loss this lock exists to prevent. The append below stays safe
 // either way (O_APPEND writes are single atomic appends).
-    if xguard.is_some()
+    if (xguard.is_some() || !sidecar_up)
         && path.metadata().map(|m| m.len() > 256 * 1024).unwrap_or(false)
     {
         let _ = std::fs::rename(&path, path.with_file_name("app.log.old"));
