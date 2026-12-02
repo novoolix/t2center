@@ -520,6 +520,14 @@ case "$ACT" in
     # refusal below fires anyway — that is strictly worse than
     # refusing up front. Live unsane AND snapshot unsane -> refuse
     # now, both files stay exactly where they are.
+    # the live-name symlink gate belongs HERE too: this is the first
+    # read of $GRUBCFG on the off route, and a planted symlink would
+    # steer the both-damaged verdict through the attacker's file before
+    # grub_recover ever reaches its own gate below.
+    if [ -L "$GRUBCFG" ]; then
+      echo "error: $GRUBCFG is a symlink — remove it before applying" >&2
+      exit 4
+    fi
     if [ -r "$GRUBCFG" ] && ! grub_cfg_sane "$GRUBCFG" \
        && [ -f "$GRUBCFG.t2center-bak" ] && [ ! -L "$GRUBCFG.t2center-bak" ] \
        && ! grub_cfg_sane "$GRUBCFG.t2center-bak"; then
