@@ -549,15 +549,39 @@ else
     # (falsely up, marker armed for a dying daemon). Up to ~5 s of
     # 0.5 s polls settles both directions.
     CTL_STATE=down
+# process liveness is not a serving server: a crash-loop inside the
+# StartLimitBurst window shows brief is-active windows between respawns
+# (socket bound, later fault). The proof that matters is one framed
+# ping/pong over the real socket — the exact round trip the GUI will
+# use — so poll THAT, not is-active.
     for _probe in 1 2 3 4 5 6 7 8 9 10; do
-      if systemctl is-active --quiet t2centerd 2>/dev/null; then
+      # no python3 on the box: the socket probe below cannot run; fall
+      # back to the weaker liveness read (the helper verbs need python3
+      # anyway, so this only affects which verdict gets reported)
+      if ! command -v python3 >/dev/null 2>&1; then
+        if systemctl is-active --quiet t2centerd 2>/dev/null; then CTL_STATE=up; fi
+        break
+      fi
+      if python3 -I - <<'PYEOF' >/dev/null 2>&1
+import socket, sys
+s = socket.socket(socket.AF_UNIX, socket.SOCK_STREAM)
+s.settimeout(2)
+try:
+    s.connect("/run/t2center-ctl/ctl.sock")
+    s.sendall(b'{"cmd":"ping","args":[]}\n')
+    d = s.recv(4096)
+    sys.exit(0 if b"pong" in d else 1)
+except Exception:
+    sys.exit(1)
+PYEOF
+      then
         CTL_STATE=up
         break
       fi
       sleep 0.5
     done
     if [ "$CTL_STATE" != up ]; then
-      echo "warning: t2centerd not active after start — apply verbs fall back to polkit prompts" >&2
+      echo "warning: t2centerd not answering on its socket after start — apply verbs fall back to polkit prompts" >&2
     fi
   fi
 fi

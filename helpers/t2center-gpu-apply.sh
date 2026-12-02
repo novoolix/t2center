@@ -99,7 +99,14 @@ lock_gpu() {
 # Only our own foreign-owned tree ends up under the quarantine name,
 # and it is deleted below the live path, out of the way.
     if [ "$(id -u)" = 0 ]; then
-      mv -f /run/lock/t2center "/run/lock/t2center.quarantine.$$" 2>/dev/null || true
+      # mktemp -d (O_EXCL): the quarantine name is unguessable AND its
+      # creation fails if anything is already there — an attacker can
+      # never pre-plant a symlink at the destination. mv then moves the
+      # foreign tree INTO the fresh private dir (rename into a dir we
+      # just created; rename never follows links), and the whole dir
+      # goes away below the live path, out of every later check.
+      QD=$(mktemp -d /run/lock/.t2c-quar.XXXXXXXX 2>/dev/null) || QD=""
+      [ -n "$QD" ] && { mv -f /run/lock/t2center "$QD/t2center" 2>/dev/null || true; rm -rf "$QD"; }
     fi
   fi
   mkdir -m 700 /run/lock/t2center 2>/dev/null || true
@@ -107,11 +114,14 @@ lock_gpu() {
     echo "reject: /run/lock/t2center missing or not root-owned — refusing to change anything" >&2
     return 1
   fi
-  [ -d "/run/lock/t2center.quarantine.$$" ] && rm -rf "/run/lock/t2center.quarantine.$$"
 # the whole anti-truncation defence rests on this dir being 0700, but
 # mkdir -m only applies at creation: a dir left behind 0755/0777 by an
 # older version would reopen the plant-symlink window. Normalise the
 # mode instead of assuming it, and refuse if normalisation failed.
+# octal 700 alone is not the whole story: a POSIX ACL can grant write
+# to others while %a still reads 700. Strip any ACL first (a no-op
+# when none exists) so the mode check means what it says.
+  setfacl -b /run/lock/t2center 2>/dev/null || true
   if [ "$(stat -c '%a' /run/lock/t2center)" != "700" ]; then
     chmod 700 /run/lock/t2center 2>/dev/null || true
     if [ "$(stat -c '%a' /run/lock/t2center)" != "700" ]; then

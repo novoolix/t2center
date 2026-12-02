@@ -231,7 +231,13 @@ pub fn request(req: &CtlReq, timeout: Duration) -> Result<CtlReply, CtlError> {
         Ok(l) => l + "\n",
         Err(e) => return Err(pre_send(e)),
     };
-    let mut stream = match connect_bounded(&path, timeout) {
+    // the connect phase gets its OWN short deadline, not the full
+    // command budget: a wedged accept backlog (full listen queue, an
+    // accept loop parked in a slow reject write) must cost the GUI a
+    // few seconds before the pre_send fallback fires, not 165s/435s.
+    // The long budget belongs to the reply phase only.
+    let connect_deadline = timeout.min(Duration::from_secs(5));
+    let mut stream = match connect_bounded(&path, connect_deadline) {
         Ok(s) => s,
         Err(e) => return Err(pre_send(format!("connect {path}: {e}"))),
     };
