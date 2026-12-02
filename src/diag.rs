@@ -8,6 +8,7 @@
 use gtk::glib;
 use std::cell::RefCell;
 use std::io::Write;
+use std::os::unix::io::AsRawFd;
 use std::path::PathBuf;
 use std::sync::atomic::{AtomicU8, Ordering};
 
@@ -67,6 +68,25 @@ pub fn log(kind: &str, msg: &str) {
     // poisoned is fine here: nothing in this critical section can
     // corrupt state worth refusing over
     let _guard = LOG_LOCK.lock().unwrap_or_else(|p| p.into_inner());
+// the mutex only serialises THIS process: the daemon and the GUI both
+// append to the same path, and their rotation check-then-rename pairs
+// can still interleave across processes (second rename fails, both
+// append to a fresh file — the exact audit loss the mutex exists to
+// stop). flock on a sidecar file serialises across processes;
+// flock failure is non-fatal, the write itself never blocks on it.
+    let _xguard = match std::fs::OpenOptions::new()
+        .create(true)
+        .truncate(false)
+        .read(true)
+        .write(true)
+        .open(path.with_file_name("app.log.lock"))
+    {
+        Ok(f) => {
+            unsafe { libc::flock(f.as_raw_fd(), libc::LOCK_EX) };
+            Some(f)
+        }
+        Err(_) => None,
+    };
 // crude rotation: restart the file when it grew past ~256 KB
     if path.metadata().map(|m| m.len() > 256 * 1024).unwrap_or(false) {
         let _ = std::fs::rename(&path, path.with_file_name("app.log.old"));

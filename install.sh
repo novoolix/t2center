@@ -559,7 +559,7 @@ elif [ "$CTL_RUNTIME_MASK" = 1 ]; then
       || echo "warning: daemon-reload after ctl mask re-arm failed — the mask is on disk but may only take effect at the next daemon-reload/reboot" >&2
     if [ "$(readlink /etc/systemd/system/t2centerd.service 2>/dev/null)" = /dev/null ]; then
       CTL_STATE=masked
-      echo "warning: could not stage the runtime-mask restore rule — masked persistently instead; run 'systemctl unmask t2centerd' then 'systemctl mask --runtime t2centerd' to restore runtime-only masking" >&2
+      echo "warning: could not stage the runtime-mask restore rule — masked persistently instead; the unit file itself is parked in /var/lib/t2center/units, so unmask alone leaves no unit to start — re-run install.sh to restore the daemon, then mask --runtime if that was the intent" >&2
     else
 # even the persistent mask did not land (/etc unwritable in a way that
 # defeated ln -sf): the unit was moved to /var/lib with nothing hiding
@@ -750,5 +750,7 @@ fi
 update-desktop-database /usr/share/applications 2>/dev/null || true
 gtk-update-icon-cache -q /usr/share/icons/hicolor 2>/dev/null || true
 # the counter used to lie; count what is actually on disk instead.
-INSTALLED_HELPERS=$(ls /usr/local/lib/t2center/helpers/*.sh 2>/dev/null | wc -l)
+# find, not ls-with-glob: with nullglob an unmatched glob leaves ls
+# with NO arguments and it lists the CWD instead of reporting 0.
+INSTALLED_HELPERS=$(find /usr/local/lib/t2center/helpers -maxdepth 1 -name '*.sh' 2>/dev/null | wc -l)
 echo "INSTALLED bin=/usr/local/bin/t2center helpers=$INSTALLED_HELPERS daemon=$DAEMON_STATE ctld=$CTL_STATE service=2 policy=1 desktop=1 icon=1 actions=custom"
