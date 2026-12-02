@@ -132,7 +132,10 @@ grub_cfg_sane() {
       # stanza inline instead: it counts as complete when it carries a
       # kernel command and its initramfs (initrd= argument, .efi image
       # or multiboot payload) on that same line.
-      if ($0 ~ /\{/ && $0 ~ /\}/) {
+      # $NF == "}" and not a bare \} substring: a title may legally
+      # contain a brace (menuentry "Windows } Boot" {) and that line
+      # opens a body, it is not a closed one-line stanza.
+      if ($NF == "}" && $0 ~ /\{/) {
         kpos = 0; kpath = ""; has_init = 0; mb = 0
         for (fi = 1; fi <= NF; fi++) {
           t = $fi
@@ -344,7 +347,7 @@ grub_recover() {
 # a count that did not drop, so the recovery copy survives one run
 # for the operator to inspect).
       GRUB_NEEDS_REGEN=1
-      echo "note: live grub.cfg carries fewer entries than the snapshot — may be a legitimate prune or a lost tail; forcing a regeneration and KEEPING the snapshot until counts match again" >&2
+      echo "note: live grub.cfg carries fewer entries than the snapshot — may be a legitimate prune or a lost tail; forcing a regeneration and keeping the snapshot for this run; it retires only if the regeneration lands a complete config, and the snapshot is restored if it does not" >&2
     else
       rm -f "$GRUBCFG.t2center-bak"
     fi

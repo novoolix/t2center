@@ -914,4 +914,4 @@ INSTALLED_UNITS=0
 for _u in /etc/systemd/system/t2center-backlightd.service /etc/systemd/system/t2centerd.service; do
   [ -e "$_u" ] && INSTALLED_UNITS=$((INSTALLED_UNITS+1))
 done
-echo "INSTALLED bin=/usr/local/bin/t2center helpers=$INSTALLED_HELPERS daemon=$DAEMON_STATE ctld=$CTL_STATE service=$INSTALLED_UNITS policy=1 desktop=1 icon=1 actions=custom"
+echo "INSTALLED bin=/usr/local/bin/t2center helperscripts=$INSTALLED_HELPERS daemon=$DAEMON_STATE ctld=$CTL_STATE service=$INSTALLED_UNITS policy=1 desktop=1 icon=1 actions=custom"

@@ -80,7 +80,7 @@ helper_apply_lock() {
   # to the mode gate. The acl package is a hard dependency of this
   # defence: no tools, no mutating verb runs.
   if ! command -v setfacl >/dev/null 2>&1 || ! command -v getfacl >/dev/null 2>&1; then
-    echo "reject: setfacl/getfacl (acl package) are required to audit /run/lock/t2center — refusing to change anything" >&2
+    echo "reject: setfacl/getfacl (acl package) are required to audit /run/lock/t2center — refusing to change anything; install the acl package (install.sh warns about this at install time)" >&2
     return 1
   fi
 # -bk, not -b: POSIX says -b removes ACCESS entries only and leaves
