@@ -493,8 +493,22 @@ EOF
 # preamble (or its stanzas) to a partial write must not retire the
 # snapshot — the verdict reads the live file, not just update-grub's
 # exit code.
+      # A tail cut landing exactly on a block boundary leaves depth==0 at
+      # EOF and a complete stanza above it: sane+preamble+video= all pass
+      # for a config whose LATER entries were amputated. Retiring the
+      # snapshot on that verdict would destroy the only complete copy, so
+      # the entry count must not have dropped versus the snapshot either.
+      # A DROP alone never reverts (kernel autopurge prunes legitimately,
+      # and update-grub just wrote this config): keep the live file, keep
+      # the snapshot, and demand one more regeneration that restores the
+      # entry count before retirement.
       if [ ! -L "$GRUBCFG" ] && [ -f "$GRUBCFG" ] && grub_cfg_sane "$GRUBCFG" && grub_preamble_ok "$GRUBCFG" && grep -q 'video=eDP-2:d' "$GRUBCFG"; then
-        rm -f "$GRUBCFG.t2center-bak"
+        if [ "$(grep -cE '^[[:space:]]*(menuentry|submenu) ' "$GRUBCFG" 2>/dev/null)" -lt "$(grep -cE '^[[:space:]]*(menuentry|submenu) ' "$GRUBCFG.t2center-bak" 2>/dev/null)" ]; then
+          GRUB_COUNT_DROPPED=1
+          echo "warning: regenerated grub.cfg carries fewer entries than the pre-run snapshot — possibly a legitimate prune, possibly an amputated tail; KEEPING the snapshot and forcing a second regeneration before it may retire" >&2
+        else
+          rm -f "$GRUBCFG.t2center-bak"
+        fi
       else
 # update-grub said success but the regenerated cfg is empty, has no
 # bootable menu, or never picked up the video= mitigation from the

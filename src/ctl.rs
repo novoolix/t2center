@@ -76,6 +76,9 @@ pub fn rollout_lists(cmd: &str) -> bool {
         Ok(s) => s
             .lines()
             .map(str::trim)
+            // honour the documented contract: '#' lines are comments.
+            // Without this an annotated marker silently routes nothing.
+            .map(|l| l.split('#').next().unwrap_or("").trim())
             .any(|l| l == cmd && !l.is_empty()),
         // absent is the legitimate pre-migration default; a marker that
         // EXISTS but cannot be read is a deployment error and must be
