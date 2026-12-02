@@ -68,7 +68,7 @@ GAP=""
 if [ -n "$GAP" ]; then
 # name the PAIRS that drifted — saying "the three binaries" when only one
 # pair is far apart invites operators to wave off a real partial build
-  echo "warning: these binaries were built more than 1 h apart:$GAP — all still newer than all sources, installing anyway" >&2
+  echo "warning: these binaries were built more than 1 h apart:${GAP} — all still newer than all sources, installing anyway" >&2
 fi
 
 install -Dm 755 "$BIN" /usr/local/bin/t2center
