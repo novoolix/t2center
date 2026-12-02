@@ -334,7 +334,10 @@ fn flat_tmp_shape(p: &str, base: &str, ext: &str) -> bool {
     let Some(tail) = body.strip_prefix(base) else {
         return false;
     };
-    !tail.is_empty() && tail.chars().all(|c| c == '-' || c.is_ascii_digit())
+    // bounded tail: digits and dashes only, and never unbounded — a
+    // 1 MiB "path" would otherwise reach the helper argv intact even
+    // though every real staged name is a pid plus a timestamp
+    !tail.is_empty() && tail.len() <= 64 && tail.chars().all(|c| c == '-' || c.is_ascii_digit())
 }
 
 /// Kernel-truth check of a staged payload before any root spawn: the
@@ -648,6 +651,18 @@ pub fn exec_command(req: &CtlReq, uid: u32) -> CtlReply {
                     // fully quiesce the drain threads before the reply
                     let _ = out_h.join();
                     let _ = err_h.join();
+                    // the single most traceable case: a root helper killed
+                    // MID-mutation must still name the uid that asked,
+                    // or the audit trail stops exactly where an operator
+                    // needs it
+                    if !verb_is_read(&req.cmd, &req.args) {
+                        let arg0: String = req.args.first().cloned().unwrap_or_default()
+                            .chars().take(64).collect();
+                        dlog("error", &format!(
+                            "daemon: uid {uid} ran {} {} — TIMEOUT after {}s, state may be partially applied",
+                            req.cmd, arg0, budget.as_secs()
+                        ));
+                    }
                     return CtlReply {
                         ok: false,
                         stdout: String::new(),
@@ -672,6 +687,14 @@ pub fn exec_command(req: &CtlReq, uid: u32) -> CtlReply {
                 );
                 let _ = out_h.join();
                 let _ = err_h.join();
+                if !verb_is_read(&req.cmd, &req.args) {
+                    let arg0: String = req.args.first().cloned().unwrap_or_default()
+                        .chars().take(64).collect();
+                    dlog("error", &format!(
+                        "daemon: uid {uid} ran {} {} — wait failed ({e}), state may be partially applied",
+                        req.cmd, arg0
+                    ));
+                }
                 return reject(&format!("wait failed: {e}"));
             }
         }
@@ -1345,6 +1368,12 @@ mod tests {
             "touchbar",
             &v(&["set", "/tmp/t2center-touchbar-1.toml.bak"])
         ));
+        // the tail is bounded: a real name is pid+timestamp, a megabyte
+        // of digits must not reach the helper argv
+        let ok63 = format!("/tmp/t2center-backlight-{}0.json", "1".repeat(63));
+        let bad64 = format!("/tmp/t2center-backlight-{}0.json", "1".repeat(64));
+        assert!(args_allowed("lighting", &v(&["set", ok63.as_str()])));
+        assert!(!args_allowed("lighting", &v(&["set", bad64.as_str()])));
         assert!(args_allowed("touchbar", &v(&["repair"])));
         assert!(!args_allowed("touchbar", &v(&["stop"])));
     }
