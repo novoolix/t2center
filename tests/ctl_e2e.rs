@@ -305,3 +305,33 @@ fn dribbling_peer_hits_the_total_framing_window() {
     assert!(reply.contains("reject[8]"), "reply was: {reply} (n={n})");
     assert!(took < std::time::Duration::from_secs(5), "window not enforced: {took:?}");
 }
+
+/// The LINE_CAP contract covers the COMPLETE line, newline included.
+/// A line that crosses the cap inside a single read chunk must still
+/// reject with reject[6] — the top-of-loop guard between reads alone
+/// would let one big chunk reach the executor past the cap.
+#[test]
+fn oversized_line_in_one_chunk_hits_the_cap() {
+    use std::io::Write;
+    use std::os::unix::net::UnixStream;
+    let dir = std::path::Path::new(env!("CARGO_TARGET_TMPDIR")).join("linecap");
+    std::fs::create_dir_all(&dir).unwrap();
+    let sock = dir.join("cap.sock");
+    let _ = std::fs::remove_file(&sock);
+    let listener = UnixListener::bind(&sock).unwrap();
+    std::thread::spawn(move || {
+        for stream in listener.incoming().flatten() {
+            t2center::ctld::handle_conn(stream);
+        }
+    });
+    let mut c = UnixStream::connect(&sock).unwrap();
+    // one write: pad past the cap, terminated — never reaches exec
+    let mut line = b"{\"cmd\":\"ping\",\"pad\":\"".to_vec();
+    line.resize(t2center::ctld::LINE_CAP as usize + 10, b'x');
+    line.extend_from_slice(b"\"}\n");
+    c.write_all(&line).unwrap();
+    let mut buf = [0u8; 4096];
+    let n = std::io::Read::read(&mut c, &mut buf).unwrap_or(0);
+    let reply = String::from_utf8_lossy(&buf[..n]).to_string();
+    assert!(reply.contains("reject[6]"), "reply was: {reply}");
+}

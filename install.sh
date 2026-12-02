@@ -414,7 +414,7 @@ if [ "$CTL_PREV_MASK" = 1 ]; then
 # anyway); the existing /run symlink covers this boot and clears at
 # reboot by design, exactly as the persistent mask intends.
   ln -sf /dev/null /etc/systemd/system/t2centerd.service
-  rm -f /etc/tmpfiles.d/t2centerd-restore.conf
+  rm -f /etc/tmpfiles.d/t2centerd-restore.conf /var/lib/t2center/units/t2centerd.service
   systemctl daemon-reload || echo "warning: daemon-reload after ctl mask re-arm failed" >&2
   CTL_STATE=masked
 elif [ "$CTL_RUNTIME_MASK" = 1 ]; then
@@ -425,6 +425,11 @@ elif [ "$CTL_RUNTIME_MASK" = 1 ]; then
 # design — so leave a tmpfiles rule that restores the unit file at the
 # next boot, before units are resolved: the daemon comes back exactly
 # when the operator asked for it, no reinstall needed.
+# A daemon that is RUNNING right now keeps serving until it dies —
+# masking on disk does not stop a live process, and once the unit file
+# is moved out neither Restart=always nor a manual systemctl stop can
+# reach it anymore. Stop it first (best effort: it may not be running).
+  systemctl stop t2centerd 2>/dev/null || true
   if install -d /var/lib/t2center/units 2>/dev/null && \
      mv -f /etc/systemd/system/t2centerd.service /var/lib/t2center/units/t2centerd.service; then
     # type C (not C+): copies only when the target is ABSENT — a later
