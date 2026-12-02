@@ -407,6 +407,18 @@ case "$ACT" in
 # broken boot config turns a recoverable mess into a machine whose boot
 # menu nobody inspected. dGPU-off is a thermal request, not an
 # emergency; update-grub first is a one-line ask.
+    # both-damaged on the off route refuses WITHOUT touching the
+    # snapshot: grub_recover 0 would mv the (also-damaged) snapshot
+    # over the live file and consume the only recovery copy, and the
+    # refusal below fires anyway — that is strictly worse than
+    # refusing up front. Live unsane AND snapshot unsane -> refuse
+    # now, both files stay exactly where they are.
+    if [ -r "$GRUBCFG" ] && ! grub_cfg_sane "$GRUBCFG" \
+       && [ -f "$GRUBCFG.t2center-bak" ] && [ ! -L "$GRUBCFG.t2center-bak" ] \
+       && ! grub_cfg_sane "$GRUBCFG.t2center-bak"; then
+      echo "error: neither the live grub.cfg nor its snapshot looks like a complete boot config — refusing to blacklist the dGPU over a broken boot menu; run update-grub (or restore a known-good grub.cfg) and retry" >&2
+      exit 4
+    fi
     grub_recover 0 || exit 4
     if [ -r "$GRUBCFG" ] && ! grub_cfg_sane "$GRUBCFG"; then
       echo "error: grub.cfg still does not look like a complete boot config after recovery — refusing to blacklist the dGPU on top of a broken boot menu; run update-grub (or restore a known-good grub.cfg) and retry" >&2
@@ -534,7 +546,13 @@ EOF
           && mv -f "$GRUBCFG.t2center-bak.new" "$GRUBCFG.t2center-bak" \
           || { rm -f "$GRUBCFG.t2center-bak.new"; echo "error: cannot snapshot grub.cfg before regenerating it" >&2; exit 4; }
       fi
-      update-grub || {
+      # the ( 9<&-; ... ) form closes the inherited lock fd in the
+      # CHILD before exec: flock lives on our own open file
+      # description, so this cannot weaken the lock, but it stops
+      # update-grub's stragglers (mkconfig leftovers, backgrounded
+      # helpers) from carrying the descriptor and parking the inode
+      # flock long after this apply exited.
+      ( 9<&-; update-grub ) || {
 # the restore must not repeat the very pattern this snapshot exists
 # for: cp truncates the destination before writing (a second interrupt
 # here leaves both files half-written), and a check-then-cp pair has a
