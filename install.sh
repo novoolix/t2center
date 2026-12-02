@@ -138,6 +138,15 @@ DAEMON_STATE=up
 install -Dm 644 helpers/t2center-backlightd.service /etc/systemd/system/t2center-backlightd.service
 install -Dm 755 "$BLD" /usr/local/bin/t2center-backlightd
 install -Dm 644 helpers/t2centerd.service /etc/systemd/system/t2centerd.service
+# install -Dm unlinked the operator's persistent mask: re-arm it HERE,
+# immediately, before the stop/kill/poll block below. The blob between
+# this write and the full re-arm is guarded but not interrupt-proof —
+# a Ctrl-C or set -e abort in that window used to leave a real unit
+# where a mask stood (opt-out silently destroyed, daemon enabled at
+# next boot). The re-arm branch below repeats this idempotently.
+if [ "$CTL_PREV_MASK" = 1 ]; then
+  ln -sf /dev/null /etc/systemd/system/t2centerd.service || true
+fi
 install -Dm 755 "$CTL" /usr/local/bin/t2centerd
 # install.sh:40: a failed reload on an invalid unit used to pass
 # silently while every later is-active read speaks for the STALE unit.

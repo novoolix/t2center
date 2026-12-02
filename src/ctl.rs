@@ -112,7 +112,14 @@ impl std::fmt::Display for CtlError {
 }
 impl std::fmt::Debug for CtlError {
     fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
-        f.write_str(&self.msg)
+        // the pre/post-send phase IS the safety verdict (fallback safe
+        // vs. must-not-re-run): a log line that drops it forces anyone
+        // reading journald to re-derive which case this was.
+        if self.pre_send {
+            write!(f, "pre-send: {}", self.msg)
+        } else {
+            write!(f, "post-send: {}", self.msg)
+        }
     }
 }
 fn pre_send(e: impl std::fmt::Display) -> CtlError {
@@ -412,7 +419,7 @@ pub fn try_daemon(name: &str, args: &[&str]) -> Option<PrivResult> {
         // between installed daemon and this binary, or a direct wire
         // caller, can land here past the client-side pre-check. Treat
         // it like "daemon not available" instead of a hard failure.
-        Ok(r) if !r.ok && r.stderr.contains("not daemon-routed (rollout marker)") => {
+        Ok(r) if !r.ok && r.stderr.starts_with("reject[12]:") => {
             crate::diag::log_error(&format!(
                 "daemon refuses {cmd} (rollout marker skew) — falling back to direct helper spawn"
             ));

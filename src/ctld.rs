@@ -554,7 +554,10 @@ pub fn exec_command(req: &CtlReq, uid: u32, peer_pid: u32) -> CtlReply {
     // the interactive polkit route those verbs still deliberately use.
     // ping stays open (health probe); everything else must be listed.
     if req.cmd != "ping" && !crate::ctl::rollout_lists(&req.cmd) {
-        return reject("command is not daemon-routed (rollout marker) — use the polkit route");
+        // reject[12]: the CLIENT matches this TAG (not prose) to decide
+        // "daemon executed nothing, pkexec fallback is safe" — wording
+        // may change, the tag must not.
+        return reject("reject[12]: command is not daemon-routed (rollout marker) — use the polkit route");
     }
     // authorisation depth: the socket is reachable by every live login
     // session (read verbs: the status pages must render for any user),
@@ -591,18 +594,23 @@ pub fn exec_command(req: &CtlReq, uid: u32, peer_pid: u32) -> CtlReply {
         None
     } else {
     let lock = cmd_lock(&req.cmd);
-    if cmd_poisoned(&req.cmd).load(Ordering::SeqCst) {
-        dlog("error", &format!(
-            "per-command lock for {} carries an unreaped orphan; refusing to re-run",
-            req.cmd
-        ));
-        return CtlReply {
-            ok: false,
-            stdout: String::new(),
-            stderr: "reject[7]: previous run aborted; retry later".into(),
-        };
-    }
     match lock.try_lock() {
+        // the poison flag is read INSIDE the held guard: a reader that
+        // sampled it before another thread's kill-path store would race
+        // with that store and admit a run the poison exists to refuse.
+        // Holding the mutex first makes read-and-act one atomic step.
+        Ok(g) if cmd_poisoned(&req.cmd).load(Ordering::SeqCst) => {
+            dlog("error", &format!(
+                "per-command lock for {} carries an unreaped orphan; refusing to re-run",
+                req.cmd
+            ));
+            drop(g);
+            return CtlReply {
+                ok: false,
+                stdout: String::new(),
+                stderr: "reject[7]: previous run aborted; retry later".into(),
+            };
+        }
         Ok(g) => Some(g),
         Err(std::sync::TryLockError::WouldBlock) => {
             return CtlReply {
