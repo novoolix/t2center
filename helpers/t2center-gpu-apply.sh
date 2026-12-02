@@ -289,6 +289,13 @@ grub_recover() {
       fi
     elif ! grub_preamble_ok "$GRUBCFG"; then
       grubcfg_bar_ok "$GRUBCFG.t2center-bak" || return 1
+      # the live file only lost its preamble; the snapshot might be a
+      # COMPLETELY broken boot config. The unsane branch above warns
+      # about a both-damaged state — this branch must not silently
+      # prefer a worse file over a merely preamble-less one.
+      if ! grub_cfg_sane "$GRUBCFG.t2center-bak"; then
+        echo "warning: $GRUBCFG.t2center-bak does not look like a complete boot config either — restoring the older copy anyway; verify the boot menu after update-grub" >&2
+      fi
       if mv -f "$GRUBCFG.t2center-bak" "$GRUBCFG"; then
         echo "note: previous grub.cfg regeneration lost its boot preamble — restored from the snapshot" >&2
         GRUB_NEEDS_REGEN=1
@@ -361,6 +368,11 @@ case "$ACT" in
     elif [ -e "$GRUBCFG.t2center-bak" ]; then
       echo "grub_recovery_pending=1"
       echo "warning: a previous grub.cfg regeneration was interrupted — the next gpu on/off run restores the snapshot automatically (or remove $GRUBCFG.t2center-bak after verifying grub.cfg by hand)" >&2
+    elif [ -L "$GRUBCFG" ]; then
+      # the mutating routes refuse a planted link at the live name
+      # before reading through it; status keeps the same discipline
+      # so its verdict cannot be steered by an attacker's file either
+      echo "grub_recovery_pending=1"; echo "warning: $GRUBCFG is a symlink — a mutating verb will refuse until it is removed manually" >&2
     elif [ -r "$GRUBCFG" ] && { ! grub_cfg_sane "$GRUBCFG" || ! grub_preamble_ok "$GRUBCFG"; }; then
       # the readability guard matters: a non-root invocation (or a
       # 0600 cfg this reader cannot open) would make awk see an empty
