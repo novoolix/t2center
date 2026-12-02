@@ -170,6 +170,20 @@ pub fn log(kind: &str, msg: &str) {
         && path.metadata().map(|m| m.len() > 1024 * 1024).unwrap_or(false);
     if let Ok(mut f) = std::fs::OpenOptions::new().create(true).append(true).open(&path) {
         if drop_appends {
+            // a dropped audit record must never be indistinguishable
+            // from a written one: the drop itself is surfaced once (the
+            // condition persists as long as the blockage does, so a
+            // per-record echo would turn the flood it prevents into a
+            // stderr flood) on stderr, which journald shows even when
+            // this very log is the blocked file.
+            use std::sync::Once;
+            static DROP_ONCE: Once = Once::new();
+            let mut announced = false;
+            DROP_ONCE.call_once(|| {
+                eprintln!("t2center: app.log appends dropped (over 1 MiB and its sidecar lock is held by another process) — clear whoever holds ~/.local/state/t2center/app.log.lock to resume auditing");
+                announced = true;
+            });
+            let _ = announced;
             return;
         }
         let now = std::time::SystemTime::now()

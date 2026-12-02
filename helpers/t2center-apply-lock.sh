@@ -6,7 +6,7 @@
 # itself (its per-command mutex). The pkexec fallback and manual root
 # runs bypass that mutex entirely — two applies of the SAME verb can
 # then interleave on the very config files they rewrite. The gpu verb
-# had a shell flock covering every route; the four other daemon-routed
+# had a shell flock covering every route; the five daemon-routed
 # verbs did not, which left the same documented race open for them.
 # One shared function closes the gap uniformly: whoever holds the flock
 # is the only apply of that verb running, on every route.

@@ -60,11 +60,17 @@ STALE=$( { find src build.rs Cargo.toml Cargo.lock -type f -newer "$BLD" -print 
 # the STALE check above already vetoes any binary older than an
 # input — a >1 h gap with BOTH newer than all sources is a legitimate
 # single-target rebuild, not staleness. Downgraded FATAL -> warning.
-BIN_T=$(stat -c %Y "$BIN"); BLD_T=$(stat -c %Y "$BLD"); CTL_T=$(stat -c %Y "$CTL" || echo 0)
+BIN_T=$(stat -c %Y "$BIN"); BLD_T=$(stat -c %Y "$BLD")
+# the daemon binary simply is not there on a first install; an "0"
+# timestamp would then fabricate a huge build gap and blame pairs that
+# were never both built. Only compare binaries that exist.
+CTL_T=""; [ -f "$CTL" ] && CTL_T=$(stat -c %Y "$CTL")
 GAP=""
 [ $(( BIN_T > BLD_T ? BIN_T - BLD_T : BLD_T - BIN_T )) -gt 3600 ] && GAP="$GAP t2center/t2center-backlightd"
-[ $(( CTL_T > BLD_T ? CTL_T - BLD_T : BLD_T - CTL_T )) -gt 3600 ] && GAP="$GAP t2centerd/t2center-backlightd"
-[ $(( BIN_T > CTL_T ? BIN_T - CTL_T : CTL_T - BIN_T )) -gt 3600 ] && GAP="$GAP t2center/t2centerd"
+if [ -n "$CTL_T" ]; then
+  [ $(( CTL_T > BLD_T ? CTL_T - BLD_T : BLD_T - CTL_T )) -gt 3600 ] && GAP="$GAP t2centerd/t2center-backlightd"
+  [ $(( BIN_T > CTL_T ? BIN_T - CTL_T : CTL_T - BIN_T )) -gt 3600 ] && GAP="$GAP t2center/t2centerd"
+fi
 if [ -n "$GAP" ]; then
 # name the PAIRS that drifted — saying "the three binaries" when only one
 # pair is far apart invites operators to wave off a real partial build
@@ -725,6 +731,20 @@ else
         if (match(tok, /^[0-9]+/) == 0) return -1
         n = substr(tok, 1, RLENGTH) + 0
         un = substr(tok, RLENGTH + 1)
+        # a fractional amount ("1.5s") is built by integer arithmetic:
+        # coercing "2.5" with +0 is LOCALE-DEPENDENT (mawk on a
+        # comma-decimal locale silently truncated it to 2) — digits
+        # divided by a power of ten give the same value everywhere.
+        if (un ~ /^\.[0-9]/) {
+          # digits only up to the first non-digit after the dot —
+          # ".5min" is NOT the digit string "5min"
+          f = substr(un, 2); dl = 0
+          while (dl < length(f) && substr(f, dl + 1, 1) ~ /[0-9]/) dl++
+          fv = substr(f, 1, dl) + 0; pw = 1
+          for (di = 0; di < dl; di++) pw *= 10
+          n = n + fv / pw
+          un = substr(un, dl + 2)
+        }
         v = unitsec(n, un)
         if (v >= 0 || un == "") return v
         if (un ~ /s$/) return unitsec(n, substr(un, 1, length(un) - 1))
@@ -733,7 +753,7 @@ else
       { if ($0 ~ /infinity/) { print "inf"; exit }
         j = ""; n2 = 0
         for (i = 1; i <= NF; i++) {
-          if ($i ~ /^[0-9]+$/ && i < NF && $(i+1) ~ /^[a-z]+$/) { j = j (n2 ? " " : "") $i $(i+1); i++; n2++ }
+          if ($i ~ /^[0-9]+(\.[0-9]+)?$/ && i < NF && $(i+1) ~ /^[a-z]+$/) { j = j (n2 ? " " : "") $i $(i+1); i++; n2++ }
           else { j = j (n2 ? " " : "") $i; n2++ }
         }
         n = split(j, u, " ")
@@ -895,8 +915,20 @@ PYEOF2
 ${CTL_PAT_LINE:-}
 CTL_PAT_EOF
       if [ -n "$CTL_PAT_FIRST" ] && [ $(( SECONDS - CTL_PAT_FIRST )) -ge 4 ] \
-         && [ "$CTL_PAT_N1" = "$CTL_PAT_N0" ] && [ "$CTL_PAT_ACT1" = active ]; then
-        CTL_STATE=up
+         && [ "$CTL_PAT_ACT1" = active ]; then
+        if [ "$CTL_PAT_N1" = "$CTL_PAT_N0" ]; then
+          CTL_STATE=up
+        elif [ "$CTL_PAT_N1" != x ]; then
+          # a crash landed INSIDE the patient window: the daemon then
+          # kept serving for the remaining quiet seconds (that is how
+          # CTL_PAT_FIRST stayed set), exactly the recovery the fast
+          # loop re-baselines for. A stale CTL_PAT_N0 would strand a
+          # healthy daemon UNROUTED until the next install — re-base on
+          # the observed count and let the next patient round prove the
+          # quiet interval against it.
+          echo "note: t2centerd restarted once during the patient window — re-based the restart proof on NRestarts=$CTL_PAT_N1; the next install re-arms if it stays healthy" >&2
+          CTL_PAT_N0="$CTL_PAT_N1"
+        fi
       fi
     fi
     if [ "$CTL_STATE" != up ]; then
