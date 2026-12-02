@@ -128,7 +128,11 @@ grub_cfg_sane() {
       }
       next
     }
-    END { exit (found ? 0 : 1) }
+    # EOF with blocks still open = the file was cut mid-body: entry
+    # HEADERS of the cut entries survive a tail truncation, so equal
+    # header counts against the snapshot hide exactly this case. One
+    # complete stanza can coexist with dangling open blocks behind it.
+    END { exit (found && depth == 0 ? 0 : 1) }
   ' "$1"
 }
 

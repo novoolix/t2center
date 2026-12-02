@@ -147,6 +147,11 @@ systemctl daemon-reload || echo "warning: systemctl daemon-reload failed — uni
 # verb failed with interpreter errors swallowed by 2>/dev/null redirects.
 # Say it plainly once, at install time.
 command -v python3 >/dev/null 2>&1 || echo "warning: python3 is NOT installed — the Beleuchtung/Lüfter helper verbs will fail; install python3" >&2
+# the shared apply lock audits its lock dir's ACLs and REFUSES every
+# mutating verb without both acl tools; the package is Priority:required
+# on Ubuntu, but a stripped image can lack it — say so at install time
+# rather than letting each verb fail later with one line in a dialog
+command -v setfacl >/dev/null 2>&1 && command -v getfacl >/dev/null 2>&1 || echo "warning: setfacl/getfacl (acl package) are NOT installed — every privileged apply verb will refuse; install acl" >&2
 # both start branches guarded on file EXISTENCE
 # a corrupt/truncated backlight.json the very partial-write the
 # staging fixes prevent, but a hand-edited or filesystem-damaged file remains
@@ -441,9 +446,14 @@ if [ "$CTL_PREV_MASK" = 1 ]; then
 # failed, the LOADED unit may still be the unmasked one install -Dm
 # brought in above: disk and memory disagree until the next reload, so
 # say down instead of a masked promise this boot does not keep.
-  if [ "$CTL_RELOAD_OK" = 0 ] && systemctl is-enabled --quiet t2centerd 2>/dev/null; then
+  if [ "$CTL_RELOAD_OK" = 0 ]; then
+# is-enabled would read the just-written disk state (masked) and prove
+# nothing about the LOADED unit: without a successful reload the
+# manager may still run the unmasked unit from the earlier reload.
+# Derive the verdict from the reload result itself: down = "cannot
+# promise this boot obeys the mask".
     CTL_STATE=down
-    echo "warning: on-disk mask created but the running systemd still holds the unit loaded — reported down; the mask lands with the next daemon-reload/reboot" >&2
+    echo "warning: on-disk mask created but no successful daemon-reload — the running systemd may still hold the unmasked unit loaded; the mask lands with the next daemon-reload/reboot" >&2
   elif [ "$(readlink /etc/systemd/system/t2centerd.service 2>/dev/null)" = /dev/null ]; then
     CTL_STATE=masked
   else
@@ -497,7 +507,7 @@ elif [ "$CTL_RUNTIME_MASK" = 1 ]; then
       CTL_RELOAD_OK=1
       systemctl daemon-reload \
         || { CTL_RELOAD_OK=0; echo "warning: daemon-reload after ctl runtime-mask re-arm failed — the mask is on disk but may only take effect at the next daemon-reload/reboot" >&2; }
-      if [ "$CTL_RELOAD_OK" = 0 ] && systemctl is-enabled --quiet t2centerd 2>/dev/null; then
+      if [ "$CTL_RELOAD_OK" = 0 ]; then
 # the manager still holds the UNMASKED unit it loaded earlier: the disk
 # says masked, memory says otherwise. Report what this boot actually
 # does, not what the disk promises for the next one.
@@ -593,8 +603,13 @@ else
 # ping/pong over the real socket — the exact round trip the GUI will
 # use — so poll THAT, not is-active.
     echo "note: probing the daemon socket for its first answer..." >&2
-    CTL_PONGS=0
-    for _probe in 1 2 3 4 5 6 7 8 9 10 11 12; do
+    # NRestarts only ever counts AUTOMATIC restarts: a crash-loop bumps
+    # it on every respawn, a manual restart never does. Time-based pong
+    # criteria alone are beatable by periodic crash windows (each
+    # respawn rebinds the socket), so the pairing rule is: answer across
+    # a full RestartSec span AND show zero automatic restarts meanwhile.
+    CTL_N0=$(systemctl show -p NRestarts --value t2centerd 2>/dev/null || echo 0)
+    for _probe in 1 2 3 4 5 6 7 8 9 10 11 12 13 14 15 16 17 18; do
       # no python3 on the box: the socket probe below cannot run; fall
       # back to the weaker liveness read (the helper verbs need python3
       # anyway, so this only affects which verdict gets reported)
@@ -624,14 +639,25 @@ except Exception:
     sys.exit(1)
 PYEOF
       then
-# ONE pong is not enough: a crash-loop shows a serving window between
-# respawns, and arming the marker there routes every later verb to a
-# socket that dies mid-request. Require two CONSECUTIVE pongs — a unit
-# that survives one full poll interval is genuinely at rest.
-        CTL_PONGS=$(( CTL_PONGS + 1 ))
-        if [ "$CTL_PONGS" -ge 2 ]; then CTL_STATE=up; break; fi
+# ONE pong is not proof, and even two pongs at 0.5 s are not: with
+# RestartSec=3 a crash-looping unit serves its socket for seconds at a
+# time between respawns, so 2 pongs fit inside a single serving
+# window. The rest criterion is TIME: pong, wait longer than
+# RestartSec, pong again — answering across a full respawn interval
+# means the process survived one.
+        if [ -z "$CTL_FIRST_PONG_T" ]; then
+          CTL_FIRST_PONG_T=$SECONDS
+        elif [ $(( SECONDS - CTL_FIRST_PONG_T )) -ge 4 ]; then
+          CTL_N1=$(systemctl show -p NRestarts --value t2centerd 2>/dev/null || echo x)
+          if [ "$CTL_N1" = "$CTL_N0" ] && systemctl is-active --quiet t2centerd 2>/dev/null; then
+            CTL_STATE=up
+            break
+          fi
+          # respawned inside the window: demand a fresh quiet interval
+          CTL_FIRST_PONG_T=""
+        fi
       else
-        CTL_PONGS=0
+        CTL_FIRST_PONG_T=""
       fi
       sleep 0.5
     done
@@ -640,8 +666,9 @@ PYEOF
 # 0.5 s cadence to bind and serve. ONE more patient round before the
 # (sticky until next install) marker withdrawal decides.
       sleep 3
-      PATIENT_PONGS=0
-      for _pat in 1 2; do
+      CTL_PAT_FIRST=""
+      CTL_PAT_N0=$(systemctl show -p NRestarts --value t2centerd 2>/dev/null || echo 0)
+      for _pat in 1 2 3 4; do
         if python3 -I - <<'PYEOF2' >/dev/null 2>&1
 import socket, sys
 s = socket.socket(socket.AF_UNIX, socket.SOCK_STREAM)
@@ -654,10 +681,17 @@ try:
 except Exception:
     sys.exit(1)
 PYEOF2
-        then PATIENT_PONGS=$(( PATIENT_PONGS + 1 )); else break; fi
-        sleep 0.5
+        then
+          if [ -z "$CTL_PAT_FIRST" ]; then CTL_PAT_FIRST=$SECONDS; fi
+        else
+          CTL_PAT_FIRST=""
+        fi
+        sleep 2
       done
-      if [ "$PATIENT_PONGS" -ge 2 ]; then CTL_STATE=up; fi
+      if [ -n "$CTL_PAT_FIRST" ] && [ $(( SECONDS - CTL_PAT_FIRST )) -ge 4 ] \
+         && [ "$(systemctl show -p NRestarts --value t2centerd 2>/dev/null || echo x)" = "$CTL_PAT_N0" ]; then
+        CTL_STATE=up
+      fi
     fi
     if [ "$CTL_STATE" != up ]; then
       echo "warning: t2centerd not answering on its socket after start — apply verbs fall back to polkit prompts (re-run install.sh to re-arm once it is healthy)" >&2
