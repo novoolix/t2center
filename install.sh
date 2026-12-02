@@ -31,8 +31,9 @@ CTL="$(dirname "$BIN")/t2centerd"
 # one undivided file set was compared against
 # BOTH binaries an app-only rebuild FATALed a perfectly current daemon on
 # styles.css/VERSION age, and head -1 named only ONE arbitrary stale file.
-# Per-binary input sets + full listing. App embeds styles.css/VERSION; the
-# daemon (src/bin/backlightd.rs) shares build.rs/Cargo but not those two.
+# Per-binary input sets + full listing. App embeds styles.css/VERSION; both
+# daemons (src/bin/backlightd.rs, src/bin/t2centerd.rs) share build.rs/Cargo
+# but embed neither of those two.
 STALE=$( { find src build.rs Cargo.toml Cargo.lock -type f -newer "$BLD" -print 2>/dev/null;
            find src build.rs Cargo.toml Cargo.lock -type f -newer "$CTL" -print 2>/dev/null;
            find src build.rs assets/styles.css VERSION Cargo.toml Cargo.lock -type f -newer "$BIN" -print 2>/dev/null; } | sort -u | tr "\n" " ")
@@ -233,12 +234,12 @@ sys.exit(0)
 PYEOF
 }
 if [ "$MASKED_WAS" = 1 ]; then
-  ln -sf /dev/null /etc/systemd/system/t2center-backlightd.service
+  ln -sf /dev/null /etc/systemd/system/t2center-backlightd.service || true
   systemctl daemon-reload || true
   echo "note: t2center-backlightd was masked — mask re-armed (unmask manually to use it)" >&2
 fi
 if [ "$RUNTIME_MASKED" = 1 ]; then
-  ln -sf /dev/null /run/systemd/system/t2center-backlightd.service
+  ln -sf /dev/null /run/systemd/system/t2center-backlightd.service || true
   systemctl daemon-reload || true
   echo "note: t2center-backlightd was runtime-masked (systemctl mask --runtime) — re-armed until reboot" >&2
 fi
@@ -423,7 +424,7 @@ if [ "$CTL_PREV_MASK" = 1 ]; then
 # serving this boot until it is stopped.
     echo "warning: t2centerd refuses to stop — the masked unit is still running this boot, investigate manually" >&2
   fi
-  ln -sf /dev/null /etc/systemd/system/t2centerd.service
+  ln -sf /dev/null /etc/systemd/system/t2centerd.service || true
   rm -f /etc/tmpfiles.d/t2centerd-restore.conf /var/lib/t2center/units/t2centerd.service
   systemctl daemon-reload || echo "warning: daemon-reload after ctl mask re-arm failed" >&2
 # report what is on disk, not what the arm intended: a read-only /etc
@@ -464,7 +465,7 @@ elif [ "$CTL_RUNTIME_MASK" = 1 ]; then
 # persistent `systemctl mask` leaves a /dev/null symlink at the
 # target that this rule must never replace with the real unit.
     if mv -f /etc/systemd/system/t2centerd.service /var/lib/t2center/units/t2centerd.service; then
-      ln -sf /dev/null /run/systemd/system/t2centerd.service
+      ln -sf /dev/null /run/systemd/system/t2centerd.service || true
       systemctl daemon-reload \
         || echo "warning: daemon-reload after ctl runtime-mask re-arm failed — the mask is on disk but may only take effect at the next daemon-reload/reboot" >&2
       if [ "$(readlink /run/systemd/system/t2centerd.service 2>/dev/null)" = /dev/null ]; then
@@ -482,7 +483,7 @@ elif [ "$CTL_RUNTIME_MASK" = 1 ]; then
 # persistent mask — a real unit left in /etc would shadow the /run
 # mask and the script would still report masked.
       rm -f /etc/tmpfiles.d/t2centerd-restore.conf
-      ln -sf /dev/null /etc/systemd/system/t2centerd.service
+      ln -sf /dev/null /etc/systemd/system/t2centerd.service || true
       systemctl daemon-reload \
         || echo "warning: daemon-reload after ctl mask re-arm failed — the mask is on disk but may only take effect at the next daemon-reload/reboot" >&2
       if [ "$(readlink /etc/systemd/system/t2centerd.service 2>/dev/null)" = /dev/null ]; then
@@ -497,7 +498,7 @@ elif [ "$CTL_RUNTIME_MASK" = 1 ]; then
     # rule could not be staged (read-only /etc/tmpfiles.d, fs error):
     # no park, no partial state — persistent mask and say how to undo.
     rm -f /etc/tmpfiles.d/t2centerd-restore.conf
-    ln -sf /dev/null /etc/systemd/system/t2centerd.service
+    ln -sf /dev/null /etc/systemd/system/t2centerd.service || true
     systemctl daemon-reload \
       || echo "warning: daemon-reload after ctl mask re-arm failed — the mask is on disk but may only take effect at the next daemon-reload/reboot" >&2
     if [ "$(readlink /etc/systemd/system/t2centerd.service 2>/dev/null)" = /dev/null ]; then
@@ -541,9 +542,21 @@ else
     systemctl reset-failed t2centerd 2>/dev/null || true
     systemctl restart t2centerd 2>/dev/null || echo "warning: t2centerd start reported failure" >&2
     # the exit code alone is not proof: Restart=always can mask a
-    # crash-looping unit that "restarted" fine. Trust only the read-back.
-    if ! systemctl is-active --quiet t2centerd; then
-      CTL_STATE=down
+    # crash-looping unit that "restarted" fine. Trust only the read-back,
+    # and poll it: one instant is-active probe can land in the brief
+    # activating window of a healthy start (falsely down, marker wrongly
+    # withdrawn) or in the short active window between crash respawns
+    # (falsely up, marker armed for a dying daemon). Up to ~5 s of
+    # 0.5 s polls settles both directions.
+    CTL_STATE=down
+    for _probe in 1 2 3 4 5 6 7 8 9 10; do
+      if systemctl is-active --quiet t2centerd 2>/dev/null; then
+        CTL_STATE=up
+        break
+      fi
+      sleep 0.5
+    done
+    if [ "$CTL_STATE" != up ]; then
       echo "warning: t2centerd not active after start — apply verbs fall back to polkit prompts" >&2
     fi
   fi

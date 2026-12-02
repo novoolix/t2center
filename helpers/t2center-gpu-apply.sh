@@ -165,6 +165,11 @@ grub_cfg_sane() {
 GRUBCFG=/boot/grub/grub.cfg
 GRUB_NEEDS_REGEN=0
 grub_recover() {
+# $1 = 1 (default) lets the defaults-vs-live comparison force a
+# regeneration (the `on` route); 0 (the `off` route) only inspects and
+# restores — off never rewrites the grub defaults, so an unrelated
+# symlinked defaults file must not block its safe blacklist toggle.
+  REGEN_DECISION=${1:-1}
 # an interrupted snapshot staging (kill between the cp and the mv)
 # leaves a regular .t2center-bak.new behind that nothing ever reads.
 # It always predates any update-grub run, so the live cfg is intact
@@ -205,11 +210,18 @@ grub_recover() {
 # the defaults read below decides a forced regeneration; the mutation
 # sites refuse a symlinked defaults file, and the read path keeps the
 # same discipline so a plant cannot steer the decision either.
-  if [ -L /etc/default/grub ]; then
+  if [ -L /etc/default/grub ] && [ "$REGEN_DECISION" = 1 ]; then
+# the defaults read decides a FORCED regeneration; the mutation sites
+# refuse a symlinked defaults file, and the read path keeps the same
+# discipline so a plant cannot steer that decision either. The `off`
+# route never forces a regeneration, so on that route a symlinked
+# defaults file must not block the safe blacklist toggle: skipping the
+# decision leaves GRUB_NEEDS_REGEN untouched, which is exactly what off
+# does when the comparison finds nothing to do.
     echo "error: /etc/default/grub is a symlink — refusing to decide regeneration" >&2
     return 1
   fi
-  if ! grep -q 'video=eDP-2:d' "$GRUBCFG" 2>/dev/null && grep -q 'video=eDP-2:d' /etc/default/grub; then
+  if [ "$REGEN_DECISION" = 1 ] && ! grep -q 'video=eDP-2:d' "$GRUBCFG" 2>/dev/null && grep -q 'video=eDP-2:d' /etc/default/grub; then
     GRUB_NEEDS_REGEN=1
   fi
   return 0
@@ -229,8 +241,16 @@ case "$ACT" in
 # user even though the snapshot itself is mode 600.
 # -e follows links and misses dangling ones, so a plant at the
 # snapshot name would report pending=0 through -e alone; -L catches
-# both shapes. Existence (either kind) is treated as pending.
-    if [ -e "$GRUBCFG.t2center-bak" ] || [ -L "$GRUBCFG.t2center-bak" ]; then echo "grub_recovery_pending=1"; else echo "grub_recovery_pending=0"; fi
+# both shapes. A LINK there is not a pending recovery — it is a plant:
+# every mutating verb will refuse on it (grub_recover), so say which
+# case it is instead of conflating the two into one "pending".
+    if [ -L "$GRUBCFG.t2center-bak" ]; then
+      echo "grub_recovery_pending=1"; echo "warning: $GRUBCFG.t2center-bak is a symlink — a mutating verb will refuse until it is removed manually" >&2
+    elif [ -e "$GRUBCFG.t2center-bak" ]; then
+      echo "grub_recovery_pending=1"
+    else
+      echo "grub_recovery_pending=0"
+    fi
     exit 0
     ;;
   off)
@@ -242,7 +262,7 @@ case "$ACT" in
 # the card gets blacklisted either way (no amdgpu = no phantom
 # connector), so a flagged regeneration is not forced on this route —
 # only restoring a half-written boot config matters.
-    grub_recover || exit 4
+    grub_recover 0 || exit 4
 # Safety: if the panel currently hangs on the AMD card, blacklisting the
 # driver would black the screen on next boot. Refuse unless mux is
 # confirmed Intel-first AND the panel is not driven by amdgpu.
@@ -398,7 +418,7 @@ EOF
 # config would become a pointer to whatever the planted link names.
           echo "error: update-grub failed AND $GRUBCFG.t2center-bak is a symlink — not restoring through it; remove the link and recover manually" >&2
         elif mv -f "$GRUBCFG.t2center-bak" "$GRUBCFG"; then
-          echo "error: update-grub failed — grub.cfg restored from the pre-run snapshot; /etc/default/grub ALREADY has the new video= setting, so re-running the verb alone will NOT regenerate grub.cfg: fix the cause, run update-grub manually, then re-run the verb to verify" >&2
+          echo "error: update-grub failed — grub.cfg restored from the pre-run snapshot; /etc/default/grub ALREADY has the new video= setting: find and fix the update-grub cause, then re-run the verb (the recovery path compares defaults vs live cfg and regenerates) and verify grub.cfg carries video=eDP-2:d" >&2
         else
           echo "error: update-grub failed AND restoring grub.cfg failed — recover manually from $GRUBCFG.t2center-bak or regenerate with update-grub" >&2
         fi
