@@ -168,7 +168,7 @@ with os.fdopen(os.open(dst, os.O_WRONLY | os.O_TRUNC | os.O_NOFOLLOW), 'wb') as 
 # must not be silently folded into a success return: the caller's exit
 # code stays non-zero, yet the message tells the operator whether the
 # restored config actually brought tiny-dfr back up.
-    systemctl restart tiny-dfr >/dev/null 2>&1 || true
+    ( 9<&-; systemctl restart tiny-dfr ) >/dev/null 2>&1 || true
     if systemctl is-active --quiet tiny-dfr; then
       echo "rollback: previous config restored from $RB_SRC (tiny-dfr active)" >&2
     else
@@ -523,7 +523,7 @@ os.replace(tmp,dst)
 # fan restores its backup on restart
 # failure; touchbar used to leave the just-installed config in place
 # over a dead tiny-dfr. Roll back to the first-touch backup.
-    systemctl restart tiny-dfr || { echo "config installed, but tiny-dfr restart failed (service=$(systemctl is-active tiny-dfr 2>/dev/null))" >&2; tb_rollback; exit 1; }
+    ( 9<&-; systemctl restart tiny-dfr ) || { echo "config installed, but tiny-dfr restart failed (service=$(systemctl is-active tiny-dfr 2>/dev/null))" >&2; tb_rollback; exit 1; }
 # exit 0 from a systemd job is NOT proof — the
 # is-active readback is the authority.
     unit_active tiny-dfr || { echo "error: tiny-dfr not active after restart (service=$(systemctl is-active tiny-dfr 2>/dev/null))" >&2; tb_rollback; exit 7; }
@@ -783,7 +783,7 @@ os.replace(tmp,dst)
     chmod 644 "$CONF.$$.t2center.tmp" && mv -f "$CONF.$$.t2center.tmp" "$CONF" || { rm -f "$CONF.$$.t2center.tmp"; echo "reject: factory install failed" >&2; exit 1; }
 # reset was the last success-lying path under pkexec
 # same rollback as `set` when the restart dies.
-    systemctl restart tiny-dfr || { echo "factory config installed, but tiny-dfr restart failed (service=$(systemctl is-active tiny-dfr 2>/dev/null))" >&2; tb_rollback; exit 1; }
+    ( 9<&-; systemctl restart tiny-dfr ) || { echo "factory config installed, but tiny-dfr restart failed (service=$(systemctl is-active tiny-dfr 2>/dev/null))" >&2; tb_rollback; exit 1; }
 # same is-active authority rule as `set`/`restart`
     unit_active tiny-dfr || { echo "error: tiny-dfr not active after restart (service=$(systemctl is-active tiny-dfr 2>/dev/null))" >&2; tb_rollback; exit 7; }
     echo "RESET factory config loaded (backup: $CONF.t2center-bak)"
@@ -796,7 +796,7 @@ os.replace(tmp,dst)
 # keeps the verb atomic against the daemon route too (a concurrent set
 # writes the config then restarts; the lock orders the whole sequence).
     helper_apply_lock touchbar || exit 5
-    systemctl restart tiny-dfr || { echo "error: tiny-dfr failed to restart (service=$(systemctl is-active tiny-dfr 2>/dev/null))" >&2; exit 7; }
+    ( 9<&-; systemctl restart tiny-dfr ) || { echo "error: tiny-dfr failed to restart (service=$(systemctl is-active tiny-dfr 2>/dev/null))" >&2; exit 7; }
     unit_active tiny-dfr || { echo "error: tiny-dfr not active after restart (service=$(systemctl is-active tiny-dfr 2>/dev/null))" >&2; exit 7; }
     echo "RESTARTED service=$(systemctl is-active tiny-dfr 2>/dev/null)"
     ;;
@@ -824,7 +824,7 @@ os.replace(tmp,dst)
     if [ -f "$BL/brightness" ] && [ -f "$BL/max_brightness" ]; then
       cat "$BL/max_brightness" > "$BL/brightness" || true
     fi
-    systemctl restart tiny-dfr || { echo "error: tiny-dfr failed to restart (service=$(systemctl is-active tiny-dfr 2>/dev/null))" >&2; exit 7; }
+    ( 9<&-; systemctl restart tiny-dfr ) || { echo "error: tiny-dfr failed to restart (service=$(systemctl is-active tiny-dfr 2>/dev/null))" >&2; exit 7; }
     unit_active tiny-dfr || { echo "error: tiny-dfr not active after repair (service=$(systemctl is-active tiny-dfr 2>/dev/null))" >&2; exit 7; }
     echo "REPAIRED usb=re-enumerated service=$(systemctl is-active tiny-dfr 2>/dev/null)"
     ;;
