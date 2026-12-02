@@ -82,7 +82,18 @@ pub fn log(kind: &str, msg: &str) {
         .open(path.with_file_name("app.log.lock"))
     {
         Ok(f) => {
-            unsafe { libc::flock(f.as_raw_fd(), libc::LOCK_EX) };
+            // EINTR is common in signal-heavy GUI/daemon processes and
+            // would silently enter the critical section UNLOCKED — the
+            // very cross-process rotation race this lock exists to
+            // close. Retry on EINTR; other errors stay non-fatal.
+            loop {
+                let rc = unsafe { libc::flock(f.as_raw_fd(), libc::LOCK_EX) };
+                if rc == 0
+                    || std::io::Error::last_os_error().raw_os_error() != Some(libc::EINTR)
+                {
+                    break;
+                }
+            }
             Some(f)
         }
         Err(_) => None,

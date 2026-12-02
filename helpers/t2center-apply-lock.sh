@@ -11,8 +11,9 @@
 # One shared function closes the gap uniformly: whoever holds the flock
 # is the only apply of that verb running, on every route.
 #
-# POSIX sh: sourced by dash helpers (gpu/power/fan) and bash helpers
-# (backlight/touchbar) alike.
+# Sourced by dash helpers (gpu/power/fan) and bash helpers
+# (backlight/touchbar) alike; the local keyword below is supported by
+# both (dirs_root_owned in the gpu helper already relies on it).
 
 helper_apply_lock() {
 # $1 = short verb tag used as the lock file name (gpu, power, fan,
@@ -21,7 +22,7 @@ helper_apply_lock() {
 # every name below is local: this file is SOURCED into five helpers and
 # a leaked _bal_* global could collide with a host variable. dash and
 # bash both support local (dirs_root_owned already uses it).
-  local _bal_verb _bal_qd _bal_lock _bal_owner _bal_acl
+  local _bal_verb _bal_qd _bal_lock _bal_owner _bal_acl _bal_gout _bal_g
   _bal_verb=$1
 # the tag builds a path under /run/lock and lands in refusal messages.
 # every caller passes a hardcoded literal today; keep a future caller
@@ -90,8 +91,18 @@ helper_apply_lock() {
 # 700). Named read-only entries are benign and do NOT refuse; the
 # message only claims what is true: a strip left something writable
 # visible, whatever it was.
-  _bal_acl=$(getfacl -p /run/lock/t2center 2>/dev/null \
-    | grep -E '^(group|other|user|mask):' | grep -vE '^(group|other|user)::')
+# exit status decides, not output: empty could mean a clean dir OR a
+# failed getfacl (vanished path, unreadable). Failure refuses — the
+# contract is "refuse rather than trust the bare mode bits". default:
+# lines join the audit too: setfacl -b strips them, so a surviving
+# writable DEFAULT entry means the strip failed and every future lock
+# file would inherit it.
+  _bal_gout=$(getfacl -p /run/lock/t2center 2>/dev/null); _bal_g=$?
+  if [ "$_bal_g" -ne 0 ]; then
+    echo "reject: getfacl cannot audit /run/lock/t2center (exit $_bal_g) — refusing to change anything" >&2
+    return 1
+  fi
+  _bal_acl=$(printf '%s\n' "$_bal_gout" | grep -E '^(default:)?(group|other|user|mask):' | grep -vE '^(group|other|user)::')
   case "$_bal_acl" in
     *[w]*)
       echo "reject: /run/lock/t2center shows a writable POSIX ACL (strip did not clear it) — refusing to change anything" >&2
@@ -122,11 +133,10 @@ helper_apply_lock() {
 # first verb would then early-return believing a lock it no longer
 # holds. Today every helper is single-verb, but this file is
 # documented as shared: refuse loudly instead of losing a lock.
-  case " ${_BAL_HELD:-} " in
-    '') ;;
-    *) echo "reject: $_bal_verb lock refused — this process already holds another apply lock ($_BAL_HELD) on the same fd" >&2
-       return 1;;
-  esac
+  if [ -n "${_BAL_HELD:-}" ]; then
+    echo "reject: $_bal_verb lock refused — this process already holds another apply lock ($_BAL_HELD) on the same fd" >&2
+    return 1
+  fi
   _bal_lock=/run/lock/t2center/$_bal_verb.apply.lock
   if [ -L "$_bal_lock" ]; then
     echo "reject: $_bal_lock is a symlink — refusing to change anything" >&2

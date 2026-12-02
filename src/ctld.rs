@@ -537,9 +537,18 @@ pub fn exec_command(req: &CtlReq, uid: u32, peer_pid: u32) -> CtlReply {
     // per-command serialisation WITHOUT blocking: a second concurrent
     // request for the same command is refused instantly instead of
     // parking on a mutex and holding its slot for the whole runtime
+    // read-only verbs (status/ping shape) skip the per-command lock:
+    // the helpers keep their status paths lock-free on purpose, so a
+    // slow mutating run (gpu build up to 400 s) must not blind the
+    // GUI's status polling with reject[7]. Reads mutate nothing, and
+    // the lock's whole purpose is preventing double MUTATION of one
+    // target — a guard the mutating branch still enforces in full.
+    let _guard = if verb_is_read(&req.cmd, &req.args) {
+        None
+    } else {
     let lock = cmd_lock(&req.cmd);
-    let _guard = match lock.try_lock() {
-        Ok(g) => g,
+    match lock.try_lock() {
+        Ok(g) => Some(g),
         Err(std::sync::TryLockError::WouldBlock) => {
             return CtlReply {
                 ok: false,
@@ -565,6 +574,7 @@ pub fn exec_command(req: &CtlReq, uid: u32, peer_pid: u32) -> CtlReply {
                 stderr: "reject[7]: previous run aborted; retry later".into(),
             };
         }
+    }
     };
     // staged-file gate at THIS end too: the helpers repeat it (defense
     // in depth), but a root spawn should never even start for a payload
@@ -821,7 +831,11 @@ fn read_capped<R: std::io::Read + std::os::unix::io::AsRawFd>(
             Ok(0) => break,
             Ok(n) => {
                 if v.len() < hard {
-                    v.extend_from_slice(&buf[..n]);
+                    // the ceiling must BITE: appending a full chunk at
+                    // hard-1 grew v past the documented hard cap by up
+                    // to a whole chunk. Cap to the remaining room.
+                    let room = hard - v.len();
+                    v.extend_from_slice(&buf[..n.min(room)]);
                 }
             }
             Err(e) if e.kind() == std::io::ErrorKind::WouldBlock => continue,
