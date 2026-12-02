@@ -400,10 +400,18 @@ done
 CTL_STATE=up
 if [ "$CTL_RUNTIME_MASK" = 1 ]; then
 # /etc outranks /run in systemd, so the real unit installed above would
-# shadow the operator's runtime mask. Drop it again and re-arm the /run
-# symlink (which install -Dm never touched): the mask stays effective
-# this boot and clears at reboot exactly as the operator intended.
-  rm -f /etc/systemd/system/t2centerd.service
+# silently shadow the operator's `mask --runtime`. Move it out of the
+# tree and re-arm the /run symlink (install -Dm never touched it): the
+# mask stays effective this boot. A runtime mask clears at reboot by
+# design — so leave a tmpfiles rule that restores the unit file at the
+# next boot, before units are resolved: the daemon comes back exactly
+# when the operator asked for it, no reinstall needed.
+  install -d /var/lib/t2center/units
+  mv -f /etc/systemd/system/t2centerd.service /var/lib/t2center/units/t2centerd.service
+  # type C (not C+): copies only when the target is ABSENT — a later
+  # persistent `systemctl mask` leaves a /dev/null symlink at the target
+  # that this rule must never replace with the real unit.
+  printf 'C /etc/systemd/system/t2centerd.service 0644 root root - /var/lib/t2center/units/t2centerd.service\n' > /etc/tmpfiles.d/t2centerd-restore.conf
   ln -sf /dev/null /run/systemd/system/t2centerd.service
   systemctl daemon-reload || true
   CTL_STATE=masked
@@ -411,9 +419,14 @@ elif [ "$CTL_PREV_MASK" = 1 ]; then
 # same discipline as the backlightd opt-out: an explicit mask survives
 # reinstalls — re-arm it (install -Dm unlinked it) and keep it masked.
   ln -sf /dev/null /etc/systemd/system/t2centerd.service
+  rm -f /etc/tmpfiles.d/t2centerd-restore.conf
   systemctl daemon-reload || echo "warning: daemon-reload after ctl mask re-arm failed" >&2
   CTL_STATE=masked
 else
+# any restore scaffolding from a past runtime-mask state is obsolete the
+# moment the unit is managed normally again — install -Dm above already
+# wrote the current unit into /etc.
+  rm -f /etc/tmpfiles.d/t2centerd-restore.conf /var/lib/t2center/units/t2centerd.service
   if [ "$CTL_PREV_EN" = "disabled" ]; then
 # ONLY the literal 'disabled' state is a plain operator opt-out — an
 # installed-and-ENABLED daemon (PREV_EN=enabled) must take the
@@ -421,7 +434,7 @@ else
 # rollout marker while the unit stays enabled and keeps starting.
 # Masked states were handled by the mask arms above.
     CTL_STATE=disabled
-    echo "note: t2centerd was disabled outside the GUI (pre-install state=$CTL_PREV_EN) — staying disabled; run systemctl enable to opt back in" >&2
+    echo "note: t2centerd was disabled outside the GUI (pre-install state=$CTL_PREV_EN) — staying disabled; re-run install.sh to enable it AND re-arm the rollout marker" >&2
   elif ! systemctl enable t2centerd >/dev/null 2>&1; then
     CTL_STATE=down
     echo "warning: systemctl enable t2centerd failed — skipping start, verbs stay on polkit" >&2
