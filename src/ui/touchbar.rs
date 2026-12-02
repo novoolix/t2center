@@ -833,12 +833,7 @@ pub fn build(state: &Rc<AppState>) -> gtk::Widget {
             let mut staged: Option<std::path::PathBuf> = None;
             let mut stage_err: Option<std::io::Error> = None;
             for _ in 0u8..3 {
-                let nanos = std::time::SystemTime::now()
-                    .duration_since(std::time::UNIX_EPOCH)
-                    .map(|d| d.as_nanos()) // parity: distinct name per retry attempt
-                    .unwrap_or(0);
-                let tmp = std::path::Path::new("/tmp")
-                    .join(format!("t2center-touchbar-{}-{}.toml", std::process::id(), nanos));
+                let tmp = crate::ctl::staged_tmp_name("t2center-touchbar", "toml");
                 use std::fs::OpenOptions;
                 use std::os::unix::fs::OpenOptionsExt;
 // no pre-open unlink (squat window)

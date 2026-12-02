@@ -139,12 +139,30 @@ pub fn peer_allowed(uid: u32) -> bool {
 /// active. System services, container users and descoped daemons in the
 /// numeric range have no such directory — or do not own it — so the bare
 /// range alone, which admits them, is not the trust boundary.
+/// logind's own user record (root-written, world-readable, cannot be
+/// forged by the uid): only real graphical/tty sessions show up under
+/// ACTIVE_SESSIONS/ACTIVE_SEATS. A linger-only user has a runtime dir
+/// but no active session, and stays refused by the presence gate.
+fn session_active_per_logind(uid: u32) -> bool {
+    let rec = format!("/run/systemd/users/{uid}");
+    match std::fs::read_to_string(&rec) {
+        Ok(s) => s.lines().any(|l| {
+            l.strip_prefix("ACTIVE_SESSIONS=")
+                .is_some_and(|v| v.trim().parse::<u32>().unwrap_or(0) > 0)
+                || l.strip_prefix("ACTIVE_SEATS=")
+                    .is_some_and(|v| !v.trim().is_empty())
+        }),
+        // no user record at all: not tracked by logind, not present
+        Err(_) => false,
+    }
+}
+
 pub fn session_live(uid: u32) -> bool {
     if uid == 0 {
         return true; // root CLI / admin path stays
     }
     let p = format!("/run/user/{uid}");
-    match std::fs::symlink_metadata(&p) {
+    let dir_ok = match std::fs::symlink_metadata(&p) {
         Ok(md) => {
             use std::os::unix::fs::MetadataExt;
             // logind's runtime dir is a directory owned by the uid; a
@@ -152,7 +170,12 @@ pub fn session_live(uid: u32) -> bool {
             md.is_dir() && !md.file_type().is_symlink() && md.uid() == uid
         }
         Err(_) => false,
-    }
+    };
+    // the runtime dir alone is NOT a human being present: `loginctl
+    // enable-linger` creates it with no login at all, and any
+    // user@.service instance keeps it alive unattended. logind's user
+    // record adds the actual presence signal this gate always meant.
+    dir_ok && session_active_per_logind(uid)
 }
 
 /// Third gate for every mutating verb: membership in a system admin
@@ -565,11 +588,9 @@ pub fn exec_command(req: &CtlReq, uid: u32) -> CtlReply {
     // the client's read timeout fires, so "client timed out" can never
     // coincide with a root command still running. Without this bound a
     // hung helper would occupy a slot and a per-command lock forever.
-    let budget = if req.cmd == "gpu" {
-        std::time::Duration::from_secs(400)
-    } else {
-        std::time::Duration::from_secs(140)
-    };
+    // One definition (ctl::verb_budget) asserted by a client-side test:
+    // the ordering cannot drift apart across the two modules unnoticed.
+    let budget = crate::ctl::verb_budget(&req.cmd);
     // single timebase for the run: the drain threads get a deadline a few
     // seconds past the execution budget, so no join() on any path can
     // outlive it, and the client's own timeout (strictly longer than the
@@ -779,6 +800,9 @@ fn read_capped<R: std::io::Read + std::os::unix::io::AsRawFd>(
                 }
             }
             Err(e) if e.kind() == std::io::ErrorKind::WouldBlock => continue,
+            // EINTR from a signal landing mid-read: retry, the shared
+            // deadline bounds the loop
+            Err(e) if e.kind() == std::io::ErrorKind::Interrupted => continue,
             Err(_) => break,
         }
     }
@@ -850,8 +874,16 @@ pub fn prepare_socket() -> std::io::Result<()> {
 
 /// Daemon-side logging: the app log file plus stderr, so journald sees
 /// every line too (the unit runs under the journal; file alone would
-/// hide a crash respawn from anyone reading journalctl).
+/// hide a crash respawn from anyone reading journalctl). Both halves
+/// under one lock: diag::log serialises its own file/rotate pair, but
+/// without this guard the stderr half could interleave between two
+/// threads' file lines, splitting an audit record across the journal.
+static DLOG_LOCK: std::sync::Mutex<()> = std::sync::Mutex::new(());
+
 fn dlog(kind: &str, msg: &str) {
+    // lock order is DLOG_LOCK then diag's internal LOG_LOCK, always;
+    // no path takes them in reverse, so this cannot deadlock
+    let _g = DLOG_LOCK.lock().unwrap_or_else(|p| p.into_inner());
     crate::diag::log(kind, msg);
     eprintln!("t2centerd: {msg}");
 }
@@ -1046,6 +1078,10 @@ pub fn handle_conn(mut stream: UnixStream) {
             }
             Err(e) if e.kind() == std::io::ErrorKind::WouldBlock => continue,
             Err(ref e) if e.raw_os_error() == Some(libc::ETIMEDOUT) => continue,
+            // a signal delivered mid-read (EINTR) must not tear down a
+            // valid request: Rust surfaces it as Interrupted and the
+            // total framing deadline above still bounds the retry loop
+            Err(e) if e.kind() == std::io::ErrorKind::Interrupted => continue,
             Err(_) => break reply_err(4, "read failed"),
         }
     };
@@ -1382,6 +1418,19 @@ mod tests {
         assert!(!args_allowed("lighting", &v(&["set", bad64.as_str()])));
         assert!(args_allowed("touchbar", &v(&["repair"])));
         assert!(!args_allowed("touchbar", &v(&["stop"])));
+        // the name the GUI actually stages must pass the whitelist:
+        // one shared definition (ctl::staged_tmp_name), asserted here
+        // against the real gate so the two ends cannot drift silently
+        let staged = crate::ctl::staged_tmp_name("t2center-backlight", "json");
+        assert!(args_allowed(
+            "lighting",
+            &v(&["set", staged.to_str().unwrap()])
+        ));
+        let staged_t = crate::ctl::staged_tmp_name("t2center-touchbar", "toml");
+        assert!(args_allowed(
+            "touchbar",
+            &v(&["set", staged_t.to_str().unwrap()])
+        ));
     }
 
     #[test]

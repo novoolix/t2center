@@ -280,12 +280,44 @@ pub fn daemon_cmd_for(name: &str) -> Option<&'static str> {
     crate::ctld::cmd_for_helper(name)
 }
 
+/// Daemon-side execution budget per verb. Strictly SHORTER than the
+/// client's (ctl::CLIENT_TIMEOUT*): the daemon always kills and answers
+/// before the client's read timeout fires, so "client timed out" can
+/// never coincide with a root command still running. Without this bound
+/// a hung helper would occupy a slot and a per-command lock forever.
+/// The client asserts the ordering (ctl::tests::client_timeouts_exceed_daemon_budget)
+/// so the contract cannot silently drift apart across the two modules.
+pub fn verb_budget(cmd: &str) -> std::time::Duration {
+    if cmd == "gpu" {
+        std::time::Duration::from_secs(400)
+    } else {
+        std::time::Duration::from_secs(140)
+    }
+}
+
 /// Client-side socket budgets per class of verb. They MUST stay strictly
-/// longer than the daemon's own execution budget (ctld::verb_budget):
+/// longer than the daemon's own execution budget (ctl::verb_budget):
 /// the daemon always answers before its client gives up, so a client
 /// timeout never means "root command may still be running".
 pub const CLIENT_TIMEOUT: Duration = Duration::from_secs(165);
 pub const CLIENT_TIMEOUT_GPU: Duration = Duration::from_secs(435);
+
+/// Staged-payload naming: ONE definition shared by the GUI stagers
+/// (lighting, touchbar) and the daemon's flat_tmp_shape whitelist. The
+/// two ends previously hard-coded the same format string separately —
+/// a silent drift would reject every `set` at the whitelist and fall
+/// back (or fail) with no obvious cause. The daemon-side test pins
+/// names produced HERE through args_allowed.
+pub fn staged_tmp_name(base: &str, ext: &str) -> std::path::PathBuf {
+    // pid + nanos: a local squatter cannot pre-create a name we cannot
+    // reclaim under the sticky bit; nanos changes per retry attempt
+    let nanos = std::time::SystemTime::now()
+        .duration_since(std::time::UNIX_EPOCH)
+        .map(|d| d.as_nanos())
+        .unwrap_or(0);
+    std::path::Path::new("/tmp")
+        .join(format!("{base}-{}-{}.{ext}", std::process::id(), nanos))
+}
 
 /// Ask the daemon to run what the helper would have run.
 /// None = daemon unreachable (dev tree, daemon down) — caller falls back
@@ -356,6 +388,32 @@ pub fn try_daemon(name: &str, args: &[&str]) -> Option<PrivResult> {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn client_timeouts_exceed_daemon_budget() {
+        // the no-double-execution contract lives in one place: the
+        // client must always give up AFTER the daemon killed the run,
+        // or a client timeout could fire while a root helper is still
+        // executing and the pkexec fallback would run it a second time
+        assert!(CLIENT_TIMEOUT > verb_budget("power"));
+        assert!(CLIENT_TIMEOUT > verb_budget("fan"));
+        assert!(CLIENT_TIMEOUT_GPU > verb_budget("gpu"));
+    }
+
+    #[test]
+    fn staged_names_stay_inside_the_whitelist_shape() {
+        // GUI stagers and the daemon whitelist share staged_tmp_name;
+        // if the shape ever drifts, args_allowed must still accept it
+        // (the real whitelist assertion runs in ctld's test)
+        let a = staged_tmp_name("t2center-backlight", "json");
+        let b = staged_tmp_name("t2center-touchbar", "toml");
+        let a = a.to_str().unwrap().to_string();
+        let b = b.to_str().unwrap().to_string();
+        assert!(a.starts_with("/tmp/t2center-backlight-") && a.ends_with(".json"));
+        assert!(b.starts_with("/tmp/t2center-touchbar-") && b.ends_with(".toml"));
+        let tail = a.rsplit('-').next().unwrap();
+        assert!(!tail.is_empty() && tail.len() <= 64);
+    }
 
     #[test]
     fn request_to_missing_socket_fails_fast() {
