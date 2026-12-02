@@ -44,14 +44,14 @@ pub fn log_path() -> PathBuf {
         .join("app.log")
 }
 
+static LOG_LOCK: std::sync::Mutex<()> = std::sync::Mutex::new(());
+
 /// Append one line if the current level allows it. Never panics on I/O error.
 /// Serialised: the daemon reaches this from the accept loop and up to
 /// MAX_CONC worker threads at once, and the rotation below is a
 /// check-then-rename pair — two threads rotating together make the
 /// second rename fail silently and both then append to a fresh file,
 /// which loses exactly the audit records this exists to keep.
-static LOG_LOCK: std::sync::Mutex<()> = std::sync::Mutex::new(());
-
 pub fn log(kind: &str, msg: &str) {
     let level = LEVEL.load(Ordering::Relaxed);
     if level == LEVEL_OFF {

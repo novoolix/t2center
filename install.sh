@@ -73,6 +73,7 @@ fi
 
 install -Dm 755 "$BIN" /usr/local/bin/t2center
 install -d /usr/local/lib/t2center/helpers
+install -m 755 helpers/t2center-apply-lock.sh /usr/local/lib/t2center/helpers/
 install -m 755 helpers/t2center-fan-apply.sh /usr/local/lib/t2center/helpers/
 install -m 755 helpers/t2center-power-apply.sh /usr/local/lib/t2center/helpers/
 install -m 755 helpers/t2center-touchbar-apply.sh /usr/local/lib/t2center/helpers/
@@ -464,8 +465,13 @@ elif [ "$CTL_RUNTIME_MASK" = 1 ]; then
 # type C (not C+): copies only when the target is ABSENT — a later
 # persistent `systemctl mask` leaves a /dev/null symlink at the
 # target that this rule must never replace with the real unit.
+    # mask first, park second: the old order removed the /etc unit and
+    # only then created the /run symlink — a window in which a
+    # concurrent daemon-reload resolved the unit as ABSENT and the
+    # operator's mask was briefly not in effect. With the symlink
+    # already in /run, every reload in between sees the unit masked.
+    ln -sf /dev/null /run/systemd/system/t2centerd.service || true
     if mv -f /etc/systemd/system/t2centerd.service /var/lib/t2center/units/t2centerd.service; then
-      ln -sf /dev/null /run/systemd/system/t2centerd.service || true
       systemctl daemon-reload \
         || echo "warning: daemon-reload after ctl runtime-mask re-arm failed — the mask is on disk but may only take effect at the next daemon-reload/reboot" >&2
       if [ "$(readlink /run/systemd/system/t2centerd.service 2>/dev/null)" = /dev/null ]; then
@@ -554,6 +560,7 @@ else
 # (socket bound, later fault). The proof that matters is one framed
 # ping/pong over the real socket — the exact round trip the GUI will
 # use — so poll THAT, not is-active.
+    echo "note: probing the daemon socket for its first answer..." >&2
     for _probe in 1 2 3 4 5 6 7 8 9 10; do
       # no python3 on the box: the socket probe below cannot run; fall
       # back to the weaker liveness read (the helper verbs need python3
@@ -565,7 +572,7 @@ else
       if python3 -I - <<'PYEOF' >/dev/null 2>&1
 import socket, sys
 s = socket.socket(socket.AF_UNIX, socket.SOCK_STREAM)
-s.settimeout(2)
+s.settimeout(1)
 try:
     s.connect("/run/t2center-ctl/ctl.sock")
     s.sendall(b'{"cmd":"ping","args":[]}\n')

@@ -76,6 +76,12 @@ CONF=/etc/tiny-dfr/config.toml
 # because every O_EXCL/O_NOFOLLOW guard in here assumes the PARENT dir is not
 # writable by unprivileged users (predictable PID temp names). Same invariant
 # same message: root-owned AND not group/world-writable.
+# one shared apply lock for every route (daemon, pkexec, manual root):
+# the daemon's per-command mutex only serialises daemon requests, so a
+# parallel pkexec/manual apply would interleave on the tiny-dfr config
+# and its restart. status reads stay lock-free.
+. "$(dirname "$0")/t2center-apply-lock.sh"
+
 dirs_root_owned() {
   local d u m
 # set/reset write the tiny-dfr lock under
@@ -228,6 +234,7 @@ except OSError as e:
     fi
     ;;
   set)
+    helper_apply_lock touchbar || exit 5
     dirs_root_owned || exit 3
     SRC="${2:?missing src file}"
 # root must not copy arbitrary files — same hardening
@@ -523,6 +530,7 @@ os.replace(tmp,dst)
     echo "APPLIED service=$(systemctl is-active tiny-dfr 2>/dev/null)"
     ;;
   reset)
+    helper_apply_lock touchbar || exit 5
     dirs_root_owned || exit 3
 # Reset = load the FULL T2 Center default layout into /etc copy, never
 # delete). factory/touchbar.toml has the complete set (F1-F12 + Print +
@@ -784,6 +792,10 @@ os.replace(tmp,dst)
 # Emergency restart of the daemon (e.g. bar black/frozen). Config untouched.
 # same class as the backlight helper: a failed systemd
 # job used to exit 0 and the GUI toasted success on a dead tiny-dfr.
+# shared verb lock: systemd serialises the unit's restart job, but this
+# keeps the verb atomic against the daemon route too (a concurrent set
+# writes the config then restarts; the lock orders the whole sequence).
+    helper_apply_lock touchbar || exit 5
     systemctl restart tiny-dfr || { echo "error: tiny-dfr failed to restart (service=$(systemctl is-active tiny-dfr 2>/dev/null))" >&2; exit 7; }
     unit_active tiny-dfr || { echo "error: tiny-dfr not active after restart (service=$(systemctl is-active tiny-dfr 2>/dev/null))" >&2; exit 7; }
     echo "RESTARTED service=$(systemctl is-active tiny-dfr 2>/dev/null)"
@@ -793,6 +805,9 @@ os.replace(tmp,dst)
 # message 110". Restarting tiny-dfr does NOT fix that: the USB
 # function must be re-enumerated (config 0 -> 2, the udev rule's trick)
 # then the backlight is re-enabled and the daemon restarted.
+# shared verb lock (same reasoning as restart): re-enumeration and the
+# restart after it must not interleave with a concurrent set/restart.
+    helper_apply_lock touchbar || exit 5
     DEV=""
     for d in /sys/bus/usb/devices/*/; do
       if [ "$(cat "$d/idVendor" 2>/dev/null)" = "05ac" ] && \

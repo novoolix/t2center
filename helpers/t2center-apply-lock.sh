@@ -1,0 +1,100 @@
+#!/bin/sh
+# Shared per-verb apply lock for every privileged helper.
+# Sourced (never exec'd) by t2center-{gpu,power,fan,backlight,touchbar}-apply.sh.
+#
+# Why this exists as ONE file: the daemon serialises a verb only inside
+# itself (its per-command mutex). The pkexec fallback and manual root
+# runs bypass that mutex entirely — two applies of the SAME verb can
+# then interleave on the very config files they rewrite. The gpu verb
+# had a shell flock covering every route; the four other daemon-routed
+# verbs did not, which left the same documented race open for them.
+# One shared function closes the gap uniformly: whoever holds the flock
+# is the only apply of that verb running, on every route.
+#
+# POSIX sh: sourced by dash helpers (gpu/power/fan) and bash helpers
+# (backlight/touchbar) alike.
+
+helper_apply_lock() {
+# $1 = short verb tag used as the lock file name (gpu, power, fan,
+# lighting, touchbar). Kept per-verb on purpose: unrelated verbs share
+# no files and must not block each other.
+  _bal_verb=$1
+  if [ -L /run/lock/t2center ] || [ ! -d /run/lock/t2center ] || [ "$(stat -c '%u' /run/lock/t2center)" != "0" ]; then
+# /run/lock is 1777: on a fresh box (or after /run/lock was cleared) any
+# local user may pre-seed this path — either as a directory they own or
+# as a plain symlink — and an owner gate alone would then refuse the
+# verb FOREVER. That is a trivial persistent DoS on the whole verb, and
+# it must be reclaimed, not reported: this runs as root.
+# Check-then-act on an attacker-writable parent is its own race, so the
+# reclaim never rm's the checked path: rename it away first. rename(2)
+# never FOLLOWS the final component, so a planted symlink is moved as a
+# link with nothing inside it touched, and a root-owned live dir can
+# never land here because the sticky bit bars a user from renaming it.
+# mktemp -d (O_EXCL): the quarantine name is unguessable AND its
+# creation fails if anything is already there — an attacker can never
+# pre-plant a symlink at the destination. mv then moves the foreign
+# tree (or link) INTO the fresh private dir, and the whole dir goes
+# away below the live path, out of every later check.
+    if [ "$(id -u)" = 0 ]; then
+      _bal_qd=$(mktemp -d /run/lock/.t2c-quar.XXXXXXXX 2>/dev/null) || _bal_qd=""
+      [ -n "$_bal_qd" ] && { mv -f /run/lock/t2center "$_bal_qd/t2center" 2>/dev/null || true; rm -rf "$_bal_qd"; }
+    fi
+  fi
+  mkdir -m 700 /run/lock/t2center 2>/dev/null || true
+  if [ -L /run/lock/t2center ] || [ ! -d /run/lock/t2center ] || [ "$(stat -c '%u' /run/lock/t2center)" != "0" ]; then
+# reclaim above failed (not root, or /run unwritable): refuse rather
+# than run under a path someone else can steer.
+    echo "reject: /run/lock/t2center missing, not root-owned, or a symlink — refusing to change anything" >&2
+    return 1
+  fi
+# the whole anti-plant defence rests on this dir being 0700, but
+# mkdir -m only applies at creation: a dir left behind 0755/0777 by an
+# older version would reopen the plant-symlink window. Normalise the
+# mode instead of assuming it, and refuse if normalisation failed.
+# octal 700 alone is not the whole story: a POSIX ACL can grant write
+# to others while %a still reads 700. Strip any ACL first (a no-op
+# when none exists) so the mode check means what it says.
+  setfacl -b /run/lock/t2center 2>/dev/null || true
+  if [ "$(stat -c '%a' /run/lock/t2center)" != "700" ]; then
+    chmod 700 /run/lock/t2center 2>/dev/null || true
+    if [ "$(stat -c '%a' /run/lock/t2center)" != "700" ]; then
+      echo "reject: /run/lock/t2center is not mode 700 — refusing to change anything" >&2
+      return 1
+    fi
+  fi
+  _bal_lock=/run/lock/t2center/$_bal_verb.apply.lock
+  if [ -L "$_bal_lock" ]; then
+    echo "reject: $_bal_lock is a symlink — refusing to change anything" >&2
+    return 1
+  fi
+# dash exits the script on a failed exec redirection, so verify the
+# open in a subshell first — the reject then comes out as a message.
+# 9<> (O_RDWR, NO truncation), not 9> (O_TRUNC): the flock lives on the
+# INODE so either open serialises fine, but the holder stamp below is
+# informational content INSIDE the file — a truncating open by a busy
+# second caller would erase the very name the refusal wants to print.
+  if ! ( exec 9<>"$_bal_lock" ) 2>/dev/null; then
+    echo "reject: cannot open the apply lock — refusing to change anything" >&2
+    return 1
+  fi
+  exec 9<>"$_bal_lock"
+# the lock FD is inherited by every child (update-grub, mkinitramfs,
+# service restarts), so a straggler grandchild keeps it held until IT
+# exits. That errs conservative: a later apply is refused instead of
+# two racing. To keep the conservative case ACTIONABLE rather than
+# mystifying, the holder records itself in the lock file right after
+# acquisition (content is informational only — the lock lives on the
+# inode), and a busy refusal names the recorded holder so the operator
+# can find and deal with a stuck root process instead of guessing.
+  if ! flock -n 9; then
+    _bal_owner=$(sed -n '1s/[[:space:]]*$//p' "$_bal_lock" 2>/dev/null)
+    if [ -n "$_bal_owner" ]; then
+      echo "reject: another $_bal_verb apply run is active ($_bal_owner) — refusing to change anything" >&2
+    else
+      echo "reject: another $_bal_verb apply run is active — refusing to change anything" >&2
+    fi
+    return 1
+  fi
+  printf '%s pid %s\n' "$_bal_verb" "$$" >&9 2>/dev/null || true
+  return 0
+}
