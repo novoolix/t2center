@@ -125,6 +125,27 @@ grub_cfg_sane() {
 # initrd is required for that command alone.
   [ -s "$1" ] && awk '
     /^[[:space:]]*(menuentry|submenu)[[:space:]]/ {
+      # a stanza that opens AND closes on one line (legal grub syntax)
+      # would otherwise open a depth that no standalone } line ever
+      # closes: the whole config reads as tail-cut damage and a good
+      # live file gets rolled back to a stale snapshot. Judge such a
+      # stanza inline instead: it counts as complete when it carries a
+      # kernel command and its initramfs (initrd= argument, .efi image
+      # or multiboot payload) on that same line.
+      if ($0 ~ /\{/ && $0 ~ /\}/) {
+        kpos = 0; kpath = ""; has_init = 0; mb = 0
+        for (fi = 1; fi <= NF; fi++) {
+          t = $fi
+          if (t == "linux" || t == "linux16" || t == "linuxefi") { kpos = fi; kpath = $(fi + 1) }
+          else if (t == "multiboot") { kpos = fi; kpath = $(fi + 1); mb = 1 }
+          else if (t ~ /^initrd=/ || t == "initrd") has_init = 1
+        }
+        # same completion rule as the multi-line walk: a kernel command
+        # plus its initramfs — separate initrd command, initrd= kernel
+        # argument, .efi-image suffix (UKI) or multiboot payload
+        if (kpos && (mb || has_init || kpath ~ /\.efi$/)) found = 1
+        next
+      }
       depth++
       kind[depth] = ($1 == "submenu") ? "s" : "m"
       kern[depth] = 0; needs_init[depth] = 0; initrd[depth] = 0
