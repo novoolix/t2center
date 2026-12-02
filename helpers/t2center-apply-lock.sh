@@ -213,8 +213,19 @@ helper_apply_lock() {
 # inode), and a busy refusal names the recorded holder so the operator
 # can find and deal with a stuck root process instead of guessing.
   if ! flock -n 9; then
+    # the stamp names the LAST acquirer — if it exited but left an
+    # inherited fd 9 in a live grandchild (update-grub stragglers),
+    # the named PID is dead and the operator can act on nothing.
+    # Name the CURRENT holders instead: any live process with this
+    # lock path open on any fd is one. One /proc glob on the refusal
+    # path only; a missing or stale hit falls back to the stamp.
+    _bal_holders=$(ls -l /proc/[0-9]*/fd/* 2>/dev/null | grep -F " $_bal_lock" | awk -F/ '{print $3}' | sort -u | tr '\n' ' ')
     _bal_owner=$(sed -n '1s/[[:space:]]*$//p' "$_bal_lock" 2>/dev/null)
-    if [ -n "$_bal_owner" ]; then
+    if [ -n "$_bal_holders" ]; then
+      # live holder PIDs beat the stamp: the stamp may name a process
+      # that exited while an inherited fd 9 stayed alive downstream
+      echo "reject: another $_bal_verb apply run is active (fd held by pid(s): ${_bal_holders% }) — refusing to change anything" >&2
+    elif [ -n "$_bal_owner" ]; then
       echo "reject: another $_bal_verb apply run is active ($_bal_owner) — refusing to change anything" >&2
     else
       echo "reject: another $_bal_verb apply run is active — refusing to change anything" >&2
