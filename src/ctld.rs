@@ -700,13 +700,28 @@ pub fn exec_command(req: &CtlReq, uid: u32, peer_pid: u32) -> CtlReply {
     // One definition (ctl::verb_budget) asserted by a client-side test:
     // the ordering cannot drift apart across the two modules unnoticed.
 
-    let drain_deadline = std::sync::Arc::new(AtomicU64::new(
-        budget.as_millis() as u64 + 5_000,
-    ));
+    // the budget clock runs from request entry (see above), so the
+    // gates above are INSIDE the budget. If they consumed all but a
+    // minimum run window, spawning is pointless: the very first
+    // try_wait would SIGKILL a just-started healthy helper and report
+    // a timeout the helper never caused. Refuse honestly BEFORE any
+    // root execution instead — nothing ran, the client shows the
+    // rejection, no fallback re-run.
+    if budget <= start.elapsed() + crate::ctl::MIN_RUN_WINDOW {
+        dlog("error", &format!(
+            "gates consumed the {} run window ({}s spent) — refusing before spawn",
+            req.cmd,
+            start.elapsed().as_secs()
+        ));
+        return reject("reject[13]: system gates took too long — refused before any root command ran; retry shortly");
+    }
     let mut child = match c.spawn() {
         Ok(c) => c,
         Err(e) => return reject(&format!("helper spawn failed: {e}")),
     };
+    let drain_deadline = std::sync::Arc::new(AtomicU64::new(
+        budget.as_millis() as u64 + 5_000,
+    ));
     // both pipes drained on their own threads: a chatty helper must never
     // block on a full pipe while we poll the child. Builder::spawn with
     // explicit failure handling: the plain spawn PANICS when the OS

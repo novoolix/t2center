@@ -354,6 +354,15 @@ pub const CLIENT_TIMEOUT_GPU: Duration = Duration::from_secs(435);
 /// path is bounded by budget + DRAIN_GRACE. Anything less than the sum
 /// would let a client timeout fire while root work continues.
 pub const FRAMING_WINDOW: Duration = Duration::from_secs(10);
+
+/// the minimum helper runtime the daemon will accept when starting a
+/// run: if the pre-spawn gates (admin/NSS lookups, staging, trust
+/// checks — all INSIDE the budget clock) left less than this, the
+/// daemon refuses before spawning rather than killing a healthy
+/// helper on its first poll. Must stay far below the client margin
+/// (CLIENT_TIMEOUT - budget - FRAMING - DRAIN) so the refusal itself
+/// is answered in time.
+pub const MIN_RUN_WINDOW: Duration = Duration::from_secs(10);
 pub const DRAIN_GRACE: Duration = Duration::from_secs(5);
 
 /// Staged-payload naming: ONE definition shared by the GUI stagers
