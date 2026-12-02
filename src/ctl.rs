@@ -315,14 +315,25 @@ pub const CLIENT_TIMEOUT_GPU: Duration = Duration::from_secs(435);
 /// back (or fail) with no obvious cause. The daemon-side test pins
 /// names produced HERE through args_allowed.
 pub fn staged_tmp_name(base: &str, ext: &str) -> std::path::PathBuf {
-    // pid + nanos: a local squatter cannot pre-create a name we cannot
-    // reclaim under the sticky bit; nanos changes per retry attempt
+    // pid + nanos + a monotonic counter: a local squatter cannot
+    // pre-create a name we cannot reclaim under the sticky bit. The
+    // counter is what makes the RETRY guarantee real: on a coarse clock
+    // two SystemTime::now() calls can return byte-identical nanos, and
+    // all three stub-retry attempts would then draw the same name an
+    // EEXIST squatter already planted. The counter never repeats in
+    // this process, so every attempt is a fresh candidate.
+    static SEQ: std::sync::atomic::AtomicU64 = std::sync::atomic::AtomicU64::new(1);
     let nanos = std::time::SystemTime::now()
         .duration_since(std::time::UNIX_EPOCH)
         .map(|d| d.as_nanos())
         .unwrap_or(0);
-    std::path::Path::new("/tmp")
-        .join(format!("{base}-{}-{}.{ext}", std::process::id(), nanos))
+    let seq = SEQ.fetch_add(1, std::sync::atomic::Ordering::Relaxed);
+    std::path::Path::new("/tmp").join(format!(
+        "{base}-{}-{}-{}.{ext}",
+        std::process::id(),
+        nanos,
+        seq
+    ))
 }
 
 /// Ask the daemon to run what the helper would have run.

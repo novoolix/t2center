@@ -1184,12 +1184,28 @@ fn answer(stream: &mut UnixStream, reply: &CtlReply) {
 /// that never reads must not be able to hold the accept loop for a
 /// full second per connection.
 fn write_reject(stream: &mut UnixStream, msg: &str) {
+    // NON-BLOCKING on purpose: rejections are written on the accept
+    // thread (the slot caps run before any worker exists), and a
+    // flooding peer that never reads would otherwise stall every
+    // legitimate status click behind a 250 ms serial write each. A
+    // well-behaved peer's first write into an empty buffer never
+    // blocks; if this one would, the peer is adversarial and dropping
+    // the message is the right answer — a closed connection is already
+    // a transport error the client falls back on.
     let r = CtlReply {
         ok: false,
         stdout: String::new(),
         stderr: msg.to_string(),
     };
-    let _ = write_reply_timeout(stream, &r, std::time::Duration::from_millis(250));
+    let mut reply = r;
+    fit_wire(&mut reply);
+    if let Ok(mut line) = serde_json::to_string(&reply) {
+        use std::io::Write;
+        line.push('\n');
+        let _ = stream.set_nonblocking(true);
+        let _ = stream.write_all(line.as_bytes());
+        let _ = stream.flush();
+    }
 }
 
 fn write_reply(stream: &mut UnixStream, reply: &CtlReply) -> std::io::Result<()> {
