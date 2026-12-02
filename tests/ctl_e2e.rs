@@ -60,6 +60,17 @@ fn daemon_roundtrip_through_the_whole_chain() {
     .unwrap();
     assert!(!rej.ok && rej.stderr.contains("whitelist"));
 
+    // the rollout marker is a SERVER gate, not client routing trivia:
+    // a direct wire client naming a verb this daemon is not allowed to
+    // execute (fan is not in the rollout file) must be refused even
+    // though its arguments would pass the whitelist
+    let not_routed = t2center::ctl::request(
+        &t2center::ctl::CtlReq { cmd: "fan".into(), args: vec!["status".into()] },
+        std::time::Duration::from_secs(5),
+    )
+    .unwrap();
+    assert!(!not_routed.ok && not_routed.stderr.contains("rollout"), "reply: {not_routed:?}");
+
     let ping = t2center::ctl::request(
         &t2center::ctl::CtlReq { cmd: "ping".into(), args: vec![] },
         std::time::Duration::from_secs(5),
