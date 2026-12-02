@@ -246,7 +246,16 @@ mod tests {
 
     #[test]
     fn request_to_missing_socket_fails_fast() {
-        // dev trees have no installed daemon: transport error, no hang
+        // dev trees have no installed daemon: transport error, no hang.
+        // Pin the socket path to a guaranteed-absent file: on a box where
+        // t2centerd IS installed and running (the default after install.sh)
+        // the real socket would answer ping and the is_err assertion would
+        // fail for reasons that have nothing to do with what this pins.
+        let sock = std::path::Path::new(env!("CARGO_MANIFEST_DIR"))
+            .join(format!("target/missing-socket-{}.sock", std::process::id()));
+        let _ = std::fs::remove_file(&sock);
+        std::env::set_var("T2CENTER_QA_ENABLE", "1");
+        std::env::set_var("T2CENTER_TEST_SOCKET", &sock);
         let r = request(
             &CtlReq {
                 cmd: "ping".into(),
