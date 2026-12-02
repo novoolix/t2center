@@ -579,6 +579,18 @@ pub fn exec_command(req: &CtlReq, uid: u32, peer_pid: u32) -> CtlReply {
     if !verb_is_read(&req.cmd, &req.args) && !peer_is_admin(uid) {
         return reject("peer uid is not in a system admin group; mutating verbs need an admin");
     }
+    // the live-session gate is not only a connection-time question: a
+    // user who logs out (or whose session is torn down) while the
+    // request waited in the queue must not reach a root helper either.
+    // The admin-group gate above is already re-evaluated at this
+    // instant, so the liveness gate moves to the same point — both
+    // halves of the documented boundary are enforced where root
+    // execution actually begins, inside the same budget clock.
+    // (uid 0 has no login session to hold it to: session_live exempts
+    // root by design, that is the CLI path.)
+    if !session_live(uid) {
+        return reject("reject[14]: login session ended before the command ran — nothing was executed");
+    }
     // same trust chain the pkexec route enforced: the installed helper
     // must be root-owned, not group/world-writable, not a link, a real
     // file, with a clean parent chain — dev builds resolve repo helpers.

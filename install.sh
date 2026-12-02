@@ -840,7 +840,13 @@ CTL_SPLIT_EOF
             CTL_STATE=up
             break
           fi
-          # respawned inside the window: demand a fresh quiet interval
+          # respawned inside the window: demand a fresh quiet
+          # interval AND move the NRestarts baseline to what was just
+          # observed — a stale CTL_N0 makes the equality test above
+          # unmatchable for the rest of the install, so a daemon that
+          # crashed once and then stayed healthy would still end up
+          # UNROUTED.
+          CTL_N0="$CTL_N1"
           CTL_FIRST_PONG_T=""
         fi
       else
@@ -937,7 +943,10 @@ gtk-update-icon-cache -q /usr/share/icons/hicolor 2>/dev/null || true
 # the counter used to lie; count what is actually on disk instead.
 # find, not ls-with-glob: with nullglob an unmatched glob leaves ls
 # with NO arguments and it lists the CWD instead of reporting 0.
-INSTALLED_HELPERS=$(find /usr/local/lib/t2center/helpers -maxdepth 1 -name '*.sh' 2>/dev/null | wc -l)
+# only the executable VERB helpers count: t2center-apply-lock.sh is a
+# sourced library with no verb of its own, and counting it as a helper
+# inflated the number the operator compares against the six verbs.
+INSTALLED_HELPERS=$(find /usr/local/lib/t2center/helpers -maxdepth 1 -name '*-apply.sh' 2>/dev/null | wc -l)
 # services counted from disk like helpers: the hardcoded 2 went stale
 # the day a unit failed to install, and the line promised what was not
 # there. A masked unit still EXISTS on disk (/dev/null symlink) — the
