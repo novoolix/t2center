@@ -87,3 +87,35 @@ fn live_daemon_answers_power_status() {
     .expect("power status transport failed");
     assert!(st.ok && st.stdout.contains("no_turbo="), "stderr: {}", st.stderr);
 }
+
+/// Invariant: the daemon's staged-payload pre-check is only a filter — the
+/// real trust boundary is each staged-file helper opening the payload ONCE
+/// through a fd and re-checking owner/regular/size ON that fd (O_NOFOLLOW +
+/// fstat + size cap). If a helper ever regresses to path-based reading, a
+/// swap between the daemon's lstat and the helper's open would feed root a
+/// file nobody vetted. This test pins the gates in the helper sources so
+/// such a regression fails here instead of shipping.
+#[test]
+fn staged_file_helpers_gate_the_opened_fd() {
+    for helper in [
+        "helpers/t2center-backlight-apply.sh",
+        "helpers/t2center-touchbar-apply.sh",
+    ] {
+        let src = std::fs::read_to_string(
+            std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join(helper),
+        )
+        .expect("helper source must be readable");
+        assert!(
+            src.contains("os.O_NOFOLLOW"),
+            "{helper}: staged payload must never be opened without O_NOFOLLOW"
+        );
+        assert!(
+            src.contains("os.fstat(fd)"),
+            "{helper}: payload checks must run on the opened fd, not the path"
+        );
+        assert!(
+            src.contains("262144"),
+            "{helper}: payload size must be capped on the read side too"
+        );
+    }
+}

@@ -7,11 +7,14 @@ StartLimitIntervalSec=300
 StartLimitBurst=10
 
 [Service]
-# hardened along the same lines as the proven backlightd unit; the
-# deliberate difference is a full capability set: the routed helpers run
-# systemctl/update-initramfs/update-grub/modprobe as root, and bounding
-# caps away would only break those verbs, not shrink a real attack
-# surface (the daemon never execs anything but the fixed helper chain).
+# same hardened posture as the proven backlightd unit, with one
+# deliberate difference: a full capability set. The routed helpers run
+# systemctl/update-initramfs/update-grub as root, and bounding caps away
+# would only break those verbs, not shrink a real attack surface (the
+# daemon never execs anything but the fixed helper chain). Kernel-module
+# syscalls stay denied (ProtectKernelModules): no routed helper loads a
+# module — the gpu verb only edits /etc/modprobe.d and regenerates the
+# initrd and grub config, which needs no module access.
 NoNewPrivileges=true
 # NO PrivateTmp here on purpose: the GUI stages its 0600 config payloads
 # in the real /tmp and the helper set verbs read them from there. A
