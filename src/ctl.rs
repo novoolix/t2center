@@ -406,6 +406,18 @@ pub fn try_daemon(name: &str, args: &[&str]) -> Option<PrivResult> {
         args: args.iter().map(|s| s.to_string()).collect(),
     };
     match request(&req, timeout) {
+        // the daemon answered "this verb is not daemon-routed": it
+        // EXECUTED NOTHING (the rollout gate sits before any spawn), so
+        // the pkexec route is fully safe — only a marker/version skew
+        // between installed daemon and this binary, or a direct wire
+        // caller, can land here past the client-side pre-check. Treat
+        // it like "daemon not available" instead of a hard failure.
+        Ok(r) if !r.ok && r.stderr.contains("not daemon-routed (rollout marker)") => {
+            crate::diag::log_error(&format!(
+                "daemon refuses {cmd} (rollout marker skew) — falling back to direct helper spawn"
+            ));
+            None
+        }
         Ok(r) => Some(PrivResult {
             ok: r.ok,
             stdout: r.stdout,
