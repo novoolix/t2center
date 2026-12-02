@@ -87,6 +87,19 @@ lock_gpu() {
     mkdir -m 700 -p /run/lock/t2center 2>/dev/null || true
   fi
   if [ ! -d /run/lock/t2center ] || [ "$(stat -c '%u' /run/lock/t2center)" != "0" ]; then
+# /run/lock is 1777: on a fresh box (or after /run/lock was cleared) any
+# local user may pre-seed this directory and the owner gate would then
+# refuse gpu FOREVER — a trivial persistent DoS on the whole verb. This
+# script runs as root: reclaim the path instead of reporting defeat.
+# Only reached when it is NOT a symlink and NOT root-owned, so rm -rf
+# cannot follow an attacker link, and root is exempt from the sticky
+# bit. Then create it properly.
+    if [ "$(id -u)" = 0 ] && [ ! -L /run/lock/t2center ]; then
+      rm -rf /run/lock/t2center 2>/dev/null || true
+      mkdir -m 700 /run/lock/t2center 2>/dev/null || true
+    fi
+  fi
+  if [ ! -d /run/lock/t2center ] || [ "$(stat -c '%u' /run/lock/t2center)" != "0" ]; then
     echo "reject: /run/lock/t2center missing or not root-owned — refusing to change anything" >&2
     return 1
   fi
