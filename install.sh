@@ -670,6 +670,24 @@ else
     # respawn rebinds the socket), so the pairing rule is: answer across
     # a full RestartSec span AND show zero automatic restarts meanwhile.
     CTL_N0=$(systemctl show -p NRestarts --value t2centerd 2>/dev/null || echo 0)
+# the rest-proof windows below are 4 s: they only separate a healthy
+# daemon from a crash-loop while RestartSec stays below them, because
+# one respawn lands after RestartSec. Read it from the unit instead of
+# trusting the margin. NOT a hard abort: binaries, units and helpers
+# are already installed at this point — aborting would leave a
+# half-installed system. Degrade instead: mark the health verdict
+# untrustworthy so every proof path (socket probe, no-python3
+# fallback, patient round) leaves the marker withdrawn and all verbs
+# on the proven polkit route until the probe windows are raised
+# (search 'rest-proof windows').
+    CTL_RESTART_SEC=$(systemctl show -p RestartSec --value t2centerd 2>/dev/null || true)
+    case "$CTL_RESTART_SEC" in
+      ''|*[!0-9]*) ;; # unknown: keep the windows, stay with the old behaviour
+      *) if [ "$CTL_RESTART_SEC" -ge 4 ]; then
+           echo "warning: t2centerd RestartSec=${CTL_RESTART_SEC}s is >= the 4s rest-proof window — the health probe cannot tell a crash-loop from a healthy daemon; the daemon stays UNROUTED until the probe windows are raised" >&2
+           CTL_RESTART_SEC_BAD=1
+         fi;;
+    esac
 # set -u: the pong branch reads this on its FIRST hit, before any
 # assignment below can have run — unset meant "unbound variable" and
 # killed the install exactly when the daemon answered healthily.
@@ -731,29 +749,6 @@ PYEOF
           # and auto-respawn cannot slip between two separate probes
           # (read NRestarts, then is-active lands in the respawn's
           # brief active window and the pair falsely proves calm).
-          # the rest-proof windows below are 4 s (the NRestarts
-          # quiet span and the no-python3 sleep): they only separate
-          # a healthy daemon from a crash-loop while RestartSec stays
-          # below them, because one respawn lands after RestartSec.
-          # Read it from the unit instead of trusting the margin:
-          # drift now FAILS LOUD at install instead of silently
-          # accepting a crash-looping daemon as healthy.
-          CTL_RESTART_SEC=$(systemctl show -p RestartSec --value t2centerd 2>/dev/null || true)
-          case "$CTL_RESTART_SEC" in
-            ''|*[!0-9]*) ;; # unknown: keep the windows, stay with the old behaviour
-            *) if [ "$CTL_RESTART_SEC" -ge 4 ]; then
-                 # NOT a hard abort: by the time this probe runs the
-                 # binaries, units and helpers are already installed —
-                 # aborting here would leave a half-installed system
-                 # with no summary and the daemon already running.
-                 # Degrade instead: the verdict from this probe cannot
-                 # be trusted, so treat the daemon as NOT proven and
-                 # keep every verb on the polkit route until the probe
-                 # windows are raised (search 'rest-proof windows').
-                 echo "warning: t2centerd RestartSec=${CTL_RESTART_SEC}s is >= the 4s rest-proof window — the health probe cannot tell a crash-loop from a healthy daemon; the daemon stays UNROUTED until the probe windows are raised" >&2
-                 CTL_RESTART_SEC_BAD=1
-               fi;;
-          esac
           CTL_STATE_LINE=$(systemctl show -p NRestarts -p ActiveState --value t2centerd 2>/dev/null || true)
           # ONE systemctl read for both facts (a crash+respawn cannot
           # slip between two probes). --value prints one line per

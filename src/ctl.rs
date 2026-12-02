@@ -475,7 +475,10 @@ mod tests {
         // the bound a client must beat is not the bare budget: framing
         // window + budget + drain grace is the daemon's real worst case,
         // and pinning the SUM stops a future restructure from quietly
-        // eating the margin.
+        // eating the margin. The daemon's clock starts at REQUEST ENTRY
+        // (before the admin/NSS/staging gates), so the budget already
+        // covers every pre-spawn step: no gate time hides outside the
+        // sum this test pins.
         assert!(CLIENT_TIMEOUT > verb_budget("power") + FRAMING_WINDOW + DRAIN_GRACE);
         assert!(CLIENT_TIMEOUT > verb_budget("fan") + FRAMING_WINDOW + DRAIN_GRACE);
         assert!(CLIENT_TIMEOUT_GPU > verb_budget("gpu") + FRAMING_WINDOW + DRAIN_GRACE);
