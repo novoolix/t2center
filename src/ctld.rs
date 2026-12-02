@@ -266,13 +266,14 @@ pub fn peer_is_admin(uid: u32) -> bool {
                     &mut outgr,
                 )
             });
-            match gbuf {
-                None => continue, // unreadable group entry: treat as absent
-                Some(_b) => {
-                    if outgr.is_null() {
-                        continue; // group absent on this system
-                    }
-                }
+            // grst's string fields point INTO this buffer: keep it alive
+            // until grst is consumed (same discipline as the passwd path
+            // above). Dropping it at the end of a match arm while grst
+            // outlives that arm is a use-after-free waiting for the next
+            // field read.
+            let Some(_gbuf) = gbuf else { continue }; // unreadable entry: absent
+            if outgr.is_null() {
+                continue; // group absent on this system
             }
             found_any = true;
             if gids.contains(&grst.gr_gid) {
@@ -686,13 +687,26 @@ pub fn exec_command(req: &CtlReq, uid: u32) -> CtlReply {
     let stdout = out_h.join().unwrap_or_default();
     let stderr = err_h.join().unwrap_or_default();
     let ok = status.success();
-    if !ok {
-        dlog("error", &format!(
-            "daemon: {} {} failed (exit {:?})",
-            req.cmd,
-            req.args.first().cloned().unwrap_or_default(),
-            status.code()
-        ));
+    // Attribution for every state change: the interactive route used to
+    // leave a polkit record per action, and dropping the prompt dropped
+    // that record too. One line per mutating run (success AND failure),
+    // naming the uid that asked, so a hardware change can be traced back
+    // after the fact without reintroducing the per-click confirmation.
+    // Read verbs stay silent — they would flood the journal on status
+    // polling.
+    if !verb_is_read(&req.cmd, &req.args) {
+        let arg0 = req.args.first().cloned().unwrap_or_default();
+        let arg0: String = arg0.chars().take(64).collect();
+        dlog(
+            if ok { "audit" } else { "error" },
+            &format!(
+                "daemon: uid {uid} ran {} {} — exit {:?} after {}s",
+                req.cmd,
+                arg0,
+                status.code(),
+                start.elapsed().as_secs()
+            ),
+        );
     }
     CtlReply {
         ok,
@@ -852,7 +866,7 @@ pub fn run() -> std::io::Result<()> {
                 // kernel-stamped peer uid BEFORE any thread exists (a
                 // getsockopt on the accept-side stream; handle_conn reads
                 // it again on its own clone). A uid over its share gets an
-                // instant refusal instead of parking on the global pool.
+                // instant refusal instead of parking on the global slot limit.
                 let peer_uid = peer_cred(&stream).map(|c| c.0);
                 if peer_uid.is_some_and(|u| !claim_uid_slot(u)) {
                     ACTIVE.fetch_sub(1, Ordering::SeqCst);
@@ -1240,7 +1254,7 @@ mod tests {
         assert!(claim_uid_slot(uid));
         assert!(claim_uid_slot(uid));
         assert!(claim_uid_slot(uid));
-        assert!(!claim_uid_slot(uid)); // share exhausted, global pool free
+        assert!(!claim_uid_slot(uid)); // share exhausted, global slots free
         drop(UidGuard(uid));
         assert!(claim_uid_slot(uid));
         drop(UidGuard(uid));

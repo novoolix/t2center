@@ -18,7 +18,7 @@ dirs_root_owned() {
 # etc itself joined the list — both conf writes go
 # through it and fan/backlight/touchbar already guard it; a symlinked /etc
 # made the two dirs' root-ownership check meaningless.
-  for d in /etc /etc/modprobe.d /etc/default; do
+  for d in /etc /etc/modprobe.d /etc/default /boot /boot/grub; do
 # a DEAD symlink fails -e (it follows) so the -L gate
 # below never saw it — the dir slipped through the invariant. Catch
 # every symlink BEFORE the existence skip.
@@ -164,6 +164,13 @@ case "$ACT" in
     [ -d /sys/module/amdgpu ] && echo "loaded=1" || echo "loaded=0"
     echo "panel=$(panel_drv)"
     mux_intel && echo "mux=intel" || echo "mux=other"
+# A surviving pre-run snapshot means an earlier apply died mid-write: the
+# boot config may be half-written until the next on/off run recovers it,
+# and a reboot before that boots the damaged cfg. Surface the pending
+# state on the read path so it is visible without running a verb.
+# -f only needs the directory's x bit, so this stays readable for any
+# user even though the snapshot itself is mode 600.
+    if [ -e "$GRUBCFG.t2center-bak" ]; then echo "grub_recovery_pending=1"; else echo "grub_recovery_pending=0"; fi
     exit 0
     ;;
   off)
