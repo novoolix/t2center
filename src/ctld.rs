@@ -599,6 +599,14 @@ pub fn exec_command(req: &CtlReq, uid: u32) -> CtlReply {
         Err(_) => {
             let _ = unsafe { libc::kill(-(child.id() as i32), libc::SIGKILL) };
             let _ = child.wait();
+            // same quiesce discipline as the timeout and wait-error arms:
+            // an escaped grandchild holding the stdout pipe would else
+            // pin this worker (slot + per-command lock) until the
+            // original budget deadline
+            drain_deadline.store(
+                start.elapsed().as_millis() as u64 + 2_000,
+                Ordering::Relaxed,
+            );
             let _ = out_h.join();
             return reject("cannot start error drain");
         }
@@ -972,7 +980,14 @@ pub fn handle_conn(mut stream: UnixStream) {
             }
             Ok(n) => {
                 raw.extend_from_slice(&buf[..n]);
-                if raw.contains(&b'\n') {
+                if let Some(pos) = raw.iter().position(|b| *b == b'\n') {
+                    // the cap is a contract on the COMPLETE line, newline
+                    // included: an over-cap line that arrives inside one
+                    // chunk must reject here, not reach the executor —
+                    // the top-of-loop guard only bounds between reads
+                    if pos + 1 > LINE_CAP as usize {
+                        break reply_err(6, "request line too long");
+                    }
                     break exec_or_malformed(&raw, cred.0, &reply_err);
                 }
             }
@@ -1057,14 +1072,16 @@ fn answer(stream: &mut UnixStream, reply: &CtlReply) {
 /// reply is a few dozen bytes, but a peer that set a tiny receive buffer
 /// and never reads could still stall the single accept thread until the
 /// normal 10 s SNDTIMEO fires — during which every other user waits.
-/// A refusal is disposable: 1 s and it is gone.
+/// A refusal is disposable: 250 ms and it is gone — one hostile peer
+/// that never reads must not be able to hold the accept loop for a
+/// full second per connection.
 fn write_reject(stream: &mut UnixStream, msg: &str) {
     let r = CtlReply {
         ok: false,
         stdout: String::new(),
         stderr: msg.to_string(),
     };
-    let _ = write_reply_timeout(stream, &r, std::time::Duration::from_millis(1000));
+    let _ = write_reply_timeout(stream, &r, std::time::Duration::from_millis(250));
 }
 
 fn write_reply(stream: &mut UnixStream, reply: &CtlReply) -> std::io::Result<()> {

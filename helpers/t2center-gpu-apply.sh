@@ -180,12 +180,21 @@ EOF
 # Same backup-symlink discipline as $BL.t2center-bak and the grub
 # default: cp follows a planted symlink at the DESTINATION and writes
 # through it as root, so the link must be refused before the snapshot.
-# The snapshot only has to survive the regeneration: once update-grub
-# succeeded it is stale weight in /boot and gets removed.
-      if [ -f "$GRUBCFG" ]; then
+# FIRST-TOUCH, not overwrite: after a budget kill the half-written
+# grub.cfg and the intact snapshot coexist, and the snapshot is then
+# the only bootable copy left. Blindly cp-overwriting it on the next
+# run would replace the last good config with the damaged one and
+# restore THAT on the next failure. A surviving backup therefore stays
+# untouched; only a successful regeneration retires it. The snapshot
+# itself lands via temp+rename: a kill inside a direct cp would leave a
+# half-written snapshot standing in for the good config.
+      if [ -f "$GRUBCFG" ] && [ ! -f "$GRUBCFG.t2center-bak" ]; then
         [ ! -L "$GRUBCFG" ] || { echo "REFUSED: $GRUBCFG is a symlink" >&2; exit 4; }
         [ ! -L "$GRUBCFG.t2center-bak" ] || { echo "REFUSED: $GRUBCFG.t2center-bak is a symlink" >&2; exit 4; }
-        cp -p "$GRUBCFG" "$GRUBCFG.t2center-bak" || { echo "error: cannot snapshot grub.cfg before regenerating it" >&2; exit 4; }
+        [ ! -L "$GRUBCFG.t2center-bak.new" ] || { echo "REFUSED: $GRUBCFG.t2center-bak.new is a symlink" >&2; exit 4; }
+        cp -p "$GRUBCFG" "$GRUBCFG.t2center-bak.new" \
+          && mv -f "$GRUBCFG.t2center-bak.new" "$GRUBCFG.t2center-bak" \
+          || { rm -f "$GRUBCFG.t2center-bak.new"; echo "error: cannot snapshot grub.cfg before regenerating it" >&2; exit 4; }
       fi
       update-grub || {
 # the restore must not repeat the very pattern this snapshot exists
@@ -195,10 +204,15 @@ EOF
 # destination symlink — it replaces the link itself. Report honestly:
 # distinguish the three outcomes, and never point at a backup that was
 # never taken (no grub.cfg before this run = no snapshot existed).
+# And never send the operator down a path that cannot work: the grub
+# defaults file already carries the video= mitigation at this point, so a plain
+# re-run of the verb skips the grub block (its guard sees the mitigation
+# present) and grub.cfg is NEVER regenerated — the exact
+# phantom-connector state the verb exists to prevent. Say what to do.
         if [ ! -f "$GRUBCFG.t2center-bak" ]; then
           echo "error: update-grub failed — no pre-run snapshot of grub.cfg existed to restore; regenerate with update-grub once the cause is fixed" >&2
         elif mv -f "$GRUBCFG.t2center-bak" "$GRUBCFG"; then
-          echo "error: update-grub failed — grub.cfg restored from the pre-run snapshot; /etc/default/grub keeps the new setting, re-run the verb once the cause is fixed" >&2
+          echo "error: update-grub failed — grub.cfg restored from the pre-run snapshot; /etc/default/grub ALREADY has the new video= setting, so re-running the verb alone will NOT regenerate grub.cfg: fix the cause, run update-grub manually, then re-run the verb to verify" >&2
         else
           echo "error: update-grub failed AND restoring grub.cfg failed — recover manually from $GRUBCFG.t2center-bak or regenerate with update-grub" >&2
         fi
