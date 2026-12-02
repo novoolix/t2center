@@ -465,17 +465,10 @@ fn profile_group(title_key: &str, body_key: &str, p: Profile, has_tb: bool) -> (
 // fixed staging dir: TMPDIR (user-influenced) must NEVER shape the path the
 // root helper later reads
 fn tmp_path() -> std::path::PathBuf {
-// pid + nanos: a local squatter cannot pre-create a name we cannot
-// reclaim under the sticky bit
-    let nanos = std::time::SystemTime::now()
-        .duration_since(std::time::UNIX_EPOCH)
-        .map(|d| d.as_nanos()) // subsec-only repeated the SAME name inside the retry loop
-        .unwrap_or(0);
-    std::path::Path::new("/tmp").join(format!(
-        "t2center-backlight-{}-{}.json",
-        std::process::id(),
-        nanos
-    ))
+// one shared definition (ctl::staged_tmp_name): the daemon's flat-name
+// whitelist must accept exactly what the GUI stages, or every daemon-
+// routed set dies at the whitelist
+    crate::ctl::staged_tmp_name("t2center-backlight", "json")
 }
 
 /// Write the staged JSON exclusive (O_EXCL) and owner-only (0600): a
