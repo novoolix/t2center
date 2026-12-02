@@ -468,6 +468,16 @@ pub fn exec_command(req: &CtlReq, uid: u32) -> CtlReply {
     if !args_allowed(&req.cmd, &req.args) {
         return reject("arguments rejected by the command whitelist");
     }
+    // the rollout marker is NOT client-side routing decoration: it is
+    // the security gate deciding which verbs this daemon may execute AT
+    // ALL. Without this check every local process running under an
+    // admin uid could drive the wire directly and reach gpu/fan/
+    // lighting/touchbar long before the GUI routes them — bypassing
+    // the interactive polkit route those verbs still deliberately use.
+    // ping stays open (health probe); everything else must be listed.
+    if req.cmd != "ping" && !crate::ctl::rollout_lists(&req.cmd) {
+        return reject("command is not daemon-routed (rollout marker) — use the polkit route");
+    }
     // authorisation depth: the socket is reachable by every live login
     // session (read verbs: the status pages must render for any user),
     // but anything that mutates system state additionally requires
@@ -1191,15 +1201,36 @@ mod tests {
     #[test]
     fn mutating_verbs_refuse_non_admins_before_any_spawn() {
         // nobody is a real, non-admin account: the refusal must come from
-        // the group gate, BEFORE the helper path gate and the spawn
+        // a server-side gate, BEFORE the helper path gate and the spawn.
+        // Which gate fires first depends on this dev tree's rollout
+        // marker (present in a deployed layout, absent on a dev box), so
+        // pin the invariant that matters: refusal, never a spawn.
         let r = exec_command(
             &CtlReq { cmd: "power".into(), args: v(&["cool"]) },
             65534,
         );
-        assert!(!r.ok && r.stderr.contains("admin group"));
-        // a liveness probe touches nothing and stays open
+        assert!(!r.ok);
+        assert!(
+            r.stderr.contains("admin group") || r.stderr.contains("rollout"),
+            "reply: {r:?}"
+        );
         let p = exec_command(&CtlReq { cmd: "ping".into(), args: vec![] }, 65534);
         assert!(p.ok && p.stdout == "pong");
+    }
+
+    #[test]
+    fn un_routed_verbs_refuse_before_any_spawn() {
+        // the rollout marker gates the SERVER, not just client routing:
+        // gpu is never in the factory marker (P0 ships power only), so a
+        // direct wire request must be refused regardless of arguments
+        // and regardless of the caller's admin membership.
+        // production rollout path, no QA hooks armed in a release test
+        assert!(!crate::ctl::rollout_lists("gpu"), "factory marker must not list gpu");
+        let r = exec_command(
+            &CtlReq { cmd: "gpu".into(), args: v(&["on"]) },
+            0,
+        );
+        assert!(!r.ok && r.stderr.contains("rollout"), "reply: {r:?}");
     }
 
     #[test]

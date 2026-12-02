@@ -71,15 +71,39 @@ panel_drv() {
 # the pkexec fallback and manual root runs have none — two gpu applies
 # racing the same blacklist/snapshot paths is exactly the interleaving
 # the snapshot exists to survive. One flock, every route.
+# /run/lock is 1777: a local user can pre-plant a symlink there and
+# root's open(O_TRUNC) would truncate the link TARGET (ld.so.preload,
+# crontab, ...). A root-owned 0700 subdir of it is not writable by
+# unprivileged users, so nothing can be planted inside. NOT /run/t2center:
+# that is the backlight daemon's RuntimeDirectory and systemd empties it
+# whenever that unit stops — a deleted lock file makes the next two
+# flocks land on different inodes and serialize nothing.
 lock_gpu() {
-  mkdir -p /run/lock 2>/dev/null || true
+  if [ -L /run/lock/t2center ]; then
+    echo "reject: /run/lock/t2center is a symlink — remove it before applying" >&2
+    return 1
+  fi
+  if [ ! -d /run/lock/t2center ]; then
+    mkdir -m 700 -p /run/lock/t2center 2>/dev/null || true
+  fi
+  if [ ! -d /run/lock/t2center ] || [ "$(stat -c '%u' /run/lock/t2center)" != 0 ]; then
+    echo "reject: /run/lock/t2center missing or not root-owned — refusing to change anything" >&2
+    return 1
+  fi
+  if [ -L /run/lock/t2center/gpu.apply.lock ]; then
+    echo "reject: /run/lock/t2center/gpu.apply.lock is a symlink — refusing to change anything" >&2
+    return 1
+  fi
 # dash exits the script on a failed exec redirection, so verify the
 # open in a subshell first — the reject then comes out as a message.
-  if ! ( exec 9>/run/lock/t2center-gpu.apply.lock ) 2>/dev/null; then
+  if ! ( exec 9>/run/lock/t2center/gpu.apply.lock ) 2>/dev/null; then
     echo "reject: cannot open the gpu apply lock — refusing to change anything" >&2
     return 1
   fi
-  exec 9>/run/lock/t2center-gpu.apply.lock
+  exec 9>/run/lock/t2center/gpu.apply.lock
+# the lock FD is inherited by every child (update-grub, mkinitramfs),
+# so a straggler grandchild keeps it held until IT exits. That errs
+# conservative: a later apply is refused instead of two racing.
   if ! flock -n 9; then
     echo "reject: another gpu apply run is active — refusing to change anything" >&2
     return 1
@@ -94,6 +118,46 @@ grub_cfg_sane() {
   [ -s "$1" ] && grep -qE '^[[:space:]]*menuentry ' "$1"
 }
 
+# AUTO-RECOVERY from an interrupted regeneration: a hard budget kill
+# during update-grub runs no handler, so no failure branch ever restores.
+# Every mutating verb inspects a surviving snapshot before touching
+# anything: damaged live cfg + intact snapshot -> rename it back and
+# flag a forced regeneration (the defaults file already carries the
+# mitigation, so the plain mitigation guard would never rerun
+# update-grub and the restored stale cfg would boot unmitigated);
+# live cfg sane + stale snapshot (killed after success, before
+# retirement) -> retire it. Returns 1 when recovery itself failed.
+# Shared by on and off: a half-written boot config breaks the machine
+# no matter which verb the user reaches for next.
+GRUBCFG=/boot/grub/grub.cfg
+GRUB_NEEDS_REGEN=0
+grub_recover() {
+  if [ -f "$GRUBCFG.t2center-bak" ] && [ ! -L "$GRUBCFG" ] && [ ! -L "$GRUBCFG.t2center-bak" ]; then
+    if ! grub_cfg_sane "$GRUBCFG"; then
+      if mv -f "$GRUBCFG.t2center-bak" "$GRUBCFG"; then
+        echo "note: previous grub.cfg regeneration was interrupted — restored from the snapshot" >&2
+        GRUB_NEEDS_REGEN=1
+      else
+        echo "error: grub.cfg was damaged by an interrupted regeneration and restoring the snapshot failed — recover manually from $GRUBCFG.t2center-bak before touching the dGPU" >&2
+        return 1
+      fi
+    else
+      rm -f "$GRUBCFG.t2center-bak"
+    fi
+  fi
+# the kill window is not only inside update-grub: a kill AFTER the
+# mitigation was written to the grub defaults and BEFORE the snapshot
+# leaves no snapshot at all, and the mitigation guard below then sees
+# the mitigation present and skips the whole block — the stale cfg
+# boots unmitigated, the exact phantom-connector state this exists to
+# prevent. So compare against the defaults file directly: mitigation
+# asked for but absent from the live cfg -> regenerate.
+  if ! grep -q 'video=eDP-2:d' "$GRUBCFG" 2>/dev/null && grep -q 'video=eDP-2:d' /etc/default/grub; then
+    GRUB_NEEDS_REGEN=1
+  fi
+  return 0
+}
+
 case "$ACT" in
   status)
     [ -f "$BL" ] && echo "blacklisted=1" || echo "blacklisted=0"
@@ -105,6 +169,13 @@ case "$ACT" in
   off)
     dirs_root_owned || exit 3
     lock_gpu || exit 5
+# a grub.cfg damaged by an interrupted earlier 'on' breaks the boot no
+# matter which verb the user reaches for next, so the snapshot
+# inspection runs here too. off does not rewrite the grub defaults and
+# the card gets blacklisted either way (no amdgpu = no phantom
+# connector), so a flagged regeneration is not forced on this route —
+# only restoring a half-written boot config matters.
+    grub_recover || exit 4
 # Safety: if the panel currently hangs on the AMD card, blacklisting the
 # driver would black the screen on next boot. Refuse unless mux is
 # confirmed Intel-first AND the panel is not driven by amdgpu.
@@ -146,32 +217,6 @@ EOF
   on)
     dirs_root_owned || exit 3
     lock_gpu || exit 5
-# AUTO-RECOVERY from an interrupted regeneration: a hard budget kill
-# during update-grub runs no handler, so the failure branch below never
-# restores. The snapshot survives (first-touch), but the mitigation
-# guard further down would then skip this whole block on the next run
-# and the machine boots on the half-written config. So inspect the
-# surviving snapshot unconditionally before anything else: damaged
-# live cfg + intact snapshot -> rename it back and FORCE a regeneration
-# (the defaults file already carries the mitigation, so the plain guard
-# would never rerun update-grub and the restored stale cfg would boot
-# unmitigated); live cfg sane + stale snapshot (killed after success,
-# before retirement) -> retire it.
-    GRUBCFG=/boot/grub/grub.cfg
-    GRUB_NEEDS_REGEN=0
-    if [ -f "$GRUBCFG.t2center-bak" ] && [ ! -L "$GRUBCFG" ] && [ ! -L "$GRUBCFG.t2center-bak" ]; then
-      if ! grub_cfg_sane "$GRUBCFG"; then
-        if mv -f "$GRUBCFG.t2center-bak" "$GRUBCFG"; then
-          echo "note: previous grub.cfg regeneration was interrupted — restored from the snapshot, regenerating now" >&2
-          GRUB_NEEDS_REGEN=1
-        else
-          echo "error: grub.cfg was damaged by an interrupted regeneration and restoring the snapshot failed — recover manually from $GRUBCFG.t2center-bak before touching the dGPU" >&2
-          exit 4
-        fi
-      else
-        rm -f "$GRUBCFG.t2center-bak"
-      fi
-    fi
 # EVERY refusal check of BOTH mutations runs before the FIRST mutation.
 # A refusal at any point now leaves the system exactly as it was:
 # no grub rewrite, no bootloader regeneration, no blacklist touch.
@@ -181,6 +226,9 @@ EOF
       [ ! -L "$BL.t2center-bak" ] || { echo "REFUSED: $BL.t2center-bak is a symlink — remove it before applying" >&2; exit 4; }
     fi
     [ ! -L /etc/default/grub.t2center-bak ] || { echo "REFUSED: /etc/default/grub.t2center-bak is a symlink" >&2; exit 4; }
+# recovery runs AFTER those refusal guards: a guard exit 4 must not
+# have already consumed the snapshot it would need.
+    grub_recover || exit 4
 # grub mitigation FIRST among the MUTATIONS: with the blacklist guards
 # hoisted above, every grub failure still exits 4 while the blacklist
 # is untouched — and now no grub work happens if the blacklist state

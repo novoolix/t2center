@@ -32,6 +32,11 @@ pub fn set_sock_timeout(fd: i32, opt: i32, d: Duration) -> std::io::Result<()> {
         // (return ignored) and sub-second timeouts silently had NO limit.
         tv_usec: d.subsec_micros() as libc::suseconds_t,
     };
+    // SAFETY: `tv` is a live local on this stack frame and outlives the
+    // call; the pointer is aligned and fully initialised for
+    // size_of::<timeval>() bytes, and SOL_SOCKET/{SO_RCV,SO_SND}TIMEO
+    // expect exactly a timeval. Do not move `tv` into a scope that ends
+    // before setsockopt returns.
     let rc = unsafe {
         libc::setsockopt(
             fd,
@@ -254,6 +259,28 @@ mod tests {
         let sock = std::path::Path::new(env!("CARGO_MANIFEST_DIR"))
             .join(format!("target/missing-socket-{}.sock", std::process::id()));
         let _ = std::fs::remove_file(&sock);
+        // env is process-global and tests run as threads: arm the hooks
+        // only for this test and put the previous values back, or the QA
+        // master switch leaks into every later test in this binary
+        struct EnvRestore {
+            saved: Vec<(&'static str, Option<String>)>,
+        }
+        impl Drop for EnvRestore {
+            fn drop(&mut self) {
+                for (k, v) in self.saved.drain(..) {
+                    match v {
+                        Some(v) => std::env::set_var(k, v),
+                        None => std::env::remove_var(k),
+                    }
+                }
+            }
+        }
+        let _guard = EnvRestore {
+            saved: vec![
+                ("T2CENTER_QA_ENABLE", std::env::var("T2CENTER_QA_ENABLE").ok()),
+                ("T2CENTER_TEST_SOCKET", std::env::var("T2CENTER_TEST_SOCKET").ok()),
+            ],
+        };
         std::env::set_var("T2CENTER_QA_ENABLE", "1");
         std::env::set_var("T2CENTER_TEST_SOCKET", &sock);
         let r = request(

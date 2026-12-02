@@ -413,6 +413,10 @@ if [ "$CTL_PREV_MASK" = 1 ]; then
 # the operator permanently opted out of. Re-arm /etc (it shadows /run
 # anyway); the existing /run symlink covers this boot and clears at
 # reboot by design, exactly as the persistent mask intends.
+# masking on disk does not terminate a live process: a daemon left
+# running from a previous install keeps serving this boot with only the
+# unit shadowed. Stop it first (best effort — it may not be running).
+  systemctl stop t2centerd 2>/dev/null || true
   ln -sf /dev/null /etc/systemd/system/t2centerd.service
   rm -f /etc/tmpfiles.d/t2centerd-restore.conf /var/lib/t2center/units/t2centerd.service
   systemctl daemon-reload || echo "warning: daemon-reload after ctl mask re-arm failed" >&2
@@ -435,11 +439,26 @@ elif [ "$CTL_RUNTIME_MASK" = 1 ]; then
     # type C (not C+): copies only when the target is ABSENT — a later
     # persistent `systemctl mask` leaves a /dev/null symlink at the
     # target that this rule must never replace with the real unit.
-    printf 'C /etc/systemd/system/t2centerd.service 0644 root root - /var/lib/t2center/units/t2centerd.service\n' > /etc/tmpfiles.d/t2centerd-restore.conf
-    ln -sf /dev/null /run/systemd/system/t2centerd.service
-    systemctl daemon-reload \
-      || echo "warning: daemon-reload after ctl runtime-mask re-arm failed — the mask is on disk but may only take effect at the next daemon-reload/reboot" >&2
-    CTL_STATE=masked
+    if printf 'C /etc/systemd/system/t2centerd.service 0644 root root - /var/lib/t2center/units/t2centerd.service\n' > /etc/tmpfiles.d/t2centerd-restore.conf && \
+       [ -f /var/lib/t2center/units/t2centerd.service ]; then
+      ln -sf /dev/null /run/systemd/system/t2centerd.service
+      systemctl daemon-reload \
+        || echo "warning: daemon-reload after ctl runtime-mask re-arm failed — the mask is on disk but may only take effect at the next daemon-reload/reboot" >&2
+      CTL_STATE=masked
+    else
+# a parked unit WITHOUT its restore rule is the silent-loss class this
+# whole branch exists to prevent: next boot finds no unit in /etc and
+# no rule to bring it back, and the script still reported masked.
+# Un-stage the park and fall back to the persistent mask (fail closed:
+# masked state is real, nothing half-armed stays on disk).
+      rm -f /etc/tmpfiles.d/t2centerd-restore.conf
+      mv -f /var/lib/t2center/units/t2centerd.service /etc/systemd/system/t2centerd.service 2>/dev/null || true
+      ln -sf /dev/null /etc/systemd/system/t2centerd.service
+      systemctl daemon-reload \
+        || echo "warning: daemon-reload after ctl mask re-arm failed — the mask is on disk but may only take effect at the next daemon-reload/reboot" >&2
+      CTL_STATE=masked
+      echo "warning: could not stage the runtime-mask restore rule — masked persistently instead; run 'systemctl unmask t2centerd' then 'systemctl mask --runtime t2centerd' to restore runtime-only masking" >&2
+    fi
   else
     # parking failed (read-only /var, filesystem error): a real unit
     # left in /etc would shadow the /run mask and the script would
@@ -463,6 +482,16 @@ else
 # rollout marker while the unit stays enabled and keeps starting.
 # Masked states were handled by the mask arms above.
     CTL_STATE=disabled
+# 'disabled' on disk does not prove the process is gone: a disable
+# whose stop leg failed, or a manual start, leaves the OLD privileged
+# daemon serving while this branch withdraws the rollout marker and
+# reports ctld=disabled. Same handling the backlightd opt-out branch
+# got: probe, stop, warn if it refuses.
+    if systemctl is-active --quiet t2centerd 2>/dev/null; then
+      echo "note: t2centerd still RUNNING despite the opt-out — stopping it so the old binary stops serving" >&2
+      systemctl stop t2centerd 2>/dev/null || true
+      systemctl is-active --quiet t2centerd 2>/dev/null && echo "warning: t2centerd refuses to stop — old binary still active, investigate manually" >&2
+    fi
     echo "note: t2centerd was disabled outside the GUI (pre-install state=$CTL_PREV_EN) — staying disabled; run systemctl enable t2centerd, then re-run install.sh to re-arm the rollout marker" >&2
   elif ! systemctl enable t2centerd >/dev/null 2>&1; then
     CTL_STATE=down
