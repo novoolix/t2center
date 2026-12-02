@@ -46,10 +46,15 @@ Environment=XDG_STATE_HOME=/var/lib/t2center
 # strict covers the whole hierarchy except /dev /proc /sys — the sysfs
 # writes the helpers perform stay open by design. The rw list is exactly
 # what the routed helpers touch: their config dirs and backups under /etc,
-# initrd+grub targets under /boot (gpu verb), and the log fallback.
+# initrd+grub targets under /boot (gpu verb), and the log state dir.
 # /etc must be writable as a whole because power's fresh-drop-in branch
-# runs `install -d /etc/tlp.d` (mkdir in /etc itself); the helpers' own
-# dirs_root_owned / symlink-refusal gates remain the real defense there.
+# runs `install -d /etc/tlp.d` (mkdir in /etc itself) and fan writes its
+# config+temp+backup directly in /etc; the helpers' own dirs_root_owned /
+# symlink-refusal gates remain the real defense there.
+# /var/tmp is NOT spare: the gpu verb runs update-initramfs with a cleared
+# environment, and mkinitramfs stages its cpio trees under
+# ${TMPDIR:-/var/tmp} — without this entry every gpu on/off dies at
+# mktemp. No PrivateTmp either (see above): same staging requirement.
 ReadWritePaths=/etc /boot /var/tmp /var/lib/t2center
 # no network path at all; the bus is a unix socket
 RestrictAddressFamilies=AF_UNIX

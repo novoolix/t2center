@@ -7,7 +7,8 @@
 //!   maps to a fixed installed helper, so argument injection at the exec
 //!   boundary is structurally impossible;
 //! - the sender is authenticated with SO_PEERCRED (the kernel-stamped uid of
-//!   the connecting process) — nothing the client can forge;
+//!   the connecting process) — nothing the client can forge; the gate is the
+//!   uid range PLUS a live login session PLUS admin-group membership;
 //! - every argument set passes an explicit whitelist BEFORE the spawn; the
 //!   helpers keep their own validators (defense in depth, same gates the
 //!   pkexec route always had);
@@ -15,6 +16,7 @@
 //!   reaches a root process (no PATH, no LD_*, no PYTHONPATH smuggling).
 use crate::ctl::{self, CtlReply, CtlReq, SOCKET_PATH};
 use crate::privexec;
+use std::collections::HashMap;
 use std::os::unix::io::AsRawFd;
 use std::os::unix::net::{UnixListener, UnixStream};
 use std::sync::atomic::{AtomicU64, AtomicUsize, Ordering};
@@ -30,6 +32,52 @@ const OUT_CAP: usize = 131072;
 pub const MAX_CONC: usize = 8;
 
 pub static ACTIVE: AtomicUsize = AtomicUsize::new(0);
+
+/// MAX_CONC is a global ceiling, so without a per-identity share one
+/// logged-in session could open MAX_CONC dribbling connections and lock
+/// every other user out of their own control plane until the framing
+/// window closes each one. The share is a strict minority of the total,
+/// so a single user can never occupy the whole bus.
+pub const MAX_PER_UID: usize = 3;
+
+/// in-flight connections per peer uid (cleaned by UidGuard, never grows
+/// past MAX_CONC entries because an entry only exists while >0)
+static PER_UID: std::sync::LazyLock<Mutex<HashMap<u32, usize>>> =
+    std::sync::LazyLock::new(|| Mutex::new(HashMap::new()));
+
+/// true when the uid is below its share. Fail closed on a poisoned map:
+/// the guard's Drop cannot panic, so poisoning would mean memory
+/// corruption and no gate can be trusted any more.
+fn claim_uid_slot(uid: u32) -> bool {
+    let mut m = match PER_UID.lock() {
+        Ok(m) => m,
+        Err(_) => return false,
+    };
+    let c = m.entry(uid).or_insert(0usize);
+    if *c >= MAX_PER_UID {
+        return false;
+    }
+    *c += 1;
+    true
+}
+
+fn release_uid_slot(uid: u32) {
+    if let Ok(mut m) = PER_UID.lock() {
+        if let Some(c) = m.get_mut(&uid) {
+            *c = c.saturating_sub(1);
+            if *c == 0 {
+                m.remove(&uid);
+            }
+        }
+    }
+}
+
+struct UidGuard(u32);
+impl Drop for UidGuard {
+    fn drop(&mut self) {
+        release_uid_slot(self.0);
+    }
+}
 
 /// The ONLY programs this daemon can ever exec. Command names are the
 /// stable protocol tokens; the helper filenames stay an implementation
@@ -107,6 +155,92 @@ pub fn session_live(uid: u32) -> bool {
     }
 }
 
+/// Third gate for every mutating verb: membership in a system admin
+/// group (sudo, wheel) as the system's own user/group database reports
+/// it. SO_PEERCRED pins the uid, the group list is then resolved through
+/// NSS — neither side of that pair is anything the peer can influence.
+/// This is the admin semantics the interactive-authorization route always
+/// carried, kept while dropping only the password prompt that motivated
+/// the daemon. Residual risk is the same the old route had: code already
+/// running as this user could call the package manager's privilege
+/// escalator directly with its own credentials.
+pub fn peer_is_admin(uid: u32) -> bool {
+    if uid == 0 {
+        return true;
+    }
+    unsafe {
+        // getpwuid_r / getgrnam_r, not the plain forms: worker threads
+        // resolve identities concurrently and the non-reentrant calls
+        // share one static buffer
+        let mut pw: libc::passwd = std::mem::zeroed();
+        let mut pbuf = [0u8; 4096];
+        let mut out: *mut libc::passwd = std::ptr::null_mut();
+        let rc = libc::getpwuid_r(
+            uid,
+            &mut pw,
+            pbuf.as_mut_ptr() as *mut libc::c_char,
+            pbuf.len(),
+            &mut out,
+        );
+        if rc != 0 || out.is_null() {
+            return false;
+        }
+        // probe list: getgrouplist answers -1 and writes the needed
+        // count into n when the buffer is too small; a single retry
+        // covers every real account
+        let mut small: [libc::gid_t; 32] = [0; 32];
+        let mut n: libc::c_int = small.len() as libc::c_int;
+        let gids: Vec<libc::gid_t> =
+            if libc::getgrouplist(pw.pw_name, pw.pw_gid, small.as_mut_ptr(), &mut n) >= 0 {
+                small[..n as usize].to_vec()
+            } else if n > 0 && (n as usize) <= 4096 {
+                let mut big = vec![0u32; n as usize];
+                let mut n2 = n;
+                if libc::getgrouplist(pw.pw_name, pw.pw_gid, big.as_mut_ptr(), &mut n2) >= 0 {
+                    big[..n2 as usize].to_vec()
+                } else {
+                    return false;
+                }
+            } else {
+                return false;
+            };
+        for gname in ["sudo", "wheel"] {
+            let cname = match std::ffi::CString::new(gname) {
+                Ok(c) => c,
+                Err(_) => continue,
+            };
+            let mut gr: libc::group = std::mem::zeroed();
+            let mut gbuf = [0u8; 4096];
+            let mut gout: *mut libc::group = std::ptr::null_mut();
+            let rc = libc::getgrnam_r(
+                cname.as_ptr(),
+                &mut gr,
+                gbuf.as_mut_ptr() as *mut libc::c_char,
+                gbuf.len(),
+                &mut gout,
+            );
+            if rc != 0 || gout.is_null() {
+                continue; // group absent on this system
+            }
+            if gids.contains(&gr.gr_gid) {
+                return true;
+            }
+        }
+        false
+    }
+}
+
+/// A verb mutates nothing when it only renders current state. The socket
+/// stays open to every live session, but only these verbs may run for a
+/// peer without admin-group membership.
+pub fn verb_is_read(cmd: &str, a: &[String]) -> bool {
+    if cmd == "ping" {
+        return true; // liveness probe, no state touched
+    }
+    matches!(cmd, "power" | "fan" | "gpu" | "lighting" | "touchbar")
+        && a.first().map(String::as_str) == Some("status")
+}
+
 fn is_word(s: &str, set: &[&str]) -> bool {
     set.contains(&s)
 }
@@ -138,26 +272,46 @@ fn flat_tmp_shape(p: &str, base: &str, ext: &str) -> bool {
     !tail.is_empty() && tail.chars().all(|c| c == '-' || c.is_ascii_digit())
 }
 
-/// Kernel-truth check of a staged payload before any root spawn:
-/// symlink_metadata (lstat) refuses a symlink AT the final component,
-/// the checks below describe exactly that inode. Owner must be the
-/// requesting peer, the file must be regular and bounded. A re-swap
-/// between this check and the helper open is still caught by the
-/// helper's own fd-based gates — this one exists so a doomed root
-/// process never starts at all.
+/// Kernel-truth check of a staged payload before any root spawn: the
+/// SAME open shape the helper validators use — O_NOFOLLOW on the single
+/// component (a symlink there is ELOOP, never opened), O_NONBLOCK (a
+/// FIFO cannot pin the open), then fstat ON THE OPENED FD so the
+/// described inode is the opened inode. Owner must be the requesting
+/// peer, the file must be regular and bounded. A re-swap between this
+/// check and the helper open is still harmless — the helper reads on its
+/// own fd and the kernel pins fd to inode — but this gate exists so a
+/// doomed root process never starts at all.
 fn staged_payload_ok(path: &str, peer_uid: u32) -> Result<(), String> {
-    use std::os::unix::fs::MetadataExt;
-    let md = std::fs::symlink_metadata(path).map_err(|e| format!("{e}"))?;
-    if md.file_type().is_symlink() {
-        return Err("symlink".into());
+    let cpath = match std::ffi::CString::new(path) {
+        Ok(c) => c,
+        Err(_) => return Err("path contains a NUL byte".into()),
+    };
+    let fd = unsafe { libc::open(cpath.as_ptr(), libc::O_RDONLY | libc::O_NOFOLLOW | libc::O_NONBLOCK) };
+    if fd < 0 {
+        let e = std::io::Error::last_os_error();
+        return Err(if e.raw_os_error() == Some(libc::ELOOP) {
+            "symlink".into()
+        } else {
+            format!("{e}")
+        });
     }
-    if !md.file_type().is_file() {
+    let st = unsafe {
+        let mut s: libc::stat = std::mem::zeroed();
+        if libc::fstat(fd, &mut s) != 0 {
+            let e = std::io::Error::last_os_error();
+            libc::close(fd);
+            return Err(format!("fstat: {e}"));
+        }
+        s
+    };
+    unsafe { libc::close(fd) };
+    if st.st_mode & libc::S_IFREG != libc::S_IFREG {
         return Err("not a regular file".into());
     }
-    if md.uid() != peer_uid {
+    if st.st_uid != peer_uid {
         return Err("owner is not the peer uid".into());
     }
-    if md.size() > 262144 {
+    if st.st_size < 0 || st.st_size > 262144 {
         return Err("payload exceeds 256 KiB".into());
     }
     Ok(())
@@ -248,6 +402,15 @@ pub fn exec_command(req: &CtlReq, uid: u32) -> CtlReply {
     };
     if !args_allowed(&req.cmd, &req.args) {
         return reject("arguments rejected by the command whitelist");
+    }
+    // authorisation depth: the socket is reachable by every live login
+    // session (read verbs: the status pages must render for any user),
+    // but anything that mutates system state additionally requires
+    // membership in a system admin group. This keeps the admin semantics
+    // the interactive-authorization route always had while dropping only
+    // the per-click prompt that motivated the daemon at all.
+    if !verb_is_read(&req.cmd, &req.args) && !peer_is_admin(uid) {
+        return reject("peer uid is not in a system admin group; mutating verbs need an admin");
     }
     // same trust chain the pkexec route enforced: the installed helper
     // must be root-owned, not group/world-writable, not a link, a real
@@ -546,10 +709,12 @@ pub fn run() -> std::io::Result<()> {
     dlog("daemon", &format!("control daemon {} starting", env!("CARGO_PKG_VERSION")));
     prepare_socket()?;
     let listener = UnixListener::bind(SOCKET_PATH)?;
-    // 0666: the SO_PEERCRED uid gate is the actual authorisation, and the
-    // mode must be reachable by every logged-in user. Tightening it to
-    // 0600 would break non-root GUI sessions and buys nothing, since a
-    // mode check cannot distinguish users that share write access anyway.
+    // 0666: the SO_PEERCRED uid gate plus the live-session and admin-group
+    // gates are the actual authorisation, and the mode must be reachable
+    // by every logged-in user (status verbs render for any session; the
+    // mutating verbs are refused by the daemon's group gate, not by the
+    // file mode, because a mode check could distinguish users in a
+    // shared-write group anyway).
     #[allow(unused_imports)]
     use std::os::unix::fs::PermissionsExt;
     std::fs::set_permissions(SOCKET_PATH, std::fs::Permissions::from_mode(0o666))?;
@@ -575,15 +740,39 @@ pub fn run() -> std::io::Result<()> {
                     );
                     continue;
                 }
-                // Builder::spawn, not thread::spawn: the latter PANICS the
-                // accept thread when the OS refuses a thread, killing the
-                // whole daemon; and the slot must be freed on that path.
-                // try_clone (an fd dup) keeps the accept-side stream alive
-                // so the rejection below can still reach the peer.
+                // per-identity share on top of the global cap: read the
+                // kernel-stamped peer uid BEFORE any thread exists (a
+                // getsockopt on the accept-side stream; handle_conn reads
+                // it again on its own clone). A uid over its share gets an
+                // instant refusal instead of parking on the global pool.
+                let peer_uid = peer_cred(&stream).map(|c| c.0);
+                if peer_uid.is_some_and(|u| !claim_uid_slot(u)) {
+                    ACTIVE.fetch_sub(1, Ordering::SeqCst);
+                    let _ = write_reply(
+                        &mut stream,
+                        &CtlReply {
+                            ok: false,
+                            stdout: String::new(),
+                            stderr: "reject[10]: too many connections from this user".into(),
+                        },
+                    );
+                    continue;
+                }
+                // released on every exit path: the worker carries the
+                // guard, the failure paths below release explicitly
+                // (Option<u32> is Copy, so peer_uid stays usable)
+                // Builder::spawn, not thread::spawn: the latter PANICS when
+                // the OS refuses a thread, killing the whole daemon; and
+                // the slot must be freed on that path. try_clone (an fd
+                // dup) keeps the accept-side stream alive so the rejection
+                // below can still reach the peer.
                 let worker_stream = match stream.try_clone() {
                     Ok(s) => s,
                     Err(_) => {
                         ACTIVE.fetch_sub(1, Ordering::SeqCst);
+                        if let Some(u) = peer_uid {
+                            release_uid_slot(u);
+                        }
                         let _ = write_reply(
                             &mut stream,
                             &CtlReply {
@@ -597,12 +786,19 @@ pub fn run() -> std::io::Result<()> {
                 };
                 let spawned = std::thread::Builder::new()
                     .stack_size(512 * 1024)
-                    .spawn(move || {
-                        let _slot = SlotGuard;
-                        handle_conn(worker_stream);
+                    .spawn({
+                        let uid = peer_uid;
+                        move || {
+                            let _slot = SlotGuard;
+                            let _uid = uid.map(UidGuard);
+                            handle_conn(worker_stream);
+                        }
                     });
                 if spawned.is_err() {
                     ACTIVE.fetch_sub(1, Ordering::SeqCst);
+                    if let Some(u) = peer_uid {
+                        release_uid_slot(u);
+                    }
                     let _ = write_reply(
                         &mut stream,
                         &CtlReply {
@@ -854,6 +1050,91 @@ mod tests {
         // having a live desktop session at test time.
         assert!(session_live(0));
         assert!(!session_live(431234));
+    }
+
+    #[test]
+    fn admin_gate_follows_the_system_database() {
+        // root is always an admin; a uid with no passwd entry can never be
+        assert!(peer_is_admin(0));
+        assert!(!peer_is_admin(4294967295));
+        // nobody/nogroup is a real account on every Debian-family system
+        // and is deliberately in no admin group
+        assert!(!peer_is_admin(65534));
+    }
+
+    #[test]
+    fn only_status_verbs_are_read_only() {
+        assert!(verb_is_read("ping", &v(&[])));
+        assert!(verb_is_read("power", &v(&["status"])));
+        assert!(verb_is_read("fan", &v(&["status"])));
+        assert!(!verb_is_read("power", &v(&["cool"])));
+        assert!(!verb_is_read("gpu", &v(&["off"])));
+        assert!(!verb_is_read("lighting", &v(&["set", "/tmp/t2center-backlight-1.json"])));
+        assert!(!verb_is_read("touchbar", &v(&["restart"])));
+    }
+
+    #[test]
+    fn mutating_verbs_refuse_non_admins_before_any_spawn() {
+        // nobody is a real, non-admin account: the refusal must come from
+        // the group gate, BEFORE the helper path gate and the spawn
+        let r = exec_command(
+            &CtlReq { cmd: "power".into(), args: v(&["cool"]) },
+            65534,
+        );
+        assert!(!r.ok && r.stderr.contains("admin group"));
+        // a liveness probe touches nothing and stays open
+        let p = exec_command(&CtlReq { cmd: "ping".into(), args: vec![] }, 65534);
+        assert!(p.ok && p.stdout == "pong");
+    }
+
+    #[test]
+    fn per_uid_share_claims_release_and_caps() {
+        // synthetic uid: the map only counts, it never consults the system
+        let uid = 999_982u32;
+        assert!(claim_uid_slot(uid));
+        assert!(claim_uid_slot(uid));
+        assert!(claim_uid_slot(uid));
+        assert!(!claim_uid_slot(uid)); // share exhausted, global pool free
+        drop(UidGuard(uid));
+        assert!(claim_uid_slot(uid));
+        drop(UidGuard(uid));
+        drop(UidGuard(uid));
+        drop(UidGuard(uid));
+        // after full release the entry is gone and the cycle restarts
+        assert!(claim_uid_slot(uid));
+        drop(UidGuard(uid));
+    }
+
+    #[test]
+    fn staged_gate_verifies_the_opened_fd_not_the_path() {
+        // the invariant: between the shape check and this gate, and between
+        // this gate and the helper open, an attacker may swap the path.
+        // Every open re-verifies on the INODE IT OPENED (O_NOFOLLOW +
+        // fstat on the fd), so a swap to something else is refused by the
+        // open itself, never by a stale lstat.
+        let dir = std::env::temp_dir().join(format!("t2c-swap-{}", std::process::id()));
+        std::fs::create_dir_all(&dir).unwrap();
+        let staged = dir.join("t2center-backlight-1-2.json");
+        std::fs::write(&staged, b"{}").unwrap();
+        let me = unsafe { libc::getuid() } as u32;
+        assert!(staged_payload_ok(staged.to_str().unwrap(), me).is_ok());
+        // swap 1: regular file -> symlink to a different file
+        std::fs::remove_file(&staged).unwrap();
+        let secret = dir.join("other.json");
+        std::fs::write(&secret, b"SECRET").unwrap();
+        std::os::unix::fs::symlink(&secret, &staged).unwrap();
+        let e = staged_payload_ok(staged.to_str().unwrap(), me).unwrap_err();
+        assert_eq!(e, "symlink", "swap to symlink: {e}");
+        // swap 2: symlink -> fifo; a non-blocking open must not hang and
+        // must refuse (ENXIO on the read side, non-regular on the other)
+        std::fs::remove_file(&staged).unwrap();
+        let cpath = std::ffi::CString::new(staged.to_str().unwrap()).unwrap();
+        assert_eq!(unsafe { libc::mkfifo(cpath.as_ptr(), 0o600) }, 0);
+        assert!(staged_payload_ok(staged.to_str().unwrap(), me).is_err());
+        // swap 3: vanished inode
+        std::fs::remove_file(&staged).unwrap();
+        assert!(staged_payload_ok(staged.to_str().unwrap(), me).is_err());
+        std::fs::remove_dir_all(&dir).ok();
     }
 
     #[test]
