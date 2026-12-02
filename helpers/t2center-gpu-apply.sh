@@ -177,6 +177,21 @@ grub_recover() {
         echo "error: grub.cfg was damaged by an interrupted regeneration and restoring the snapshot failed — recover manually from $GRUBCFG.t2center-bak before touching the dGPU" >&2
         return 1
       fi
+    elif [ "$(grep -cE '^[[:space:]]*(menuentry|submenu) ' "$GRUBCFG" 2>/dev/null)" -lt "$(grep -cE '^[[:space:]]*(menuentry|submenu) ' "$GRUBCFG.t2center-bak" 2>/dev/null)" ]; then
+# one intact stanza anywhere satisfies grub_cfg_sane, but a mid-write
+# kill can leave exactly that: header plus the FIRST entry, every
+# later entry gone. The live file looks bootable yet the snapshot is
+# the only COMPLETE copy — retiring it here would destroy the only
+# recovery for a truncation that hid behind its own first stanza.
+# Fewer stanzas than the snapshot: treat as damaged (restore, force
+# regeneration). Equal or more: the regeneration completed, retire.
+      if mv -f "$GRUBCFG.t2center-bak" "$GRUBCFG"; then
+        echo "note: previous grub.cfg regeneration was interrupted — the live config was shorter than the snapshot (later entries lost); restored from the snapshot" >&2
+        GRUB_NEEDS_REGEN=1
+      else
+        echo "error: grub.cfg lost entries to an interrupted regeneration and restoring the snapshot failed — recover manually from $GRUBCFG.t2center-bak before touching the dGPU" >&2
+        return 1
+      fi
     else
       rm -f "$GRUBCFG.t2center-bak"
     fi

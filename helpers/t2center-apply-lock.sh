@@ -59,19 +59,24 @@ helper_apply_lock() {
 # setfacl exists, strip and verify. Without it, fall back to getfacl
 # (same package, but be explicit) — and when even that is missing,
 # refuse rather than trust the bare mode bits.
-  if command -v setfacl >/dev/null 2>&1; then
-    setfacl -b /run/lock/t2center 2>/dev/null || true
+  # the documented contract is "refuse rather than trust the bare mode
+  # bits" when ACL state cannot be inspected: without BOTH tools an ACL
+  # could be present (created earlier, or by another tool) and invisible
+  # to the mode gate. The acl package is a hard dependency of this
+  # defence: no tools, no mutating verb runs.
+  if ! command -v setfacl >/dev/null 2>&1 || ! command -v getfacl >/dev/null 2>&1; then
+    echo "reject: setfacl/getfacl (acl package) are required to audit /run/lock/t2center — refusing to change anything" >&2
+    return 1
   fi
+  setfacl -b /run/lock/t2center 2>/dev/null || true
 # verify whenever getfacl can see the ACL (also covers setfacl having
 # failed its strip, and ACLs -b could not remove). Both tools ship in
 # the acl package, but the strip path must never be its own proof.
-  if command -v getfacl >/dev/null 2>&1; then
-    case "$(getfacl -p /run/lock/t2center 2>/dev/null | grep '^group\|^other\|^user:' | grep -v '^group::\|^other::\|^user::')" in
-      *[rw]*)
-        echo "reject: /run/lock/t2center carries a POSIX ACL that could not be stripped — refusing to change anything" >&2
-        return 1;;
-    esac
-  fi
+  case "$(getfacl -p /run/lock/t2center 2>/dev/null | grep '^group\|^other\|^user:' | grep -v '^group::\|^other::\|^user::')" in
+    *[rw]*)
+      echo "reject: /run/lock/t2center carries a POSIX ACL that could not be stripped — refusing to change anything" >&2
+      return 1;;
+  esac
   if [ "$(stat -c '%a' /run/lock/t2center)" != "700" ]; then
     chmod 700 /run/lock/t2center 2>/dev/null || true
     if [ "$(stat -c '%a' /run/lock/t2center)" != "700" ]; then
@@ -94,6 +99,13 @@ helper_apply_lock() {
     echo "reject: cannot open the apply lock — refusing to change anything" >&2
     return 1
   fi
+# if the REAL open fails after the subshell test passed (EMFILE, or the
+# path changed between the two opens), the bare exec trips the CALLER's
+# set -e: under fan's set -eu the script aborts with the shell's rc=2
+# instead of the helper's exit 5. Accepted deliberately: the abort
+# happens BEFORE any mutation (the caller's gate ordering), so it is
+# fail-closed with a less precise code, and no || guard here could
+# distinguish a refusal from a plant anyway.
   exec 9<>"$_bal_lock"
 # the lock FD is inherited by every child (update-grub, mkinitramfs,
 # service restarts), so a straggler grandchild keeps it held until IT
