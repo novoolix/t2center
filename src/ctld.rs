@@ -237,7 +237,10 @@ pub fn peer_is_admin(uid: u32) -> bool {
             if libc::getgrouplist(pwst.pw_name, pwst.pw_gid, small.as_mut_ptr(), &mut n) >= 0 {
                 small[..n as usize].to_vec()
             } else if n > 0 && (n as usize) <= 65_536 {
-                let mut big = vec![0u32; n as usize];
+                // element type from libc, not a hardcoded u32: the
+                // widths agree on Linux but the mismatch would be
+                // silent and corrupt the admin check elsewhere
+                let mut big: Vec<libc::gid_t> = vec![0; n as usize];
                 let mut n2 = n;
                 if libc::getgrouplist(pwst.pw_name, pwst.pw_gid, big.as_mut_ptr(), &mut n2) >= 0 {
                     big[..n2 as usize].to_vec()

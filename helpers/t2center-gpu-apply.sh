@@ -130,7 +130,7 @@ grub_cfg_sane() {
 # bare menuentry grep passes half-written configs. The menu must also
 # carry its kernel line (linux/linuxefi) for the entry to boot at all.
   [ -s "$1" ] && grep -qE '^[[:space:]]*menuentry ' "$1" \
-    && grep -qE '^[[:space:]]*(linux|linuxefi)[[:space:]]' "$1"
+    && grep -qE '^[[:space:]]*(linux|linux16|linuxefi|multiboot)[[:space:]]' "$1"
 }
 
 # AUTO-RECOVERY from an interrupted regeneration: a hard budget kill
@@ -184,6 +184,13 @@ grub_recover() {
 # boots unmitigated, the exact phantom-connector state this exists to
 # prevent. So compare against the defaults file directly: mitigation
 # asked for but absent from the live cfg -> regenerate.
+# the defaults read below decides a forced regeneration; the mutation
+# sites refuse a symlinked defaults file, and the read path keeps the
+# same discipline so a plant cannot steer the decision either.
+  if [ -L /etc/default/grub ]; then
+    echo "error: /etc/default/grub is a symlink — refusing to decide regeneration" >&2
+    return 1
+  fi
   if ! grep -q 'video=eDP-2:d' "$GRUBCFG" 2>/dev/null && grep -q 'video=eDP-2:d' /etc/default/grub; then
     GRUB_NEEDS_REGEN=1
   fi
@@ -202,7 +209,10 @@ case "$ACT" in
 # state on the read path so it is visible without running a verb.
 # -f only needs the directory's x bit, so this stays readable for any
 # user even though the snapshot itself is mode 600.
-    if [ -e "$GRUBCFG.t2center-bak" ]; then echo "grub_recovery_pending=1"; else echo "grub_recovery_pending=0"; fi
+# -e follows links and misses dangling ones, so a plant at the
+# snapshot name would report pending=0 through -e alone; -L catches
+# both shapes. Existence (either kind) is treated as pending.
+    if [ -e "$GRUBCFG.t2center-bak" ] || [ -L "$GRUBCFG.t2center-bak" ]; then echo "grub_recovery_pending=1"; else echo "grub_recovery_pending=0"; fi
     exit 0
     ;;
   off)
