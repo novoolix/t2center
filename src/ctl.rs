@@ -565,6 +565,32 @@ mod tests {
     }
 
     #[test]
+    fn installer_probe_and_unit_agree_on_the_socket_path() {
+        // the health probe in install.sh assembles /run/$CTL_RT_DIR/ctl.sock
+        // from the unit's RuntimeDirectory, with a literal fallback dir.
+        // THREE copies of that path exist (this constant, the unit file,
+        // the installer fallback); a silent drift only ever shows up as a
+        // healthy daemon reported down (marker withdrawn, verbs back on
+        // polkit) — fail LOUD in CI instead.
+        let unit = include_str!("../helpers/t2centerd.service");
+        let installer = include_str!("../install.sh");
+        let unit_dir = unit
+            .lines()
+            .find_map(|l| l.trim().strip_prefix("RuntimeDirectory="))
+            .expect("unit declares RuntimeDirectory");
+        let fb_lit = format!("CTL_RT_DIR={unit_dir}");
+        assert!(
+            installer.contains(&fb_lit),
+            "installer fallback dir must equal the unit's RuntimeDirectory ({fb_lit})"
+        );
+        assert!(
+            installer.contains("CTL_PROBE_SOCK=/run/$CTL_RT_DIR/ctl.sock"),
+            "installer probe must build the path as /run/$CTL_RT_DIR/ctl.sock"
+        );
+        assert_eq!(SOCKET_PATH, format!("/run/{unit_dir}/ctl.sock"));
+    }
+
+    #[test]
     fn routing_table_covers_apply_helpers_only() {
         for h in [
             "t2center-power-apply.sh",
