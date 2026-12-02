@@ -610,20 +610,24 @@ else
 # (socket bound, later fault). The proof that matters is one framed
 # ping/pong over the real socket — the exact round trip the GUI will
 # use — so poll THAT, not is-active.
-    echo "note: probing the daemon socket for its first answer..."
+    echo "note: probing the daemon socket for its first answer..." >&2
 # probe path derived from the UNIT itself, not a third hardcoding:
 # RuntimeDirectory is the single source the daemon's SOCKET_PATH is
 # built under. If a refactor moves either, the probe follows it
 # instead of silently failing safe on a stale literal.
     CTL_RT_DIR=$(systemctl show -p RuntimeDirectory --value t2centerd 2>/dev/null || true)
     [ -n "$CTL_RT_DIR" ] && [ "$CTL_RT_DIR" != none ] || CTL_RT_DIR=t2center-ctl
-    CTL_PROBE_SOCK=/run/$CTL_RT_DIR/ctl.sock >&2
+    CTL_PROBE_SOCK=/run/$CTL_RT_DIR/ctl.sock
     # NRestarts only ever counts AUTOMATIC restarts: a crash-loop bumps
     # it on every respawn, a manual restart never does. Time-based pong
     # criteria alone are beatable by periodic crash windows (each
     # respawn rebinds the socket), so the pairing rule is: answer across
     # a full RestartSec span AND show zero automatic restarts meanwhile.
     CTL_N0=$(systemctl show -p NRestarts --value t2centerd 2>/dev/null || echo 0)
+# set -u: the pong branch reads this on its FIRST hit, before any
+# assignment below can have run — unset meant "unbound variable" and
+# killed the install exactly when the daemon answered healthily.
+    CTL_FIRST_PONG_T=""
     for _probe in 1 2 3 4 5 6 7 8 9 10 11 12 13 14 15 16 17 18; do
       # no python3 on the box: the socket probe below cannot run; fall
       # back to the weaker liveness read (the helper verbs need python3
