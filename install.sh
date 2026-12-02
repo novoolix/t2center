@@ -680,9 +680,27 @@ else
 # fallback, patient round) leaves the marker withdrawn and all verbs
 # on the proven polkit route until the probe windows are raised
 # (search 'rest-proof windows').
-    CTL_RESTART_SEC=$(systemctl show -p RestartSec --value t2centerd 2>/dev/null || true)
+    # systemd 255 prints timespan properties in HUMAN units ("3s",
+    # "100ms", "1min 30s", "infinity") — never bare integers. A purely
+    # numeric parse treats every real value as unknown and the guard
+    # silently never fires. Sum the unit tokens to whole seconds.
+    CTL_RESTART_SEC=$(systemctl show -p RestartSec --value t2centerd 2>/dev/null | awk '
+      function secs(tok) {
+        if (tok ~ /us$/)  return substr(tok,1,length(tok)-2)/1000000
+        if (tok ~ /ms$/)  return substr(tok,1,length(tok)-2)/1000
+        if (tok ~ /min$/) return substr(tok,1,length(tok)-3)*60
+        if (tok ~ /s$/)   return substr(tok,1,length(tok)-1)
+        if (tok ~ /h$/)   return substr(tok,1,length(tok)-1)*3600
+        if (tok ~ /d$/)   return substr(tok,1,length(tok)-1)*86400
+        return -1
+      }
+      { if ($0 ~ /infinity/) { print "inf"; exit }
+        t = 0; ok = 1
+        for (i = 1; i <= NF; i++) { v = secs($i); if (v < 0) { ok = 0; break } t += v }
+        print (ok ? int(t) : "x") }' || true)
     case "$CTL_RESTART_SEC" in
-      ''|*[!0-9]*) ;; # unknown: keep the windows, stay with the old behaviour
+      ''|*[!0-9]*) ;; # unknown or inf: keep the windows (a unit that
+                      # never auto-respawns cannot crash-loop past them)
       *) if [ "$CTL_RESTART_SEC" -ge 4 ]; then
            echo "warning: t2centerd RestartSec=${CTL_RESTART_SEC}s is >= the 4s rest-proof window — the health probe cannot tell a crash-loop from a healthy daemon; the daemon stays UNROUTED until the probe windows are raised" >&2
            CTL_RESTART_SEC_BAD=1
