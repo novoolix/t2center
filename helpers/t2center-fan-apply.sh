@@ -159,7 +159,7 @@ EOF
 # new config was already written — the caller saw a bare exit and the
 # fan ran with an unverified profile. Restore the previous file on
 # restart failure so the reported failure matches the actual state.
-  if ! systemctl restart t2fanrd.service; then
+  if ! ( 9<&-; systemctl restart t2fanrd.service ); then
     if [ -f "$CONF.t2center-bak" ] && [ ! -L "$CONF.t2center-bak" ]; then
 # the restore source got the same no-symlink guard
 # the guard and cp were decoupled — cp -a COPIES a link
@@ -195,7 +195,7 @@ with os.fdopen(os.open(dst, os.O_WRONLY | os.O_TRUNC | os.O_NOFOLLOW), 'wb') as 
         rm -f "$RTMP"
         echo "error: restore rename failed — config stays as written" >&2
       fi
-      systemctl restart t2fanrd.service || true
+      ( 9<&-; systemctl restart t2fanrd.service ) || true
       RT_OK=1
       unit_active t2fanrd.service || RT_OK=0
 # $CONF.t2center-bak is FIRST-TOUCH never
@@ -222,7 +222,7 @@ with os.fdopen(os.open(dst, os.O_WRONLY | os.O_TRUNC | os.O_NOFOLLOW), 'wb') as 
 # first-ever apply has no backup — then the honest
 # rollback is removing OUR config entirely (t2fand defaults return).
       rm -f "$CONF"
-      systemctl restart t2fanrd.service || true
+      ( 9<&-; systemctl restart t2fanrd.service ) || true
       echo "error: t2fanrd restart failed — config removed, defaults active" >&2
     else
       echo "error: t2fanrd restart failed AND backup unusable — config left as-is, investigate" >&2

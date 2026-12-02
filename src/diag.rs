@@ -95,19 +95,22 @@ pub fn log(kind: &str, msg: &str) {
     // local user park every log writer for the retry budget. fchmod
     // closes that regardless of who created the file; a failed chmod
     // on a foreign-owned sidecar must not stop logging.
-    // sidecar_up records whether the sidecar COULD be opened at all:
-    // the flock lives on a sidecar descriptor, so when the sidecar is
-    // absent (read-only home, not-yet-writable at early boot) NO other
-    // process can hold the lock either, and skipping rotation then
-    // would let the log grow unboundedly. Rotation is skipped only on
-    // a genuine lock collision — the holder is mid-rename there.
-    let mut sidecar_up = false;
-    let xguard = match sidecar_open
+    // sidecar_absent is only true on ENOENT: an absent sidecar means
+    // no other process can hold the flock (it lives on that very
+    // file), so rotation is safe unguarded and skipping it would let
+    // the log grow unboundedly on a read-only-home early boot. Any
+    // OTHER open failure (foreign-owned sidecar, unwritable dir)
+    // leaves the file present and lockable by its owner — rotation
+    // then waits for the lock like always.
+    let mut sidecar_absent = false;
+    let mut lock_held = false;
+    // the Option binding is what keeps the flocking descriptor alive
+    // until the rename below; the gate itself reads lock_held.
+    let _sidecar = match sidecar_open
     {
         Ok(f) => {
             use std::os::unix::fs::PermissionsExt;
             let _ = f.set_permissions(std::fs::Permissions::from_mode(0o600));
-            sidecar_up = true;
             // LOCK_NB with a bounded retry: this runs on the GTK main
             // thread via the log-capture hook, and a blocking LOCK_EX
             // would hang the whole UI for as long as another process
@@ -119,6 +122,7 @@ pub fn log(kind: &str, msg: &str) {
             loop {
                 let rc = unsafe { libc::flock(f.as_raw_fd(), libc::LOCK_EX | libc::LOCK_NB) };
                 if rc == 0 {
+                    lock_held = true;
                     break Some(f);
                 }
                 let e = std::io::Error::last_os_error();
@@ -137,6 +141,15 @@ pub fn log(kind: &str, msg: &str) {
                 break None;
             }
         }
+        // the sidecar could not be opened: rotation may only proceed
+        // when it is PROVABLY absent (ENOENT) — a foreign-owned or
+        // unwritable-directory sidecar EXISTS, and its owner can hold
+        // LOCK_EX there; renaming the log past that holder is the
+        // audit loss the sidecar lock exists to prevent.
+        Err(e) if e.kind() == std::io::ErrorKind::NotFound => {
+            sidecar_absent = true;
+            None
+        }
         Err(_) => None,
     };
     // poisoned is fine here: nothing in this critical section can
@@ -147,7 +160,7 @@ pub fn log(kind: &str, msg: &str) {
 // almost certainly rotating right now, and racing its rename is the
 // audit-loss this lock exists to prevent. The append below stays safe
 // either way (O_APPEND writes are single atomic appends).
-    if (xguard.is_some() || !sidecar_up)
+    if (lock_held || sidecar_absent)
         && path.metadata().map(|m| m.len() > 256 * 1024).unwrap_or(false)
     {
         let _ = std::fs::rename(&path, path.with_file_name("app.log.old"));

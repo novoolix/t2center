@@ -699,7 +699,7 @@ JSONCHK
 # state-truthful failure: the config IS installed and the
 # running daemon hot-reloads it; only the service restart failed
     systemctl reset-failed "$SVC" >/dev/null 2>&1 || true
-    systemctl restart "$SVC" || { echo "config installed, but service restart failed (service=$(systemctl is-active $SVC 2>/dev/null))" >&2; exit 1; }
+    ( 9<&-; systemctl restart "$SVC" ) || { echo "config installed, but service restart failed (service=$(systemctl is-active $SVC 2>/dev/null))" >&2; exit 1; }
 # `set` was the ONLY verb without the is-active gate
 # a systemd job can return 0 while the unit then dies ExecStartPre
 # burst. Readback is the authority, same as start/restart.
@@ -772,7 +772,7 @@ JSONCHK
     fi
     systemctl reset-failed "$SVC" >/dev/null 2>&1 || true
 # same class as start — verify, never toast success on a dead unit.
-    systemctl restart "$SVC" || { echo "error: service failed to restart (service=$(systemctl is-active $SVC 2>/dev/null))" >&2; exit 7; }
+    ( 9<&-; systemctl restart "$SVC" ) || { echo "error: service failed to restart (service=$(systemctl is-active $SVC 2>/dev/null))" >&2; exit 7; }
     unit_active "$SVC" || { echo "error: unit not active after restart (service=$(systemctl is-active $SVC 2>/dev/null))" >&2; exit 7; }
     echo "RESTARTED service=$(systemctl is-active $SVC 2>/dev/null)"
     ;;
@@ -804,7 +804,7 @@ JSONCHK
 # same readback authority rule as the other verbs — this verb
 # exists precisely to self-heal a wedged daemon; believing exit 0 of a
 # job whose unit then fails reports a clean restore for a dead unit.
-      if systemctl restart "$SVC" && systemctl is-active --quiet "$SVC"; then
+      if ( 9<&-; systemctl restart "$SVC" ) && systemctl is-active --quiet "$SVC"; then
         echo "service=$(systemctl is-active $SVC 2>/dev/null)"
       else
         echo "repair: service failed to start" >&2; ERR=1
@@ -842,7 +842,7 @@ JSONCHK
 # there forever. Same node-existence gate as the stop path uses.
     if [ -e /sys/class/backlight/appletb_backlight ]; then
       systemctl is-active tiny-dfr >/dev/null 2>&1 || {
-        systemctl restart tiny-dfr >/dev/null 2>&1 || { echo "repair: tiny-dfr restart failed" >&2; ERR=1; }
+        ( 9<&-; systemctl restart tiny-dfr ) >/dev/null 2>&1 || { echo "repair: tiny-dfr restart failed" >&2; ERR=1; }
       }
     fi
 # sanity: input devices the daemon needs (model-independent by-id probe)
@@ -1251,7 +1251,7 @@ PYREV
 # lost the only backup and never saw the failure tiny-dfr kept
 # running the daemon-injected config. Restart FIRST; drop the
 # backup only once the service actually came back.
-        if systemctl restart tiny-dfr 2>/dev/null; then
+        if ( 9<&-; systemctl restart tiny-dfr ) 2>/dev/null; then
           rm -f "$TBCONF.t2center-daemon-bak"
         else
           RESTORE_ERR=1
