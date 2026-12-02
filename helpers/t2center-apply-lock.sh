@@ -61,17 +61,14 @@ helper_apply_lock() {
 # refuse rather than trust the bare mode bits.
   if command -v setfacl >/dev/null 2>&1; then
     setfacl -b /run/lock/t2center 2>/dev/null || true
-    if command -v getfacl >/dev/null 2>&1; then
-      case "$(getfacl -p /run/lock/t2center 2>/dev/null | grep '^group\|^other\|^user:' | grep -v '^group::\|^other::\|^user::')" in
-        *[rw]*)
-          echo "reject: /run/lock/t2center still carries a POSIX ACL — refusing to change anything" >&2
-          return 1;;
-      esac
-    fi
-  elif command -v getfacl >/dev/null 2>&1; then
+  fi
+# verify whenever getfacl can see the ACL (also covers setfacl having
+# failed its strip, and ACLs -b could not remove). Both tools ship in
+# the acl package, but the strip path must never be its own proof.
+  if command -v getfacl >/dev/null 2>&1; then
     case "$(getfacl -p /run/lock/t2center 2>/dev/null | grep '^group\|^other\|^user:' | grep -v '^group::\|^other::\|^user::')" in
       *[rw]*)
-        echo "reject: /run/lock/t2center carries a POSIX ACL and setfacl is unavailable to strip it — refusing to change anything" >&2
+        echo "reject: /run/lock/t2center carries a POSIX ACL that could not be stripped — refusing to change anything" >&2
         return 1;;
     esac
   fi
@@ -114,6 +111,16 @@ helper_apply_lock() {
       echo "reject: another $_bal_verb apply run is active — refusing to change anything" >&2
     fi
     return 1
+  fi
+# the file is ours for as long as the flock is held: truncate it on the
+# SAME fd before stamping (a reopen would race the next waiter), so a
+# new shorter stamp never leaves an older longer one's tail on line 1.
+  # ftruncate from the shell is not portable, so truncate through the
+  # path instead: safe here because the directory gate keeps the name
+  # ours alone (nobody else may create or rename inside it) and the
+  # flock already excludes every other holder from writing.
+  if command -v truncate >/dev/null 2>&1; then
+    truncate -s 0 "$_bal_lock" 2>/dev/null || true
   fi
   printf '%s pid %s\n' "$_bal_verb" "$$" >&9 2>/dev/null || true
   return 0

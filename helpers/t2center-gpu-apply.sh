@@ -92,27 +92,42 @@ lock_gpu() { helper_apply_lock gpu; }
 # only retired when the regenerated config actually looks bootable.
 grub_cfg_sane() {
 # an early menuentry header survives a truncation right after it, so a
-# bare menuentry grep passes half-written configs. The menu must also
-# carry its kernel line (linux/linuxefi) for the entry to boot at all,
-# AND that first entry must be CLOSED: a truncation that keeps the
-# header and its linux line but drops the initrd, the closing brace or
-# every later entry still looked sane under the grep pair alone. An awk
-# state walk over the FIRST menuentry block — header, kernel line,
-# initrd line, closing brace — is the minimal proof of one complete
-# bootable stanza: a kernel without its initramfs loads and dies at
-# root-mount, so a truncation that keeps header+linux+brace but drops
-# the initrd must NOT retire the good snapshot. multiboot counts as a
-# kernel line and carries its payload inside the kernel, so no initrd
-# is required for that command alone.
+# bare menuentry grep passes half-written configs. The proof that
+# matters is ONE COMPLETE BOOTABLE STANZA ANYWHERE: a menuentry block
+# carrying its kernel line AND its initrd line before its closing
+# brace (a kernel without its initramfs loads and dies at root-mount).
+# NOT the first block only — real grub.cfgs legitimately open with a
+# "System setup"/EFI entry or a memtest stanza that has no initrd of
+# its own, and entries live inside submenus; demanding the shape in
+# block #1 rejects those intact configs, and the on-route failure
+# branch would then mv the OLD snapshot back over a perfectly good
+# fresh config, silently undoing a successful regeneration. Depth walk
+# over menuentry/submenu blocks (braces nest); function blocks sit
+# before the first menu entry and their stray closing brace is ignored
+# at depth 0. A truncation that leaves NO closed kernel+initrd stanza
+# anywhere still fails the check — that is the case this guard exists
+# for. multiboot carries its payload inside the kernel line, so no
+# initrd is required for that command alone.
   [ -s "$1" ] && awk '
-    /^[[:space:]]*menuentry / { inblk = 1; next }
-    inblk && /^[[:space:]]*initrd/ { initrd = 1; next }
-    inblk && /^[[:space:]]*(linux|linux16|linuxefi|multiboot)[[:space:]]/ {
-      kern = 1
-      if ($1 !~ /^multiboot/) needs_init = 1
+    /^[[:space:]]*(menuentry|submenu)[[:space:]]/ {
+      depth++
+      kind[depth] = ($1 == "submenu") ? "s" : "m"
+      kern[depth] = 0; needs_init[depth] = 0; initrd[depth] = 0
       next
     }
-    inblk && /^[[:space:]]*\}/ { if (kern && (!needs_init || initrd)) { found = 1 }; exit }
+    depth > 0 && /^[[:space:]]*initrd/ { initrd[depth] = 1; next }
+    depth > 0 && /^[[:space:]]*(linux|linux16|linuxefi|multiboot)[[:space:]]/ {
+      kern[depth] = 1
+      if ($1 !~ /^multiboot/) needs_init[depth] = 1
+      next
+    }
+    /^[[:space:]]*\}/ {
+      if (depth > 0) {
+        if (kind[depth] == "m" && kern[depth] && (!needs_init[depth] || initrd[depth])) found = 1
+        depth--
+      }
+      next
+    }
     END { exit (found ? 0 : 1) }
   ' "$1"
 }

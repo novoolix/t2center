@@ -236,11 +236,17 @@ PYEOF
 }
 if [ "$MASKED_WAS" = 1 ]; then
   ln -sf /dev/null /etc/systemd/system/t2center-backlightd.service || true
+  if [ "$(readlink /etc/systemd/system/t2center-backlightd.service 2>/dev/null)" != /dev/null ]; then
+    echo "warning: could not re-arm the backlightd mask — check /etc/systemd/system" >&2
+  fi
   systemctl daemon-reload || true
-  echo "note: t2center-backlightd was masked — mask re-armed (unmask manually to use it)" >&2
+  echo "note: t2center-backlightd mask state above (unmask manually to use it)" >&2
 fi
 if [ "$RUNTIME_MASKED" = 1 ]; then
   ln -sf /dev/null /run/systemd/system/t2center-backlightd.service || true
+  if [ "$(readlink /run/systemd/system/t2center-backlightd.service 2>/dev/null)" != /dev/null ]; then
+    echo "warning: could not re-arm the backlightd runtime mask — check /run/systemd/system" >&2
+  fi
   systemctl daemon-reload || true
   echo "note: t2center-backlightd was runtime-masked (systemctl mask --runtime) — re-armed until reboot" >&2
 fi
@@ -494,7 +500,10 @@ elif [ "$CTL_RUNTIME_MASK" = 1 ]; then
         || echo "warning: daemon-reload after ctl mask re-arm failed — the mask is on disk but may only take effect at the next daemon-reload/reboot" >&2
       if [ "$(readlink /etc/systemd/system/t2centerd.service 2>/dev/null)" = /dev/null ]; then
         CTL_STATE=masked
-        echo "warning: could not park the unit for a runtime mask — masked persistently instead; run 'systemctl unmask t2centerd' to undo" >&2
+# the mask symlink replaced the freshly installed unit file: unmasking
+# alone leaves NO unit at all. Be explicit that the undo is a reinstall,
+# not an unmask.
+        echo "warning: could not park the unit for a runtime mask — masked persistently INSTEAD OF the unit file (the unit itself is gone); re-run install.sh after unmask to restore it" >&2
       else
         CTL_STATE=down
         echo "warning: neither the park nor the persistent mask worked — the unit stays as installed; fix /var/lib or /etc/systemd/system and re-run" >&2
@@ -561,12 +570,19 @@ else
 # ping/pong over the real socket — the exact round trip the GUI will
 # use — so poll THAT, not is-active.
     echo "note: probing the daemon socket for its first answer..." >&2
-    for _probe in 1 2 3 4 5 6 7 8 9 10; do
+    CTL_PONGS=0
+    for _probe in 1 2 3 4 5 6 7 8 9 10 11 12; do
       # no python3 on the box: the socket probe below cannot run; fall
       # back to the weaker liveness read (the helper verbs need python3
       # anyway, so this only affects which verdict gets reported)
       if ! command -v python3 >/dev/null 2>&1; then
-        if systemctl is-active --quiet t2centerd 2>/dev/null; then CTL_STATE=up; fi
+        # weaker read, but do not settle on one instant: restart is async
+        # and a single probe can land mid-startup (falsely down, marker
+        # wrongly withdrawn). Three 0.5 s polls cover the start window.
+        for _act in 1 2 3; do
+          if systemctl is-active --quiet t2centerd 2>/dev/null; then CTL_STATE=up; break; fi
+          sleep 0.5
+        done
         break
       fi
       if python3 -I - <<'PYEOF' >/dev/null 2>&1
@@ -582,8 +598,14 @@ except Exception:
     sys.exit(1)
 PYEOF
       then
-        CTL_STATE=up
-        break
+# ONE pong is not enough: a crash-loop shows a serving window between
+# respawns, and arming the marker there routes every later verb to a
+# socket that dies mid-request. Require two CONSECUTIVE pongs — a unit
+# that survives one full poll interval is genuinely at rest.
+        CTL_PONGS=$(( CTL_PONGS + 1 ))
+        if [ "$CTL_PONGS" -ge 2 ]; then CTL_STATE=up; break; fi
+      else
+        CTL_PONGS=0
       fi
       sleep 0.5
     done
