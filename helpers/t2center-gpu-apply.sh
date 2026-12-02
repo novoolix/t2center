@@ -41,6 +41,21 @@ dirs_root_owned() {
       return 1
     fi
   done
+# the boot config FILE itself, not just its dirs: dir gates stop a user
+# from planting files inside root-owned dirs, but a misinstalled or
+# hand-chowned grub.cfg (e.g. owned by an update tool's service user,
+# or group-writable) is rewritten, snapshotted and mv'd by this verb
+# without ever being an "inode someone planted". Same owner/write bar.
+  if [ -e "$GRUBCFG" ] && [ ! -L "$GRUBCFG" ]; then
+    if [ "$(stat -c '%u' "$GRUBCFG" 2>/dev/null)" != "0" ]; then
+      echo "reject: $GRUBCFG is not root-owned — fix ownership before applying" >&2
+      return 1
+    fi
+    if find "$GRUBCFG" -maxdepth 0 -perm /g+w,o+w 2>/dev/null | grep -Fxq "$GRUBCFG"; then
+      echo "reject: $GRUBCFG is group/world-writable — chmod go-w before applying" >&2
+      return 1
+    fi
+  fi
   return 0
 }
 

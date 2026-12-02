@@ -18,6 +18,10 @@ helper_apply_lock() {
 # $1 = short verb tag used as the lock file name (gpu, power, fan,
 # lighting, touchbar). Kept per-verb on purpose: unrelated verbs share
 # no files and must not block each other.
+# every name below is local: this file is SOURCED into five helpers and
+# a leaked _bal_* global could collide with a host variable. dash and
+# bash both support local (dirs_root_owned already uses it).
+  local _bal_verb _bal_qd _bal_lock _bal_owner
   _bal_verb=$1
 # the tag builds a path under /run/lock and lands in refusal messages.
 # every caller passes a hardcoded literal today; keep a future caller
@@ -80,10 +84,22 @@ helper_apply_lock() {
 # verify whenever getfacl can see the ACL (also covers setfacl having
 # failed its strip, and ACLs -b could not remove). Both tools ship in
 # the acl package, but the strip path must never be its own proof.
-  case "$(getfacl -p /run/lock/t2center 2>/dev/null | grep '^group\|^other\|^user:' | grep -v '^group::\|^other::\|^user::')" in
-    *[rw]*)
-      echo "reject: /run/lock/t2center carries a POSIX ACL that could not be stripped — refusing to change anything" >&2
+# audit NAMED entries AND the mask: a mask line can grant write even
+# after entries were stripped, and setfacl -b runs under || true (a
+# silent strip failure would otherwise hide behind a clean-looking
+# 700). Named read-only entries are benign and do NOT refuse; the
+# message only claims what is true: a strip left something writable
+# visible, whatever it was.
+  _bal_acl=$(getfacl -p /run/lock/t2center 2>/dev/null \
+    | grep -E '^(group|other|user|mask):' | grep -vE '^(group|other|user)::')
+  case "$_bal_acl" in
+    *[w]*)
+      echo "reject: /run/lock/t2center shows a writable POSIX ACL (strip did not clear it) — refusing to change anything" >&2
       return 1;;
+  esac
+  case "$_bal_acl" in
+    '') ;;
+    *) echo "note: $_bal_verb lock dir keeps read-only named ACL entries after stripping; mode gate still applies" >&2;;
   esac
   if [ "$(stat -c '%a' /run/lock/t2center)" != "700" ]; then
     chmod 700 /run/lock/t2center 2>/dev/null || true
@@ -92,6 +108,14 @@ helper_apply_lock() {
       return 1
     fi
   fi
+# already holding this verb's lock in THIS process: succeed without
+# re-opening fd 9. While 9 stays open on our own OFD a reopen would
+# merely re-point the same descriptor, but a helper that ever closed
+# 9 mid-run would EBUSY itself on a fresh OFD with no other runner
+# around. The verb tag is validated [a-z]+ above, so matching it
+# inside a space-separated marker list needs no eval; ${VAR:-} keeps
+# set -u happy on a first acquire.
+  case " ${_BAL_HELD:-} " in *" $_bal_verb "*) return 0;; esac
   _bal_lock=/run/lock/t2center/$_bal_verb.apply.lock
   if [ -L "$_bal_lock" ]; then
     echo "reject: $_bal_lock is a symlink — refusing to change anything" >&2
@@ -140,5 +164,9 @@ helper_apply_lock() {
 # previous stamp (all are written by this same rule), and the refusal
 # reader strips trailing spaces.
   printf '%-120s\n' "$(printf '%s pid %s' "$_bal_verb" "$$")" >&9 2>/dev/null || true
+# the marker lives in the HOST script's namespace, not the local set:
+# it must survive the function return so a second helper_apply_lock
+# call for the same verb in the same process sees it.
+  _BAL_HELD="${_BAL_HELD:-} $_bal_verb"
   return 0
 }

@@ -25,12 +25,19 @@ pub struct CtlReply {
 }
 
 pub fn set_sock_timeout(fd: i32, opt: i32, d: Duration) -> std::io::Result<()> {
+    // {0,0} means NO TIMEOUT in timeval terms. A nonzero duration below
+    // one microsecond (the tail of a re-armed aggregate budget) renders
+    // as secs=0/usec=0 and would silently turn the read unbounded —
+    // exactly at the point the structural client deadline matters.
+    // Clamp the whole duration to >=1us and derive both fields from the
+    // same microsecond count so no sub-us value can vanish.
+    let micros = d.as_micros().max(1);
     let tv = libc::timeval {
-        tv_sec: d.as_secs() as libc::time_t,
+        tv_sec: (micros / 1_000_000) as libc::time_t,
         // subsec_micros() is ALREADY microseconds and so is timeval.tv_usec:
         // a *1000 here produced values >= 1e9, setsockopt failed EINVAL
         // (return ignored) and sub-second timeouts silently had NO limit.
-        tv_usec: d.subsec_micros() as libc::suseconds_t,
+        tv_usec: (micros % 1_000_000) as libc::suseconds_t,
     };
     // SAFETY: `tv` is a live local on this stack frame and outlives the
     // call; the pointer is aligned and fully initialised for

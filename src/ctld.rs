@@ -579,6 +579,20 @@ pub fn exec_command(req: &CtlReq, uid: u32, peer_pid: u32) -> CtlReply {
             }
         }
     }
+    // trust is re-asserted at exec time, exactly as the pkexec route
+    // does: helper_path resolved minutes-to-seconds ago and a root spawn
+    // follows whatever inode sits at that name NOW. Shrink the
+    // resolution-to-spawn window to microseconds with the same
+    // file/chain/regular-file gate run_helper applies. Dev/repo paths are
+    // deliberately skipped there too — that trust boundary is the
+    // developer's build tree.
+    if std::path::Path::new(&path).starts_with(privexec::INSTALLED_HELPERS) {
+        let hp = std::path::Path::new(&path);
+        if !privexec::exec_trusted(hp) {
+            dlog("error", &format!("helper lost its trust between resolution and spawn: {path}"));
+            return reject("refusing untrusted helper at exec time");
+        }
+    }
     let mut c = std::process::Command::new(&path);
     c.args(&req.args);
     c.env_clear();
