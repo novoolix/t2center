@@ -133,7 +133,11 @@ grub_cfg_sane() {
     depth > 0 && /^[[:space:]]*initrd/ { initrd[depth] = 1; next }
     depth > 0 && /^[[:space:]]*(linux|linux16|linuxefi|multiboot)[[:space:]]/ {
       kern[depth] = 1
-      if ($1 !~ /^multiboot/) needs_init[depth] = 1
+      # multiboot and UKI images (linux /efi/.../*.efi: Fedora GRUB_ENABLE_LINUX_UKI,
+      # systemd-boot-style, Arch UKI) carry the initramfs inside the
+      # image — demanding an initrd line would call a perfectly bootable
+      # config broken and roll a fresh generation back to a stale snapshot.
+      if ($1 !~ /^multiboot/ && $2 !~ /\.efi(\s|$)/) needs_init[depth] = 1
       next
     }
     /^[[:space:]]*\}/ {

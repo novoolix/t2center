@@ -474,6 +474,28 @@ fn cmd_lock(cmd: &str) -> &'static Mutex<()> {
     }
 }
 
+/// Sticky per-verb poison, independent of the Mutex's own poison flag:
+/// set when a killed helper could NOT be reaped within the bounded
+/// window. A root orphan may still be mid-mutation of this target, and
+/// the mutex _guard dropping would otherwise admit a second concurrent
+/// run onto half-applied state — the exact race the poisoned-mutex
+/// refusal above documents. Refusal lasts until the next daemon restart,
+/// same as the panic-poison contract.
+fn cmd_poisoned(cmd: &str) -> &'static std::sync::atomic::AtomicBool {
+    static POWER: std::sync::atomic::AtomicBool = std::sync::atomic::AtomicBool::new(false);
+    static FAN: std::sync::atomic::AtomicBool = std::sync::atomic::AtomicBool::new(false);
+    static LIGHTING: std::sync::atomic::AtomicBool = std::sync::atomic::AtomicBool::new(false);
+    static TOUCHBAR: std::sync::atomic::AtomicBool = std::sync::atomic::AtomicBool::new(false);
+    static GPU: std::sync::atomic::AtomicBool = std::sync::atomic::AtomicBool::new(false);
+    match cmd {
+        "fan" => &FAN,
+        "lighting" => &LIGHTING,
+        "touchbar" => &TOUCHBAR,
+        "gpu" => &GPU,
+        _ => &POWER,
+    }
+}
+
 fn capped(s: std::borrow::Cow<'_, str>) -> String {
     if s.len() <= OUT_CAP {
         return s.into_owned();
@@ -561,6 +583,17 @@ pub fn exec_command(req: &CtlReq, uid: u32, peer_pid: u32) -> CtlReply {
         None
     } else {
     let lock = cmd_lock(&req.cmd);
+    if cmd_poisoned(&req.cmd).load(Ordering::SeqCst) {
+        dlog("error", &format!(
+            "per-command lock for {} carries an unreaped orphan; refusing to re-run",
+            req.cmd
+        ));
+        return CtlReply {
+            ok: false,
+            stdout: String::new(),
+            stderr: "reject[7]: previous run aborted; retry later".into(),
+        };
+    }
     match lock.try_lock() {
         Ok(g) => Some(g),
         Err(std::sync::TryLockError::WouldBlock) => {
@@ -694,7 +727,8 @@ fn reap_bounded(child: &mut std::process::Child) -> bool {
         Err(_) => {
             let _ = unsafe { libc::kill(-(child.id() as i32), libc::SIGKILL) };
             if !reap_bounded(&mut child) {
-                crate::diag::log_error("helper outlived bounded reap (drain-spawn arm)");
+                crate::diag::log_error("helper outlived bounded reap (drain-spawn arm); poisoning verb lock");
+                cmd_poisoned(&req.cmd).store(true, Ordering::SeqCst);
             }
             return reject("cannot start output drain");
         }
@@ -710,7 +744,8 @@ fn reap_bounded(child: &mut std::process::Child) -> bool {
         Err(_) => {
             let _ = unsafe { libc::kill(-(child.id() as i32), libc::SIGKILL) };
             if !reap_bounded(&mut child) {
-                crate::diag::log_error("helper outlived bounded reap (drain-spawn arm)");
+                crate::diag::log_error("helper outlived bounded reap (drain-spawn arm); poisoning verb lock");
+                cmd_poisoned(&req.cmd).store(true, Ordering::SeqCst);
             }
             // same quiesce discipline as the timeout and wait-error arms:
             // an escaped grandchild holding the stdout pipe would else
@@ -740,8 +775,15 @@ fn reap_bounded(child: &mut std::process::Child) -> bool {
                     let _ = child.kill();
                     if !reap_bounded(&mut child) {
                         crate::diag::log_error(
-                            "helper outlived bounded reap (timeout arm); slot freed anyway",
+                            "helper outlived bounded reap (timeout arm); poisoning verb lock",
                         );
+                        // A root orphan may still be mid-mutation. The
+                        // poisoned path above refuses the verb until the
+                        // daemon restarts for exactly this reason; an
+                        // unreaped orphan is the same state observed
+                        // directly, so poison now instead of letting the
+                        // _guard drop and admitting a concurrent run.
+                        cmd_poisoned(&req.cmd).store(true, Ordering::SeqCst);
                     }
                     // the group is killed, so the pipes close promptly —
                     // unless a grandchild escaped the group; cap the
@@ -785,8 +827,9 @@ fn reap_bounded(child: &mut std::process::Child) -> bool {
                 let _ = child.kill();
                 if !reap_bounded(&mut child) {
                     crate::diag::log_error(
-                        "helper outlived bounded reap (wait-error arm); slot freed anyway",
+                        "helper outlived bounded reap (wait-error arm); poisoning verb lock",
                     );
+                    cmd_poisoned(&req.cmd).store(true, Ordering::SeqCst);
                 }
                 drain_deadline.store(
                     start.elapsed().as_millis() as u64 + 2_000,
