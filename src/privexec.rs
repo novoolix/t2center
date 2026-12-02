@@ -8,6 +8,18 @@ use std::process::Command;
 /// invariant this codebase enforces for every /etc target: root-owned and NOT
 /// group/world-writable, and no component may be a symlink (lstat semantics).
 /// A writable helpers dir or a planted link there is direct root code exec.
+/// The complete exec-time invariant: a trusted file, a REGULAR file
+/// (file_trusted's lstat gate only rejects symlinks — a helper swapped
+/// to a FIFO or directory between resolution and exec must also fail),
+/// and a trusted parent chain. Both root spawn routes (pkexec re-check
+/// and the daemon's pre-spawn re-check) call this ONE definition so the
+/// gate cannot drift apart between them.
+pub fn exec_trusted(hp: &std::path::Path) -> bool {
+    file_trusted(hp)
+        && hp.symlink_metadata().map(|m| m.is_file()).unwrap_or(false)
+        && chain_trusted(hp.parent().unwrap_or_else(|| std::path::Path::new(INSTALLED_HELPERS)))
+}
+
 fn file_trusted(path: &std::path::Path) -> bool {
     match std::fs::symlink_metadata(path) {
         Ok(md) => {
@@ -216,14 +228,10 @@ pub fn run_helper(name: &str, args: &[&str]) -> PrivResult {
 // re-check. Path::starts_with compares whole components.
     if std::path::Path::new(&path).starts_with(INSTALLED_HELPERS) {
         let hp = std::path::Path::new(&path);
-// same parent-of-file discipline at the exec-time re-check, INCLUDING the
-// regular-file invariant helper_path established: file_trusted's lstat gate
-// only rejects symlinks, so a helper swapped to a FIFO or directory
-// between resolution and exec would still be spawned.
-        if !file_trusted(hp)
-            || !hp.symlink_metadata().map(|m| m.is_file()).unwrap_or(false)
-            || !chain_trusted(hp.parent().unwrap_or_else(|| std::path::Path::new(INSTALLED_HELPERS)))
-        {
+// the shared exec_trusted definition (regular-file invariant included:
+// file_trusted's lstat gate only rejects symlinks, so a helper swapped
+// to a FIFO or directory between resolution and exec must fail too).
+        if !exec_trusted(hp) {
             return PrivResult {
                 ok: false,
                 stdout: String::new(),

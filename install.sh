@@ -431,10 +431,18 @@ if [ "$CTL_PREV_MASK" = 1 ]; then
 # unit shadowed. Stop it first (best effort — it may not be running).
   systemctl stop t2centerd 2>/dev/null || true
   if systemctl is-active --quiet t2centerd 2>/dev/null; then
+# same escalation as the runtime branch: SIGTERM did not take, and the
+# operator explicitly opted out of this daemon — escalate while the
+# unit still exists so the orphan cannot serve root verbs all boot.
+    systemctl kill --kill-who=all -s SIGKILL t2centerd 2>/dev/null || true
+    sleep 1
+  fi
+  if systemctl is-active --quiet t2centerd 2>/dev/null; then
 # masking on disk does not terminate a live process and the mask only
 # shadows the unit: report the state honestly, the old binary is still
-# serving this boot until it is stopped.
-    echo "warning: t2centerd refuses to stop — the masked unit is still running this boot, investigate manually" >&2
+# serving this boot until it is stopped. Name the concrete undo.
+    CTL_PID=$(systemctl show -p MainPID --value t2centerd 2>/dev/null)
+    echo "warning: t2centerd refuses to stop even on SIGKILL — the masked unit is still running this boot; kill it directly (kill -9 ${CTL_PID:-<MainPID>})" >&2
   fi
   ln -sf /dev/null /etc/systemd/system/t2centerd.service || true
   rm -f /etc/tmpfiles.d/t2centerd-restore.conf /var/lib/t2center/units/t2centerd.service
@@ -621,6 +629,19 @@ else
           if systemctl is-active --quiet t2centerd 2>/dev/null; then CTL_STATE=up; break; fi
           sleep 0.5
         done
+# is-active alone is NOT rest proof: a crash-looping unit (RestartSec=3)
+# shows active windows between respawns, and without python3 the socket
+# cannot be probed at all. Demand survival across a full RestartSec
+# span, and check NRestarts (only automatic restarts bump it): if the
+# unit respawned during the span, the marker stays withdrawn.
+        if [ "$CTL_STATE" = up ]; then
+          CTL_NP0=$(systemctl show -p NRestarts --value t2centerd 2>/dev/null || echo x)
+          sleep 4
+          if ! systemctl is-active --quiet t2centerd 2>/dev/null \
+             || [ "$(systemctl show -p NRestarts --value t2centerd 2>/dev/null || echo y)" != "$CTL_NP0" ]; then
+            CTL_STATE=down
+          fi
+        fi
         break
       fi
       # the path below is ctl.rs SOCKET_PATH + the unit's RuntimeDirectory
