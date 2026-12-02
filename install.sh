@@ -417,6 +417,12 @@ if [ "$CTL_PREV_MASK" = 1 ]; then
 # running from a previous install keeps serving this boot with only the
 # unit shadowed. Stop it first (best effort — it may not be running).
   systemctl stop t2centerd 2>/dev/null || true
+  if systemctl is-active --quiet t2centerd 2>/dev/null; then
+# masking on disk does not terminate a live process and the mask only
+# shadows the unit: report the state honestly, the old binary is still
+# serving this boot until it is stopped.
+    echo "warning: t2centerd refuses to stop — the masked unit is still running this boot, investigate manually" >&2
+  fi
   ln -sf /dev/null /etc/systemd/system/t2centerd.service
   rm -f /etc/tmpfiles.d/t2centerd-restore.conf /var/lib/t2center/units/t2centerd.service
   systemctl daemon-reload || echo "warning: daemon-reload after ctl mask re-arm failed" >&2
@@ -442,6 +448,11 @@ elif [ "$CTL_RUNTIME_MASK" = 1 ]; then
 # is moved out neither Restart=always nor a manual systemctl stop can
 # reach it anymore. Stop it first (best effort: it may not be running).
   systemctl stop t2centerd 2>/dev/null || true
+  if systemctl is-active --quiet t2centerd 2>/dev/null; then
+# once the unit is parked neither Restart= nor a later systemctl stop
+# can reach the process: say so now, while the unit still exists.
+    echo "warning: t2centerd refuses to stop — the parked unit is still running this boot, investigate manually" >&2
+  fi
 # The restore rule is staged BEFORE the unit is parked: a kill between
 # the two used to leave a parked unit with no rule — the silent-loss
 # class this branch exists to prevent. A staged rule whose target is
