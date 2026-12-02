@@ -230,6 +230,10 @@ helper_apply_lock() {
     else
       echo "reject: another $_bal_verb apply run is active — refusing to change anything" >&2
     fi
+    # the refusal hands nothing back: close OUR fd 9 so a same-process
+    # retry is not falsely rejected by the fd-9 probe as an inherited
+    # descriptor. The lock itself was never taken on this path.
+    exec 9<&-
     return 1
   fi
 # stamp on the held fd: the previous holder's line may be LONGER than

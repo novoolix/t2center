@@ -60,7 +60,7 @@ STALE=$( { find src build.rs Cargo.toml Cargo.lock -type f -newer "$BLD" -print 
 # the STALE check above already vetoes any binary older than an
 # input — a >1 h gap with BOTH newer than all sources is a legitimate
 # single-target rebuild, not staleness. Downgraded FATAL -> warning.
-BIN_T=$(stat -c %Y "$BIN"); BLD_T=$(stat -c %Y "$BLD"); CTL_T=$(stat -c %Y "$CTL")
+BIN_T=$(stat -c %Y "$BIN"); BLD_T=$(stat -c %Y "$BLD"); CTL_T=$(stat -c %Y "$CTL" || echo 0)
 GAP=""
 [ $(( BIN_T > BLD_T ? BIN_T - BLD_T : BLD_T - BIN_T )) -gt 3600 ] && GAP="$GAP t2center/t2center-backlightd"
 [ $(( CTL_T > BLD_T ? CTL_T - BLD_T : BLD_T - CTL_T )) -gt 3600 ] && GAP="$GAP t2centerd/t2center-backlightd"
@@ -742,8 +742,16 @@ PYEOF
           case "$CTL_RESTART_SEC" in
             ''|*[!0-9]*) ;; # unknown: keep the windows, stay with the old behaviour
             *) if [ "$CTL_RESTART_SEC" -ge 4 ]; then
-                 echo "error: t2centerd RestartSec=${CTL_RESTART_SEC}s is >= the 4s rest-proof window — the health probe could no longer tell a crash-loop from a healthy daemon; raise the probe windows (search 'rest-proof windows')" >&2
-                 exit 1
+                 # NOT a hard abort: by the time this probe runs the
+                 # binaries, units and helpers are already installed —
+                 # aborting here would leave a half-installed system
+                 # with no summary and the daemon already running.
+                 # Degrade instead: the verdict from this probe cannot
+                 # be trusted, so treat the daemon as NOT proven and
+                 # keep every verb on the polkit route until the probe
+                 # windows are raised (search 'rest-proof windows').
+                 echo "warning: t2centerd RestartSec=${CTL_RESTART_SEC}s is >= the 4s rest-proof window — the health probe cannot tell a crash-loop from a healthy daemon; the daemon stays UNROUTED until the probe windows are raised" >&2
+                 CTL_RESTART_SEC_BAD=1
                fi;;
           esac
           CTL_STATE_LINE=$(systemctl show -p NRestarts -p ActiveState --value t2centerd 2>/dev/null || true)
@@ -831,8 +839,14 @@ fi
 # marker on an acl-less box would only launder the guaranteed failure
 # into a socket round-trip. No acl tooling -> no marker; the polkit
 # route keeps the helper's explicit error message instead.
-if [ "$CTL_STATE" = up ] && command -v setfacl >/dev/null 2>&1 && command -v getfacl >/dev/null 2>&1; then
-  install -Dm 644 helpers/t2centerd-rollout /etc/t2center/daemon-rollout
+if [ -n "${CTL_RESTART_SEC_BAD:-}" ]; then
+  # the marker stays withdrawn regardless of CTL_STATE here
+  rm -f /etc/t2center/daemon-rollout
+elif [ "$CTL_STATE" = up ] && command -v setfacl >/dev/null 2>&1 && command -v getfacl >/dev/null 2>&1; then
+  # a missing source marker must not abort a finished install either:
+  # degrade to the polkit route (no marker) like every other unproven
+  # state, instead of dying under set -e after 95% of the work landed.
+  install -Dm 644 helpers/t2centerd-rollout /etc/t2center/daemon-rollout || rm -f /etc/t2center/daemon-rollout
 else
 # masked or failed to start: a stale marker would keep the GUI probing a
 # dead socket on every click (instant refusal + log noise) — withdraw it
