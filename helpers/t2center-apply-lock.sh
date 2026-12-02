@@ -22,7 +22,7 @@ helper_apply_lock() {
 # every name below is local: this file is SOURCED into five helpers and
 # a leaked _bal_* global could collide with a host variable. dash and
 # bash both support local (dirs_root_owned already uses it).
-  local _bal_verb _bal_qd _bal_lock _bal_owner _bal_acl _bal_gout _bal_g
+  local _bal_verb _bal_qd _bal_lock _bal_owner _bal_acl _bal_gout
   _bal_verb=$1
 # the tag builds a path under /run/lock and lands in refusal messages.
 # every caller passes a hardcoded literal today; keep a future caller
