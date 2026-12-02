@@ -119,3 +119,51 @@ fn staged_file_helpers_gate_the_opened_fd() {
         );
     }
 }
+
+/// A peer that dribbles bytes with fresh gaps under the per-read timeout
+/// must NOT pin the framing loop forever: the total window bounds the
+/// whole request line. This is the slot-exhaustion DoS a plain
+/// SO_RCVTIMEO cannot catch (it re-arms on every byte).
+#[test]
+fn dribbling_peer_hits_the_total_framing_window() {
+    use std::io::Write;
+    use std::os::unix::net::UnixStream;
+    let dir = std::path::Path::new(env!("CARGO_TARGET_TMPDIR")).join("framing");
+    std::fs::create_dir_all(&dir).unwrap();
+    let sock = dir.join("f.sock");
+    let _ = std::fs::remove_file(&sock);
+    let listener = UnixListener::bind(&sock).unwrap();
+    // window 200 ms (per-read 40 ms) via the dev hook, armed before the
+    // handler thread starts
+    std::env::set_var("T2CENTER_QA_ENABLE", "1");
+    std::env::set_var("T2CENTER_TEST_FRAMING_MS", "200");
+    std::thread::spawn(move || {
+        for stream in listener.incoming().flatten() {
+            t2center::ctld::handle_conn(stream);
+        }
+    });
+
+    let started = std::time::Instant::now();
+    let mut c = UnixStream::connect(&sock).unwrap();
+    // byte gaps of 10 ms: below every per-read bound, but no newline.
+    // EPIPE mid-dribble is fine: it proves the server closed on its own
+    // total deadline — then the reply is what matters, not the writes.
+    for b in b"{\"cmd\":\"ping\"" {
+        if c.write_all(&[*b]).is_err() {
+            break;
+        }
+        std::thread::sleep(std::time::Duration::from_millis(10));
+    }
+    let mut buf = [0u8; 4096];
+    let n = match std::io::Read::read(&mut c, &mut buf) {
+        Ok(n) => n,
+        // the server answered and closed before the last dribble byte
+        Err(e) if e.kind() == std::io::ErrorKind::BrokenPipe => 0,
+        Err(e) => panic!("read failed: {e}"),
+    };
+    let reply = String::from_utf8_lossy(&buf[..n]).to_string();
+    let took = started.elapsed();
+    // the total window must answer actively, not just drop the socket
+    assert!(reply.contains("reject[8]"), "reply was: {reply} (n={n})");
+    assert!(took < std::time::Duration::from_secs(5), "window not enforced: {took:?}");
+}
