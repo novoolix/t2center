@@ -980,6 +980,22 @@ fn read_capped<R: std::io::Read + std::os::unix::io::AsRawFd>(
 /// A foreign-owned or link/dir leftover at the socket path is refused —
 /// binding through someone else's inode would hijack the bus.
 pub fn prepare_socket() -> std::io::Result<()> {
+    // look BEFORE creating: create_dir_all follows a planted symlink
+    // and would build the missing hierarchy at the link TARGET (even
+    // outside /run) before the validation below rejects startup. The
+    // verdict is the same either way — refuse — but refusing must not
+    // leave side effects at someone else's path.
+    match std::fs::symlink_metadata(SOCKET_DIR) {
+        Ok(md) if md.file_type().is_symlink() => {
+            return Err(std::io::Error::new(
+                std::io::ErrorKind::PermissionDenied,
+                "socket directory is a symlink — remove it before binding",
+            ));
+        }
+        Ok(_) => {}
+        Err(e) if e.kind() == std::io::ErrorKind::NotFound => {}
+        Err(e) => return Err(e),
+    }
     std::fs::create_dir_all(SOCKET_DIR)?;
     #[allow(unused_imports)]
     use std::os::unix::fs::PermissionsExt;
