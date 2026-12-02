@@ -235,7 +235,7 @@ grub_recover() {
 # regeneration (the `on` route); 0 (the `off` route) only inspects and
 # restores — off never rewrites the grub defaults, so an unrelated
 # symlinked defaults file must not block its safe blacklist toggle.
-  REGEN_DECISION=${1:-1}
+  local REGEN_DECISION=${1:-1}
 # an interrupted snapshot staging (kill between the cp and the mv)
 # leaves a regular .t2center-bak.new behind that nothing ever reads.
 # It always predates any update-grub run, so the live cfg is intact
