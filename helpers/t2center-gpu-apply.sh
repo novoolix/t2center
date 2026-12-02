@@ -335,7 +335,12 @@ EOF
         fi
         exit 4
       }
-      if grub_cfg_sane "$GRUBCFG"; then
+# re-assert the link guard HERE too: update-grub's own write goes through
+# whatever inode sits at $GRUBCFG, and a swapped-in symlink would make the
+# sanity verdict read the attacker's target instead of the boot config.
+# The else branch's mv -f replaces the link itself atomically, so a link
+# found here lands in the restore path rather than retiring the snapshot.
+      if [ ! -L "$GRUBCFG" ] && [ -f "$GRUBCFG" ] && grub_cfg_sane "$GRUBCFG"; then
         rm -f "$GRUBCFG.t2center-bak"
       else
 # update-grub said success but the regenerated cfg is empty or has no
