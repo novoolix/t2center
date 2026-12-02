@@ -479,7 +479,7 @@ fn capped(s: std::borrow::Cow<'_, str>) -> String {
 /// PKEXEC_UID so their staged-file ownership check keeps its meaning
 /// (the file must belong to the human who clicked, not to whoever owns
 /// the daemon).
-pub fn exec_command(req: &CtlReq, uid: u32) -> CtlReply {
+pub fn exec_command(req: &CtlReq, uid: u32, peer_pid: u32) -> CtlReply {
     let reject = |m: &str| CtlReply {
         ok: false,
         stdout: String::new(),
@@ -683,7 +683,7 @@ pub fn exec_command(req: &CtlReq, uid: u32) -> CtlReply {
                         let arg0: String = req.args.first().cloned().unwrap_or_default()
                             .chars().take(64).collect();
                         dlog("error", &format!(
-                            "daemon: uid {uid} ran {} {} — TIMEOUT after {}s, state may be partially applied",
+                            "daemon: uid {uid} pid {peer_pid} ran {} {} — TIMEOUT after {}s, state may be partially applied",
                             req.cmd, arg0, budget.as_secs()
                         ));
                     }
@@ -715,7 +715,7 @@ pub fn exec_command(req: &CtlReq, uid: u32) -> CtlReply {
                     let arg0: String = req.args.first().cloned().unwrap_or_default()
                         .chars().take(64).collect();
                     dlog("error", &format!(
-                        "daemon: uid {uid} ran {} {} — wait failed ({e}), state may be partially applied",
+                        "daemon: uid {uid} pid {peer_pid} ran {} {} — wait failed ({e}), state may be partially applied",
                         req.cmd, arg0
                     ));
                 }
@@ -747,7 +747,7 @@ pub fn exec_command(req: &CtlReq, uid: u32) -> CtlReply {
         dlog(
             if ok { "audit" } else { "error" },
             &format!(
-                "daemon: uid {uid} ran {} {} — exit {:?} after {}s",
+                "daemon: uid {uid} pid {peer_pid} ran {} {} — exit {:?} after {}s",
                 req.cmd,
                 arg0,
                 status.code(),
@@ -1002,6 +1002,9 @@ pub fn handle_conn(mut stream: UnixStream) {
             return;
         }
     };
+    // cred.2 is the kernel-stamped pid at connect(): pairing it with
+    // the uid in the audit line answers WHICH process acted, not just
+    // which account — the one gap a uid-only journal leaves.
     if !peer_allowed(cred.0) || !session_live(cred.0) {
         answer(&mut stream, &reply_err(2, "peer uid not allowed"));
         return;
@@ -1073,7 +1076,7 @@ pub fn handle_conn(mut stream: UnixStream) {
                     if pos + 1 > LINE_CAP as usize {
                         break reply_err(6, "request line too long");
                     }
-                    break exec_or_malformed(&raw, cred.0, &reply_err);
+                    break exec_or_malformed(&raw, cred.0, cred.2, &reply_err);
                 }
             }
             Err(e) if e.kind() == std::io::ErrorKind::WouldBlock => continue,
@@ -1091,6 +1094,7 @@ pub fn handle_conn(mut stream: UnixStream) {
 fn exec_or_malformed(
     raw: &[u8],
     uid: u32,
+    peer_pid: u32,
     reply_err: &dyn Fn(u16, &str) -> CtlReply,
 ) -> CtlReply {
     // parse up to and including the first newline; bytes beyond it are a
@@ -1098,7 +1102,7 @@ fn exec_or_malformed(
     let end = raw.iter().position(|b| *b == b'\n').unwrap_or(raw.len());
     let text = String::from_utf8_lossy(&raw[..end]);
     match serde_json::from_str::<CtlReq>(text.trim_end()) {
-        Ok(req) => exec_command(&req, uid),
+        Ok(req) => exec_command(&req, uid, peer_pid),
         Err(_) => reply_err(7, "malformed request"),
     }
 }
@@ -1287,13 +1291,14 @@ mod tests {
         let r = exec_command(
             &CtlReq { cmd: "power".into(), args: v(&["cool"]) },
             65534,
+            1,
         );
         assert!(!r.ok);
         assert!(
             r.stderr.contains("admin group") || r.stderr.contains("rollout"),
             "reply: {r:?}"
         );
-        let p = exec_command(&CtlReq { cmd: "ping".into(), args: vec![] }, 65534);
+        let p = exec_command(&CtlReq { cmd: "ping".into(), args: vec![] }, 65534, 1);
         assert!(p.ok && p.stdout == "pong");
     }
 
@@ -1308,6 +1313,7 @@ mod tests {
         let r = exec_command(
             &CtlReq { cmd: "gpu".into(), args: v(&["on"]) },
             0,
+            1,
         );
         assert!(!r.ok && r.stderr.contains("rollout"), "reply: {r:?}");
     }
@@ -1435,10 +1441,10 @@ mod tests {
 
     #[test]
     fn ping_is_cheap_and_locks_are_per_command() {
-        let r = exec_command(&CtlReq { cmd: "ping".into(), args: vec![] }, 1000);
+        let r = exec_command(&CtlReq { cmd: "ping".into(), args: vec![] }, 1000, 1);
         assert!(r.ok && r.stdout == "pong");
         // unknown verbs never reach a spawn (reject before the lock)
-        let r = exec_command(&CtlReq { cmd: "setup".into(), args: vec![] }, 1000);
+        let r = exec_command(&CtlReq { cmd: "setup".into(), args: vec![] }, 1000, 1);
         assert!(!r.ok);
         let _ = M::<()>::new(()); // keep M referenced for clarity
     }
