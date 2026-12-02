@@ -101,7 +101,9 @@ pub fn session_live(uid: u32) -> bool {
     match std::fs::symlink_metadata(&p) {
         Ok(md) => {
             use std::os::unix::fs::MetadataExt;
-            !md.file_type().is_symlink() && md.uid() == uid
+            // logind's runtime dir is a directory owned by the uid; a
+            // plain file or fifo at that path would fake liveness
+            md.is_dir() && !md.file_type().is_symlink() && md.uid() == uid
         }
         Err(_) => false,
     }
@@ -215,8 +217,14 @@ fn capped(s: std::borrow::Cow<'_, str>) -> String {
     if s.len() <= OUT_CAP {
         return s.into_owned();
     }
-    let cut = s.chars().take(OUT_CAP).collect::<String>();
-    format!("{cut}…[truncated]")
+    // the cap is a byte budget: cut at the last char boundary at or
+    // below OUT_CAP so multi-byte output stays byte-bounded instead of
+    // blowing up to 4x the ceiling (chars().take counts codepoints)
+    let mut cut = OUT_CAP;
+    while cut > 0 && !s.is_char_boundary(cut) {
+        cut -= 1;
+    }
+    format!("{}…[truncated]", &s[..cut])
 }
 
 /// Run one whitelisted command as the fixed helper for that verb.
@@ -384,6 +392,14 @@ pub fn exec_command(req: &CtlReq, uid: u32) -> CtlReply {
                     };
                     let _ = child.kill();
                     let _ = child.wait();
+                    // the group is killed, so the pipes close promptly —
+                    // unless a grandchild escaped the group; cap the
+                    // drain grace at 2 s like the success path instead of
+                    // waiting out the original budget+5 s deadline
+                    drain_deadline.store(
+                        start.elapsed().as_millis() as u64 + 2_000,
+                        Ordering::Relaxed,
+                    );
                     // fully quiesce the drain threads before the reply
                     let _ = out_h.join();
                     let _ = err_h.join();
@@ -405,6 +421,10 @@ pub fn exec_command(req: &CtlReq, uid: u32) -> CtlReply {
                 let _ = unsafe { libc::kill(-(child.id() as i32), libc::SIGKILL) };
                 let _ = child.kill();
                 let _ = child.wait();
+                drain_deadline.store(
+                    start.elapsed().as_millis() as u64 + 2_000,
+                    Ordering::Relaxed,
+                );
                 let _ = out_h.join();
                 let _ = err_h.join();
                 return reject(&format!("wait failed: {e}"));
@@ -702,16 +722,22 @@ fn fit_wire(r: &mut CtlReply) {
             return;
         }
         let (big, small) =
-            if r.stdout.chars().count() >= r.stderr.chars().count() {
+            if r.stdout.len() >= r.stderr.len() {
                 (&mut r.stdout, &r.stderr)
             } else {
                 (&mut r.stderr, &r.stdout)
             };
-        let half = big.chars().count() / 2;
-        if half == 0 && small.chars().count() == 0 {
+        let half = big.len() / 2;
+        if half == 0 && small.is_empty() {
             return; // nothing left to shave
         }
-        *big = big.chars().take(half).collect();
+        // shrink by BYTES (the wire cap is a byte cap) but never split a
+        // codepoint: back off to the last char boundary at or below half
+        let mut cut = half;
+        while cut > 0 && !big.is_char_boundary(cut) {
+            cut -= 1;
+        }
+        *big = big[..cut].to_string();
     }
 }
 
