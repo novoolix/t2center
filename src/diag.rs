@@ -74,7 +74,7 @@ pub fn log(kind: &str, msg: &str) {
 // append to a fresh file — the exact audit loss the mutex exists to
 // stop). flock on a sidecar file serialises across processes;
 // flock failure is non-fatal, the write itself never blocks on it.
-    let _xguard = match std::fs::OpenOptions::new()
+    let xguard = match std::fs::OpenOptions::new()
         .create(true)
         .truncate(false)
         .read(true)
@@ -82,24 +82,42 @@ pub fn log(kind: &str, msg: &str) {
         .open(path.with_file_name("app.log.lock"))
     {
         Ok(f) => {
-            // EINTR is common in signal-heavy GUI/daemon processes and
-            // would silently enter the critical section UNLOCKED — the
-            // very cross-process rotation race this lock exists to
-            // close. Retry on EINTR; other errors stay non-fatal.
+            // LOCK_NB with a bounded retry: this runs on the GTK main
+            // thread via the log-capture hook, and a blocking LOCK_EX
+            // would hang the whole UI for as long as another process
+            // (a wedged daemon mid-rotation) holds the sidecar. EINTR
+            // is retried inside the budget; a persistent EBUSY gives
+            // up the CROSS-process guarantee for this one call only.
+            let deadline = std::time::Instant::now()
+                + std::time::Duration::from_millis(100);
             loop {
-                let rc = unsafe { libc::flock(f.as_raw_fd(), libc::LOCK_EX) };
-                if rc == 0
-                    || std::io::Error::last_os_error().raw_os_error() != Some(libc::EINTR)
-                {
-                    break;
+                let rc = unsafe { libc::flock(f.as_raw_fd(), libc::LOCK_EX | libc::LOCK_NB) };
+                if rc == 0 {
+                    break Some(f);
                 }
+                let e = std::io::Error::last_os_error();
+                if e.raw_os_error() == Some(libc::EINTR) {
+                    continue;
+                }
+                if e.raw_os_error() == Some(libc::EAGAIN)
+                    && std::time::Instant::now() < deadline
+                {
+                    std::thread::sleep(std::time::Duration::from_millis(5));
+                    continue;
+                }
+                break None;
             }
-            Some(f)
         }
         Err(_) => None,
     };
-// crude rotation: restart the file when it grew past ~256 KB
-    if path.metadata().map(|m| m.len() > 256 * 1024).unwrap_or(false) {
+// crude rotation: restart the file when it grew past ~256 KB.
+// Skipped when the cross-process lock was not taken: the holder is
+// almost certainly rotating right now, and racing its rename is the
+// audit-loss this lock exists to prevent. The append below stays safe
+// either way (O_APPEND writes are single atomic appends).
+    if xguard.is_some()
+        && path.metadata().map(|m| m.len() > 256 * 1024).unwrap_or(false)
+    {
         let _ = std::fs::rename(&path, path.with_file_name("app.log.old"));
     }
     if let Ok(mut f) = std::fs::OpenOptions::new().create(true).append(true).open(&path) {

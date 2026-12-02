@@ -435,7 +435,14 @@ if [ "$CTL_PREV_MASK" = 1 ]; then
 # operator explicitly opted out of this daemon — escalate while the
 # unit still exists so the orphan cannot serve root verbs all boot.
     systemctl kill --kill-who=all -s SIGKILL t2centerd 2>/dev/null || true
-    sleep 1
+    # SIGKILL lands instantly on the task, but the cgroup teardown that
+    # flips the unit to inactive is not instant: one fixed sleep can
+    # outlive it and mislabel a dying process as unkillable. Poll the
+    # state, then decide.
+    _kill_settle=0
+    while [ "$_kill_settle" -lt 4 ] && systemctl is-active --quiet t2centerd 2>/dev/null; do
+      sleep 0.5; _kill_settle=$((_kill_settle+1))
+    done
   fi
   if systemctl is-active --quiet t2centerd 2>/dev/null; then
 # masking on disk does not terminate a live process and the mask only
@@ -487,7 +494,14 @@ elif [ "$CTL_RUNTIME_MASK" = 1 ]; then
 # move, systemd has no handle left and the orphan serves root verbs
 # for the rest of the boot. Escalate while the unit still exists.
     systemctl kill --kill-who=all -s SIGKILL t2centerd 2>/dev/null || true
-    sleep 1
+    # SIGKILL lands instantly on the task, but the cgroup teardown that
+    # flips the unit to inactive is not instant: one fixed sleep can
+    # outlive it and mislabel a dying process as unkillable. Poll the
+    # state, then decide.
+    _kill_settle=0
+    while [ "$_kill_settle" -lt 4 ] && systemctl is-active --quiet t2centerd 2>/dev/null; do
+      sleep 0.5; _kill_settle=$((_kill_settle+1))
+    done
   fi
   if systemctl is-active --quiet t2centerd 2>/dev/null; then
 # even SIGKILL through systemd failed: name the concrete undo instead
@@ -559,13 +573,16 @@ elif [ "$CTL_RUNTIME_MASK" = 1 ]; then
       || echo "warning: daemon-reload after ctl mask re-arm failed — the mask is on disk but may only take effect at the next daemon-reload/reboot" >&2
     if [ "$(readlink /etc/systemd/system/t2centerd.service 2>/dev/null)" = /dev/null ]; then
       CTL_STATE=masked
-      echo "warning: could not stage the runtime-mask restore rule — masked persistently instead; the unit file itself is parked in /var/lib/t2center/units, so unmask alone leaves no unit to start — re-run install.sh to restore the daemon, then mask --runtime if that was the intent" >&2
+      # no park happened on this route (staging the rule failed first),
+      # so the ONLY copy of the unit was the /etc file ln -sf just
+      # replaced: name the truth — re-install restores it.
+      echo "warning: could not stage the runtime-mask restore rule — masked persistently instead, and the unit file in /etc was replaced by the mask itself: unmask alone leaves no unit to start — re-run install.sh to restore the daemon, then mask --runtime if that was the intent" >&2
     else
 # even the persistent mask did not land (/etc unwritable in a way that
-# defeated ln -sf): the unit was moved to /var/lib with nothing hiding
-# it — down, unmasked, and the operator must know the park needs undoing.
+# defeated ln -sf): nothing was staged, nothing was parked — the unit
+# simply stays exactly as installed, running and unmasked.
       CTL_STATE=down
-      echo "warning: neither the restore rule nor the persistent mask landed — move /var/lib/t2center/units/t2centerd.service back to /etc/systemd/system and re-run" >&2
+      echo "warning: neither the restore rule nor the persistent mask landed — the unit stays as installed (unmasked); fix /etc/systemd/system writability and re-run" >&2
     fi
   fi
 else
@@ -693,7 +710,10 @@ PYEOF
       fi
       sleep 0.5
     done
-    if [ "$CTL_STATE" != up ] && systemctl is-active --quiet t2centerd 2>/dev/null; then
+    # a very slow box can still sit in `activating` when the fast polls
+    # ran out: is-active says false there, and the marker withdrawal
+    # would punish a daemon that only needed longer to bind the socket.
+    if [ "$CTL_STATE" != up ] && systemctl show -p ActiveState --value t2centerd 2>/dev/null | grep -qE '^(activating|active|deactivating)$'; then
 # active but mute: a cold or loaded box can need longer than the
 # 0.5 s cadence to bind and serve. ONE more patient round before the
 # (sticky until next install) marker withdrawal decides.

@@ -50,7 +50,9 @@ helper_apply_lock() {
 # away below the live path, out of every later check.
     if [ "$(id -u)" = 0 ]; then
       _bal_qd=$(mktemp -d /run/lock/.t2c-quar.XXXXXXXX 2>/dev/null) || _bal_qd=""
-      [ -n "$_bal_qd" ] && { mv -f /run/lock/t2center "$_bal_qd/t2center" 2>/dev/null || true; rm -rf "$_bal_qd"; }
+      [ -n "$_bal_qd" ] && { if mv -f /run/lock/t2center "$_bal_qd/t2center" 2>/dev/null; then
+          echo "note: /run/lock/t2center was foreign-owned or a symlink — it was quarantined into $_bal_qd and removed; every apply verb recreates it root-owned" >&2
+        fi; rm -rf "$_bal_qd"; }
     fi
   fi
   mkdir -m 700 /run/lock/t2center 2>/dev/null || true
@@ -101,21 +103,38 @@ helper_apply_lock() {
 # lines join the audit too: -bk strips them, so a surviving
 # writable DEFAULT entry means the strip failed and every future lock
 # file would inherit it.
-  _bal_gout=$(getfacl -p /run/lock/t2center 2>/dev/null); _bal_g=$?
-  if [ "$_bal_g" -ne 0 ]; then
-    echo "reject: getfacl cannot audit /run/lock/t2center (exit $_bal_g) — refusing to change anything" >&2
+  # the assignment IS the simple command: under the sourcing helper's
+  # `set -e` a failing $(...) exits the script before any $? capture —
+  # the if form keeps the refusal's classification (rc 1, reject) alive.
+  if ! _bal_gout=$(getfacl -p /run/lock/t2center 2>/dev/null); then
+    echo "reject: getfacl cannot audit /run/lock/t2center — refusing to change anything" >&2
     return 1
   fi
-  _bal_acl=$(printf '%s\n' "$_bal_gout" | grep -E '^(default:)?(group|other|user|mask):' | grep -vE '^(group|other|user)::')
+  # a writable ACL is decided by the PERMISSIONS column, never by the
+  # raw line: a user simply named ...w... (show, newton) would otherwise
+  # trip a text grep and refuse every verb forever — the exact permanent
+  # DoS this audit is meant to catch. awk strips the default: prefix,
+  # then refuses only when the perms field carries w, while base
+  # user::/group:: entries (the dir's own owner bits, mode-gated anyway)
+  # stay out of the named-entry audit.
+  _bal_acl=$(printf '%s\n' "$_bal_gout" | awk -F: '
+    { line=$0; sub(/^default:/,"",line) }
+    line ~ /^(user|group|mask|other):/ {
+      n=split(line,f,":")
+      if (f[1]=="mask" || f[1]=="other")
+        { if (n==2 && f[2] ~ /w/) print line }
+      else if (n==3 && f[3] ~ /w/ && f[2] != "") print line
+    }')
   case "$_bal_acl" in
     *[w]*)
       echo "reject: /run/lock/t2center shows a writable POSIX ACL (strip did not clear it) — refusing to change anything" >&2
       return 1;;
   esac
-  case "$_bal_acl" in
-    '') ;;
-    *) echo "note: $_bal_verb lock dir keeps read-only named ACL entries after stripping; mode gate still applies" >&2;;
-  esac
+  # read-only named entries are benign but worth naming; they live in
+  # the raw output because the writable filter above drops them.
+  if [ -z "$_bal_acl" ] && printf '%s\n' "$_bal_gout" | grep -qE '^(default:)?(user|group):[A-Za-z0-9_.-]+:'; then
+    echo "note: $_bal_verb lock dir keeps read-only named ACL entries after stripping; mode gate still applies" >&2
+  fi
   if [ "$(stat -c '%a' /run/lock/t2center)" != "700" ]; then
     chmod 700 /run/lock/t2center 2>/dev/null || true
     if [ "$(stat -c '%a' /run/lock/t2center)" != "700" ]; then
