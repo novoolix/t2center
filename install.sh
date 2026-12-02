@@ -702,8 +702,19 @@ PYEOF
         if [ -z "$CTL_FIRST_PONG_T" ]; then
           CTL_FIRST_PONG_T=$SECONDS
         elif [ $(( SECONDS - CTL_FIRST_PONG_T )) -ge 4 ]; then
-          CTL_N1=$(systemctl show -p NRestarts --value t2centerd 2>/dev/null || echo x)
-          if [ "$CTL_N1" = "$CTL_N0" ] && systemctl is-active --quiet t2centerd 2>/dev/null; then
+          # ONE systemctl read carries BOTH facts: NRestarts and
+          # ActiveState come from the same manager snapshot, so a crash
+          # and auto-respawn cannot slip between two separate probes
+          # (read NRestarts, then is-active lands in the respawn's
+          # brief active window and the pair falsely proves calm).
+          CTL_STATE_LINE=$(systemctl show -p NRestarts -p ActiveState --value t2centerd 2>/dev/null)
+          # --value prints one line per property, in request order;
+          # mapfile keeps the two facts from ONE manager snapshot
+          CTL_STATE_ARR=()
+          mapfile -t CTL_STATE_ARR <<< "${CTL_STATE_LINE:-}"
+          CTL_N1=${CTL_STATE_ARR[0]:-x}
+          CTL_ACT1=${CTL_STATE_ARR[1]:-x}
+          if [ "$CTL_N1" = "$CTL_N0" ] && [ "$CTL_ACT1" = active ]; then
             CTL_STATE=up
             break
           fi
@@ -745,8 +756,13 @@ PYEOF2
         fi
         sleep 2
       done
+      CTL_PAT_LINE=$(systemctl show -p NRestarts -p ActiveState --value t2centerd 2>/dev/null)
+      CTL_PAT_ARR=()
+      mapfile -t CTL_PAT_ARR <<< "${CTL_PAT_LINE:-}"
+      CTL_PAT_N1=${CTL_PAT_ARR[0]:-x}
+      CTL_PAT_ACT1=${CTL_PAT_ARR[1]:-x}
       if [ -n "$CTL_PAT_FIRST" ] && [ $(( SECONDS - CTL_PAT_FIRST )) -ge 4 ] \
-         && [ "$(systemctl show -p NRestarts --value t2centerd 2>/dev/null || echo x)" = "$CTL_PAT_N0" ]; then
+         && [ "$CTL_PAT_N1" = "$CTL_PAT_N0" ] && [ "$CTL_PAT_ACT1" = active ]; then
         CTL_STATE=up
       fi
     fi

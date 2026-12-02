@@ -122,12 +122,14 @@ helper_apply_lock() {
   _bal_acl=$(printf '%s\n' "$_bal_gout" | awk -F: '
     { line=$0; sub(/^default:/,"",line) }
     (line ~ /^(user|group):[^:]+:/) {
-      # a NAMED entry carries the empty group field too:
-      # `user:eve::rwx` splits into user|eve||rwx (4 fields, perms at 4),
-      # while the base `user::rwx` has 3 — the pattern above already
-      # requires a name, so index 4 is the permission column here.
+      # named entries come out of getfacl as `group:staff:rw-` (3
+      # fields, perms last); the double-colon form seen in some manual
+      # setfacl spellings splits wider but still keeps the permissions
+      # in the FINAL field. Testing a fixed index (4) missed every real
+      # entry: match on the last field instead, which is the permission
+      # column in both spellings.
       n=split(line,f,":")
-      if (n==4 && f[4] ~ /w/) print line
+      if (n >= 3 && f[n] ~ /w/) print line
     }')
   case "$_bal_acl" in
     *[w]*)
