@@ -708,12 +708,18 @@ PYEOF
           # (read NRestarts, then is-active lands in the respawn's
           # brief active window and the pair falsely proves calm).
           CTL_STATE_LINE=$(systemctl show -p NRestarts -p ActiveState --value t2centerd 2>/dev/null)
-          # --value prints one line per property, in request order;
-          # mapfile keeps the two facts from ONE manager snapshot
-          CTL_STATE_ARR=()
-          mapfile -t CTL_STATE_ARR <<< "${CTL_STATE_LINE:-}"
-          CTL_N1=${CTL_STATE_ARR[0]:-x}
-          CTL_ACT1=${CTL_STATE_ARR[1]:-x}
+          # ONE systemctl read for both facts (a crash+respawn cannot
+          # slip between two probes). --value prints one line per
+          # property but the ORDER is an implementation detail, so
+          # identify by shape: NRestarts is all digits, ActiveState a
+          # word. mapfile keeps both from the same manager snapshot.
+          CTL_N1=x; CTL_ACT1=x
+          while IFS= read -r _bal_v; do
+            case "$_bal_v" in
+              ''|*[!0-9]*) [ "$CTL_ACT1" = x ] && CTL_ACT1="$_bal_v";;
+              *)           [ "$CTL_N1" = x ] && CTL_N1="$_bal_v";;
+            esac
+          done <<< "${CTL_STATE_LINE:-}"
           if [ "$CTL_N1" = "$CTL_N0" ] && [ "$CTL_ACT1" = active ]; then
             CTL_STATE=up
             break
@@ -757,10 +763,13 @@ PYEOF2
         sleep 2
       done
       CTL_PAT_LINE=$(systemctl show -p NRestarts -p ActiveState --value t2centerd 2>/dev/null)
-      CTL_PAT_ARR=()
-      mapfile -t CTL_PAT_ARR <<< "${CTL_PAT_LINE:-}"
-      CTL_PAT_N1=${CTL_PAT_ARR[0]:-x}
-      CTL_PAT_ACT1=${CTL_PAT_ARR[1]:-x}
+      CTL_PAT_N1=x; CTL_PAT_ACT1=x
+      while IFS= read -r _bal_pv; do
+        case "$_bal_pv" in
+          ''|*[!0-9]*) [ "$CTL_PAT_ACT1" = x ] && CTL_PAT_ACT1="$_bal_pv";;
+          *)           [ "$CTL_PAT_N1" = x ] && CTL_PAT_N1="$_bal_pv";;
+        esac
+      done <<< "${CTL_PAT_LINE:-}"
       if [ -n "$CTL_PAT_FIRST" ] && [ $(( SECONDS - CTL_PAT_FIRST )) -ge 4 ] \
          && [ "$CTL_PAT_N1" = "$CTL_PAT_N0" ] && [ "$CTL_PAT_ACT1" = active ]; then
         CTL_STATE=up

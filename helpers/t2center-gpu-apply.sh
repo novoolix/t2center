@@ -137,7 +137,9 @@ grub_cfg_sane() {
       # systemd-boot-style, Arch UKI) carry the initramfs inside the
       # image — demanding an initrd line would call a perfectly bootable
       # config broken and roll a fresh generation back to a stale snapshot.
-      if ($1 !~ /^multiboot/ && $2 !~ /\.efi(\s|$)/) needs_init[depth] = 1
+      # [[:space:]] not \s: this parser runs under whatever awk the
+      # #!/bin/sh resolves to and \s is a GNU extension.
+      if ($1 !~ /^multiboot/ && $2 !~ /\.efi([[:space:]]|$)/) needs_init[depth] = 1
       next
     }
     /^[[:space:]]*\}/ {
@@ -309,6 +311,13 @@ case "$ACT" in
     elif [ -e "$GRUBCFG.t2center-bak" ]; then
       echo "grub_recovery_pending=1"
       echo "warning: a previous grub.cfg regeneration was interrupted — the next gpu on/off run restores the snapshot automatically (or remove $GRUBCFG.t2center-bak after verifying grub.cfg by hand)" >&2
+    elif ! grub_cfg_sane "$GRUBCFG" || ! grub_preamble_ok "$GRUBCFG"; then
+# a both-damaged recovery CONSUMES the snapshot (mv IS the restore),
+# so the bak-based signal goes silent exactly when the live file may
+# still be the damaged one — read the live config itself as a second
+# pending source instead of trusting the marker's existence.
+      echo "grub_recovery_pending=1"
+      echo "warning: the live grub.cfg does not look like a complete boot config — run update-grub and verify the boot menu" >&2
     else
       echo "grub_recovery_pending=0"
     fi

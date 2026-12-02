@@ -507,6 +507,7 @@ fn capped(s: std::borrow::Cow<'_, str>) -> String {
     // must come off the cut: cutting AT OUT_CAP and appending ~12 bytes
     // made the stated contract (return at or below OUT_CAP) false.
     const SUFFIX: &str = "…[truncated]";
+    debug_assert!(OUT_CAP > SUFFIX.len());
     let mut cut = OUT_CAP - SUFFIX.len();
     while cut > 0 && !s.is_char_boundary(cut) {
         cut -= 1;

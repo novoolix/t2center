@@ -55,7 +55,16 @@ Environment=XDG_STATE_HOME=/var/lib/t2center
 # environment, and mkinitramfs stages its cpio trees under
 # ${TMPDIR:-/var/tmp} — without this entry every gpu on/off dies at
 # mktemp. No PrivateTmp either (see above): same staging requirement.
-ReadWritePaths=/etc /boot /var/tmp /var/lib/t2center
+# /run/lock is NOT spare: every mutating helper takes its per-verb apply
+# lock under /run/lock/t2center (mkdir + flock there), and under strict
+# that path is read-only without this entry — the daemon route then dies
+# at the FIRST lock line with "reject: /run/lock/t2center missing, not
+# root-owned, or a symlink" for every apply verb. The lock dir must stay
+# OUTSIDE any RuntimeDirectory: systemd deletes those on stop/restart and
+# a helper holding the lock across a restart would flock a fresh inode
+# while the next run takes the new one — mutual exclusion breaks (the
+# exact failure class documented in the backlightd unit).
+ReadWritePaths=/etc /boot /var/tmp /var/lib/t2center /run/lock
 # no network path at all; the bus is a unix socket
 RestrictAddressFamilies=AF_UNIX
 IPAddressDeny=any
