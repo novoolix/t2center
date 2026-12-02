@@ -423,8 +423,20 @@ case "$ACT" in
 # so the bak-based signal goes silent exactly when the live file may
 # still be the damaged one — read the live config itself as a second
 # pending source instead of trusting the marker's existence.
+# status never takes the apply lock (reads stay lock-free and a
+# status call must never block behind a 100 s apply). update-grub
+# writes grub.cfg truncate-then-write, so a status landing mid-write
+# sees a half file and would report a FALSE damaged verdict. A real
+# state survives; a mid-write window does not: re-read after a
+# moment and only report damage when BOTH samples agree.
+      sleep 0.3
+      if grub_cfg_sane "$GRUBCFG" && grub_preamble_ok "$GRUBCFG"; then
+        echo "grub_recovery_pending=0"
+        echo "note: the first grub.cfg sample looked incomplete and the second did not — a regeneration was mid-write; status re-checked" >&2
+      else
       echo "grub_recovery_pending=1"
       echo "warning: the live grub.cfg does not look like a complete boot config — run update-grub and verify the boot menu" >&2
+      fi
     else
       echo "grub_recovery_pending=0"
     fi
