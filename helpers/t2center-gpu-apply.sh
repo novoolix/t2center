@@ -98,12 +98,21 @@ grub_cfg_sane() {
 # header and its linux line but drops the initrd, the closing brace or
 # every later entry still looked sane under the grep pair alone. An awk
 # state walk over the FIRST menuentry block — header, kernel line,
-# closing brace, in that order — is the minimal proof of one complete
-# bootable stanza; multiboot counts as a kernel line too.
+# initrd line, closing brace — is the minimal proof of one complete
+# bootable stanza: a kernel without its initramfs loads and dies at
+# root-mount, so a truncation that keeps header+linux+brace but drops
+# the initrd must NOT retire the good snapshot. multiboot counts as a
+# kernel line and carries its payload inside the kernel, so no initrd
+# is required for that command alone.
   [ -s "$1" ] && awk '
     /^[[:space:]]*menuentry / { inblk = 1; next }
-    inblk && /^[[:space:]]*(linux|linux16|linuxefi|multiboot)[[:space:]]/ { kern = 1; next }
-    inblk && /^[[:space:]]*\}/ { if (kern) { found = 1 }; exit }
+    inblk && /^[[:space:]]*initrd/ { initrd = 1; next }
+    inblk && /^[[:space:]]*(linux|linux16|linuxefi|multiboot)[[:space:]]/ {
+      kern = 1
+      if ($1 !~ /^multiboot/) needs_init = 1
+      next
+    }
+    inblk && /^[[:space:]]*\}/ { if (kern && (!needs_init || initrd)) { found = 1 }; exit }
     END { exit (found ? 0 : 1) }
   ' "$1"
 }
@@ -213,26 +222,29 @@ case "$ACT" in
   off)
     dirs_root_owned || exit 3
     lock_gpu || exit 5
-# a grub.cfg damaged by an interrupted earlier 'on' breaks the boot no
-# matter which verb the user reaches for next, so the snapshot
-# inspection runs here too. off does not rewrite the grub defaults and
-# the card gets blacklisted either way (no amdgpu = no phantom
-# connector), so a flagged regeneration is not forced on this route —
-# only restoring a half-written boot config matters.
-    grub_recover 0 || exit 4
-# Safety: if the panel currently hangs on the AMD card, blacklisting the
+# Safety gates first, BEFORE any mutation (the on-route invariant):
+# if the panel currently hangs on the AMD card, blacklisting the
 # driver would black the screen on next boot. Refuse unless mux is
-# confirmed Intel-first AND the panel is not driven by amdgpu.
+# confirmed Intel-first AND the panel is not driven by amdgpu. A
+# damaged grub.cfg from an interrupted earlier 'on' still matters on
+# this route (status reports grub_recovery_pending and the next
+# permitted verb restores it), but a refusal must not have already
+# mv'd the snapshot over the live file to get there.
     if ! mux_intel; then
       if [ "$(panel_drv)" = "amdgpu" ]; then
         echo "REFUSED: display is driven by the AMD dGPU; switching it off would black the screen. Set the Intel mux first (gpu-power-prefs), e.g. via T2 Center specs page or dgpu-intel4.sh." >&2
         exit 3
       fi
     fi
-# symlink guard BEFORE the backup — cp -a preserves links, so
-# a planted symlink at $BL would have been copied as-is into the undo
-# backup.
+# symlink guard before anything reads or writes under $BL — cp -a
+# preserves links, so a planted symlink at $BL would have been copied
+# as-is into the undo backup.
     [ ! -L "$BL" ] || { echo "REFUSED: $BL is a symlink" >&2; exit 4; }
+# off does not rewrite the grub defaults and the card gets blacklisted
+# either way (no amdgpu = no phantom connector), so a flagged
+# regeneration is not forced on this route — only restoring a
+# half-written boot config matters, and only now that no gate refuses.
+    grub_recover 0 || exit 4
 # first-touch backup — the gpu helper was the last writer
 # replacing its undo copy unconditionally on every toggle.
 # cp -a writes THROUGH a symlink planted at the bak

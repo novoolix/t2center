@@ -606,5 +606,6 @@ fi
 
 update-desktop-database /usr/share/applications 2>/dev/null || true
 gtk-update-icon-cache -q /usr/share/icons/hicolor 2>/dev/null || true
-# honorable: the counter lied — six helpers are installed.
-echo "INSTALLED bin=/usr/local/bin/t2center helpers=6 daemon=$DAEMON_STATE ctld=$CTL_STATE service=2 policy=1 desktop=1 icon=1 actions=custom"
+# the counter used to lie; count what is actually on disk instead.
+INSTALLED_HELPERS=$(ls /usr/local/lib/t2center/helpers/*.sh 2>/dev/null | wc -l)
+echo "INSTALLED bin=/usr/local/bin/t2center helpers=$INSTALLED_HELPERS daemon=$DAEMON_STATE ctld=$CTL_STATE service=2 policy=1 desktop=1 icon=1 actions=custom"
