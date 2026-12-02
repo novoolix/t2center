@@ -15,9 +15,23 @@ use std::process::Command;
 /// and the daemon's pre-spawn re-check) call this ONE definition so the
 /// gate cannot drift apart between them.
 pub fn exec_trusted(hp: &std::path::Path) -> bool {
-    file_trusted(hp)
-        && hp.symlink_metadata().map(|m| m.is_file()).unwrap_or(false)
-        && chain_trusted(hp.parent().unwrap_or_else(|| std::path::Path::new(INSTALLED_HELPERS)))
+// ONE lstat per component: owner, write-bits and regular-file shape are
+// read from the SAME inode snapshot. Two separate metadata calls would
+// each see a possibly different inode (regular at the first call, FIFO
+// or link at the second) and the gate would then certify a Frankenstein
+// picture of the file. chain_trusted lstats the PARENT components,
+// which cannot be the file itself, so their per-component snapshot is
+// fine.
+    (match std::fs::symlink_metadata(hp) {
+        Ok(md) => {
+            use std::os::unix::fs::MetadataExt;
+            md.uid() == 0
+                && md.mode() & 0o022 == 0
+                && !md.file_type().is_symlink()
+                && md.is_file()
+        }
+        Err(_) => false,
+    }) && chain_trusted(hp.parent().unwrap_or_else(|| std::path::Path::new(INSTALLED_HELPERS)))
 }
 
 fn file_trusted(path: &std::path::Path) -> bool {

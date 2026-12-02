@@ -116,6 +116,17 @@ helper_apply_lock() {
 # inside a space-separated marker list needs no eval; ${VAR:-} keeps
 # set -u happy on a first acquire.
   case " ${_BAL_HELD:-} " in *" $_bal_verb "*) return 0;; esac
+# fd 9 carries WHICHEVER verb was acquired first: a second, DIFFERENT
+# verb in the same process would exec 9<> onto a new lock and silently
+# DROP the flock still credited in _BAL_HELD — a later call for the
+# first verb would then early-return believing a lock it no longer
+# holds. Today every helper is single-verb, but this file is
+# documented as shared: refuse loudly instead of losing a lock.
+  case " ${_BAL_HELD:-} " in
+    '') ;;
+    *) echo "reject: $_bal_verb lock refused — this process already holds another apply lock ($_BAL_HELD) on the same fd" >&2
+       return 1;;
+  esac
   _bal_lock=/run/lock/t2center/$_bal_verb.apply.lock
   if [ -L "$_bal_lock" ]; then
     echo "reject: $_bal_lock is a symlink — refusing to change anything" >&2
