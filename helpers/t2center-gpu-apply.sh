@@ -172,6 +172,17 @@ grub_cfg_sane() {
 # same bar dirs_root_owned checks up front — otherwise a snapshot
 # captured from a mis-owned config gets restored as the boot config
 # past the gate, and the next run only notices by refusing.
+# bootable-entry count with a numeric default: grep -c prints NOTHING
+# for a missing file, and [ "" -lt N ] is a test ERROR (rc=2) that
+# silently biases the branch instead of comparing numbers. A missing
+# snapshot counts as 0, which simply never claims a drop.
+grub_entry_count() {
+  local n
+  n=$(grep -cE '^[[:space:]]*(menuentry|submenu) ' "$1" 2>/dev/null || true)
+  [ -n "$n" ] || n=0
+  echo "$n"
+}
+
 grubcfg_bar_ok() {
   local f="$1"
   [ -e "$f" ] || return 0
@@ -259,27 +270,27 @@ grub_recover() {
       echo "warning: $GRUBCFG.t2center-bak does not look like a complete boot config either — restoring it as the older copy AND forcing a regeneration; verify the boot menu after update-grub" >&2
     fi
     if ! grub_cfg_sane "$GRUBCFG"; then
+      # check the snapshot against the write bar BEFORE the mv: a
+      # planted mis-owned backup must never become the live boot file
+      # even for the moment between restore and refusal
+      grubcfg_bar_ok "$GRUBCFG.t2center-bak" || return 1
       if mv -f "$GRUBCFG.t2center-bak" "$GRUBCFG"; then
         echo "note: previous grub.cfg regeneration was interrupted — restored from the snapshot" >&2
         GRUB_NEEDS_REGEN=1
-        # the snapshot may predate the file-level write bar: re-assert
-        # it on the RESTORED live inode, or a mis-owned boot config
-        # silently passes as the file the next boot reads
-        grubcfg_bar_ok "$GRUBCFG" || return 1
       else
         echo "error: grub.cfg was damaged by an interrupted regeneration and restoring the snapshot failed — recover manually from $GRUBCFG.t2center-bak before touching the dGPU" >&2
         return 1
       fi
     elif ! grub_preamble_ok "$GRUBCFG"; then
+      grubcfg_bar_ok "$GRUBCFG.t2center-bak" || return 1
       if mv -f "$GRUBCFG.t2center-bak" "$GRUBCFG"; then
         echo "note: previous grub.cfg regeneration lost its boot preamble — restored from the snapshot" >&2
         GRUB_NEEDS_REGEN=1
-        grubcfg_bar_ok "$GRUBCFG" || return 1
       else
         echo "error: grub.cfg lost its boot preamble to an interrupted regeneration and restoring the snapshot failed — recover manually from $GRUBCFG.t2center-bak before touching the dGPU" >&2
         return 1
       fi
-    elif [ "$(grep -cE '^[[:space:]]*(menuentry|submenu) ' "$GRUBCFG" 2>/dev/null)" -lt "$(grep -cE '^[[:space:]]*(menuentry|submenu) ' "$GRUBCFG.t2center-bak" 2>/dev/null)" ]; then
+    elif [ "$(grub_entry_count "$GRUBCFG")" -lt "$(grub_entry_count "$GRUBCFG.t2center-bak")" ]; then
 # FEWER entries than the snapshot is NOT damage on its own: kernel
 # autopurge and manual cleanup prune old entries legitimately, and
 # this branch only sees files that already passed grub_cfg_sane AND
@@ -562,7 +573,7 @@ EOF
       # only leaves noise and a stale copy that a later recovery could
       # resurrect purged entries from.
       if [ ! -L "$GRUBCFG" ] && [ -f "$GRUBCFG" ] && grub_cfg_sane "$GRUBCFG" && grub_preamble_ok "$GRUBCFG" && grep -q 'video=eDP-2:d' "$GRUBCFG"; then
-        if [ "$(grep -cE '^[[:space:]]*(menuentry|submenu) ' "$GRUBCFG" 2>/dev/null)" -lt "$(grep -cE '^[[:space:]]*(menuentry|submenu) ' "$GRUBCFG.t2center-bak" 2>/dev/null)" ]; then
+        if [ "$(grub_entry_count "$GRUBCFG")" -lt "$(grub_entry_count "$GRUBCFG.t2center-bak")" ]; then
           echo "note: regenerated grub.cfg has fewer entries than before the run — treated as a package prune (update-grub completed cleanly); snapshot retired" >&2
         fi
         rm -f "$GRUBCFG.t2center-bak"

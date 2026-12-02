@@ -95,13 +95,11 @@ pub fn log(kind: &str, msg: &str) {
     // local user park every log writer for the retry budget. fchmod
     // closes that regardless of who created the file; a failed chmod
     // on a foreign-owned sidecar must not stop logging.
-    if sidecar_open.is_ok() {
-        use std::os::unix::fs::PermissionsExt;
-        let _ = std::fs::set_permissions(&sidecar_path, std::fs::Permissions::from_mode(0o600));
-    }
     let xguard = match sidecar_open
     {
         Ok(f) => {
+            use std::os::unix::fs::PermissionsExt;
+            let _ = f.set_permissions(std::fs::Permissions::from_mode(0o600));
             // LOCK_NB with a bounded retry: this runs on the GTK main
             // thread via the log-capture hook, and a blocking LOCK_EX
             // would hang the whole UI for as long as another process
