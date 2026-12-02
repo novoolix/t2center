@@ -204,7 +204,19 @@ helper_apply_lock() {
 # fail-closed with a less precise code, and no || guard here could
 # distinguish a refusal from a plant anyway.
   exec 9<>"$_bal_lock"
-# the lock FD is inherited by every child (update-grub, mkinitramfs,
+# FD_CLOEXEC on the lock fd: the flock belongs to THIS descriptor, and
+# every long-lived child this helper spawns (update-grub, mkinitramfs,
+# systemctl restart jobs) would otherwise inherit it and park the
+# flocked inode until the grandchild exits — the next apply is then
+# refused and the holder scan names a process long gone. Closing on
+# exec weakens nothing: our own flock stays held on fd 9 for as long
+# as this process lives. Needs python3 (fan/power verbs already
+# require it); without it the fd stays inherited — the same
+# conservative straggler behaviour as before.
+  if [ -x /usr/bin/python3 ]; then
+    python3 -I -c "import fcntl,sys; fcntl.fcntl(9, fcntl.F_SETFD, fcntl.fcntl(9, fcntl.F_GETFD) | fcntl.FD_CLOEXEC)" 2>/dev/null || true
+  fi
+# the lock FD (without FD_CLOEXEC on minimal boxes) is inherited by every child (update-grub, mkinitramfs,
 # service restarts), so a straggler grandchild keeps it held until IT
 # exits. That errs conservative: a later apply is refused instead of
 # two racing. To keep the conservative case ACTIONABLE rather than
