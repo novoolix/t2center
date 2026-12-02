@@ -533,6 +533,17 @@ pub fn exec_command(req: &CtlReq, uid: u32, peer_pid: u32) -> CtlReply {
         stdout: String::new(),
         stderr: m.to_string(),
     };
+    // execution budget + single timebase, started at REQUEST ENTRY:
+    // every pre-spawn gate (admin lookup under NSS_LOOKUP_LOCK,
+    // helper_path, staged_payload_ok, exec_trusted) shares this clock,
+    // so the daemon's worst-case answer time is budget-bounded FROM
+    // THE FIRST GATE, not from spawn. Gates measured from spawn let a
+    // tens-of-seconds NSS stall extend the true answer time past the
+    // client timeout — the double-execution invariant erodes with
+    // every unmeasured step. The drain deadline is initialised to
+    // budget+5s from this same clock at spawn (below).
+    let budget = crate::ctl::verb_budget(&req.cmd);
+    let start = std::time::Instant::now();
     if req.cmd == "ping" {
         return CtlReply {
             ok: true,
@@ -688,12 +699,7 @@ pub fn exec_command(req: &CtlReq, uid: u32, peer_pid: u32) -> CtlReply {
     // hung helper would occupy a slot and a per-command lock forever.
     // One definition (ctl::verb_budget) asserted by a client-side test:
     // the ordering cannot drift apart across the two modules unnoticed.
-    let budget = crate::ctl::verb_budget(&req.cmd);
-    // single timebase for the run: the drain threads get a deadline a few
-    // seconds past the execution budget, so no join() on any path can
-    // outlive it, and the client's own timeout (strictly longer than the
-    // budget) always sees an answer first.
-    let start = std::time::Instant::now();
+
     let drain_deadline = std::sync::Arc::new(AtomicU64::new(
         budget.as_millis() as u64 + 5_000,
     ));
