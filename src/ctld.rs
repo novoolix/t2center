@@ -543,6 +543,13 @@ pub fn exec_command(req: &CtlReq, uid: u32, peer_pid: u32) -> CtlReply {
     // GUI's status polling with reject[7]. Reads mutate nothing, and
     // the lock's whole purpose is preventing double MUTATION of one
     // target — a guard the mutating branch still enforces in full.
+    // Accepted transient: while update-grub sits inside its
+    // truncate-then-write of grub.cfg, a gpu status read may observe a
+    // half-written file and report one wrong frame (display-only, the
+    // next refresh heals). The alternative — serialising status behind
+    // a 400 s apply — blinds the GUI for the whole run. Only
+    // update-grub's own in-place rewrite carries this window; every
+    // staged config write the verbs make is atomic via temp+rename.
     let _guard = if verb_is_read(&req.cmd, &req.args) {
         None
     } else {

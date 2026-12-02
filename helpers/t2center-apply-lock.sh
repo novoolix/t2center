@@ -81,7 +81,11 @@ helper_apply_lock() {
     echo "reject: setfacl/getfacl (acl package) are required to audit /run/lock/t2center — refusing to change anything" >&2
     return 1
   fi
-  setfacl -b /run/lock/t2center 2>/dev/null || true
+# -bk, not -b: POSIX says -b removes ACCESS entries only and leaves
+# DEFAULT (inherited) entries alone — a leftover writable default: mask
+# would then survive every strip and refuse this verb forever through
+# the audit below. -k clears the default list together with -b.
+  setfacl -bk /run/lock/t2center 2>/dev/null || true
 # verify whenever getfacl can see the ACL (also covers setfacl having
 # failed its strip, and ACLs -b could not remove). Both tools ship in
 # the acl package, but the strip path must never be its own proof.
@@ -94,7 +98,7 @@ helper_apply_lock() {
 # exit status decides, not output: empty could mean a clean dir OR a
 # failed getfacl (vanished path, unreadable). Failure refuses — the
 # contract is "refuse rather than trust the bare mode bits". default:
-# lines join the audit too: setfacl -b strips them, so a surviving
+# lines join the audit too: -bk strips them, so a surviving
 # writable DEFAULT entry means the strip failed and every future lock
 # file would inherit it.
   _bal_gout=$(getfacl -p /run/lock/t2center 2>/dev/null); _bal_g=$?
