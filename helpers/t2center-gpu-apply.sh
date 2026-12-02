@@ -170,7 +170,22 @@ EOF
 # set -e let a failing update-grub abort with NO message
 # after /etc/default/grub was already renamed — config edited, boot
 # loader stale, nobody told. Actionable error instead.
-      update-grub || { echo "error: update-grub failed — /etc/default/grub written but bootloader NOT regenerated" >&2; exit 4; }
+      GRUBCFG=/boot/grub/grub.cfg
+# update-grub regenerates /boot/grub/grub.cfg via 'cat $cfg.new > $cfg':
+# truncate-then-write, NOT atomic. A hard budget kill landing inside
+# that window leaves a half-written grub.cfg and the machine may not
+# boot. Snapshot the working config aside first: the failure branch
+# restores it, and after a timeout kill (which runs no handler at all)
+# the snapshot is the one-line recovery instead of a root inventur.
+      if [ -f "$GRUBCFG" ]; then
+        [ ! -L "$GRUBCFG" ] || { echo "REFUSED: $GRUBCFG is a symlink" >&2; exit 4; }
+        cp -p "$GRUBCFG" "$GRUBCFG.t2center-bak" || { echo "error: cannot snapshot grub.cfg before regenerating it" >&2; exit 4; }
+      fi
+      update-grub || {
+        [ -f "$GRUBCFG.t2center-bak" ] && cp -f "$GRUBCFG.t2center-bak" "$GRUBCFG" 2>/dev/null
+        echo "error: update-grub failed — /etc/default/grub written but bootloader NOT regenerated (grub.cfg restored from $GRUBCFG.t2center-bak if it was damaged)" >&2
+        exit 4
+      }
     fi
     if [ -f "$BL" ]; then
 # cp -a preserves a planted symlink into the undo
