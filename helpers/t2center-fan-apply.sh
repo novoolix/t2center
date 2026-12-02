@@ -77,6 +77,13 @@ CMD="${1:-}"
 # consistency: fan was the last writer without the project
 # dir-integrity gate — if /etc or the conf itself got a foreign owner or a
 # group/world-writable mode, every ownership assumption below collapses.
+# one shared apply lock for every route (daemon, pkexec, manual root):
+# the daemon's per-command mutex only serialises daemon requests, so a
+# parallel pkexec/manual apply of the same fan curve would interleave
+# on /etc/t2fand.conf. write_conf below is the single writer: the lock
+# is taken there, so status reads never queue behind an apply.
+. "$(dirname "$0")/t2center-apply-lock.sh"
+
 dirs_root_owned() {
   local d u m
   for d in /etc; do
@@ -111,6 +118,7 @@ valid_curve() {
 
 write_conf() {
 # args: low1 high1 curve1 full1 low2 high2 curve2 full2
+  helper_apply_lock fan || exit 5
 # the fan helper was the one writer pair without the
 # project symlink discipline on its target, and cp -a re-clobbered the
 # pristine backup on every apply (TLP class).

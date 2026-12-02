@@ -31,6 +31,12 @@ dirs_root_owned() {
   done
   return 0
 }
+# one shared apply lock for every route (daemon, pkexec, manual root):
+# the daemon's own mutex only serialises daemon requests, so a parallel
+# pkexec/manual apply of the same preset would interleave on the TLP
+# drop-in this verb rewrites.
+. "$(dirname "$0")/t2center-apply-lock.sh"
+
 bak_guard() {
 # class: cp -a writes THROUGH a planted symlink at the backup
 # name, and [ ! -e ] follows links, silently losing the pristine file.
@@ -139,6 +145,7 @@ PSTAT
   reset)
 # guards FIRST — a later REFUSED exit used to leave
 # the kernel factory-reset while the TLP drop-in stayed (half state).
+    helper_apply_lock power || exit 5
     dirs_root_owned || exit 3
     bak_guard "$TLP_CONF.t2center-bak"
     [ ! -L "$TLP_CONF" ] || { echo "REFUSED: $TLP_CONF is a symlink" >&2; exit 4; }
@@ -183,6 +190,9 @@ PSTAT
     exit 2
     ;;
 esac
+# the presets only assigned variables above (status exited inside the
+# case), so taking the shared lock HERE still precedes every write.
+helper_apply_lock power || exit 5
 
 # TLP drop-in: rewrite the known keys, keep everything else
 TLPTMP=""

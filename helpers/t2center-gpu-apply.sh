@@ -78,77 +78,14 @@ panel_drv() {
 # that is the backlight daemon's RuntimeDirectory and systemd empties it
 # whenever that unit stops — a deleted lock file makes the next two
 # flocks land on different inodes and serialize nothing.
-lock_gpu() {
-  if [ -L /run/lock/t2center ]; then
-    echo "reject: /run/lock/t2center is a symlink — remove it before applying" >&2
-    return 1
-  fi
-  if [ ! -d /run/lock/t2center ]; then
-    mkdir -m 700 -p /run/lock/t2center 2>/dev/null || true
-  fi
-  if [ ! -d /run/lock/t2center ] || [ "$(stat -c '%u' /run/lock/t2center)" != "0" ]; then
-# /run/lock is 1777: on a fresh box (or after /run/lock was cleared) any
-# local user may pre-seed this directory and the owner gate would then
-# refuse gpu FOREVER — a trivial persistent DoS on the whole verb. This
-# script runs as root: reclaim the path instead of reporting defeat.
-# Check-then-act on an attacker-writable parent is its own race, so the
-# reclaim never rm's the checked path: rename it away first (rename(2)
-# never FOLLOWS the final component — a planted symlink is moved as a
-# link, touching nothing inside it; and a root-owned live dir can never
-# land here because the sticky bit bars a user from renaming it).
-# Only our own foreign-owned tree ends up under the quarantine name,
-# and it is deleted below the live path, out of the way.
-    if [ "$(id -u)" = 0 ]; then
-      # mktemp -d (O_EXCL): the quarantine name is unguessable AND its
-      # creation fails if anything is already there — an attacker can
-      # never pre-plant a symlink at the destination. mv then moves the
-      # foreign tree INTO the fresh private dir (rename into a dir we
-      # just created; rename never follows links), and the whole dir
-      # goes away below the live path, out of every later check.
-      QD=$(mktemp -d /run/lock/.t2c-quar.XXXXXXXX 2>/dev/null) || QD=""
-      [ -n "$QD" ] && { mv -f /run/lock/t2center "$QD/t2center" 2>/dev/null || true; rm -rf "$QD"; }
-    fi
-  fi
-  mkdir -m 700 /run/lock/t2center 2>/dev/null || true
-  if [ ! -d /run/lock/t2center ] || [ "$(stat -c '%u' /run/lock/t2center)" != "0" ]; then
-    echo "reject: /run/lock/t2center missing or not root-owned — refusing to change anything" >&2
-    return 1
-  fi
-# the whole anti-truncation defence rests on this dir being 0700, but
-# mkdir -m only applies at creation: a dir left behind 0755/0777 by an
-# older version would reopen the plant-symlink window. Normalise the
-# mode instead of assuming it, and refuse if normalisation failed.
-# octal 700 alone is not the whole story: a POSIX ACL can grant write
-# to others while %a still reads 700. Strip any ACL first (a no-op
-# when none exists) so the mode check means what it says.
-  setfacl -b /run/lock/t2center 2>/dev/null || true
-  if [ "$(stat -c '%a' /run/lock/t2center)" != "700" ]; then
-    chmod 700 /run/lock/t2center 2>/dev/null || true
-    if [ "$(stat -c '%a' /run/lock/t2center)" != "700" ]; then
-      echo "reject: /run/lock/t2center is not mode 700 — refusing to change anything" >&2
-      return 1
-    fi
-  fi
-  if [ -L /run/lock/t2center/gpu.apply.lock ]; then
-    echo "reject: /run/lock/t2center/gpu.apply.lock is a symlink — refusing to change anything" >&2
-    return 1
-  fi
-# dash exits the script on a failed exec redirection, so verify the
-# open in a subshell first — the reject then comes out as a message.
-  if ! ( exec 9>/run/lock/t2center/gpu.apply.lock ) 2>/dev/null; then
-    echo "reject: cannot open the gpu apply lock — refusing to change anything" >&2
-    return 1
-  fi
-  exec 9>/run/lock/t2center/gpu.apply.lock
-# the lock FD is inherited by every child (update-grub, mkinitramfs),
-# so a straggler grandchild keeps it held until IT exits. That errs
-# conservative: a later apply is refused instead of two racing.
-  if ! flock -n 9; then
-    echo "reject: another gpu apply run is active — refusing to change anything" >&2
-    return 1
-  fi
-  return 0
-}
+# The lock itself lives in the shared apply-lock helper so every verb and
+# every route (daemon, pkexec, manual root) takes the same flock on the
+# same inode — the daemon's own per-command mutex only serialises daemon
+# requests, and gpu is currently the pkexec route, so the shell lock IS
+# the cross-route serialiser.
+. "$(dirname "$0")/t2center-apply-lock.sh"
+
+lock_gpu() { helper_apply_lock gpu; }
 
 # a grub.cfg that update-grub exit code says SUCCESS for can still be
 # truncated (it is written via 'cat $cfg.new > $cfg'). The snapshot is
@@ -156,9 +93,19 @@ lock_gpu() {
 grub_cfg_sane() {
 # an early menuentry header survives a truncation right after it, so a
 # bare menuentry grep passes half-written configs. The menu must also
-# carry its kernel line (linux/linuxefi) for the entry to boot at all.
-  [ -s "$1" ] && grep -qE '^[[:space:]]*menuentry ' "$1" \
-    && grep -qE '^[[:space:]]*(linux|linux16|linuxefi|multiboot)[[:space:]]' "$1"
+# carry its kernel line (linux/linuxefi) for the entry to boot at all,
+# AND that first entry must be CLOSED: a truncation that keeps the
+# header and its linux line but drops the initrd, the closing brace or
+# every later entry still looked sane under the grep pair alone. An awk
+# state walk over the FIRST menuentry block — header, kernel line,
+# closing brace, in that order — is the minimal proof of one complete
+# bootable stanza; multiboot counts as a kernel line too.
+  [ -s "$1" ] && awk '
+    /^[[:space:]]*menuentry / { inblk = 1; next }
+    inblk && /^[[:space:]]*(linux|linux16|linuxefi|multiboot)[[:space:]]/ { kern = 1; next }
+    inblk && /^[[:space:]]*\}/ { if (kern) { found = 1 }; exit }
+    END { exit (found ? 0 : 1) }
+  ' "$1"
 }
 
 # AUTO-RECOVERY from an interrupted regeneration: a hard budget kill

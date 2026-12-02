@@ -77,6 +77,12 @@ SVC=t2center-backlightd
 # dirs are root-owned 0755. install.sh and the helpers set that, but
 # nothing ever VERIFIED it — a package mishap or hand chmod would silently
 # collapse the whole chain at once. Refuse loudly instead.
+# one shared apply lock for every route (daemon, pkexec, manual root):
+# the daemon's per-command mutex only serialises daemon requests, so a
+# parallel pkexec/manual apply would interleave on the config file and
+# the service restarts this verb drives. status reads stay lock-free.
+. "$(dirname "$0")/t2center-apply-lock.sh"
+
 dirs_root_owned() {
 # uid==0 alone was NOT enough — a root-owned dir set to
 # 0777/0766 by accident (package bug, hand chmod) still lets any local
@@ -495,6 +501,7 @@ sys.stdout.write(raw.decode("utf-8","replace"))
     fi
     ;;
   set)
+    helper_apply_lock lighting || exit 5
     dirs_root_owned || exit 3
     SRC=${2:-}
 # defence in depth: the app streams its config through a world-writable
@@ -700,6 +707,7 @@ JSONCHK
     echo "APPLIED service=$(systemctl is-active $SVC 2>/dev/null)"
     ;;
   start)
+    helper_apply_lock lighting || exit 5
    dirs_root_owned || exit 3
 # the unit declares ReadWritePaths=/etc/tiny-dfr
 # etc/t2center — if /etc/tiny-dfr was removed tiny-dfr deinstalled or
@@ -742,6 +750,7 @@ JSONCHK
     echo "STARTED service=$(systemctl is-active $SVC 2>/dev/null)"
     ;;
   restart)
+    helper_apply_lock lighting || exit 5
     dirs_root_owned || exit 3
 # the last unit-starting verb without the
 # ReadWritePaths dir bootstrap (set/start/repair all have it): absent
@@ -768,6 +777,7 @@ JSONCHK
     echo "RESTARTED service=$(systemctl is-active $SVC 2>/dev/null)"
     ;;
   repair)
+    helper_apply_lock lighting || exit 5
     dirs_root_owned || exit 3
 # same bootstrap as start — repair is exactly the verb
 # that runs after a 226/NAMESPACE flap, so it must create the
@@ -845,6 +855,7 @@ JSONCHK
     [ $ERR -eq 0 ] && echo "REPAIRED ok" || { echo "REPAIRED with warnings" >&2; exit 1; }
     ;;
   stop)
+    helper_apply_lock lighting || exit 5
     dirs_root_owned || exit 3
 # the daemon permanently flips tiny-dfr's config while on
 # stopping restores the pre-daemon backup it made (opt-out has a way back).
