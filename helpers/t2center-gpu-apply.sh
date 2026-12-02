@@ -315,6 +315,15 @@ grub_recover() {
       # about a both-damaged state — this branch must not silently
       # prefer a worse file over a merely preamble-less one.
       if ! grub_cfg_sane "$GRUBCFG.t2center-bak"; then
+        # a route that never regenerates must not swap a merely
+        # preamble-less (bootable) config for a known-broken snapshot:
+        # it would consume the recovery copy AND leave the damaged
+        # file live. The regenerating route accepts the tradeoff
+        # because its update-grub run rebuilds from the defaults.
+        if [ "$REGEN_DECISION" = 0 ]; then
+          echo "error: the live grub.cfg only lost its preamble but $GRUBCFG.t2center-bak looks like an incomplete boot config — not restoring a worse copy on a route that cannot regenerate; run update-grub and verify the boot menu" >&2
+          return 1
+        fi
         echo "warning: $GRUBCFG.t2center-bak does not look like a complete boot config either — restoring the older copy anyway; verify the boot menu after update-grub" >&2
       fi
       if mv -f "$GRUBCFG.t2center-bak" "$GRUBCFG"; then
@@ -693,5 +702,5 @@ esac
 
 # same for the trailing initramfs rebuild — a bare set -e abort
 # after the verb succeeded would look like a silent success/failure mix.
-update-initramfs -u || { echo "error: update-initramfs failed (config applied; regenerate manually)" >&2; exit 4; }
+( 9<&-; update-initramfs -u ) || { echo "error: update-initramfs failed (config applied; regenerate manually)" >&2; exit 4; }
 echo "APPLIED $ACT (reboot required)"
