@@ -256,9 +256,23 @@ pub fn request(req: &CtlReq, timeout: Duration) -> Result<CtlReply, CtlError> {
     if let Err(e) = stream.write_all(line.as_bytes()) {
         return Err(post_send(format!("write: {e}")));
     }
-    // reply is bounded by the daemon; cap reads at 256 KiB
+    // reply is bounded by the daemon; cap reads at 256 KiB.
+    // The deadline is AGGREGATE, not per-read: SO_RCVTIMEO alone
+    // re-arms on every successful read, so a peer that trickles a
+    // byte per interval could hold this thread past the advertised
+    // CLIENT_TIMEOUT forever. Re-arming the socket timeout to the
+    // remaining wall-clock budget on each read makes the advertised
+    // bound structural regardless of daemon behaviour.
+    let reply_deadline = std::time::Instant::now() + timeout;
     let mut raw = Vec::new();
     loop {
+        let remaining = reply_deadline.saturating_duration_since(std::time::Instant::now());
+        if remaining.is_zero() {
+            return Err(post_send("reply budget exhausted (peer dribbled bytes)"));
+        }
+        if let Err(e) = set_sock_timeout(stream.as_raw_fd(), libc::SO_RCVTIMEO, remaining) {
+            return Err(post_send(format!("read timeout arm: {e}")));
+        }
         let mut chunk = [0u8; 8192];
         let n = match stream.read(&mut chunk) {
             Ok(n) => n,

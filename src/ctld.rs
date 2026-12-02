@@ -1203,8 +1203,12 @@ fn write_reject(stream: &mut UnixStream, msg: &str) {
         use std::io::Write;
         line.push('\n');
         let _ = stream.set_nonblocking(true);
-        let _ = stream.write_all(line.as_bytes());
-        let _ = stream.flush();
+        if let Err(e) = stream.write_all(line.as_bytes()).and_then(|_| stream.flush()) {
+            // the reason the peer never learned (buffer-full flood, dead
+            // pipe) is exactly the audit trail the operator needs:
+            // log it, do not swallow it.
+            dlog("warn", &format!("reject line dropped ({e}): {msg}"));
+        }
     }
 }
 

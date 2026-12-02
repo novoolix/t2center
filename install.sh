@@ -457,9 +457,18 @@ elif [ "$CTL_RUNTIME_MASK" = 1 ]; then
 # reach it anymore. Stop it first (best effort: it may not be running).
   systemctl stop t2centerd 2>/dev/null || true
   if systemctl is-active --quiet t2centerd 2>/dev/null; then
-# once the unit is parked neither Restart= nor a later systemctl stop
-# can reach the process: say so now, while the unit still exists.
-    echo "warning: t2centerd refuses to stop — the parked unit is still running this boot, investigate manually" >&2
+# a unit that survives SIGTERM (stuck in D, ignoring the default kill
+# signal) must be forced down BEFORE the unit is parked: after the
+# move, systemd has no handle left and the orphan serves root verbs
+# for the rest of the boot. Escalate while the unit still exists.
+    systemctl kill --kill-who=all -s SIGKILL t2centerd 2>/dev/null || true
+    sleep 1
+  fi
+  if systemctl is-active --quiet t2centerd 2>/dev/null; then
+# even SIGKILL through systemd failed: name the concrete undo instead
+# of a vague "investigate manually".
+    CTL_PID=$(systemctl show -p MainPID --value t2centerd 2>/dev/null)
+    echo "warning: t2centerd refuses to stop even on SIGKILL — after parking, kill it directly (kill -9 ${CTL_PID:-<MainPID>}) to end the orphan" >&2
   fi
 # The restore rule is staged BEFORE the unit is parked: a kill between
 # the two used to leave a parked unit with no rule — the silent-loss
@@ -585,6 +594,9 @@ else
         done
         break
       fi
+      # the path below is ctl.rs SOCKET_PATH + the unit's RuntimeDirectory
+      # by convention; if either moves, this probe fails SAFE (marker
+      # withdrawn, verbs fall back to polkit), never mis-arms.
       if python3 -I - <<'PYEOF' >/dev/null 2>&1
 import socket, sys
 s = socket.socket(socket.AF_UNIX, socket.SOCK_STREAM)
