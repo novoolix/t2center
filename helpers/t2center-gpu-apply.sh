@@ -134,11 +134,15 @@ grub_cfg_sane() {
     # grub hashes comment at start-of-line or after whitespace, so a
     # hash outside double quotes at such a boundary starts a comment.
     {
-      cs = 0; inq = 0
+      # both quote styles carry titles: grub titles may be single- or
+      # double-quoted, and a hash inside either belongs to the title.
+      # Track each quote state independently.
+      cs = 0; inq = 0; sq = 0
       for (ci = 1; ci <= length($0); ci++) {
         ch = substr($0, ci, 1)
-        if (ch == "\"") inq = 1 - inq
-        else if (ch == "#" && !inq && (ci == 1 || substr($0, ci - 1, 1) ~ /[[:space:]]/)) { cs = ci; break }
+        if (ch == "\"" && !sq) inq = 1 - inq
+        else if (ch == "\047" && !inq) sq = 1 - sq
+        else if (ch == "#" && !inq && !sq && (ci == 1 || substr($0, ci - 1, 1) ~ /[[:space:]]/)) { cs = ci; break }
       }
       if (cs) $0 = substr($0, 1, cs - 1)
     }

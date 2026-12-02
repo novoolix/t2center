@@ -89,6 +89,13 @@ pub fn log(kind: &str, msg: &str) {
         .read(true)
         .write(true)
         .mode(0o600)
+        // O_NOFOLLOW: a planted symlink at the sidecar name (dangling
+        // or not) must NOT read as ENOENT — a dangling link would
+        // otherwise classify as "provably absent" and license the
+        // unguarded rename while its owner races to create the target
+        // and hold LOCK_EX there. With O_NOFOLLOW a symlink yields
+        // ELOOP: present-but-unusable, rotation stays gated.
+        .custom_flags(libc::O_NOFOLLOW)
         .open(&sidecar_path);
     // mode() only applies to a NEW file: a sidecar created by an older
     // build (umask default, world-openable) would keep letting any
@@ -102,7 +109,6 @@ pub fn log(kind: &str, msg: &str) {
     // OTHER open failure (foreign-owned sidecar, unwritable dir)
     // leaves the file present and lockable by its owner — rotation
     // then waits for the lock like always.
-    let mut sidecar_absent = false;
     let mut lock_held = false;
     // a NON-ENOENT open failure (foreign-owned sidecar, unwritable
     // state dir) is NOT the absent case and must never be treated as
@@ -127,18 +133,14 @@ pub fn log(kind: &str, msg: &str) {
     {
         Ok(f) => {
             use std::os::unix::fs::PermissionsExt;
-            // 0600 needs enforcing only until it has succeeded once in
-            // this process: mode(0o600) covers a NEW file, and the
-            // first attempt also fixes a sidecar an older build left
-            // world-writable. Re-fchmod-ing every log line was a hot
-            // path syscall for nothing.
-            static MODED: std::sync::atomic::AtomicBool =
-                std::sync::atomic::AtomicBool::new(false);
-            if !MODED.load(Ordering::Relaxed)
-                && f.set_permissions(std::fs::Permissions::from_mode(0o600)).is_ok()
-            {
-                MODED.store(true, Ordering::Relaxed);
-            }
+            // mode() only covers a NEW file, so every open re-asserts
+            // 0600 on the descriptor: a sidecar DELETED and recreated
+            // world-writable (older build, umask default, manual
+            // touch) must not hand LOCK_EX to any local user again
+            // just because this process fixed it once long ago. One
+            // extra syscall per log line on a diagnostic path is the
+            // honest price for closing that window.
+            let _ = f.set_permissions(std::fs::Permissions::from_mode(0o600));
             let rc = unsafe { libc::flock(f.as_raw_fd(), libc::LOCK_EX | libc::LOCK_NB) };
             if rc == 0 {
                 lock_held = true;
@@ -153,8 +155,43 @@ pub fn log(kind: &str, msg: &str) {
         // LOCK_EX there; renaming the log past that holder is the
         // audit loss the sidecar lock exists to prevent.
         Err(e) if e.kind() == std::io::ErrorKind::NotFound => {
-            sidecar_absent = true;
-            None
+            // absent. "Absent" is only safe as a licence to rotate
+            // unguarded if it STAYS absent until our rename — another
+            // process could create the sidecar and take LOCK_EX in the
+            // gap. Close the gap in the honest direction: claim the
+            // sidecar ourselves with O_EXCL semantics and lock it. If
+            // the exclusive create wins, no prior holder can exist
+            // (there was no file to hold), and our flock covers the
+            // rename below. If it loses to a concurrent creator, the
+            // EEXIST path applies: present-but-not-ours, gated.
+            match std::fs::OpenOptions::new()
+                .create_new(true)
+                .read(true)
+                .write(true)
+                .mode(0o600)
+                .open(&sidecar_path)
+            {
+                Ok(f) => {
+                    let rc =
+                        unsafe { libc::flock(f.as_raw_fd(), libc::LOCK_EX | libc::LOCK_NB) };
+                    if rc == 0 {
+                        lock_held = true;
+                        Some(f)
+                    } else {
+                        // we created it yet cannot lock it: a holder
+                        // raced in between. Treat as foreign-held.
+                        None
+                    }
+                }
+                Err(_) => {
+                    // a concurrent creator won the race: the file now
+                    // EXISTS and is not ours — that is exactly the
+                    // "present but not lockable by us" state, so
+                    // rotation stays gated (fail closed, never the
+                    // absent-case licence).
+                    None
+                }
+            }
         }
         // exists but is not ours to lock: rotation stays gated (the
         // holder may be mid-rename), growth is capped by the drop
@@ -166,7 +203,7 @@ pub fn log(kind: &str, msg: &str) {
 // almost certainly rotating right now, and racing its rename is the
 // audit-loss this lock exists to prevent. The append below stays safe
 // either way (O_APPEND writes are single atomic appends).
-    if (lock_held || sidecar_absent)
+    if lock_held
         && path.metadata().map(|m| m.len() > 256 * 1024).unwrap_or(false)
     {
         let _ = std::fs::rename(&path, path.with_file_name("app.log.old"));
@@ -180,9 +217,7 @@ pub fn log(kind: &str, msg: &str) {
 // rotating into a race or growing without end.
     static DROP_ARMED: std::sync::atomic::AtomicBool =
         std::sync::atomic::AtomicBool::new(true);
-    let drop_appends = !lock_held
-        && !sidecar_absent
-        && path.metadata().map(|m| m.len() > 1024 * 1024).unwrap_or(false);
+    let drop_appends = !lock_held && path.metadata().map(|m| m.len() > 1024 * 1024).unwrap_or(false);
     if let Ok(mut f) = std::fs::OpenOptions::new().create(true).append(true).open(&path) {
         if drop_appends {
             // a dropped audit record must never be indistinguishable
@@ -193,6 +228,30 @@ pub fn log(kind: &str, msg: &str) {
             // swallowed by a lifetime-long Once.
             if DROP_ARMED.swap(false, Ordering::Relaxed) {
                 eprintln!("t2center: app.log appends dropped (over 1 MiB and its sidecar lock is held by another process) — clear whoever holds ~/.local/state/t2center/app.log.lock to resume auditing");
+            }
+            // the record is not simply gone: mirror it into a small
+            // outbox file that sits OUTSIDE the contested sidecar's
+            // reach. Hard-capped at 64 KiB — an uncapped outbox would
+            // just move the unbounded growth this drop prevents
+            // somewhere else. Once the outage clears, the next locked
+            // append resumes normal logging and the outbox tail stays
+            // as evidence of what the blockage swallowed.
+            const OUTBOX_CAP: u64 = 64 * 1024;
+            let outbox = path.with_file_name("app.log.outbox");
+            if outbox.metadata().map(|m| m.len() < OUTBOX_CAP).unwrap_or(true) {
+                use std::os::unix::fs::OpenOptionsExt;
+                if let Ok(mut s2) = std::fs::OpenOptions::new()
+                    .create(true)
+                    .append(true)
+                    .mode(0o600)
+                    .open(&outbox)
+                {
+                    let now = std::time::SystemTime::now()
+                        .duration_since(std::time::UNIX_EPOCH)
+                        .map(|d| d.as_secs())
+                        .unwrap_or(0);
+                    let _ = writeln!(s2, "{now} [{kind}] {msg}");
+                }
             }
             return;
         }

@@ -80,7 +80,13 @@ CONF=/etc/tiny-dfr/config.toml
 # the daemon's per-command mutex only serialises daemon requests, so a
 # parallel pkexec/manual apply would interleave on the tiny-dfr config
 # and its restart. status reads stay lock-free.
-. "$(dirname "$0")/t2center-apply-lock.sh"
+# the apply lock is not optional: without the library every verb of
+# this helper runs UNLOCKED and reopens the cross-route race the lock
+# closes. This helper has no 'set -e', so a missing '.' would fail
+# silently — fail closed and loud with the lock's own refusal code.
+LOCK_LIB="$(dirname "$0")/t2center-apply-lock.sh"
+[ -r "$LOCK_LIB" ] || { echo "fatal: apply-lock library $LOCK_LIB is missing or unreadable — refusing to apply unlocked" >&2; exit 5; }
+. "$LOCK_LIB"
 
 dirs_root_owned() {
   local d u m

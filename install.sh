@@ -476,14 +476,23 @@ if [ "$CTL_PREV_MASK" = 1 ]; then
       sleep 0.5; _kill_settle=$((_kill_settle+1))
     done
   fi
+  # (unit is still real HERE: the ln below masks it; after the ln,
+  # pgrep is the honest probe — see the check that follows the mask)
   if systemctl is-active --quiet t2centerd 2>/dev/null; then
-# masking on disk does not terminate a live process and the mask only
-# shadows the unit: report the state honestly, the old binary is still
-# serving this boot until it is stopped. Name the concrete undo.
     CTL_PID=$(systemctl show -p MainPID --value t2centerd 2>/dev/null || echo "")
-    echo "warning: t2centerd refuses to stop even on SIGKILL — the masked unit is still running this boot; kill it directly (kill -9 ${CTL_PID:-<MainPID>})" >&2
+    echo "warning: t2centerd refuses to stop even on SIGKILL — the unit is still loaded; kill it directly (kill -9 ${CTL_PID:-<MainPID>})" >&2
   fi
   ln -sf /dev/null /etc/systemd/system/t2centerd.service || true
+  # verification AFTER the mask must not ask systemd about a masked
+  # unit: systemctl reads a masked unit as inactive no matter what the
+  # process table says, so an is-active gate here can never fire and
+  # the "refuses to stop" warning below it is unreachable. Ask the
+  # process table directly instead: the unit may be shadowed, but a
+  # surviving orphan is a surviving orphan.
+  if [ -n "$(pgrep -x t2centerd 2>/dev/null)" ]; then
+    CTL_PID=$(pgrep -x t2centerd 2>/dev/null | head -1)
+    echo "warning: t2centerd refuses to stop even on SIGKILL — the masked unit is still running this boot; kill it directly (kill -9 ${CTL_PID:-<MainPID>})" >&2
+  fi
 # the restore rule and the parked copy are the LAST fallback if this
 # mask symlink did not land (read-only /etc late in the run): deleting
 # them before verifying the link leaves an unmasked boot with no

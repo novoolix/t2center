@@ -52,7 +52,7 @@ helper_apply_lock() {
       _bal_qd=$(mktemp -d /run/lock/.t2c-quar.XXXXXXXX 2>/dev/null) || _bal_qd=""
       [ -n "$_bal_qd" ] && { if mv -f /run/lock/t2center "$_bal_qd/t2center" 2>/dev/null; then
           echo "note: /run/lock/t2center was foreign-owned or a symlink — it was quarantined into $_bal_qd and removed; every apply verb recreates it root-owned" >&2
-        fi; rm -rf "$_bal_qd"; }
+        fi; rm -rf "$_bal_qd" 2>/dev/null || true; }
     fi
   fi
   mkdir -m 700 /run/lock/t2center 2>/dev/null || true
@@ -256,7 +256,12 @@ helper_apply_lock() {
     # PID. After the close the scan names only other processes; $$ is
     # filtered as belt and braces for the forking scanner.
     exec 9<&-
-    _bal_holders=$(ls -l /proc/[0-9]*/fd/* 2>/dev/null | grep -F " $_bal_lock" | awk -F/ '{print $3}' | grep -vw "$$" | sort -u | tr '\n' ' ')
+    # find walks each /proc/<pid>/fd itself: the glob yields ONE
+    # argument per process (not per fd — a per-fd glob can exceed
+    # ARG_MAX on a busy box and silently produce an empty list), and
+    # -lname matches the symlink target exactly, without parsing ls
+    # columns whose layout varies between implementations.
+    _bal_holders=$(find /proc/[0-9]*/fd -lname "$_bal_lock" 2>/dev/null | awk -F/ '{print $3}' | grep -vw "$$" | sort -u | tr '\n' ' ')
     _bal_owner=$(sed -n '1s/[[:space:]]*$//p' "$_bal_lock" 2>/dev/null)
     if [ -n "$_bal_holders" ]; then
       # live holder PIDs beat the stamp: the stamp may name a process
