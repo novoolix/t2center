@@ -1,6 +1,6 @@
 [package]
 name = "t2center"
-version = "0.9.41"
+version = "0.9.42"
 edition = "2021"
 description = "T2 Center — control center for Linux on Apple T2 Macs"
 license = "MIT"

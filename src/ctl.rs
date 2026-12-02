@@ -178,14 +178,17 @@ fn connect_bounded(path: &str, timeout: Duration) -> std::io::Result<std::os::un
     };
     if rc != 0 {
         let e = std::io::Error::last_os_error();
-        // EINPROGRESS is the normal outcome; anything else is final —
-        // EXCEPT EINTR: a signal caught mid-connect leaves the
-        // non-blocking attempt running (connect(7): "the connection is
-        // not necessarily aborted"), and polling writability + SO_ERROR
-        // below settles it exactly like EINPROGRESS. Bailing here would
-        // throw the daemon route away under signal load (fail-closed to
-        // pkexec, but needlessly).
-        if !matches!(e.raw_os_error(), Some(libc::EINPROGRESS) | Some(libc::EINTR)) {
+
+        // EINTR is NOT synonymous with EINPROGRESS: connect() may fail
+        // EINTR BEFORE the attempt started (connect(7) leaves it
+        // driver-dependent whether one is running). A never-started
+        // socket reports POLLOUT writable with SO_ERROR 0 — the poll
+        // below would then claim "connected", the write would die
+        // ENOTCONN AFTER the request left the process, and the safety
+        // classification would flip to post-send: exactly the case
+        // where the pkexec fallback is safe but the caller is told it
+        // is not. Only EINPROGRESS may fall through to the poll.
+        if e.raw_os_error() != Some(libc::EINPROGRESS) {
             return Err(e);
         }
         let deadline = std::time::Instant::now() + timeout;
