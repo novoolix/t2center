@@ -819,7 +819,7 @@ JSONCHK
 # unreadable != corrupt: stop the unit so it cannot act on a half-read
 # state, but do NOT disable it and do NOT write the user-disabled
 # marker a chmod fix restores service without the app re-apply dance.
-      systemctl stop "$SVC" 2>/dev/null || true
+      ( 9<&-; systemctl stop "$SVC" ) 2>/dev/null || true
       echo "repair: daemon stopped but stays enabled (profile unreadable — fix perms, then Start)" >&2
     else
 # restarting WITHOUT a valid profile activates
@@ -832,13 +832,13 @@ JSONCHK
 # state (install.sh deliberately leaves them enabled+armed) — the
 # opt-out applies only when a PRESENT config is schema-invalid.
       if [ -f "$CONF" ]; then
-        systemctl disable "$SVC" >/dev/null 2>&1 || true
+        ( 9<&-; systemctl disable "$SVC" ) >/dev/null 2>&1 || true
         install -d -m 755 /etc/t2center
         : > /etc/t2center/user-disabled || echo "warning: could not write user-disabled marker" >&2
-        systemctl stop "$SVC" 2>/dev/null || true
+        ( 9<&-; systemctl stop "$SVC" ) 2>/dev/null || true
         echo "repair: daemon stopped+disabled (saved profile invalid; apply one in the app)" >&2
       else
-        systemctl stop "$SVC" 2>/dev/null || true
+        ( 9<&-; systemctl stop "$SVC" ) 2>/dev/null || true
         echo "repair: daemon left stopped (no profile at all; apply one in the app)" >&2
       fi
     fi
@@ -898,7 +898,7 @@ JSONCHK
 # reboot the tuned kernel params stay forever with no daemon left to
 # undo them. Same rule as the lock probe: no irreversible state
 # change before the stop is VERIFIED.
-    systemctl stop "$SVC" 2>/dev/null || true
+    ( 9<&-; systemctl stop "$SVC" ) 2>/dev/null || true
 # "|| true" also ate a REAL stop failure JobTimedOut
 # D-state daemon. The restore legs then rewrote kernel params the live
 # daemon still owned, rm -f'd the ONLY baseline backup, and reported
@@ -907,7 +907,7 @@ JSONCHK
       echo "error: daemon stop failed (unit still active) — no restore, nothing changed, backup kept" >&2
       exit 6
     fi
-    systemctl disable "$SVC" >/dev/null 2>&1 || true
+    ( 9<&-; systemctl disable "$SVC" ) >/dev/null 2>&1 || true
 # structured state marker string-matching service= was
 # fragile; any leg failing AFTER this still tells the app ambient is needed
 # explicit opt-out marker — install.sh must not

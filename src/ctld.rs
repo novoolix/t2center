@@ -267,6 +267,13 @@ pub fn peer_is_admin(uid: u32) -> bool {
             return false; // unreadable record, or no passwd entry at all
         }
         let _pbuf = pbuf.unwrap(); // pwst's fields point into it: keep alive
+        // copy the two fields used further down NOW: pwst must never be
+        // read once this scope ends, and a refactor that moves the
+        // buffer binding would otherwise turn such a read into a silent
+        // use-after-free. One owned name + one plain gid bounds the
+        // buffer-alive invariant to the FFI calls that need it.
+        let pw_name = std::ffi::CStr::from_ptr(pwst.pw_name).to_owned();
+        let pw_gid = pwst.pw_gid;
         // getgrouplist answers -1 and writes the needed count into n
         // when the buffer is too small; retry at the reported size with
         // a generous ceiling (huge group memberships exist on AD-backed
@@ -274,7 +281,7 @@ pub fn peer_is_admin(uid: u32) -> bool {
         let mut small: [libc::gid_t; 32] = [0; 32];
         let mut n: libc::c_int = small.len() as libc::c_int;
         let gids: Vec<libc::gid_t> =
-            if libc::getgrouplist(pwst.pw_name, pwst.pw_gid, small.as_mut_ptr(), &mut n) >= 0 {
+            if libc::getgrouplist(pw_name.as_ptr(), pw_gid, small.as_mut_ptr(), &mut n) >= 0 {
                 small[..n as usize].to_vec()
             } else if n > 0 && (n as usize) <= 65_536 {
                 // element type from libc, not a hardcoded u32: the
@@ -282,7 +289,7 @@ pub fn peer_is_admin(uid: u32) -> bool {
                 // silent and corrupt the admin check elsewhere
                 let mut big: Vec<libc::gid_t> = vec![0; n as usize];
                 let mut n2 = n;
-                if libc::getgrouplist(pwst.pw_name, pwst.pw_gid, big.as_mut_ptr(), &mut n2) >= 0 {
+                if libc::getgrouplist(pw_name.as_ptr(), pw_gid, big.as_mut_ptr(), &mut n2) >= 0 {
                     big[..n2 as usize].to_vec()
                 } else {
                     return false;
@@ -323,7 +330,8 @@ pub fn peer_is_admin(uid: u32) -> bool {
             // though getgrouplist does not promise to repeat it
             // (glibc's man page is explicit); an account whose login
             // group IS sudo/wheel is a real deployment.
-            if gids.contains(&grst.gr_gid) || pwst.pw_gid == grst.gr_gid {
+            let gr_gid = grst.gr_gid; // copy before any later refactor can outlive _gbuf
+            if gids.contains(&gr_gid) || pw_gid == gr_gid {
                 return true;
             }
         }

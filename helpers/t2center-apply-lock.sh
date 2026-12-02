@@ -50,6 +50,22 @@ helper_apply_lock() {
   # a path that is STILL foreign on re-read, so a just-created live dir
   # is never moved.
   if ! mkdir -m 700 /run/lock/t2center 2>/dev/null; then
+    # mkdir failed: the path exists or /run is unwritable. Serialise the
+    # inspect/reclaim step behind a bootstrap flock: two helpers doing a
+    # fresh-boot reclaim at the same instant can otherwise quarantine
+    # and recreate past each other between every pair of steps. The fd
+    # is opened <> (create, NEVER truncate) and its content is never
+    # read: a pre-planted symlink there merely advisory-locks some
+    # other inode, which cannot corrupt anything, and no write ever
+    # follows. A hostile NON-root user holding this lock forever used
+    # to be a reason to refuse — refusing here would be a user-DoS on
+    # the reclaim itself, so a lock timeout falls through to the
+    # best-effort re-checked path below: narrower, never worse.
+    if [ "$(id -u)" = 0 ]; then
+      if [ -L /run/lock/.t2c-bootstrap ]; then rm -f /run/lock/.t2c-bootstrap 2>/dev/null || true; fi
+      exec 8<>/run/lock/.t2c-bootstrap 2>/dev/null || true
+      if [ -e /proc/self/fd/8 ]; then flock -w 5 8 || true; fi
+    fi
     if [ -L /run/lock/t2center ] || [ ! -d /run/lock/t2center ] || [ "$(stat -c '%u' /run/lock/t2center)" != "0" ]; then
 # /run/lock is 1777: on a fresh box (or after /run/lock was cleared) any
 # local user may pre-seed this path — either as a directory they own or
@@ -77,6 +93,10 @@ helper_apply_lock() {
     fi
     fi
     mkdir -m 700 /run/lock/t2center 2>/dev/null || true
+    # the bootstrap lock only guards the inspect/reclaim steps above —
+    # release it before the verb's own fd 9 acquire so it is never
+    # inherited by children or held across the whole apply.
+    [ -e /proc/self/fd/8 ] && exec 8>&- 2>/dev/null || true
   fi
   if [ -L /run/lock/t2center ] || [ ! -d /run/lock/t2center ] || [ "$(stat -c '%u' /run/lock/t2center)" != "0" ]; then
 # reclaim above failed (not root, or /run unwritable): refuse rather
