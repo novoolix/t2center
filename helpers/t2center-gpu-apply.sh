@@ -188,8 +188,17 @@ EOF
         cp -p "$GRUBCFG" "$GRUBCFG.t2center-bak" || { echo "error: cannot snapshot grub.cfg before regenerating it" >&2; exit 4; }
       fi
       update-grub || {
-        [ -f "$GRUBCFG.t2center-bak" ] && [ ! -L "$GRUBCFG" ] && [ ! -L "$GRUBCFG.t2center-bak" ] && cp -f "$GRUBCFG.t2center-bak" "$GRUBCFG" 2>/dev/null
-        echo "error: update-grub failed — /etc/default/grub written but bootloader NOT regenerated (grub.cfg restored from $GRUBCFG.t2center-bak if it was damaged)" >&2
+# the restore must not repeat the very pattern this snapshot exists
+# for: cp truncates the destination before writing (a second interrupt
+# here leaves both files half-written), and a check-then-cp pair has a
+# swap window. rename is atomic, and rename does not follow a planted
+# destination symlink — it replaces the link itself. Report honestly:
+# only claim the restore when the rename actually ran.
+        if [ -f "$GRUBCFG.t2center-bak" ] && mv -f "$GRUBCFG.t2center-bak" "$GRUBCFG" 2>/dev/null; then
+          echo "error: update-grub failed — grub.cfg restored from the pre-run snapshot; /etc/default/grub keeps the new setting, re-run the verb once the cause is fixed" >&2
+        else
+          echo "error: update-grub failed AND the automatic restore did not run — recover manually from $GRUBCFG.t2center-bak or regenerate with update-grub" >&2
+        fi
         exit 4
       }
       rm -f "$GRUBCFG.t2center-bak"

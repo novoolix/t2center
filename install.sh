@@ -93,7 +93,13 @@ PREV_EN=$(systemctl is-enabled t2center-backlightd 2>/dev/null || true)
 # mask that install -Dm then shadows with a real unit.
 CTL_PREV_EN=$(systemctl is-enabled t2centerd 2>/dev/null || true)
 CTL_PREV_MASK=0
-case "$CTL_PREV_EN" in masked*) CTL_PREV_MASK=1 ;; esac
+# ONLY the literal persistent mask counts here. is-enabled reports a
+# runtime mask as "masked-runtime"; matching that wildcard would route a
+# pure `mask --runtime` into the persistent re-arm below and convert a
+# reboot-cleared opt-out into a permanent /etc mask (and make the
+# runtime parking arm dead code). masked-runtime falls through to the
+# /run probe below, which handles it with runtime semantics.
+case "$CTL_PREV_EN" in masked) CTL_PREV_MASK=1 ;; esac
 if [ -L /etc/systemd/system/t2centerd.service ] && \
    [ "$(readlink /etc/systemd/system/t2centerd.service)" = /dev/null ]; then
   CTL_PREV_MASK=1
