@@ -45,6 +45,13 @@ pub fn log_path() -> PathBuf {
 }
 
 /// Append one line if the current level allows it. Never panics on I/O error.
+/// Serialised: the daemon reaches this from the accept loop and up to
+/// MAX_CONC worker threads at once, and the rotation below is a
+/// check-then-rename pair — two threads rotating together make the
+/// second rename fail silently and both then append to a fresh file,
+/// which loses exactly the audit records this exists to keep.
+static LOG_LOCK: std::sync::Mutex<()> = std::sync::Mutex::new(());
+
 pub fn log(kind: &str, msg: &str) {
     let level = LEVEL.load(Ordering::Relaxed);
     if level == LEVEL_OFF {
@@ -57,6 +64,9 @@ pub fn log(kind: &str, msg: &str) {
     if let Some(dir) = path.parent() {
         let _ = std::fs::create_dir_all(dir);
     }
+    // poisoned is fine here: nothing in this critical section can
+    // corrupt state worth refusing over
+    let _guard = LOG_LOCK.lock().unwrap_or_else(|p| p.into_inner());
 // crude rotation: restart the file when it grew past ~256 KB
     if path.metadata().map(|m| m.len() > 256 * 1024).unwrap_or(false) {
         let _ = std::fs::rename(&path, path.with_file_name("app.log.old"));

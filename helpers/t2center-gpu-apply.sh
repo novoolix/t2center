@@ -86,9 +86,20 @@ lock_gpu() {
   if [ ! -d /run/lock/t2center ]; then
     mkdir -m 700 -p /run/lock/t2center 2>/dev/null || true
   fi
-  if [ ! -d /run/lock/t2center ] || [ "$(stat -c '%u' /run/lock/t2center)" != 0 ]; then
+  if [ ! -d /run/lock/t2center ] || [ "$(stat -c '%u' /run/lock/t2center)" != "0" ]; then
     echo "reject: /run/lock/t2center missing or not root-owned — refusing to change anything" >&2
     return 1
+  fi
+# the whole anti-truncation defence rests on this dir being 0700, but
+# mkdir -m only applies at creation: a dir left behind 0755/0777 by an
+# older version would reopen the plant-symlink window. Normalise the
+# mode instead of assuming it, and refuse if normalisation failed.
+  if [ "$(stat -c '%a' /run/lock/t2center)" != "700" ]; then
+    chmod 700 /run/lock/t2center 2>/dev/null || true
+    if [ "$(stat -c '%a' /run/lock/t2center)" != "700" ]; then
+      echo "reject: /run/lock/t2center is not mode 700 — refusing to change anything" >&2
+      return 1
+    fi
   fi
   if [ -L /run/lock/t2center/gpu.apply.lock ]; then
     echo "reject: /run/lock/t2center/gpu.apply.lock is a symlink — refusing to change anything" >&2
@@ -115,7 +126,11 @@ lock_gpu() {
 # truncated (it is written via 'cat $cfg.new > $cfg'). The snapshot is
 # only retired when the regenerated config actually looks bootable.
 grub_cfg_sane() {
-  [ -s "$1" ] && grep -qE '^[[:space:]]*menuentry ' "$1"
+# an early menuentry header survives a truncation right after it, so a
+# bare menuentry grep passes half-written configs. The menu must also
+# carry its kernel line (linux/linuxefi) for the entry to boot at all.
+  [ -s "$1" ] && grep -qE '^[[:space:]]*menuentry ' "$1" \
+    && grep -qE '^[[:space:]]*(linux|linuxefi)[[:space:]]' "$1"
 }
 
 # AUTO-RECOVERY from an interrupted regeneration: a hard budget kill
@@ -132,6 +147,16 @@ grub_cfg_sane() {
 GRUBCFG=/boot/grub/grub.cfg
 GRUB_NEEDS_REGEN=0
 grub_recover() {
+# an interrupted snapshot staging (kill between the cp and the mv)
+# leaves a regular .t2center-bak.new behind that nothing ever reads.
+# It always predates any update-grub run, so the live cfg is intact
+# when it is found: drop it. A symlink at that name is a refusal, the
+# same guard the snapshot block applies.
+  if [ -L "$GRUBCFG.t2center-bak.new" ]; then
+    echo "error: $GRUBCFG.t2center-bak.new is a symlink — remove it before applying" >&2
+    return 1
+  fi
+  rm -f "$GRUBCFG.t2center-bak.new"
   if [ -f "$GRUBCFG.t2center-bak" ] && [ ! -L "$GRUBCFG" ] && [ ! -L "$GRUBCFG.t2center-bak" ]; then
     if ! grub_cfg_sane "$GRUBCFG"; then
       if mv -f "$GRUBCFG.t2center-bak" "$GRUBCFG"; then
@@ -340,19 +365,21 @@ EOF
 # sanity verdict read the attacker's target instead of the boot config.
 # The else branch's mv -f replaces the link itself atomically, so a link
 # found here lands in the restore path rather than retiring the snapshot.
-      if [ ! -L "$GRUBCFG" ] && [ -f "$GRUBCFG" ] && grub_cfg_sane "$GRUBCFG"; then
+      if [ ! -L "$GRUBCFG" ] && [ -f "$GRUBCFG" ] && grub_cfg_sane "$GRUBCFG" && grep -q 'video=eDP-2:d' "$GRUBCFG"; then
         rm -f "$GRUBCFG.t2center-bak"
       else
-# update-grub said success but the regenerated cfg is empty or has no
-# menu entries — a partial write. Exit code alone is not proof of a
-# bootable config, so put the snapshot back (same atomic rename as the
-# failure branch) instead of leaving a broken cfg as the live one.
+# update-grub said success but the regenerated cfg is empty, has no
+# bootable menu, or never picked up the video= mitigation from the
+# defaults file — a partial write or a dropped cmdline. Exit code alone
+# is not proof of a bootable AND mitigated config, so put the snapshot
+# back (same atomic rename as the failure branch) instead of leaving a
+# broken or unmitigated cfg as the live one.
         if [ -f "$GRUBCFG.t2center-bak" ] && [ ! -L "$GRUBCFG.t2center-bak" ] && mv -f "$GRUBCFG.t2center-bak" "$GRUBCFG"; then
-          echo "error: update-grub exited 0 but wrote a truncated grub.cfg — restored from the snapshot; run update-grub manually once the cause is fixed" >&2
+          echo "error: update-grub exited 0 but wrote a grub.cfg without a bootable menu or without the video= mitigation — restored from the snapshot; run update-grub manually once the cause is fixed" >&2
         elif [ -f "$GRUBCFG.t2center-bak" ]; then
-          echo "error: update-grub exited 0 but wrote a truncated grub.cfg — recover manually from $GRUBCFG.t2center-bak" >&2
+          echo "error: update-grub exited 0 but wrote a grub.cfg without a bootable menu or without the video= mitigation — recover manually from $GRUBCFG.t2center-bak" >&2
         else
-          echo "error: update-grub exited 0 but wrote a truncated grub.cfg — no snapshot existed (no grub.cfg before this run); regenerate with update-grub once the cause is fixed" >&2
+          echo "error: update-grub exited 0 but wrote a grub.cfg without a bootable menu or without the video= mitigation — no snapshot existed (no grub.cfg before this run); regenerate with update-grub once the cause is fixed" >&2
         fi
         exit 4
       fi

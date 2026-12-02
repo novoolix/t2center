@@ -3,7 +3,7 @@
 //! Wire format: one JSON request line, one JSON reply line, then close.
 use crate::privexec::PrivResult;
 use serde::{Deserialize, Serialize};
-use std::os::unix::io::AsRawFd;
+use std::os::unix::io::{AsRawFd, FromRawFd};
 use std::time::Duration;
 
 pub const SOCKET_PATH: &str = "/run/t2center-ctl/ctl.sock";
@@ -112,6 +112,114 @@ fn post_send(e: impl std::fmt::Display) -> CtlError {
     CtlError { msg: e.to_string(), pre_send: false }
 }
 
+/// Bounded connect: on a unix socket a blocking connect() sleeps while
+/// the listener's accept backlog is full, and no SO_RCVTIMEO armed
+/// afterwards can bound THAT wait — the GUI thread would hang past
+/// CLIENT_TIMEOUT with nothing written. Connect non-blocking, poll for
+/// writability with the caller's own deadline, read back SO_ERROR for
+/// the real verdict, then restore blocking mode for the framed
+/// exchange. Every outcome still happens BEFORE any byte is sent, so
+/// the caller keeps its pre_send classification.
+fn connect_bounded(path: &str, timeout: Duration) -> std::io::Result<std::os::unix::net::UnixStream> {
+    // std has no public way to build an unconnected UnixStream, so the
+    // socket comes from the socket(2) syscall and is adopted via
+    // FromRawFd (the raw fd is consumed exactly once below).
+    // SAFETY: AF_UNIX/SOCK_STREAM is a valid pair; the returned fd, if
+    // valid, is ours to own.
+    let raw = unsafe { libc::socket(libc::AF_UNIX, libc::SOCK_STREAM | libc::SOCK_CLOEXEC, 0) };
+    if raw < 0 {
+        return Err(std::io::Error::last_os_error());
+    }
+    let stream = unsafe {
+        std::os::unix::net::UnixStream::from_raw_fd(raw)
+    };
+    stream.set_nonblocking(true)?;
+    // std's connect() is an associated fn that builds its own socket;
+    // for an unconnected one the syscall is called directly with a
+    // freshly built sockaddr_un.
+    let mut addr: libc::sockaddr_un = unsafe { std::mem::zeroed() };
+    addr.sun_family = libc::AF_UNIX as libc::sa_family_t;
+    let pb = path.as_bytes();
+    if pb.len() >= addr.sun_path.len() {
+        return Err(std::io::Error::from_raw_os_error(libc::ENAMETOOLONG));
+    }
+    for (i, b) in pb.iter().enumerate() {
+        addr.sun_path[i] = *b as libc::c_char;
+    }
+    // abstract=false: length covers the family plus the NUL-terminated
+    // path actually used, not the full 108-byte sun_path padding
+    let alen = std::mem::size_of::<libc::sockaddr_un>()
+        - (addr.sun_path.len() - pb.len() - 1);
+    // SAFETY: addr is a live aligned local fully initialised by zeroed
+    // + the path bytes; alen stays within the struct; the fd is ours.
+    let rc = unsafe {
+        libc::connect(
+            stream.as_raw_fd(),
+            &addr as *const libc::sockaddr_un as *const libc::sockaddr,
+            alen as libc::socklen_t,
+        )
+    };
+    if rc != 0 {
+        let e = std::io::Error::last_os_error();
+        // EINPROGRESS is the normal outcome; anything else is final.
+        if e.raw_os_error() != Some(libc::EINPROGRESS) {
+            return Err(e);
+        }
+        let deadline = std::time::Instant::now() + timeout;
+        loop {
+            let mut pfd = libc::pollfd {
+                fd: stream.as_raw_fd(),
+                events: libc::POLLOUT,
+                revents: 0,
+            };
+            // SAFETY: pfd is a live local, the pointer is aligned and
+            // points at exactly one initialised pollfd.
+            let rc = unsafe { libc::poll(&mut pfd, 1, 100) };
+            if rc < 0 {
+                let e = std::io::Error::last_os_error();
+                if e.kind() == std::io::ErrorKind::Interrupted {
+                    if std::time::Instant::now() >= deadline {
+                        return Err(std::io::Error::from_raw_os_error(libc::ETIMEDOUT));
+                    }
+                    continue;
+                }
+                return Err(e);
+            }
+            if rc > 0 {
+                break;
+            }
+            if std::time::Instant::now() >= deadline {
+                return Err(std::io::Error::from_raw_os_error(libc::ETIMEDOUT));
+            }
+        }
+        // poll reports writability for BOTH success and deferred
+        // connect failure — SO_ERROR carries the distinction.
+        let mut err: libc::c_int = 0;
+        let mut len = std::mem::size_of::<libc::c_int>() as libc::socklen_t;
+        // SAFETY: err/len are live aligned locals; getsockopt writes
+        // exactly socklen_t bytes into a c_int.
+        let rc = unsafe {
+            libc::getsockopt(
+                stream.as_raw_fd(),
+                libc::SOL_SOCKET,
+                libc::SO_ERROR,
+                &mut err as *mut _ as *mut libc::c_void,
+                &mut len,
+            )
+        };
+        if rc != 0 {
+            return Err(std::io::Error::last_os_error());
+        }
+        if err != 0 {
+            return Err(std::io::Error::from_raw_os_error(err));
+        }
+    }
+    // framed exchange below relies on blocking reads/writes plus the
+    // socket timeouts armed by the caller
+    stream.set_nonblocking(false)?;
+    Ok(stream)
+}
+
 pub fn request(req: &CtlReq, timeout: Duration) -> Result<CtlReply, CtlError> {
     let path = match crate::qa_hook("T2CENTER_TEST_SOCKET") {
         Ok(p) => p,
@@ -123,7 +231,7 @@ pub fn request(req: &CtlReq, timeout: Duration) -> Result<CtlReply, CtlError> {
         Ok(l) => l + "\n",
         Err(e) => return Err(pre_send(e)),
     };
-    let mut stream = match std::os::unix::net::UnixStream::connect(&path) {
+    let mut stream = match connect_bounded(&path, timeout) {
         Ok(s) => s,
         Err(e) => return Err(pre_send(format!("connect {path}: {e}"))),
     };
