@@ -132,6 +132,15 @@ grub_cfg_sane() {
   ' "$1"
 }
 
+# grub.cfg without its preamble boots the wrong entry (or none, or
+# without the fonts/theme the menu assumes): every generated config
+# carries set default=/set timeout= AND at least one insmod/loadfont
+# line before the first entry, so their absence marks a header
+# truncation that stanza sanity alone cannot see.
+grub_preamble_ok() {
+  grep -qE '^set (default|timeout)=' "$1" && grep -qE '^insmod |^loadfont' "$1"
+}
+
 # AUTO-RECOVERY from an interrupted regeneration: a hard budget kill
 # during update-grub runs no handler, so no failure branch ever restores.
 # Every mutating verb inspects a surviving snapshot before touching
@@ -169,12 +178,32 @@ grub_recover() {
     return 1
   fi
   if [ -f "$GRUBCFG.t2center-bak" ] && [ ! -L "$GRUBCFG" ]; then
+# the snapshot was captured FIRST-TOUCH from a live config that an
+# earlier interrupted run may already have half-written, so it is not
+# automatically the good copy. But this branch only runs when the LIVE
+# file already failed sanity: between two damaged boot configs the
+# chronologically older snapshot is still the lesser evil — restore it,
+# flag a forced regeneration (the on route then rebuilds via
+# update-grub), and tell the operator plainly that both looked damaged.
+# Silent trust in the snapshot was the flaw; silent refusal would just
+# pick the other damaged file.
+    if ! grub_cfg_sane "$GRUBCFG.t2center-bak"; then
+      echo "warning: $GRUBCFG.t2center-bak does not look like a complete boot config either — restoring it as the older copy AND forcing a regeneration; verify the boot menu after update-grub" >&2
+    fi
     if ! grub_cfg_sane "$GRUBCFG"; then
       if mv -f "$GRUBCFG.t2center-bak" "$GRUBCFG"; then
         echo "note: previous grub.cfg regeneration was interrupted — restored from the snapshot" >&2
         GRUB_NEEDS_REGEN=1
       else
         echo "error: grub.cfg was damaged by an interrupted regeneration and restoring the snapshot failed — recover manually from $GRUBCFG.t2center-bak before touching the dGPU" >&2
+        return 1
+      fi
+    elif ! grub_preamble_ok "$GRUBCFG"; then
+      if mv -f "$GRUBCFG.t2center-bak" "$GRUBCFG"; then
+        echo "note: previous grub.cfg regeneration lost its boot preamble — restored from the snapshot" >&2
+        GRUB_NEEDS_REGEN=1
+      else
+        echo "error: grub.cfg lost its boot preamble to an interrupted regeneration and restoring the snapshot failed — recover manually from $GRUBCFG.t2center-bak before touching the dGPU" >&2
         return 1
       fi
     elif [ "$(grep -cE '^[[:space:]]*(menuentry|submenu) ' "$GRUBCFG" 2>/dev/null)" -lt "$(grep -cE '^[[:space:]]*(menuentry|submenu) ' "$GRUBCFG.t2center-bak" 2>/dev/null)" ]; then
@@ -244,6 +273,7 @@ case "$ACT" in
       echo "grub_recovery_pending=1"; echo "warning: $GRUBCFG.t2center-bak is a symlink — a mutating verb will refuse until it is removed manually" >&2
     elif [ -e "$GRUBCFG.t2center-bak" ]; then
       echo "grub_recovery_pending=1"
+      echo "warning: a previous grub.cfg regeneration was interrupted — the next gpu on/off run restores the snapshot automatically (or remove $GRUBCFG.t2center-bak after verifying grub.cfg by hand)" >&2
     else
       echo "grub_recovery_pending=0"
     fi
@@ -428,7 +458,11 @@ EOF
 # sanity verdict read the attacker's target instead of the boot config.
 # The else branch's mv -f replaces the link itself atomically, so a link
 # found here lands in the restore path rather than retiring the snapshot.
-      if [ ! -L "$GRUBCFG" ] && [ -f "$GRUBCFG" ] && grub_cfg_sane "$GRUBCFG" && grep -q 'video=eDP-2:d' "$GRUBCFG"; then
+# the same bar as the recovery side: a regenerated cfg that lost its
+# preamble (or its stanzas) to a partial write must not retire the
+# snapshot — the verdict reads the live file, not just update-grub's
+# exit code.
+      if [ ! -L "$GRUBCFG" ] && [ -f "$GRUBCFG" ] && grub_cfg_sane "$GRUBCFG" && grub_preamble_ok "$GRUBCFG" && grep -q 'video=eDP-2:d' "$GRUBCFG"; then
         rm -f "$GRUBCFG.t2center-bak"
       else
 # update-grub said success but the regenerated cfg is empty, has no

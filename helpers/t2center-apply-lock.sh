@@ -19,6 +19,14 @@ helper_apply_lock() {
 # lighting, touchbar). Kept per-verb on purpose: unrelated verbs share
 # no files and must not block each other.
   _bal_verb=$1
+# the tag builds a path under /run/lock and lands in refusal messages.
+# every caller passes a hardcoded literal today; keep a future caller
+# from turning an unsanitised value into a traversal under root exec.
+  case "$_bal_verb" in
+    ''|*[!a-z]*)
+      echo "reject: invalid apply verb tag" >&2
+      return 1;;
+  esac
   if [ -L /run/lock/t2center ] || [ ! -d /run/lock/t2center ] || [ "$(stat -c '%u' /run/lock/t2center)" != "0" ]; then
 # /run/lock is 1777: on a fresh box (or after /run/lock was cleared) any
 # local user may pre-seed this path — either as a directory they own or
@@ -124,16 +132,13 @@ helper_apply_lock() {
     fi
     return 1
   fi
-# the file is ours for as long as the flock is held: truncate it on the
-# SAME fd before stamping (a reopen would race the next waiter), so a
-# new shorter stamp never leaves an older longer one's tail on line 1.
-  # ftruncate from the shell is not portable, so truncate through the
-  # path instead: safe here because the directory gate keeps the name
-  # ours alone (nobody else may create or rename inside it) and the
-  # flock already excludes every other holder from writing.
-  if command -v truncate >/dev/null 2>&1; then
-    truncate -s 0 "$_bal_lock" 2>/dev/null || true
-  fi
-  printf '%s pid %s\n' "$_bal_verb" "$$" >&9 2>/dev/null || true
+# stamp on the held fd: the previous holder's line may be LONGER than
+# ours, and a bare printf at offset 0 would leave its tail behind on
+# line 1 (a corrupted-looking holder in the next refusal). Shell has no
+# portable ftruncate and a path reopen would race the next waiter, so
+# pad every stamp to a fixed 120 bytes: the write fully overwrites any
+# previous stamp (all are written by this same rule), and the refusal
+# reader strips trailing spaces.
+  printf '%-120s\n' "$(printf '%s pid %s' "$_bal_verb" "$$")" >&9 2>/dev/null || true
   return 0
 }
