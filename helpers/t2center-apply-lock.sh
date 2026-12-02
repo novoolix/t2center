@@ -110,20 +110,24 @@ helper_apply_lock() {
     echo "reject: getfacl cannot audit /run/lock/t2center — refusing to change anything" >&2
     return 1
   fi
-  # a writable ACL is decided by the PERMISSIONS column, never by the
-  # raw line: a user simply named ...w... (show, newton) would otherwise
-  # trip a text grep and refuse every verb forever — the exact permanent
-  # DoS this audit is meant to catch. awk strips the default: prefix,
-  # then refuses only when the perms field carries w, while base
-  # user::/group:: entries (the dir's own owner bits, mode-gated anyway)
-  # stay out of the named-entry audit.
+  # an effective write through an ACL needs a NAMED entry carrying w:
+  # the mask line is the upper bound (mask::rwx with only read-only
+  # named entries grants nothing), so refusing on mask alone would shut
+  # out every healthy ACL'd directory, and refusing on a raw text grep
+  # would refuse forever over a user simply named ...w... (show,
+  # newton) — the exact permanent lockout this audit exists to catch. awk strips the default: prefix and reports only named
+  # user/group entries whose PERMISSIONS column carries w; the base
+  # user::/group::/other:: lines stay out of this audit because the
+  # mode-700 gate below governs them directly.
   _bal_acl=$(printf '%s\n' "$_bal_gout" | awk -F: '
     { line=$0; sub(/^default:/,"",line) }
-    line ~ /^(user|group|mask|other):/ {
+    (line ~ /^(user|group):[^:]+:/) {
+      # a NAMED entry carries the empty group field too:
+      # `user:eve::rwx` splits into user|eve||rwx (4 fields, perms at 4),
+      # while the base `user::rwx` has 3 — the pattern above already
+      # requires a name, so index 4 is the permission column here.
       n=split(line,f,":")
-      if (f[1]=="mask" || f[1]=="other")
-        { if (n==2 && f[2] ~ /w/) print line }
-      else if (n==3 && f[3] ~ /w/ && f[2] != "") print line
+      if (n==4 && f[4] ~ /w/) print line
     }')
   case "$_bal_acl" in
     *[w]*)

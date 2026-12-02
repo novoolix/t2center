@@ -551,9 +551,14 @@ elif [ "$CTL_RUNTIME_MASK" = 1 ]; then
 # mask and the script would still report masked.
       rm -f /etc/tmpfiles.d/t2centerd-restore.conf
       ln -sf /dev/null /etc/systemd/system/t2centerd.service || true
+      CTL_RELOAD_OK=1
       systemctl daemon-reload \
-        || echo "warning: daemon-reload after ctl mask re-arm failed — the mask is on disk but may only take effect at the next daemon-reload/reboot" >&2
-      if [ "$(readlink /etc/systemd/system/t2centerd.service 2>/dev/null)" = /dev/null ]; then
+        || { CTL_RELOAD_OK=0; echo "warning: daemon-reload after ctl mask re-arm failed — the mask is on disk but may only take effect at the next daemon-reload/reboot" >&2; }
+      if [ "$CTL_RELOAD_OK" = 0 ]; then
+# disk says masked, the loaded unit may not be: same reasoning as the
+# persistent-mask branch — report what this boot actually obeys.
+        CTL_STATE=down
+      elif [ "$(readlink /etc/systemd/system/t2centerd.service 2>/dev/null)" = /dev/null ]; then
         CTL_STATE=masked
 # the mask symlink replaced the freshly installed unit file: unmasking
 # alone leaves NO unit at all. Be explicit that the undo is a reinstall,

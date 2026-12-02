@@ -96,14 +96,17 @@ pub fn log(kind: &str, msg: &str) {
                     break Some(f);
                 }
                 let e = std::io::Error::last_os_error();
-                if e.raw_os_error() == Some(libc::EINTR) {
-                    continue;
-                }
-                if e.raw_os_error() == Some(libc::EAGAIN)
-                    && std::time::Instant::now() < deadline
+                if e.raw_os_error() == Some(libc::EINTR)
+                    || e.raw_os_error() == Some(libc::EAGAIN)
                 {
-                    std::thread::sleep(std::time::Duration::from_millis(5));
-                    continue;
+                    // BOTH interrupt kinds stay inside the budget: a
+                    // signal storm would otherwise spin this loop on the
+                    // GTK main thread forever while holding LOG_LOCK —
+                    // the freeze the non-blocking contract prevents.
+                    if std::time::Instant::now() < deadline {
+                        std::thread::sleep(std::time::Duration::from_millis(5));
+                        continue;
+                    }
                 }
                 break None;
             }
