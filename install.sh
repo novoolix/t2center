@@ -65,6 +65,9 @@ BIN_T=$(stat -c %Y "$BIN"); BLD_T=$(stat -c %Y "$BLD")
 # timestamp would then fabricate a huge build gap and blame pairs that
 # were never both built. Only compare binaries that exist.
 CTL_T=""; [ -f "$CTL" ] && CTL_T=$(stat -c %Y "$CTL")
+# (the -f guard is belt-and-braces: line 18 already FATALs without an
+# executable $CTL, so CTL_T is always set here — the guard only keeps
+# the arithmetic below safe if that gate ever moves.)
 GAP=""
 [ $(( BIN_T > BLD_T ? BIN_T - BLD_T : BLD_T - BIN_T )) -gt 3600 ] && GAP="$GAP t2center/t2center-backlightd"
 if [ -n "$CTL_T" ]; then
@@ -1045,6 +1048,14 @@ else
 # dead socket on every click (instant refusal + log noise) — withdraw it
 # so all verbs take the proven pkexec route until the daemon is healthy.
   rm -f /etc/t2center/daemon-rollout
+  # a healthy daemon whose marker this gate withheld (python3 or the acl
+  # tools missing) is NOT routed either — the same reasoning the
+  # restart-proof arm above applies: claiming ctld=up here would promise
+  # a socket route the summary never armed.
+  if [ "$CTL_STATE" = up ]; then
+    CTL_STATE=unrouted
+    echo "warning: t2centerd is healthy but NOT routed (python3 or setfacl/getfacl missing) — apply verbs use polkit until those tools are installed" >&2
+  fi
 fi
 
 update-desktop-database /usr/share/applications 2>/dev/null || true

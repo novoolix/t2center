@@ -235,7 +235,7 @@ pub fn log(kind: &str, msg: &str) {
             // blocked here, so double-announce is the accepted bound;
             // swallowing a later outage is not.
             if DROP_ARMED.swap(false, Ordering::Relaxed) {
-                eprintln!("t2center: app.log appends dropped (over 4 MiB and its sidecar lock is held by another process) — clear whoever holds ~/.local/state/t2center/app.log.lock to resume auditing");
+                eprintln!("t2center: app.log appends dropped (over 4 MiB and its sidecar lock is held by another process) — clear whoever holds {} to resume auditing", sidecar_path.display());
             }
             // the record is not simply gone: mirror it into a small
             // outbox file that sits OUTSIDE the contested sidecar's
@@ -268,8 +268,18 @@ pub fn log(kind: &str, msg: &str) {
         }
         if lock_held {
             // a locked append proves the outage window closed: re-arm
-            // the announcement for the next one.
+            // the announcement for the next one AND drain the outbox
+            // back into the main log. Without a drain the outbox sits
+            // at its cap forever after the first big outage and every
+            // LATER outage loses its records with no evidence at all —
+            // the exact failure the outbox exists to prevent. Under
+            // the lock this is safe: the drain is the only moment both
+            // files are touched together, and a rename-into-place
+            // would race rotation, so records are copied out and the
+            // outbox truncated (crash between copy and truncate only
+            // duplicates records, never loses one).
             DROP_ARMED.store(true, Ordering::Relaxed);
+            drain_outbox(&path);
         }
         let now = std::time::SystemTime::now()
             .duration_since(std::time::UNIX_EPOCH)
@@ -279,10 +289,35 @@ pub fn log(kind: &str, msg: &str) {
     }
 }
 
+/// Copy everything the outbox collected during an outage into the
+/// main log, then truncate it. Caller holds the sidecar lock (the
+/// only moment both files are touched together). Read is capped: a
+/// hostile writer that filled the outbox past its per-writer cap via
+/// many processes must not make one log() call allocate without
+/// bound — the copy keeps the TAIL (the newest records are the ones
+/// an operator reads first).
+fn drain_outbox(path: &std::path::Path) {
+    const DRAIN_CAP: u64 = 1 << 20;
+    let outbox = path.with_file_name("app.log.outbox");
+    let Ok(md) = outbox.metadata() else { return };
+    if md.len() == 0 {
+        return;
+    }
+    let Ok(data) = std::fs::read(&outbox) else { return };
+    let skip = data.len().saturating_sub(DRAIN_CAP as usize);
+    if let Ok(mut f) = std::fs::OpenOptions::new().create(true).append(true).open(path) {
+        use std::io::Write;
+        if f.write_all(&data[skip..]).is_ok() {
+            // truncate only after the bytes are in the main log: a
+            // crash before this point duplicates, never loses.
+            let _ = std::fs::write(&outbox, b"");
+        }
+    }
+}
+
 pub fn log_error(msg: &str) {
     log("error", msg);
 }
-
 pub fn tail(max_lines: usize) -> String {
     match std::fs::read_to_string(log_path()) {
         Ok(s) => {

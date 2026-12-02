@@ -790,9 +790,9 @@ EOF
 # Self-guard: any leftover switcheroo-off unit would switch the card OFF
 # again at boot (external outputs dead despite the un-blacklist).
     if systemctl is-enabled amdgpu-off.service 2>/dev/null | grep -qx enabled; then
-      systemctl disable --now amdgpu-off.service >/dev/null 2>&1 || true
+      ( 9<&-; systemctl disable --now amdgpu-off.service ) >/dev/null 2>&1 || true
       rm -f /etc/systemd/system/amdgpu-off.service
-      systemctl mask amdgpu-off.service >/dev/null 2>&1 || true
+      ( 9<&-; systemctl mask amdgpu-off.service ) >/dev/null 2>&1 || true
     fi
 
     ;;
