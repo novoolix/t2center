@@ -124,6 +124,25 @@ grub_cfg_sane() {
 # for. multiboot carries its payload inside the kernel line, so no
 # initrd is required for that command alone.
   [ -s "$1" ] && awk '
+    # comments carry no structure: a closing brace inside a comment
+    # (the generated grub header and the per-entry notes are full of
+    # prose) must not decrement depth, and an opening brace must not
+    # open anything. But the strip must respect quotes: a hash inside
+    # a quoted title belongs to the title, and blindly cutting at the
+    # first hash would drop the opening brace of a title like
+    # "Foo # bar" and make the whole stanza vanish from the walk.
+    # grub hashes comment at start-of-line or after whitespace, so a
+    # hash outside double quotes at such a boundary starts a comment.
+    {
+      cs = 0; inq = 0
+      for (ci = 1; ci <= length($0); ci++) {
+        ch = substr($0, ci, 1)
+        if (ch == "\"") inq = 1 - inq
+        else if (ch == "#" && !inq && (ci == 1 || substr($0, ci - 1, 1) ~ /[[:space:]]/)) { cs = ci; break }
+      }
+      if (cs) $0 = substr($0, 1, cs - 1)
+    }
+    /^[[:space:]]*$/ { next }
     /^[[:space:]]*(menuentry|submenu)[[:space:]]/ {
       # a stanza that opens AND closes on one line (legal grub syntax)
       # would otherwise open a depth that no standalone } line ever
@@ -429,10 +448,32 @@ case "$ACT" in
 # sees a half file and would report a FALSE damaged verdict. A real
 # state survives; a mid-write window does not: re-read after a
 # moment and only report damage when BOTH samples agree.
-      sleep 0.3
+      # one extra fixed sleep is not a bound: update-grub's
+      # truncate-then-write window has no upper bound on a loaded box,
+      # and both samples could land inside it. Sample until the file
+      # QUIESCES instead — mtime unchanged across a settle interval —
+      # then judge the settled state. A write in progress keeps
+      # touching the file, so the loop waits it out (bounded), while a
+      # genuinely damaged file has a stable mtime and is judged
+      # immediately after the first settle check.
+      _gs_prev=$(stat -c %Y "$GRUBCFG" 2>/dev/null)
+      _gs_stable=0
+      _gs_i=0
+      while [ "$_gs_i" -lt 4 ]; do
+        sleep 0.5
+        _gs_now=$(stat -c %Y "$GRUBCFG" 2>/dev/null)
+        if [ "$_gs_now" = "$_gs_prev" ]; then _gs_stable=1; break; fi
+        _gs_prev="$_gs_now"; _gs_i=$((_gs_i+1))
+      done
       if grub_cfg_sane "$GRUBCFG" && grub_preamble_ok "$GRUBCFG"; then
         echo "grub_recovery_pending=0"
-        echo "note: the first grub.cfg sample looked incomplete and the second did not — a regeneration was mid-write; status re-checked" >&2
+        echo "note: the first grub.cfg sample looked incomplete but a later one did not — a regeneration was mid-write; status re-checked" >&2
+      elif [ "$_gs_stable" = 0 ]; then
+        # still being written after the whole wait: report pending but
+        # say WHY, so the operator sees regeneration-in-progress rather
+        # than an accusation of damage.
+        echo "grub_recovery_pending=1"
+        echo "note: grub.cfg is being written as this status runs — verdict sampled from a file still changing; re-check after the write completes" >&2
       else
       echo "grub_recovery_pending=1"
       echo "warning: the live grub.cfg does not look like a complete boot config — run update-grub and verify the boot menu" >&2

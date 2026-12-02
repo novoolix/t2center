@@ -87,6 +87,15 @@ helper_apply_lock() {
 # DEFAULT (inherited) entries alone — a leftover writable default: mask
 # would then survive every strip and refuse this verb forever through
 # the audit below. -k clears the default list together with -b.
+  # strip-then-audit is ONE invariant pair and runs unconditionally:
+  # a re-applied default: mask or access entries from an earlier system
+  # state (package upgrades, admin tooling, an older build) get cleared
+  # on every verb instead of being trusted away. The cost is one
+  # syscall-pair on a path that already spawns root helpers; the
+  # alternative — auditing first and only stripping on a hit — would
+  # make the audit the only thing standing between a stale writable
+  # mask and a locked-out apply, and every future lock file would
+  # inherit whatever the strip skipped. Deliberately unconditional.
   setfacl -bk /run/lock/t2center 2>/dev/null || true
 # verify whenever getfacl can see the ACL (also covers setfacl having
 # failed its strip, and ACLs -b could not remove). Both tools ship in
