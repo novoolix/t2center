@@ -731,7 +731,7 @@ PYEOF
           # and auto-respawn cannot slip between two separate probes
           # (read NRestarts, then is-active lands in the respawn's
           # brief active window and the pair falsely proves calm).
-          CTL_STATE_LINE=$(systemctl show -p NRestarts -p ActiveState --value t2centerd 2>/dev/null)
+          CTL_STATE_LINE=$(systemctl show -p NRestarts -p ActiveState --value t2centerd 2>/dev/null || true)
           # ONE systemctl read for both facts (a crash+respawn cannot
           # slip between two probes). --value prints one line per
           # property but the ORDER is an implementation detail, so
@@ -761,7 +761,7 @@ CTL_SPLIT_EOF
     # a very slow box can still sit in `activating` when the fast polls
     # ran out: is-active says false there, and the marker withdrawal
     # would punish a daemon that only needed longer to bind the socket.
-    if [ "$CTL_STATE" != up ] && systemctl show -p ActiveState --value t2centerd 2>/dev/null | grep -qE '^(activating|active|deactivating)$'; then
+    if [ "$CTL_STATE" != up ] && systemctl show -p ActiveState --value t2centerd 2>/dev/null | grep -qE '^(activating|active)$'; then
 # active but mute: a cold or loaded box can need longer than the
 # 0.5 s cadence to bind and serve. ONE more patient round before the
 # (sticky until next install) marker withdrawal decides.
@@ -788,7 +788,7 @@ PYEOF2
         fi
         sleep 2
       done
-      CTL_PAT_LINE=$(systemctl show -p NRestarts -p ActiveState --value t2centerd 2>/dev/null)
+      CTL_PAT_LINE=$(systemctl show -p NRestarts -p ActiveState --value t2centerd 2>/dev/null || true)
       CTL_PAT_N1=x; CTL_PAT_ACT1=x
       while IFS= read -r _bal_pv; do
         case "$_bal_pv" in

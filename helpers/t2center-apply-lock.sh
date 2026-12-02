@@ -177,6 +177,21 @@ helper_apply_lock() {
 # INODE so either open serialises fine, but the holder stamp below is
 # informational content INSIDE the file — a truncating open by a busy
 # second caller would erase the very name the refusal wants to print.
+  # fd 9 must be OURS. If the sourcing environment already holds a
+  # descriptor there, exec silently re-points it, flock lands on the
+  # foreign inode and _BAL_HELD credits a lock that guards nothing.
+  # This library owns fd 9 exclusively (every apply lock in every
+  # helper routes through here; the helpers open no fds themselves —
+  # staged-payload opens happen inside subprocesses), so a live fd 9
+  # here can only be inherited garbage. The probe is a /proc lookup,
+  # NOT a `: 9<&9` dup test: dupping a CLOSED fd reports success in
+  # both bash 5.2 and dash (probed live), so the dup form would refuse
+  # every healthy apply. /proc/self/fd/9 exists exactly when the
+  # descriptor is live in either shell.
+  if [ -e /proc/self/fd/9 ]; then
+    echo "reject: fd 9 already open in this environment — apply lock would clobber it; refusing to change anything" >&2
+    return 1
+  fi
   if ! ( exec 9<>"$_bal_lock" ) 2>/dev/null; then
     echo "reject: cannot open the apply lock — refusing to change anything" >&2
     return 1
