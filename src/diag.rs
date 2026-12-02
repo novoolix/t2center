@@ -82,13 +82,23 @@ pub fn log(kind: &str, msg: &str) {
     // parking every log() writer's retry budget for 100 ms per call.
     // Permissions cost nothing here and remove the cheap stall.
     use std::os::unix::fs::OpenOptionsExt;
+    let sidecar_path = path.with_file_name("app.log.lock");
     let sidecar_open = std::fs::OpenOptions::new()
         .create(true)
         .truncate(false)
         .read(true)
         .write(true)
         .mode(0o600)
-        .open(path.with_file_name("app.log.lock"));
+        .open(&sidecar_path);
+    // mode() only applies to a NEW file: a sidecar created by an older
+    // build (umask default, world-openable) would keep letting any
+    // local user park every log writer for the retry budget. fchmod
+    // closes that regardless of who created the file; a failed chmod
+    // on a foreign-owned sidecar must not stop logging.
+    if sidecar_open.is_ok() {
+        use std::os::unix::fs::PermissionsExt;
+        let _ = std::fs::set_permissions(&sidecar_path, std::fs::Permissions::from_mode(0o600));
+    }
     let xguard = match sidecar_open
     {
         Ok(f) => {

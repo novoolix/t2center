@@ -355,7 +355,17 @@ case "$ACT" in
 # either way (no amdgpu = no phantom connector), so a flagged
 # regeneration is not forced on this route — only restoring a
 # half-written boot config matters, and only now that no gate refuses.
+# EXCEPTION: if the live grub.cfg is STILL unsane after recovery (the
+# both-damaged case — snapshot was damaged too and the mv consumed it),
+# refusing off is the honest move: writing a blacklist on top of a
+# broken boot config turns a recoverable mess into a machine whose boot
+# menu nobody inspected. dGPU-off is a thermal request, not an
+# emergency; update-grub first is a one-line ask.
     grub_recover 0 || exit 4
+    if [ -r "$GRUBCFG" ] && ! grub_cfg_sane "$GRUBCFG"; then
+      echo "error: grub.cfg still does not look like a complete boot config after recovery — refusing to blacklist the dGPU on top of a broken boot menu; run update-grub (or restore a known-good grub.cfg) and retry" >&2
+      exit 4
+    fi
 # first-touch backup — the gpu helper was the last writer
 # replacing its undo copy unconditionally on every toggle.
 # cp -a writes THROUGH a symlink planted at the bak
