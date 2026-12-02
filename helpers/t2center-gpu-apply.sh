@@ -98,7 +98,12 @@ panel_drv() {
 # same inode — the daemon's own per-command mutex only serialises daemon
 # requests, and gpu is currently the pkexec route, so the shell lock IS
 # the cross-route serialiser.
-. "$(dirname "$0")/t2center-apply-lock.sh"
+# explicit guard (like backlight/touchbar): under this helper's
+# set -eu a missing library would abort with the bare shell error;
+# name the cause and use the lock's own refusal code instead.
+LOCK_LIB="$(dirname "$0")/t2center-apply-lock.sh"
+[ -r "$LOCK_LIB" ] || { echo "fatal: apply-lock library $LOCK_LIB is missing or unreadable — refusing to apply unlocked" >&2; exit 5; }
+. "$LOCK_LIB"
 
 lock_gpu() { helper_apply_lock gpu; }
 
@@ -460,12 +465,15 @@ case "$ACT" in
       # touching the file, so the loop waits it out (bounded), while a
       # genuinely damaged file has a stable mtime and is judged
       # immediately after the first settle check.
-      _gs_prev=$(stat -c %Y "$GRUBCFG" 2>/dev/null)
+      # %y not %Y: whole-second mtime granularity plus 0.5s samples
+      # would call two writes inside one second "stable" and miss a
+      # regeneration still mid-write. %y carries sub-second precision.
+      _gs_prev=$(stat -c %y "$GRUBCFG" 2>/dev/null)
       _gs_stable=0
       _gs_i=0
       while [ "$_gs_i" -lt 4 ]; do
         sleep 0.5
-        _gs_now=$(stat -c %Y "$GRUBCFG" 2>/dev/null)
+        _gs_now=$(stat -c %y "$GRUBCFG" 2>/dev/null)
         # a vanished file reads as two empty strings comparing equal:
         # that is not quiesced, it is gone — never call it stable.
         if [ -n "$_gs_now" ] && [ "$_gs_now" = "$_gs_prev" ]; then _gs_stable=1; break; fi

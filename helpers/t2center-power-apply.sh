@@ -35,7 +35,12 @@ dirs_root_owned() {
 # the daemon's own mutex only serialises daemon requests, so a parallel
 # pkexec/manual apply of the same preset would interleave on the TLP
 # drop-in this verb rewrites.
-. "$(dirname "$0")/t2center-apply-lock.sh"
+# explicit guard (like backlight/touchbar): under this helper's
+# set -eu a missing library would abort with the bare shell error;
+# name the cause and use the lock's own refusal code instead.
+LOCK_LIB="$(dirname "$0")/t2center-apply-lock.sh"
+[ -r "$LOCK_LIB" ] || { echo "fatal: apply-lock library $LOCK_LIB is missing or unreadable — refusing to apply unlocked" >&2; exit 5; }
+. "$LOCK_LIB"
 
 bak_guard() {
 # class: cp -a writes THROUGH a planted symlink at the backup

@@ -221,21 +221,27 @@ pub fn log(kind: &str, msg: &str) {
     if let Ok(mut f) = std::fs::OpenOptions::new().create(true).append(true).open(&path) {
         if drop_appends {
             // a dropped audit record must never be indistinguishable
-            // from a written one. The announcement arms once per
-            // OUTAGE, not once per process: after the blockage
-            // clears, the next successful LOCKED append re-arms it,
-            // so a second outage is surfaced again instead of being
-            // swallowed by a lifetime-long Once.
+            // from a written one. The announcement re-arms after each
+            // outage clears (the next successful LOCKED append below),
+            // so it is once per OUTAGE WINDOW per process — the GUI
+            // and the daemon share the log but own separate flags, so
+            // one shared outage can announce twice at most. A shared
+            // cross-process latch would need the very sidecar that is
+            // blocked here, so double-announce is the accepted bound;
+            // swallowing a later outage is not.
             if DROP_ARMED.swap(false, Ordering::Relaxed) {
                 eprintln!("t2center: app.log appends dropped (over 1 MiB and its sidecar lock is held by another process) — clear whoever holds ~/.local/state/t2center/app.log.lock to resume auditing");
             }
             // the record is not simply gone: mirror it into a small
             // outbox file that sits OUTSIDE the contested sidecar's
-            // reach. Hard-capped at 64 KiB — an uncapped outbox would
-            // just move the unbounded growth this drop prevents
-            // somewhere else. Once the outage clears, the next locked
-            // append resumes normal logging and the outbox tail stays
-            // as evidence of what the blockage swallowed.
+            // reach. Capped at 64 KiB PER WRITER — the cap is a
+            // per-process check (the sidecar serialising the main log
+            // is exactly what is blocked), so N writer processes can
+            // land up to N caps of records; growth is still bounded,
+            // which is what this path guarantees. Once the outage
+            // clears, the next locked append resumes normal logging
+            // and the outbox tail stays as evidence of what the
+            // blockage swallowed.
             const OUTBOX_CAP: u64 = 64 * 1024;
             let outbox = path.with_file_name("app.log.outbox");
             if outbox.metadata().map(|m| m.len() < OUTBOX_CAP).unwrap_or(true) {
