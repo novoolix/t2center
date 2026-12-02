@@ -434,7 +434,7 @@ else
 # rollout marker while the unit stays enabled and keeps starting.
 # Masked states were handled by the mask arms above.
     CTL_STATE=disabled
-    echo "note: t2centerd was disabled outside the GUI (pre-install state=$CTL_PREV_EN) — staying disabled; re-run install.sh to enable it AND re-arm the rollout marker" >&2
+    echo "note: t2centerd was disabled outside the GUI (pre-install state=$CTL_PREV_EN) — staying disabled; run systemctl enable t2centerd, then re-run install.sh to re-arm the rollout marker" >&2
   elif ! systemctl enable t2centerd >/dev/null 2>&1; then
     CTL_STATE=down
     echo "warning: systemctl enable t2centerd failed — skipping start, verbs stay on polkit" >&2

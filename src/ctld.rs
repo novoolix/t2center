@@ -15,8 +15,6 @@
 //!   reaches a root process (no PATH, no LD_*, no PYTHONPATH smuggling).
 use crate::ctl::{self, CtlReply, CtlReq, SOCKET_PATH};
 use crate::privexec;
-use std::io::Read;
-use std::io::BufRead;
 use std::os::unix::io::AsRawFd;
 use std::os::unix::net::{UnixListener, UnixStream};
 use std::sync::atomic::{AtomicU64, AtomicUsize, Ordering};
@@ -658,16 +656,27 @@ pub fn handle_conn(mut stream: UnixStream) {
     // handle_conn call (tests) simply runs unaccounted.
     // a peer that connects and dribbles (or never sends a newline) would
     // otherwise hold a worker thread AND a slot forever: MAX_CONC such
-    // connections freeze the whole control plane. This framing timeout
-    // covers only the request line — once a command is dispatched, the
-    // reply may legitimately take minutes.
-    // the framing bound IS the defense against a silent peer pinning a
-    // slot: if it cannot be armed, refuse the connection instead of
-    // falling back to an unbounded blocking read.
+    // connections freeze the whole control plane. A per-read SO_RCVTIMEO
+    // alone does NOT cover this — it re-arms on every byte, so a peer
+    // sending one byte every few seconds pins the slot indefinitely.
+    // The bound is therefore a TOTAL framing window: a short per-read
+    // timeout catches silent peers quickly, the cumulative deadline
+    // catches slow-but-alive dribblers. Once a command is dispatched,
+    // the reply may legitimately take minutes — this covers only the
+    // request line.
+    // the framing bound IS the defense against a silent or dribbling
+    // peer pinning a slot: if it cannot be armed, refuse the connection
+    // instead of falling back to an unbounded blocking read.
+    let window = match crate::qa_hook("T2CENTER_TEST_FRAMING_MS") {
+        // test hook: shrink the window so framing DoS is testable in ms
+        Ok(ms) => ms.parse::<u64>().unwrap_or(10_000),
+        Err(_) => 10_000,
+    };
+    let per_read = window / 5;
     if ctl::set_sock_timeout(
         stream.as_raw_fd(),
         libc::SO_RCVTIMEO,
-        std::time::Duration::from_secs(10),
+        std::time::Duration::from_millis(per_read),
     )
     .is_err()
     {
@@ -676,26 +685,53 @@ pub fn handle_conn(mut stream: UnixStream) {
     }
     // ONE line, never read-to-EOF: the client stays connected waiting for
     // the reply, so an EOF-delimited read would deadlock both ends.
-    // take(LINE_CAP+1) also forces a return when the cap is hit without
-    // a newline instead of blocking on a slow drip.
-    let mut line = String::new();
-    let n = std::io::BufReader::new((&mut stream).take(LINE_CAP + 1)).read_line(&mut line);
-    let reply = match n {
-        // ETIMEDOUT from SO_RCVTIMEO = silent peer: release thread + slot
-        Err(ref e) if e.raw_os_error() == Some(libc::ETIMEDOUT) => {
-            reply_err(8, "no request within the framing window")
+    // Accumulate manually: read_line over a timeout-wrapped stream would
+    // treat any partial read gap as a hard error, and a Take cap alone
+    // cannot bound wall-clock time.
+    let frame_start = std::time::Instant::now();
+    let mut raw: Vec<u8> = Vec::new();
+    let framing = loop {
+        if raw.len() > LINE_CAP as usize {
+            break reply_err(6, "request line too long");
         }
-        Err(_) => reply_err(4, "read failed"),
-        Ok(0) => reply_err(5, "empty request"),
-        Ok(k) if k as u64 > LINE_CAP + 1 || !line.ends_with('\n') => reply_err(6, "request line too long"),
-        Ok(_) => {
-            match serde_json::from_str::<CtlReq>(line.trim_end()) {
-                Ok(req) => exec_command(&req, cred.0),
-                Err(_) => reply_err(7, "malformed request"),
+        if frame_start.elapsed().as_millis() as u64 >= window {
+            break reply_err(8, "no complete request within the framing window");
+        }
+        let mut buf = [0u8; 4096];
+        match std::io::Read::read(&mut stream, &mut buf) {
+            Ok(0) => {
+                if raw.is_empty() {
+                    break reply_err(5, "empty request");
+                }
+                break reply_err(4, "read failed"); // truncated without newline
             }
+            Ok(n) => {
+                raw.extend_from_slice(&buf[..n]);
+                if raw.contains(&b'\n') {
+                    break exec_or_malformed(&raw, cred.0, &reply_err);
+                }
+            }
+            Err(e) if e.kind() == std::io::ErrorKind::WouldBlock => continue,
+            Err(ref e) if e.raw_os_error() == Some(libc::ETIMEDOUT) => continue,
+            Err(_) => break reply_err(4, "read failed"),
         }
     };
-    let _ = write_reply(&mut stream, &reply);
+    let _ = write_reply(&mut stream, &framing);
+}
+
+fn exec_or_malformed(
+    raw: &[u8],
+    uid: u32,
+    reply_err: &dyn Fn(u16, &str) -> CtlReply,
+) -> CtlReply {
+    // parse up to and including the first newline; bytes beyond it are a
+    // second pipelined request and ignored by contract (one per conn)
+    let end = raw.iter().position(|b| *b == b'\n').unwrap_or(raw.len());
+    let text = String::from_utf8_lossy(&raw[..end]);
+    match serde_json::from_str::<CtlReq>(text.trim_end()) {
+        Ok(req) => exec_command(&req, uid),
+        Err(_) => reply_err(7, "malformed request"),
+    }
 }
 
 struct SlotGuard;

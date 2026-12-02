@@ -171,8 +171,8 @@ pub fn daemon_cmd_for(name: &str) -> Option<&'static str> {
 /// longer than the daemon's own execution budget (ctld::verb_budget):
 /// the daemon always answers before its client gives up, so a client
 /// timeout never means "root command may still be running".
-pub const CLIENT_TIMEOUT: Duration = Duration::from_secs(150);
-pub const CLIENT_TIMEOUT_GPU: Duration = Duration::from_secs(420);
+pub const CLIENT_TIMEOUT: Duration = Duration::from_secs(165);
+pub const CLIENT_TIMEOUT_GPU: Duration = Duration::from_secs(435);
 
 /// Ask the daemon to run what the helper would have run.
 /// None = daemon unreachable (dev tree, daemon down) — caller falls back
