@@ -338,6 +338,14 @@ pub fn verb_budget(cmd: &str) -> std::time::Duration {
 pub const CLIENT_TIMEOUT: Duration = Duration::from_secs(165);
 pub const CLIENT_TIMEOUT_GPU: Duration = Duration::from_secs(435);
 
+/// Structural parts of the daemon's worst-case answer time, stated here
+/// so the client-side assertion covers the REAL bound: a request first
+/// crosses the framing window, then runs its budget, and every join()
+/// path is bounded by budget + DRAIN_GRACE. Anything less than the sum
+/// would let a client timeout fire while root work continues.
+pub const FRAMING_WINDOW: Duration = Duration::from_secs(10);
+pub const DRAIN_GRACE: Duration = Duration::from_secs(5);
+
 /// Staged-payload naming: ONE definition shared by the GUI stagers
 /// (lighting, touchbar) and the daemon's flat_tmp_shape whitelist. The
 /// two ends previously hard-coded the same format string separately —
@@ -442,9 +450,13 @@ mod tests {
         // client must always give up AFTER the daemon killed the run,
         // or a client timeout could fire while a root helper is still
         // executing and the pkexec fallback would run it a second time
-        assert!(CLIENT_TIMEOUT > verb_budget("power"));
-        assert!(CLIENT_TIMEOUT > verb_budget("fan"));
-        assert!(CLIENT_TIMEOUT_GPU > verb_budget("gpu"));
+        // the bound a client must beat is not the bare budget: framing
+        // window + budget + drain grace is the daemon's real worst case,
+        // and pinning the SUM stops a future restructure from quietly
+        // eating the margin.
+        assert!(CLIENT_TIMEOUT > verb_budget("power") + FRAMING_WINDOW + DRAIN_GRACE);
+        assert!(CLIENT_TIMEOUT > verb_budget("fan") + FRAMING_WINDOW + DRAIN_GRACE);
+        assert!(CLIENT_TIMEOUT_GPU > verb_budget("gpu") + FRAMING_WINDOW + DRAIN_GRACE);
     }
 
     #[test]

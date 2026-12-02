@@ -221,6 +221,13 @@ static NO_ADMINGROUP_WARNED: std::sync::atomic::AtomicBool =
 // resolves identities on per-connection worker threads, so the whole
 // admin lookup is serialised behind one mutex: a handful of microsecond
 // lookups per MUTATING request, never on the hot read path.
+// Accepted ceiling, documented at the lock: getpwuid_r/getgrouplist
+// can block for tens of seconds on network-backed NSS (LDAP/AD via
+// SSSD) while holding this lock and the worker slot. The socket admits
+// only live local sessions and the admin group is local on the T2
+// target, so the realistic exposure is a stalled SSSD hurting a few
+// slots briefly, not a remote DoS; a leased-thread deadline is P1 work
+// against the same queue as the accept-backlog hardening.
 static NSS_LOOKUP_LOCK: std::sync::Mutex<()> = std::sync::Mutex::new(());
 
 pub fn peer_is_admin(uid: u32) -> bool {
@@ -652,6 +659,28 @@ pub fn exec_command(req: &CtlReq, uid: u32, peer_pid: u32) -> CtlReply {
     // freshly spawned root helper keeps running — the one path that can
     // poison the per-command lock with a live orphan. Here a refused
     // drain thread kills the group back before returning.
+/// Reap after SIGKILL without pinning the worker: a helper stuck in
+/// uninterruptible sleep (D-state) is unkillable until its I/O settles,
+/// and a blocking wait() would hold this slot AND the per-command lock
+/// forever — systemd restart cannot help because the daemon stays
+/// healthy. Bounded reap: the rejection is delivered, the plane stays
+/// serving, and the stray process (if any) is reported in the log.
+fn reap_bounded(child: &mut std::process::Child) -> bool {
+    let until = std::time::Instant::now() + std::time::Duration::from_secs(5);
+    loop {
+        match child.try_wait() {
+            Ok(Some(_)) => return true,
+            Ok(None) => {
+                if std::time::Instant::now() >= until {
+                    return false;
+                }
+                std::thread::sleep(std::time::Duration::from_millis(20));
+            }
+            Err(_) => return false,
+        }
+    }
+}
+
     let mut so = child.stdout.take().unwrap();
     let mut se = child.stderr.take().unwrap();
     let out_h = match std::thread::Builder::new()
@@ -664,7 +693,9 @@ pub fn exec_command(req: &CtlReq, uid: u32, peer_pid: u32) -> CtlReply {
         Ok(h) => h,
         Err(_) => {
             let _ = unsafe { libc::kill(-(child.id() as i32), libc::SIGKILL) };
-            let _ = child.wait();
+            if !reap_bounded(&mut child) {
+                crate::diag::log_error("helper outlived bounded reap (drain-spawn arm)");
+            }
             return reject("cannot start output drain");
         }
     };
@@ -678,7 +709,9 @@ pub fn exec_command(req: &CtlReq, uid: u32, peer_pid: u32) -> CtlReply {
         Ok(h) => h,
         Err(_) => {
             let _ = unsafe { libc::kill(-(child.id() as i32), libc::SIGKILL) };
-            let _ = child.wait();
+            if !reap_bounded(&mut child) {
+                crate::diag::log_error("helper outlived bounded reap (drain-spawn arm)");
+            }
             // same quiesce discipline as the timeout and wait-error arms:
             // an escaped grandchild holding the stdout pipe would else
             // pin this worker (slot + per-command lock) until the
@@ -705,7 +738,11 @@ pub fn exec_command(req: &CtlReq, uid: u32, peer_pid: u32) -> CtlReply {
                         libc::kill(-(child.id() as i32), libc::SIGKILL)
                     };
                     let _ = child.kill();
-                    let _ = child.wait();
+                    if !reap_bounded(&mut child) {
+                        crate::diag::log_error(
+                            "helper outlived bounded reap (timeout arm); slot freed anyway",
+                        );
+                    }
                     // the group is killed, so the pipes close promptly —
                     // unless a grandchild escaped the group; cap the
                     // drain grace at 2 s like the success path instead of
@@ -746,7 +783,11 @@ pub fn exec_command(req: &CtlReq, uid: u32, peer_pid: u32) -> CtlReply {
                 // root helper keeps executing past the lock release
                 let _ = unsafe { libc::kill(-(child.id() as i32), libc::SIGKILL) };
                 let _ = child.kill();
-                let _ = child.wait();
+                if !reap_bounded(&mut child) {
+                    crate::diag::log_error(
+                        "helper outlived bounded reap (wait-error arm); slot freed anyway",
+                    );
+                }
                 drain_deadline.store(
                     start.elapsed().as_millis() as u64 + 2_000,
                     Ordering::Relaxed,
@@ -1084,8 +1125,8 @@ pub fn handle_conn(mut stream: UnixStream) {
     // instead of falling back to an unbounded blocking read.
     let window = match crate::qa_hook("T2CENTER_TEST_FRAMING_MS") {
         // test hook: shrink the window so framing DoS is testable in ms
-        Ok(ms) => ms.parse::<u64>().unwrap_or(10_000),
-        Err(_) => 10_000,
+        Ok(ms) => ms.parse::<u64>().unwrap_or(crate::ctl::FRAMING_WINDOW.as_millis() as u64),
+        Err(_) => crate::ctl::FRAMING_WINDOW.as_millis() as u64,
     };
     // window/5 must never floor to 0: a 0 SO_RCVTIMEO means "no
     // timeout" on Linux and would silently unbind the per-read half of
