@@ -82,7 +82,12 @@ CMD="${1:-}"
 # parallel pkexec/manual apply of the same fan curve would interleave
 # on /etc/t2fand.conf. write_conf below is the single writer: the lock
 # is taken there, so status reads never queue behind an apply.
-. "$(dirname "$0")/t2center-apply-lock.sh"
+# explicit guard (like backlight/touchbar): under this helper's
+# set -eu a missing library would abort with the bare shell error;
+# name the cause and use the lock's own refusal code instead.
+LOCK_LIB="$(dirname "$0")/t2center-apply-lock.sh"
+[ -r "$LOCK_LIB" ] || { echo "fatal: apply-lock library $LOCK_LIB is missing or unreadable — refusing to apply unlocked" >&2; exit 5; }
+. "$LOCK_LIB"
 
 dirs_root_owned() {
   local d u m

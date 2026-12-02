@@ -778,6 +778,10 @@ else
         return -1
       }
       { if ($0 ~ /infinity/) { print "inf"; exit }
+        # an EMPTY but successful read is unknown, not zero: NF=0
+        # would sum to 0 and the 4s window would be trusted for an
+        # interval nobody ever read.
+        if (NF == 0) { print "x"; exit }
         j = ""; n2 = 0
         for (i = 1; i <= NF; i++) {
           if ($i ~ /^[0-9]+(\.[0-9]+)?$/ && i < NF && $(i+1) ~ /^[a-z]+$/) { j = j (n2 ? " " : "") $i $(i+1); i++; n2++ }

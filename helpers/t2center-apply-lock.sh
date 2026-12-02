@@ -7,6 +7,12 @@
 # runs bypass that mutex entirely — two applies of the SAME verb can
 # then interleave on the very config files they rewrite. The gpu verb
 # had a shell flock covering every route; the five daemon-routed
+# NOTE on tag isolation: lighting and touchbar lock SEPARATELY by
+# design — they write disjoint config files, and the daemon's
+# per-command lock already serialises their routed runs. Both may
+# systemctl-restart tiny-dfr; two restarts racing are idempotent
+# (each leaves the service running with the freshest config), so no
+# shared tag is needed for that overlap.
 # verbs did not, which left the same documented race open for them.
 # One shared function closes the gap uniformly: whoever holds the flock
 # is the only apply of that verb running, on every route.
@@ -260,9 +266,18 @@ helper_apply_lock() {
     # argument per process (not per fd — a per-fd glob can exceed
     # ARG_MAX on a busy box and silently produce an empty list), and
     # -lname matches the symlink target exactly, without parsing ls
-    # columns whose layout varies between implementations.
+    # columns whose layout varies between implementations. Matching the
+    # path string rather than the inode is complete here: every holder
+    # opens this lock through this one path, and the lock lives in a
+    # root-owned 0700 directory — no other process can plant a
+    # hardlink or a relative alias to it, so no second open path
+    # exists to miss.
     _bal_holders=$(find /proc/[0-9]*/fd -lname "$_bal_lock" 2>/dev/null | awk -F/ '{print $3}' | grep -vw "$$" | sort -u | tr '\n' ' ')
-    _bal_owner=$(sed -n '1s/[[:space:]]*$//p' "$_bal_lock" 2>/dev/null)
+    # || -assignment: a plain failing command substitution here would
+    # trip the sourcing helper's set -e and end the verb with the
+    # shell's generic rc instead of the intended refusal below (the
+    # lock file CAN vanish between our open and this read).
+    _bal_owner=$(sed -n '1s/[[:space:]]*$//p' "$_bal_lock" 2>/dev/null) || _bal_owner=
     if [ -n "$_bal_holders" ]; then
       # live holder PIDs beat the stamp: the stamp may name a process
       # that exited while an inherited fd 9 stayed alive downstream
