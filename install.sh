@@ -433,11 +433,18 @@ if [ "$CTL_PREV_MASK" = 1 ]; then
   fi
   ln -sf /dev/null /etc/systemd/system/t2centerd.service || true
   rm -f /etc/tmpfiles.d/t2centerd-restore.conf /var/lib/t2center/units/t2centerd.service
-  systemctl daemon-reload || echo "warning: daemon-reload after ctl mask re-arm failed" >&2
+  CTL_RELOAD_OK=1
+  systemctl daemon-reload || { CTL_RELOAD_OK=0; echo "warning: daemon-reload after ctl mask re-arm failed" >&2; }
 # report what is on disk, not what the arm intended: a read-only /etc
 # makes the /dev/null symlink a silent no-op, and "masked" would then
-# hide a real unit the next boot happily starts.
-  if [ "$(readlink /etc/systemd/system/t2centerd.service 2>/dev/null)" = /dev/null ]; then
+# hide a real unit the next boot happily starts. And when the reload
+# failed, the LOADED unit may still be the unmasked one install -Dm
+# brought in above: disk and memory disagree until the next reload, so
+# say down instead of a masked promise this boot does not keep.
+  if [ "$CTL_RELOAD_OK" = 0 ] && systemctl is-enabled --quiet t2centerd 2>/dev/null; then
+    CTL_STATE=down
+    echo "warning: on-disk mask created but the running systemd still holds the unit loaded — reported down; the mask lands with the next daemon-reload/reboot" >&2
+  elif [ "$(readlink /etc/systemd/system/t2centerd.service 2>/dev/null)" = /dev/null ]; then
     CTL_STATE=masked
   else
     CTL_STATE=down
@@ -487,9 +494,16 @@ elif [ "$CTL_RUNTIME_MASK" = 1 ]; then
     # already in /run, every reload in between sees the unit masked.
     ln -sf /dev/null /run/systemd/system/t2centerd.service || true
     if mv -f /etc/systemd/system/t2centerd.service /var/lib/t2center/units/t2centerd.service; then
+      CTL_RELOAD_OK=1
       systemctl daemon-reload \
-        || echo "warning: daemon-reload after ctl runtime-mask re-arm failed — the mask is on disk but may only take effect at the next daemon-reload/reboot" >&2
-      if [ "$(readlink /run/systemd/system/t2centerd.service 2>/dev/null)" = /dev/null ]; then
+        || { CTL_RELOAD_OK=0; echo "warning: daemon-reload after ctl runtime-mask re-arm failed — the mask is on disk but may only take effect at the next daemon-reload/reboot" >&2; }
+      if [ "$CTL_RELOAD_OK" = 0 ] && systemctl is-enabled --quiet t2centerd 2>/dev/null; then
+# the manager still holds the UNMASKED unit it loaded earlier: the disk
+# says masked, memory says otherwise. Report what this boot actually
+# does, not what the disk promises for the next one.
+        CTL_STATE=down
+        echo "warning: the running systemd still has the unmasked unit loaded despite the on-disk mask — state reports down; the mask takes effect at the next daemon-reload/reboot" >&2
+      elif [ "$(readlink /run/systemd/system/t2centerd.service 2>/dev/null)" = /dev/null ]; then
         CTL_STATE=masked
       else
     # the unit was parked but the runtime mask did not land: the daemon is
@@ -621,8 +635,32 @@ PYEOF
       fi
       sleep 0.5
     done
+    if [ "$CTL_STATE" != up ] && systemctl is-active --quiet t2centerd 2>/dev/null; then
+# active but mute: a cold or loaded box can need longer than the
+# 0.5 s cadence to bind and serve. ONE more patient round before the
+# (sticky until next install) marker withdrawal decides.
+      sleep 3
+      PATIENT_PONGS=0
+      for _pat in 1 2; do
+        if python3 -I - <<'PYEOF2' >/dev/null 2>&1
+import socket, sys
+s = socket.socket(socket.AF_UNIX, socket.SOCK_STREAM)
+s.settimeout(2)
+try:
+    s.connect("/run/t2center-ctl/ctl.sock")
+    s.sendall(b'{"cmd":"ping","args":[]}\n')
+    d = s.recv(4096)
+    sys.exit(0 if b"pong" in d else 1)
+except Exception:
+    sys.exit(1)
+PYEOF2
+        then PATIENT_PONGS=$(( PATIENT_PONGS + 1 )); else break; fi
+        sleep 0.5
+      done
+      if [ "$PATIENT_PONGS" -ge 2 ]; then CTL_STATE=up; fi
+    fi
     if [ "$CTL_STATE" != up ]; then
-      echo "warning: t2centerd not answering on its socket after start — apply verbs fall back to polkit prompts" >&2
+      echo "warning: t2centerd not answering on its socket after start — apply verbs fall back to polkit prompts (re-run install.sh to re-arm once it is healthy)" >&2
     fi
   fi
 fi

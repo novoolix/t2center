@@ -161,8 +161,14 @@ fn connect_bounded(path: &str, timeout: Duration) -> std::io::Result<std::os::un
     };
     if rc != 0 {
         let e = std::io::Error::last_os_error();
-        // EINPROGRESS is the normal outcome; anything else is final.
-        if e.raw_os_error() != Some(libc::EINPROGRESS) {
+        // EINPROGRESS is the normal outcome; anything else is final —
+        // EXCEPT EINTR: a signal caught mid-connect leaves the
+        // non-blocking attempt running (connect(7): "the connection is
+        // not necessarily aborted"), and polling writability + SO_ERROR
+        // below settles it exactly like EINPROGRESS. Bailing here would
+        // throw the daemon route away under signal load (fail-closed to
+        // pkexec, but needlessly).
+        if !matches!(e.raw_os_error(), Some(libc::EINPROGRESS) | Some(libc::EINTR)) {
             return Err(e);
         }
         let deadline = std::time::Instant::now() + timeout;

@@ -147,8 +147,11 @@ fn session_active_per_logind(uid: u32) -> bool {
     let rec = format!("/run/systemd/users/{uid}");
     match std::fs::read_to_string(&rec) {
         Ok(s) => s.lines().any(|l| {
+            // ACTIVE_SESSIONS is a SPACE-SEPARATED list when the user
+            // holds more than one session (two TTYS); parsing it as a
+            // single u32 would read 0 and falsely lock a live user out.
             l.strip_prefix("ACTIVE_SESSIONS=")
-                .is_some_and(|v| v.trim().parse::<u32>().unwrap_or(0) > 0)
+                .is_some_and(|v| !v.trim().is_empty())
                 || l.strip_prefix("ACTIVE_SEATS=")
                     .is_some_and(|v| !v.trim().is_empty())
         }),
