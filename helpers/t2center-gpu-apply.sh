@@ -157,7 +157,13 @@ grub_cfg_sane() {
 # line before the first entry, so their absence marks a header
 # truncation that stanza sanity alone cannot see.
 grub_preamble_ok() {
-  grep -qE '^set (default|timeout)=' "$1" && grep -qE '^insmod |^loadfont' "$1"
+# the header markers that MUST survive: the boot defaults stanza.
+# insmod/loadfont are NOT universal: EFI images frequently have the
+# needed modules built in and emit no column-0 insmod line at all, and
+# indented variants are legal — requiring them reverted intact configs
+# to stale snapshots (a false-damage verdict). Accept them as extra
+# evidence wherever they appear, but the defaults lines decide.
+  grep -qE '^set (default|timeout)=' "$1"
 }
 
 # AUTO-RECOVERY from an interrupted regeneration: a hard budget kill
@@ -226,20 +232,17 @@ grub_recover() {
         return 1
       fi
     elif [ "$(grep -cE '^[[:space:]]*(menuentry|submenu) ' "$GRUBCFG" 2>/dev/null)" -lt "$(grep -cE '^[[:space:]]*(menuentry|submenu) ' "$GRUBCFG.t2center-bak" 2>/dev/null)" ]; then
-# one intact stanza anywhere satisfies grub_cfg_sane, but a mid-write
-# kill can leave exactly that: header plus the FIRST entry, every
-# later entry gone. The live file looks bootable yet the snapshot is
-# the only COMPLETE copy — retiring it here would destroy the only
-# recovery for a truncation that hid behind its own first stanza.
-# Fewer stanzas than the snapshot: treat as damaged (restore, force
-# regeneration). Equal or more: the regeneration completed, retire.
-      if mv -f "$GRUBCFG.t2center-bak" "$GRUBCFG"; then
-        echo "note: previous grub.cfg regeneration was interrupted — the live config was shorter than the snapshot (later entries lost); restored from the snapshot" >&2
-        GRUB_NEEDS_REGEN=1
-      else
-        echo "error: grub.cfg lost entries to an interrupted regeneration and restoring the snapshot failed — recover manually from $GRUBCFG.t2center-bak before touching the dGPU" >&2
-        return 1
-      fi
+# FEWER entries than the snapshot is NOT damage on its own: kernel
+# autopurge and manual cleanup prune old entries legitimately, and
+# this branch only sees files that already passed grub_cfg_sane AND
+# grub_preamble_ok. The tail-cut this guard exists for leaves a block
+# open at EOF, which grub_cfg_sane now rejects outright (depth-0
+# rule). So do not revert a sane, pruned config to a stale snapshot:
+# flag a forced regeneration and KEEP the snapshot (retirement needs
+# a count that did not drop, so the recovery copy survives one run
+# for the operator to inspect).
+      GRUB_NEEDS_REGEN=1
+      echo "note: live grub.cfg carries fewer entries than the snapshot — may be a legitimate prune or a lost tail; forcing a regeneration and KEEPING the snapshot until counts match again" >&2
     else
       rm -f "$GRUBCFG.t2center-bak"
     fi

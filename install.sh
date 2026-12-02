@@ -441,7 +441,7 @@ if [ "$CTL_PREV_MASK" = 1 ]; then
 # masking on disk does not terminate a live process and the mask only
 # shadows the unit: report the state honestly, the old binary is still
 # serving this boot until it is stopped. Name the concrete undo.
-    CTL_PID=$(systemctl show -p MainPID --value t2centerd 2>/dev/null)
+    CTL_PID=$(systemctl show -p MainPID --value t2centerd 2>/dev/null || echo "")
     echo "warning: t2centerd refuses to stop even on SIGKILL — the masked unit is still running this boot; kill it directly (kill -9 ${CTL_PID:-<MainPID>})" >&2
   fi
   ln -sf /dev/null /etc/systemd/system/t2centerd.service || true
@@ -492,7 +492,7 @@ elif [ "$CTL_RUNTIME_MASK" = 1 ]; then
   if systemctl is-active --quiet t2centerd 2>/dev/null; then
 # even SIGKILL through systemd failed: name the concrete undo instead
 # of a vague "investigate manually".
-    CTL_PID=$(systemctl show -p MainPID --value t2centerd 2>/dev/null)
+    CTL_PID=$(systemctl show -p MainPID --value t2centerd 2>/dev/null || echo "")
     echo "warning: t2centerd refuses to stop even on SIGKILL — after parking, kill it directly (kill -9 ${CTL_PID:-<MainPID>}) to end the orphan" >&2
   fi
 # The restore rule is staged BEFORE the unit is parked: a kill between
@@ -610,7 +610,14 @@ else
 # (socket bound, later fault). The proof that matters is one framed
 # ping/pong over the real socket — the exact round trip the GUI will
 # use — so poll THAT, not is-active.
-    echo "note: probing the daemon socket for its first answer..." >&2
+    echo "note: probing the daemon socket for its first answer..."
+# probe path derived from the UNIT itself, not a third hardcoding:
+# RuntimeDirectory is the single source the daemon's SOCKET_PATH is
+# built under. If a refactor moves either, the probe follows it
+# instead of silently failing safe on a stale literal.
+    CTL_RT_DIR=$(systemctl show -p RuntimeDirectory --value t2centerd 2>/dev/null || true)
+    [ -n "$CTL_RT_DIR" ] && [ "$CTL_RT_DIR" != none ] || CTL_RT_DIR=t2center-ctl
+    CTL_PROBE_SOCK=/run/$CTL_RT_DIR/ctl.sock >&2
     # NRestarts only ever counts AUTOMATIC restarts: a crash-loop bumps
     # it on every respawn, a manual restart never does. Time-based pong
     # criteria alone are beatable by periodic crash windows (each
@@ -647,12 +654,12 @@ else
       # the path below is ctl.rs SOCKET_PATH + the unit's RuntimeDirectory
       # by convention; if either moves, this probe fails SAFE (marker
       # withdrawn, verbs fall back to polkit), never mis-arms.
-      if python3 -I - <<'PYEOF' >/dev/null 2>&1
-import socket, sys
+      if T2C_PROBE_SOCK="$CTL_PROBE_SOCK" python3 -I - <<'PYEOF' >/dev/null 2>&1
+import os, socket, sys
 s = socket.socket(socket.AF_UNIX, socket.SOCK_STREAM)
 s.settimeout(1)
 try:
-    s.connect("/run/t2center-ctl/ctl.sock")
+    s.connect(os.environ["T2C_PROBE_SOCK"])
     s.sendall(b'{"cmd":"ping","args":[]}\n')
     d = s.recv(4096)
     sys.exit(0 if b"pong" in d else 1)
@@ -690,12 +697,12 @@ PYEOF
       CTL_PAT_FIRST=""
       CTL_PAT_N0=$(systemctl show -p NRestarts --value t2centerd 2>/dev/null || echo 0)
       for _pat in 1 2 3 4; do
-        if python3 -I - <<'PYEOF2' >/dev/null 2>&1
-import socket, sys
+        if T2C_PROBE_SOCK="$CTL_PROBE_SOCK" python3 -I - <<'PYEOF2' >/dev/null 2>&1
+import os, socket, sys
 s = socket.socket(socket.AF_UNIX, socket.SOCK_STREAM)
 s.settimeout(2)
 try:
-    s.connect("/run/t2center-ctl/ctl.sock")
+    s.connect(os.environ["T2C_PROBE_SOCK"])
     s.sendall(b'{"cmd":"ping","args":[]}\n')
     d = s.recv(4096)
     sys.exit(0 if b"pong" in d else 1)
@@ -722,7 +729,12 @@ fi
 # rollout marker: the GUI routes a helper's verbs to the daemon only while
 # both the daemon is proven running AND the verb is listed here. One file,
 # one line per migrated verb — P0 ships power only.
-if [ "$CTL_STATE" = up ]; then
+# the shared apply lock refuses EVERY mutating verb without
+# setfacl/getfacl (daemon route AND polkit route alike): arming the
+# marker on an acl-less box would only launder the guaranteed failure
+# into a socket round-trip. No acl tooling -> no marker; the polkit
+# route keeps the helper's explicit error message instead.
+if [ "$CTL_STATE" = up ] && command -v setfacl >/dev/null 2>&1 && command -v getfacl >/dev/null 2>&1; then
   install -Dm 644 helpers/t2centerd-rollout /etc/t2center/daemon-rollout
 else
 # masked or failed to start: a stale marker would keep the GUI probing a

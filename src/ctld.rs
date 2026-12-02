@@ -474,11 +474,15 @@ fn capped(s: std::borrow::Cow<'_, str>) -> String {
     // the cap is a byte budget: cut at the last char boundary at or
     // below OUT_CAP so multi-byte output stays byte-bounded instead of
     // blowing up to 4x the ceiling (chars().take counts codepoints)
-    let mut cut = OUT_CAP;
+    // the suffix is part of the returned value, so the budget it eats
+    // must come off the cut: cutting AT OUT_CAP and appending ~12 bytes
+    // made the stated contract (return at or below OUT_CAP) false.
+    const SUFFIX: &str = "…[truncated]";
+    let mut cut = OUT_CAP - SUFFIX.len();
     while cut > 0 && !s.is_char_boundary(cut) {
         cut -= 1;
     }
-    format!("{}…[truncated]", &s[..cut])
+    format!("{}{}", &s[..cut], SUFFIX)
 }
 
 /// Run one whitelisted command as the fixed helper for that verb.

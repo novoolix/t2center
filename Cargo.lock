@@ -987,7 +987,7 @@ dependencies = [
 
 [[package]]
 name = "t2center"
-version = "0.9.25"
+version = "0.9.27"
 dependencies = [
  "dirs",
  "gtk4",
