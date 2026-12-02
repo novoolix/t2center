@@ -166,6 +166,30 @@ grub_cfg_sane() {
 # carries set default=/set timeout= AND at least one insmod/loadfont
 # line before the first entry, so their absence marks a header
 # truncation that stanza sanity alone cannot see.
+# the write bar for the LIVE boot config inode: root-owned, not a
+# symlink, not group/world-writable. Every path that puts a file IN
+# PLACE as $GRUBCFG (update-grub's write, a snapshot mv) must face the
+# same bar dirs_root_owned checks up front — otherwise a snapshot
+# captured from a mis-owned config gets restored as the boot config
+# past the gate, and the next run only notices by refusing.
+grubcfg_bar_ok() {
+  local f="$1"
+  [ -e "$f" ] || return 0
+  if [ -L "$f" ]; then
+    echo "reject: $f is a symlink — remove it before applying" >&2
+    return 1
+  fi
+  if [ "$(stat -c '%u' "$f" 2>/dev/null)" != "0" ]; then
+    echo "reject: $f is not root-owned — fix ownership before applying" >&2
+    return 1
+  fi
+  if find "$f" -maxdepth 0 -perm /g+w,o+w 2>/dev/null | grep -Fxq "$f"; then
+    echo "reject: $f is group/world-writable — chmod go-w $f before applying" >&2
+    return 1
+  fi
+  return 0
+}
+
 grub_preamble_ok() {
 # the header markers that MUST survive: the boot defaults stanza.
 # insmod/loadfont are NOT universal: EFI images frequently have the
@@ -238,6 +262,10 @@ grub_recover() {
       if mv -f "$GRUBCFG.t2center-bak" "$GRUBCFG"; then
         echo "note: previous grub.cfg regeneration was interrupted — restored from the snapshot" >&2
         GRUB_NEEDS_REGEN=1
+        # the snapshot may predate the file-level write bar: re-assert
+        # it on the RESTORED live inode, or a mis-owned boot config
+        # silently passes as the file the next boot reads
+        grubcfg_bar_ok "$GRUBCFG" || return 1
       else
         echo "error: grub.cfg was damaged by an interrupted regeneration and restoring the snapshot failed — recover manually from $GRUBCFG.t2center-bak before touching the dGPU" >&2
         return 1
@@ -246,6 +274,7 @@ grub_recover() {
       if mv -f "$GRUBCFG.t2center-bak" "$GRUBCFG"; then
         echo "note: previous grub.cfg regeneration lost its boot preamble — restored from the snapshot" >&2
         GRUB_NEEDS_REGEN=1
+        grubcfg_bar_ok "$GRUBCFG" || return 1
       else
         echo "error: grub.cfg lost its boot preamble to an interrupted regeneration and restoring the snapshot failed — recover manually from $GRUBCFG.t2center-bak before touching the dGPU" >&2
         return 1
