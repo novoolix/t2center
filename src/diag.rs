@@ -164,6 +164,19 @@ pub fn log(kind: &str, msg: &str) {
         && path.metadata().map(|m| m.len() > 256 * 1024).unwrap_or(false)
     {
         let _ = std::fs::rename(&path, path.with_file_name("app.log.old"));
+    } else if !lock_held
+        && !sidecar_absent
+        && path.metadata().map(|m| m.len() > 512 * 1024).unwrap_or(false)
+    {
+        // the sidecar exists but its lock could not be taken (another
+        // process holds it, or it is openable only by its owner):
+        // rotating past a live holder risks one interleaved rename,
+        // but refusing FOREVER lets a holder that never releases grow
+        // app.log without any bound — the audit file must stay bounded
+        // even under a stuck or hostile holder. Past the doubled
+        // ceiling the growth bound wins; the normal path (lock held)
+        // still rotates at the normal ceiling without the race.
+        let _ = std::fs::rename(&path, path.with_file_name("app.log.old"));
     }
     if let Ok(mut f) = std::fs::OpenOptions::new().create(true).append(true).open(&path) {
         let now = std::time::SystemTime::now()

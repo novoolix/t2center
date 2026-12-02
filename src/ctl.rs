@@ -212,6 +212,25 @@ fn connect_bounded(path: &str, timeout: Duration) -> std::io::Result<std::os::un
                 return Err(e);
             }
             if rc > 0 {
+                // poll wakes for POLLOUT on a successful deferred
+                // connect, but ALSO for POLLHUP/POLLERR/POLLNVAL when
+                // the socket died without SO_ERROR carrying anything
+                // (SO_ERROR then reads back 0). Accepting that as
+                // "connected" would let the write die ENOTCONN AFTER
+                // the request left this process and flip the safety
+                // verdict to post-send — the one case where a pkexec
+                // fallback is safe but the caller is told it is not.
+                if pfd.revents & (libc::POLLERR | libc::POLLHUP | libc::POLLNVAL) != 0 {
+                    return Err(std::io::Error::from_raw_os_error(libc::ENOTCONN));
+                }
+                if pfd.revents & libc::POLLOUT == 0 {
+                    // woke for something else with no error flag:
+                    // spin against the deadline, do not accept blindly
+                    if std::time::Instant::now() >= deadline {
+                        return Err(std::io::Error::from_raw_os_error(libc::ETIMEDOUT));
+                    }
+                    continue;
+                }
                 break;
             }
             if std::time::Instant::now() >= deadline {
@@ -272,7 +291,17 @@ pub fn request(req: &CtlReq, timeout: Duration) -> Result<CtlReply, CtlError> {
     // hang forever. Still pre-send (nothing written), so the safe pkexec
     // fallback applies.
     if let Err(e) = set_sock_timeout(stream.as_raw_fd(), libc::SO_RCVTIMEO, timeout)
-        .and_then(|_| set_sock_timeout(stream.as_raw_fd(), libc::SO_SNDTIMEO, timeout))
+        .and_then(|_| {
+            // the WRITE budget is short on purpose: a daemon whose
+            // worker never reads (wedged accept thread, exhausted
+            // framing window) would otherwise hold this thread for a
+            // full timeout in the write and another in the read — up
+            // to 2x the advertised CLIENT_TIMEOUT. A few seconds
+            // matches the connect cap; the reply keeps the full
+            // aggregate budget below.
+            let write_budget = timeout.min(Duration::from_secs(5));
+            set_sock_timeout(stream.as_raw_fd(), libc::SO_SNDTIMEO, write_budget)
+        })
     {
         return Err(pre_send(format!("connect {path}: timeout setup: {e}")));
     }

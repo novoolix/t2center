@@ -893,6 +893,13 @@ fi
 if [ -n "${CTL_RESTART_SEC_BAD:-}" ]; then
   # the marker stays withdrawn regardless of CTL_STATE here
   rm -f /etc/t2center/daemon-rollout
+  # the summary must not claim a routed daemon it did not arm:
+  # an operator reading ctld=up would assume the socket route is live
+  # while every verb actually falls back to polkit.
+  if [ "$CTL_STATE" = up ]; then
+    CTL_STATE=unrouted
+    echo "warning: t2centerd is healthy but NOT routed (restart-interval proof failed) — apply verbs use polkit until the RestartSec windows are fixed" >&2
+  fi
 elif [ "$CTL_STATE" = up ] && command -v python3 >/dev/null 2>&1 && command -v setfacl >/dev/null 2>&1 && command -v getfacl >/dev/null 2>&1; then
   # python3 joins the gate: CTL_STATE can read `up` from the
   # no-python3 fallback, yet the routed power verb runs a

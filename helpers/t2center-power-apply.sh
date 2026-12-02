@@ -181,7 +181,7 @@ PSTAT
       fi
       rm -f "$TLP_CONF"
     fi
-    systemctl is-active --quiet tlp && tlp start >/dev/null 2>&1 || true
+    systemctl is-active --quiet tlp && ( 9<&-; tlp start ) >/dev/null 2>&1 || true
     echo "RESET factory defaults (uncapped, drop-in removed)"
     exit 0
     ;;
@@ -290,6 +290,6 @@ fi
 
 # apply TLP immediately if present
 if command -v tlp >/dev/null 2>&1; then
-  tlp start >/dev/null 2>&1 || true
+  ( 9<&-; tlp start ) >/dev/null 2>&1 || true
 fi
 echo "APPLIED $PRESET"
