@@ -734,6 +734,38 @@ pub fn prepare_socket() -> std::io::Result<()> {
     std::fs::create_dir_all(SOCKET_DIR)?;
     #[allow(unused_imports)]
     use std::os::unix::fs::PermissionsExt;
+    // the DIRECTORY carries the trust of the socket path: a stale or
+    // foreign-owned SOCKET_DIR would let its owner swap the socket inode
+    // between our unlink and bind, hijacking the whole bus. Setting the
+    // mode is not enough — owner and shape must be verified first
+    // (fail closed; in the deployment systemd builds this dir root-owned
+    // through RuntimeDirectory=, so a deviation means tampering).
+    let dir_md = std::fs::symlink_metadata(SOCKET_DIR)?;
+    use std::os::unix::fs::MetadataExt as _;
+    if dir_md.file_type().is_symlink() {
+        return Err(std::io::Error::new(
+            std::io::ErrorKind::PermissionDenied,
+            "socket directory is a symlink — remove it before binding",
+        ));
+    }
+    if !dir_md.file_type().is_dir() {
+        return Err(std::io::Error::new(
+            std::io::ErrorKind::PermissionDenied,
+            "socket directory path is not a directory — remove it before binding",
+        ));
+    }
+    if dir_md.uid() != 0 {
+        return Err(std::io::Error::new(
+            std::io::ErrorKind::PermissionDenied,
+            "socket directory not root-owned — investigate before binding",
+        ));
+    }
+    if dir_md.mode() & 0o022 != 0 {
+        return Err(std::io::Error::new(
+            std::io::ErrorKind::PermissionDenied,
+            "socket directory group/world-writable — chmod go-w before binding",
+        ));
+    }
     std::fs::set_permissions(SOCKET_DIR, std::fs::Permissions::from_mode(0o755))?;
     match std::fs::symlink_metadata(SOCKET_PATH) {
         Ok(md) => {
