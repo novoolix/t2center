@@ -398,7 +398,20 @@ done
 # socket and only acts when the GUI asks. Enabling it is always safe; an
 # operator who masked it explicitly stays respected (mask re-armed below).
 CTL_STATE=up
-if [ "$CTL_RUNTIME_MASK" = 1 ]; then
+if [ "$CTL_PREV_MASK" = 1 ]; then
+# a persistent mask outranks a runtime mask: install -Dm above already
+# unlinked the /etc /dev/null symlink, and if the runtime arm handled
+# the combined state it would park the unit and re-arm only /run — the
+# persistent /etc mask would be gone and the tmpfiles restore rule would
+# bring the real unit back at the next boot, silently reviving a daemon
+# the operator permanently opted out of. Re-arm /etc (it shadows /run
+# anyway); the existing /run symlink covers this boot and clears at
+# reboot by design, exactly as the persistent mask intends.
+  ln -sf /dev/null /etc/systemd/system/t2centerd.service
+  rm -f /etc/tmpfiles.d/t2centerd-restore.conf
+  systemctl daemon-reload || echo "warning: daemon-reload after ctl mask re-arm failed" >&2
+  CTL_STATE=masked
+elif [ "$CTL_RUNTIME_MASK" = 1 ]; then
 # /etc outranks /run in systemd, so the real unit installed above would
 # silently shadow the operator's `mask --runtime`. Move it out of the
 # tree and re-arm the /run symlink (install -Dm never touched it): the
@@ -406,22 +419,25 @@ if [ "$CTL_RUNTIME_MASK" = 1 ]; then
 # design — so leave a tmpfiles rule that restores the unit file at the
 # next boot, before units are resolved: the daemon comes back exactly
 # when the operator asked for it, no reinstall needed.
-  install -d /var/lib/t2center/units
-  mv -f /etc/systemd/system/t2centerd.service /var/lib/t2center/units/t2centerd.service
-  # type C (not C+): copies only when the target is ABSENT — a later
-  # persistent `systemctl mask` leaves a /dev/null symlink at the target
-  # that this rule must never replace with the real unit.
-  printf 'C /etc/systemd/system/t2centerd.service 0644 root root - /var/lib/t2center/units/t2centerd.service\n' > /etc/tmpfiles.d/t2centerd-restore.conf
-  ln -sf /dev/null /run/systemd/system/t2centerd.service
-  systemctl daemon-reload || true
-  CTL_STATE=masked
-elif [ "$CTL_PREV_MASK" = 1 ]; then
-# same discipline as the backlightd opt-out: an explicit mask survives
-# reinstalls — re-arm it (install -Dm unlinked it) and keep it masked.
-  ln -sf /dev/null /etc/systemd/system/t2centerd.service
-  rm -f /etc/tmpfiles.d/t2centerd-restore.conf
-  systemctl daemon-reload || echo "warning: daemon-reload after ctl mask re-arm failed" >&2
-  CTL_STATE=masked
+  if install -d /var/lib/t2center/units 2>/dev/null && \
+     mv -f /etc/systemd/system/t2centerd.service /var/lib/t2center/units/t2centerd.service; then
+    # type C (not C+): copies only when the target is ABSENT — a later
+    # persistent `systemctl mask` leaves a /dev/null symlink at the
+    # target that this rule must never replace with the real unit.
+    printf 'C /etc/systemd/system/t2centerd.service 0644 root root - /var/lib/t2center/units/t2centerd.service\n' > /etc/tmpfiles.d/t2centerd-restore.conf
+    ln -sf /dev/null /run/systemd/system/t2centerd.service
+    systemctl daemon-reload || true
+    CTL_STATE=masked
+  else
+    # parking failed (read-only /var, filesystem error): a real unit
+    # left in /etc would shadow the /run mask and the script would
+    # still report masked — the silent mask loss this branch exists to
+    # prevent. Fail closed: mask persistently and say how to undo it.
+    ln -sf /dev/null /etc/systemd/system/t2centerd.service
+    systemctl daemon-reload || true
+    CTL_STATE=masked
+    echo "warning: could not park the unit for a runtime mask — masked persistently instead; run 'systemctl unmask t2centerd' then 'systemctl mask --runtime t2centerd' to restore runtime-only masking" >&2
+  fi
 else
 # any restore scaffolding from a past runtime-mask state is obsolete the
 # moment the unit is managed normally again — install -Dm above already

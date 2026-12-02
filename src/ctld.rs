@@ -188,10 +188,25 @@ fn nss_grow(cap_in: usize, max: usize, mut call: impl FnMut(&mut [u8]) -> libc::
 static NO_ADMINGROUP_WARNED: std::sync::atomic::AtomicBool =
     std::sync::atomic::AtomicBool::new(false);
 
+// NSS's non-reentrant family (getgrouplist included) is only safe to
+// interleave when every backend is a plain file reader; NSS-module
+// backends (LDAP/SSSD) keep internal state and the glibc fallback walks
+// getgrent sequences that two concurrent callers corrupt. The daemon
+// resolves identities on per-connection worker threads, so the whole
+// admin lookup is serialised behind one mutex: a handful of microsecond
+// lookups per MUTATING request, never on the hot read path.
+static NSS_LOOKUP_LOCK: std::sync::Mutex<()> = std::sync::Mutex::new(());
+
 pub fn peer_is_admin(uid: u32) -> bool {
     if uid == 0 {
         return true;
     }
+    let _guard = match NSS_LOOKUP_LOCK.lock() {
+        Ok(g) => g,
+        // a panicking resolver poisons the lock; refusing is the only
+        // fail-closed reading of "the identity layer hurt itself"
+        Err(_) => return false,
+    };
     unsafe {
         // getpwuid_r / getgrnam_r, not the plain forms: worker threads
         // resolve identities concurrently and the non-reentrant calls

@@ -147,6 +147,117 @@ fn helpers_never_detach_from_the_process_group() {
     }
 }
 
+/// The in-helper staged-payload gate, driven as behavior instead of
+/// grepped for strings: the real python block is extracted verbatim
+/// from each helper at test time and executed against the swap shapes
+/// the TOCTOU discussion is about. The open-stage rejections must come
+/// from the open stage: a control payload (regular, owned, small) gets
+/// past the open gate and fails later on CONTENT, with a stderr that
+/// does not mention "open:". A symlink must die ELOOP, a FIFO must die
+/// on the regular-file check on the opened fd, and an oversized file
+/// must die on the size cap before any parsing.
+#[test]
+fn staged_open_gate_rejects_swaps_as_behavior() {
+    let dir = std::path::Path::new(env!("CARGO_TARGET_TMPDIR")).join("staged-gate");
+    std::fs::create_dir_all(&dir).unwrap();
+    // invoking uid straight from the kernel view, no libc in test scope
+    let uid = std::fs::read_to_string("/proc/self/status")
+        .unwrap()
+        .lines()
+        .find(|l| l.starts_with("Uid:"))
+        .and_then(|l| l.split_whitespace().nth(1).map(str::to_owned))
+        .expect("Uid line in /proc/self/status");
+
+    for (helper, marker) in [
+        ("helpers/t2center-backlight-apply.sh", "JSONCHK"),
+        ("helpers/t2center-touchbar-apply.sh", "TOMCHK"),
+    ] {
+        let src = std::fs::read_to_string(
+            std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join(helper),
+        )
+        .expect("helper source must be readable");
+        // extract the heredoc: from the line ending in <<'<marker>' up to
+        // (not including) the bare <marker> terminator
+        let lines: Vec<&str> = src.lines().collect();
+        // the opener line continues with the || fallback after the
+        // heredoc marker, so match on containment, not line end
+        let open_line = lines
+            .iter()
+            .position(|l| l.contains(&format!("<<'{marker}'")))
+            .unwrap_or_else(|| panic!("{helper}: heredoc <<'{marker}' not found"));
+        let close_line = open_line
+            + 1
+            + lines[open_line + 1..]
+                .iter()
+                .position(|l| *l == marker)
+                .unwrap_or_else(|| panic!("{helper}: heredoc terminator {marker} not found"));
+        let payload = lines[open_line + 1..close_line].join("\n");
+        let gate = dir.join(format!("{marker}.py"));
+        std::fs::write(&gate, &payload).unwrap();
+
+        let run = |src_file: &std::path::Path| {
+            let out = std::process::Command::new("python3")
+                .arg("-I")
+                .arg(&gate)
+                .arg(dir.join(format!("{marker}-out")))
+                .arg(src_file)
+                .arg(&uid)
+                .output()
+                .expect("python3 gate must run");
+            (out.status.code(), String::from_utf8_lossy(&out.stderr).into_owned())
+        };
+
+        // control: regular, owned, small, content garbage -> the open
+        // gate PASSES (no "open:" in stderr); failure comes later
+        let good = dir.join(format!("{marker}-good"));
+        std::fs::write(&good, b"not a valid payload").unwrap();
+        let (code, err) = run(&good);
+        assert_ne!(code, Some(0), "{helper}: garbage payload must not pass");
+        assert!(
+            !err.contains("open:"),
+            "{helper}: control payload must pass the OPEN gate, got: {err}"
+        );
+
+        // symlink at the payload path -> ELOOP on open, never followed
+        let link = dir.join(format!("{marker}-link"));
+        let _ = std::fs::remove_file(&link);
+        std::os::unix::fs::symlink(&good, &link).unwrap();
+        let (code, err) = run(&link);
+        assert_ne!(code, Some(0), "{helper}: symlink payload must be refused");
+        assert!(
+            err.contains("open:"),
+            "{helper}: symlink must die AT THE OPEN, got: {err}"
+        );
+
+        // FIFO -> open returns (O_NONBLOCK) but the OPENED INODE is not
+        // a regular file: refused on fstat, never read
+        let fifo = dir.join(format!("{marker}-fifo"));
+        let _ = std::fs::remove_file(&fifo);
+        let mk = std::process::Command::new("mkfifo")
+            .arg(&fifo)
+            .output()
+            .expect("mkfifo must run");
+        assert!(mk.status.success(), "mkfifo failed: {mk:?}");
+        let (code, err) = run(&fifo);
+        let _ = std::fs::remove_file(&fifo);
+        assert_ne!(code, Some(0), "{helper}: FIFO payload must be refused");
+        assert!(
+            err.contains("open:"),
+            "{helper}: FIFO must die on the opened-fd checks, got: {err}"
+        );
+
+        // oversized regular file -> size cap fires before parsing
+        let big = dir.join(format!("{marker}-big"));
+        std::fs::write(&big, vec![b'x'; 300_000]).unwrap();
+        let (code, err) = run(&big);
+        assert_ne!(code, Some(0), "{helper}: oversized payload must be refused");
+        assert!(
+            err.contains("open:") && err.contains("too large"),
+            "{helper}: size cap must fire on the read side, got: {err}"
+        );
+    }
+}
+
 /// A peer that dribbles bytes with fresh gaps under the per-read timeout
 /// must NOT pin the framing loop forever: the total window bounds the
 /// whole request line. This is the slot-exhaustion DoS a plain

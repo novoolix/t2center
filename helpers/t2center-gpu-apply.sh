@@ -177,15 +177,22 @@ EOF
 # boot. Snapshot the working config aside first: the failure branch
 # restores it, and after a timeout kill (which runs no handler at all)
 # the snapshot is the one-line recovery instead of a root inventur.
+# Same backup-symlink discipline as $BL.t2center-bak and the grub
+# default: cp follows a planted symlink at the DESTINATION and writes
+# through it as root, so the link must be refused before the snapshot.
+# The snapshot only has to survive the regeneration: once update-grub
+# succeeded it is stale weight in /boot and gets removed.
       if [ -f "$GRUBCFG" ]; then
         [ ! -L "$GRUBCFG" ] || { echo "REFUSED: $GRUBCFG is a symlink" >&2; exit 4; }
+        [ ! -L "$GRUBCFG.t2center-bak" ] || { echo "REFUSED: $GRUBCFG.t2center-bak is a symlink" >&2; exit 4; }
         cp -p "$GRUBCFG" "$GRUBCFG.t2center-bak" || { echo "error: cannot snapshot grub.cfg before regenerating it" >&2; exit 4; }
       fi
       update-grub || {
-        [ -f "$GRUBCFG.t2center-bak" ] && cp -f "$GRUBCFG.t2center-bak" "$GRUBCFG" 2>/dev/null
+        [ -f "$GRUBCFG.t2center-bak" ] && [ ! -L "$GRUBCFG" ] && [ ! -L "$GRUBCFG.t2center-bak" ] && cp -f "$GRUBCFG.t2center-bak" "$GRUBCFG" 2>/dev/null
         echo "error: update-grub failed — /etc/default/grub written but bootloader NOT regenerated (grub.cfg restored from $GRUBCFG.t2center-bak if it was damaged)" >&2
         exit 4
       }
+      rm -f "$GRUBCFG.t2center-bak"
     fi
     if [ -f "$BL" ]; then
 # cp -a preserves a planted symlink into the undo
