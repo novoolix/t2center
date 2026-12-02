@@ -81,57 +81,90 @@ pub fn rollout_lists(cmd: &str) -> bool {
 /// Send one request and read the reply. Err only for transport problems
 /// (no socket, timeout, unparsable reply) — command-level failures come
 /// back as ok=false with the reason in stderr.
-pub fn request(req: &CtlReq, timeout: Duration) -> Result<CtlReply, String> {
+/// Map a transport failure to the two classes the fallback decision needs:
+/// pre-send (nothing was ever written — pkexec fallback is safe) vs
+/// post-send (the daemon may be executing right now — NO second run).
+/// Classification is structural (which phase produced the error), never
+/// derived from the shape of the error string.
+pub struct CtlError {
+    pub msg: String,
+    pub pre_send: bool,
+}
+impl std::fmt::Display for CtlError {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        f.write_str(&self.msg)
+    }
+}
+impl std::fmt::Debug for CtlError {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        f.write_str(&self.msg)
+    }
+}
+fn pre_send(e: impl std::fmt::Display) -> CtlError {
+    CtlError { msg: e.to_string(), pre_send: true }
+}
+fn post_send(e: impl std::fmt::Display) -> CtlError {
+    CtlError { msg: e.to_string(), pre_send: false }
+}
+
+pub fn request(req: &CtlReq, timeout: Duration) -> Result<CtlReply, CtlError> {
     let path = match crate::qa_hook("T2CENTER_TEST_SOCKET") {
         Ok(p) => p,
         Err(_) => SOCKET_PATH.to_string(),
     };
-    let mut stream = std::os::unix::net::UnixStream::connect(&path)
-        .map_err(|e| format!("connect {path}: {e}"))?;
+    // serialize FIRST: any error before connect() is pre-send by
+    // construction, and no code path can mislabel it later.
+    let line = match serde_json::to_string(req) {
+        Ok(l) => l + "\n",
+        Err(e) => return Err(pre_send(e)),
+    };
+    let mut stream = match std::os::unix::net::UnixStream::connect(&path) {
+        Ok(s) => s,
+        Err(e) => return Err(pre_send(format!("connect {path}: {e}"))),
+    };
     // the timeouts are part of the transport contract, not a nicety: if
     // either one fails to apply, every later wait on this socket could
-    // hang forever. Classify as a connect-phase failure (nothing sent
-    // yet) so the safe pkexec fallback still applies.
+    // hang forever. Still pre-send (nothing written), so the safe pkexec
+    // fallback applies.
     if let Err(e) = set_sock_timeout(stream.as_raw_fd(), libc::SO_RCVTIMEO, timeout)
         .and_then(|_| set_sock_timeout(stream.as_raw_fd(), libc::SO_SNDTIMEO, timeout))
     {
-        return Err(format!("connect {path}: timeout setup: {e}"));
+        return Err(pre_send(format!("connect {path}: timeout setup: {e}")));
     }
-    let line = serde_json::to_string(req).map_err(|e| e.to_string())? + "\n";
     use std::io::{Read, Write};
-    stream
-        .write_all(line.as_bytes())
-        .map_err(|e| format!("write: {e}"))?;
+    // from here on the daemon may have received bytes: every failure is
+    // post-send and must NEVER re-run the command through pkexec.
+    if let Err(e) = stream.write_all(line.as_bytes()) {
+        return Err(post_send(format!("write: {e}")));
+    }
     // reply is bounded by the daemon; cap reads at 256 KiB
     let mut raw = Vec::new();
     loop {
         let mut chunk = [0u8; 8192];
-        let n = stream.read(&mut chunk).map_err(|e| format!("read: {e}"))?;
+        let n = match stream.read(&mut chunk) {
+            Ok(n) => n,
+            Err(e) => return Err(post_send(format!("read: {e}"))),
+        };
         if n == 0 {
             break;
         }
         raw.extend_from_slice(&chunk[..n]);
         if raw.len() > 262144 {
-            return Err("reply exceeds 256 KiB".into());
+            return Err(post_send("reply exceeds 256 KiB"));
         }
     }
-    let reply: CtlReply =
-        serde_json::from_slice(&raw).map_err(|e| format!("bad reply: {e}"))?;
-    Ok(reply)
+    match serde_json::from_slice(&raw) {
+        Ok(reply) => Ok(reply),
+        Err(e) => Err(post_send(format!("bad reply: {e}"))),
+    }
 }
 
 /// Map an installed helper name to its daemon command. setup/update and
 /// anything unmapped return None: those KEEP the interactive polkit route
-/// by design (rare, dangerous, confirmation belongs there).
+/// by design (rare, dangerous, confirmation belongs there). Derived from
+/// ctld::HELPERS so client routing and the daemon exec table cannot drift.
 pub fn daemon_cmd_for(name: &str) -> Option<&'static str> {
-    match name {
-        "t2center-power-apply.sh" => Some("power"),
-        "t2center-fan-apply.sh" => Some("fan"),
-        "t2center-backlight-apply.sh" => Some("lighting"),
-        "t2center-touchbar-apply.sh" => Some("touchbar"),
-        "t2center-gpu-apply.sh" => Some("gpu"),
-        _ => None,
-    }
+    crate::ctld::cmd_for_helper(name)
 }
 
 /// Client-side socket budgets per class of verb. They MUST stay strictly
@@ -179,7 +212,7 @@ pub fn try_daemon(name: &str, args: &[&str]) -> Option<PrivResult> {
             stderr: r.stderr,
             error: None,
         }),
-        Err(e) if err_is_pre_send(&e) => {
+        Err(e) if e.pre_send => {
             // connect phase: nothing was ever sent, the daemon cannot be
             // mid-command — the pkexec fallback below stays safe (dev
             // tree, daemon disabled or socket gone).
@@ -200,18 +233,11 @@ pub fn try_daemon(name: &str, args: &[&str]) -> Option<PrivResult> {
             Some(PrivResult {
                 ok: false,
                 stdout: String::new(),
-                stderr: e.clone(),
-                error: Some(e),
+                stderr: e.msg.clone(),
+                error: Some(e.msg),
             })
         }
     }
-}
-
-/// True when the transport error provably happened BEFORE the request
-/// reached the daemon (connect phase only) — the one case where falling
-/// back to the direct helper route cannot duplicate a running command.
-pub fn err_is_pre_send(e: &str) -> bool {
-    e.starts_with("connect ")
 }
 
 #[cfg(test)]
