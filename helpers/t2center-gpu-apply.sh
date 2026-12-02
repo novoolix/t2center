@@ -343,6 +343,15 @@ grub_recover() {
   if [ "$REGEN_DECISION" = 1 ] && ! grep -q 'video=eDP-2:d' "$GRUBCFG" 2>/dev/null && grep -q 'video=eDP-2:d' /etc/default/grub; then
     GRUB_NEEDS_REGEN=1
   fi
+  # a damaged live config whose text still mentions video= slips past
+  # the defaults-vs-live comparison above: the on route would then
+  # skip the grub block entirely (mitigation present, no regen flag)
+  # and un-blacklist over a broken boot menu. The on route MAY rewrite
+  # the config (it owns the defaults), so force a regeneration here;
+  # a failing update-grub still rolls back through the snapshot below.
+  if [ "$REGEN_DECISION" = 1 ] && [ -r "$GRUBCFG" ] && ! grub_cfg_sane "$GRUBCFG"; then
+    GRUB_NEEDS_REGEN=1
+  fi
   return 0
 }
 
