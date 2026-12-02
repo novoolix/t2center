@@ -745,7 +745,7 @@ JSONCHK
 # the systemd job fails (burst-capped unit, ExecStart ENOENT) — the GUI
 # toasted "STARTED service=failed" as success. Job exit code + the
 # is-active readback are the authority now.
-    systemctl start "$SVC" || { echo "error: service failed to start (service=$(systemctl is-active $SVC 2>/dev/null))" >&2; exit 7; }
+    ( 9<&-; systemctl start "$SVC" ) || { echo "error: service failed to start (service=$(systemctl is-active $SVC 2>/dev/null))" >&2; exit 7; }
     unit_active "$SVC" || { echo "error: unit not active after start (service=$(systemctl is-active $SVC 2>/dev/null))" >&2; exit 7; }
     echo "STARTED service=$(systemctl is-active $SVC 2>/dev/null)"
     ;;

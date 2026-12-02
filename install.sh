@@ -725,8 +725,14 @@ else
         for (i = 1; i <= n; i++) { v = secs(u[i]); if (v < 0) { ok = 0; break } t += v }
         print (ok ? int(t) : "x") }' || true)
     case "$CTL_RESTART_SEC" in
-      ''|inf) ;; # property missing or never respawns: a unit that
-                 # never auto-respawns cannot crash-loop past the windows
+      inf) ;; # genuinely never auto-respawns: cannot crash-loop past
+              # the windows, so the probe windows need no re-check
+      '') # an EMPTY read means the property was UNREADABLE (older
+          # systemd, transient dbus failure) — not "never respawns".
+          # Trusting the window for an unknown interval is the same
+          # guess as an unparseable one: degrade, marker stays out.
+          echo "warning: t2centerd RestartSec could not be read — the rest-proof window cannot be trusted; the daemon stays UNROUTED until it is" >&2
+          CTL_RESTART_SEC_BAD=1;;
       x) # UNPARSEABLE span: trusting the 4 s window would be a guess —
          # an interval above it is entirely possible (e.g. a unit set to
          # respawn every hour), and then a pong inside one serving window
@@ -887,7 +893,11 @@ fi
 if [ -n "${CTL_RESTART_SEC_BAD:-}" ]; then
   # the marker stays withdrawn regardless of CTL_STATE here
   rm -f /etc/t2center/daemon-rollout
-elif [ "$CTL_STATE" = up ] && command -v setfacl >/dev/null 2>&1 && command -v getfacl >/dev/null 2>&1; then
+elif [ "$CTL_STATE" = up ] && command -v python3 >/dev/null 2>&1 && command -v setfacl >/dev/null 2>&1 && command -v getfacl >/dev/null 2>&1; then
+  # python3 joins the gate: CTL_STATE can read `up` from the
+  # no-python3 fallback, yet the routed power verb runs a
+  # python3-requiring helper — arming the marker without it would
+  # launder a guaranteed helper failure into a socket round-trip.
   # a missing source marker must not abort a finished install either:
   # degrade to the polkit route (no marker) like every other unproven
   # state, instead of dying under set -e after 95% of the work landed.
