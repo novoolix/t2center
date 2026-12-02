@@ -60,12 +60,14 @@ STALE=$( { find src build.rs Cargo.toml Cargo.lock -type f -newer "$BLD" -print 
 # input — a >1 h gap with BOTH newer than all sources is a legitimate
 # single-target rebuild, not staleness. Downgraded FATAL -> warning.
 BIN_T=$(stat -c %Y "$BIN"); BLD_T=$(stat -c %Y "$BLD"); CTL_T=$(stat -c %Y "$CTL")
-GAP=0
-[ $(( BIN_T > BLD_T ? BIN_T - BLD_T : BLD_T - BIN_T )) -gt 3600 ] && GAP=1
-[ $(( CTL_T > BLD_T ? CTL_T - BLD_T : BLD_T - CTL_T )) -gt 3600 ] && GAP=1
-[ $(( BIN_T > CTL_T ? BIN_T - CTL_T : CTL_T - BIN_T )) -gt 3600 ] && GAP=1
-if [ "$GAP" = 1 ]; then
-  echo "warning: the three binaries were built more than 1 h apart — all still newer than all sources, installing anyway" >&2
+GAP=""
+[ $(( BIN_T > BLD_T ? BIN_T - BLD_T : BLD_T - BIN_T )) -gt 3600 ] && GAP="$GAP t2center/t2center-backlightd"
+[ $(( CTL_T > BLD_T ? CTL_T - BLD_T : BLD_T - CTL_T )) -gt 3600 ] && GAP="$GAP t2centerd/t2center-backlightd"
+[ $(( BIN_T > CTL_T ? BIN_T - CTL_T : CTL_T - BIN_T )) -gt 3600 ] && GAP="$GAP t2center/t2centerd"
+if [ -n "$GAP" ]; then
+# name the PAIRS that drifted — saying "the three binaries" when only one
+# pair is far apart invites operators to wave off a real partial build
+  echo "warning: these binaries were built more than 1 h apart:$GAP — all still newer than all sources, installing anyway" >&2
 fi
 
 install -Dm 755 "$BIN" /usr/local/bin/t2center
@@ -412,10 +414,12 @@ elif [ "$CTL_PREV_MASK" = 1 ]; then
   systemctl daemon-reload || echo "warning: daemon-reload after ctl mask re-arm failed" >&2
   CTL_STATE=masked
 else
-  if [ -n "$CTL_PREV_EN" ] && [ "$CTL_PREV_EN" != "not-found" ] && [ "$CTL_PREV_EN" != "static" ]; then
-# a plain `systemctl disable` is an explicit operator opt-out just like
-# a mask — re-enabling it on every reinstall silently undoes that
-# decision. Same discipline the backlightd block follows.
+  if [ "$CTL_PREV_EN" = "disabled" ]; then
+# ONLY the literal 'disabled' state is a plain operator opt-out — an
+# installed-and-ENABLED daemon (PREV_EN=enabled) must take the
+# enable/restart path below, or the reinstall would withdraw the
+# rollout marker while the unit stays enabled and keeps starting.
+# Masked states were handled by the mask arms above.
     CTL_STATE=disabled
     echo "note: t2centerd was disabled outside the GUI (pre-install state=$CTL_PREV_EN) — staying disabled; run systemctl enable to opt back in" >&2
   elif ! systemctl enable t2centerd >/dev/null 2>&1; then

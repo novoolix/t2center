@@ -19,7 +19,7 @@ use std::io::Read;
 use std::io::BufRead;
 use std::os::unix::io::AsRawFd;
 use std::os::unix::net::{UnixListener, UnixStream};
-use std::sync::atomic::{AtomicUsize, Ordering};
+use std::sync::atomic::{AtomicU64, AtomicUsize, Ordering};
 use std::sync::Mutex;
 
 pub const SOCKET_DIR: &str = "/run/t2center-ctl";
@@ -35,16 +35,25 @@ pub static ACTIVE: AtomicUsize = AtomicUsize::new(0);
 
 /// The ONLY programs this daemon can ever exec. Command names are the
 /// stable protocol tokens; the helper filenames stay an implementation
-/// detail behind them.
+/// detail behind them. The single source of truth for which command
+/// routes to which helper — the client's routing gate (ctl::daemon_cmd_for)
+/// and the daemon's exec table both derive from this one table, so they
+/// can never drift apart.
+pub const HELPERS: [(&str, &str); 5] = [
+    ("power", "t2center-power-apply.sh"),
+    ("fan", "t2center-fan-apply.sh"),
+    ("lighting", "t2center-backlight-apply.sh"),
+    ("touchbar", "t2center-touchbar-apply.sh"),
+    ("gpu", "t2center-gpu-apply.sh"),
+];
+
 pub fn helper_for(cmd: &str) -> Option<&'static str> {
-    match cmd {
-        "power" => Some("t2center-power-apply.sh"),
-        "fan" => Some("t2center-fan-apply.sh"),
-        "lighting" => Some("t2center-backlight-apply.sh"),
-        "touchbar" => Some("t2center-touchbar-apply.sh"),
-        "gpu" => Some("t2center-gpu-apply.sh"),
-        _ => None,
-    }
+    HELPERS.iter().find(|(c, _)| *c == cmd).map(|(_, h)| *h)
+}
+
+/// inverse lookup used by the client-side routing gate
+pub fn cmd_for_helper(helper: &str) -> Option<&'static str> {
+    HELPERS.iter().find(|(_, h)| *h == helper).map(|(c, _)| *c)
 }
 
 /// SO_PEERCRED via getsockopt: the kernel-stamped (uid, gid, pid) of the
@@ -102,7 +111,9 @@ fn is_word(s: &str, set: &[&str]) -> bool {
     set.contains(&s)
 }
 fn is_digits(s: &str) -> bool {
-    !s.is_empty() && s.bytes().all(|b| b.is_ascii_digit())
+    // bounded digits: the helper still enforces the real value ranges, but
+    // a 20-digit number must never reach the wire at all
+    !s.is_empty() && s.len() <= 7 && s.bytes().all(|b| b.is_ascii_digit())
 }
 fn is_curve(s: &str) -> bool {
     is_word(s, &["linear", "exponential", "logarithmic"])
@@ -308,6 +319,14 @@ pub fn exec_command(req: &CtlReq, uid: u32) -> CtlReply {
     } else {
         std::time::Duration::from_secs(140)
     };
+    // single timebase for the run: the drain threads get a deadline a few
+    // seconds past the execution budget, so no join() on any path can
+    // outlive it, and the client's own timeout (strictly longer than the
+    // budget) always sees an answer first.
+    let start = std::time::Instant::now();
+    let drain_deadline = std::sync::Arc::new(AtomicU64::new(
+        budget.as_millis() as u64 + 5_000,
+    ));
     let mut child = match c.spawn() {
         Ok(c) => c,
         Err(e) => return reject(&format!("helper spawn failed: {e}")),
@@ -323,7 +342,10 @@ pub fn exec_command(req: &CtlReq, uid: u32) -> CtlReply {
     let mut se = child.stderr.take().unwrap();
     let out_h = match std::thread::Builder::new()
         .stack_size(256 * 1024)
-        .spawn(move || read_capped(&mut so))
+        .spawn({
+            let dd = drain_deadline.clone();
+            move || read_capped(&mut so, start, &dd)
+        })
     {
         Ok(h) => h,
         Err(_) => {
@@ -334,7 +356,10 @@ pub fn exec_command(req: &CtlReq, uid: u32) -> CtlReply {
     };
     let err_h = match std::thread::Builder::new()
         .stack_size(256 * 1024)
-        .spawn(move || read_capped(&mut se))
+        .spawn({
+            let dd = drain_deadline.clone();
+            move || read_capped(&mut se, start, &dd)
+        })
     {
         Ok(h) => h,
         Err(_) => {
@@ -344,7 +369,6 @@ pub fn exec_command(req: &CtlReq, uid: u32) -> CtlReply {
             return reject("cannot start error drain");
         }
     };
-    let start = std::time::Instant::now();
     let status = loop {
         match child.try_wait() {
             Ok(Some(st)) => break st,
@@ -387,6 +411,14 @@ pub fn exec_command(req: &CtlReq, uid: u32) -> CtlReply {
             }
         }
     };
+    // child is reaped. If a grandchild still holds the pipes open, the
+    // drain would otherwise poll until the full budget deadline before
+    // the joins below can return. Tighten it to two more seconds: a
+    // helper that exits while leaving writers behind gets a short grace
+    // to flush, then the reply goes out with what was captured. (No
+    // group kill here — a helper may legitimately have started a
+    // detached service; only the run-timeout path may kill the tree.)
+    drain_deadline.store(start.elapsed().as_millis() as u64 + 2_000, Ordering::Relaxed);
     let stdout = out_h.join().unwrap_or_default();
     let stderr = err_h.join().unwrap_or_default();
     let ok = status.success();
@@ -405,13 +437,36 @@ pub fn exec_command(req: &CtlReq, uid: u32) -> CtlReply {
     }
 }
 
-/// Read until EOF, but stop keeping bytes past a hard ceiling (the drain
-/// continues so the child can never block on a full pipe).
-fn read_capped(r: &mut dyn std::io::Read) -> Vec<u8> {
+/// Read until EOF or error, but stop keeping bytes past a hard ceiling
+/// and never past the shared deadline (ms since `start`). poll() paces
+/// the loop: the drain neither blocks indefinitely on a writer that
+/// never closes (a grandchild that survived the helper and inherited
+/// the pipe) nor spins hot while the helper is quiet. Bounded drain
+/// threads give every join() on every path a transitive deadline — a
+/// slot, a worker and a per-command lock can never be pinned forever.
+fn read_capped<R: std::io::Read + std::os::unix::io::AsRawFd>(
+    r: &mut R,
+    start: std::time::Instant,
+    deadline_ms: &AtomicU64,
+) -> Vec<u8> {
     let hard = OUT_CAP * 2;
     let mut v = Vec::new();
     let mut buf = [0u8; 8192];
     loop {
+        let dl = deadline_ms.load(Ordering::Relaxed);
+        let el = start.elapsed().as_millis() as u64;
+        if el >= dl {
+            break;
+        }
+        let ms = (dl - el).min(100) as i32;
+        let mut pfd = libc::pollfd { fd: r.as_raw_fd(), events: libc::POLLIN, revents: 0 };
+        let pr = unsafe { libc::poll(&mut pfd, 1, ms) };
+        if pr < 0 {
+            break;
+        }
+        if pr == 0 {
+            continue; // nothing ready yet; the deadline governs
+        }
         match r.read(&mut buf) {
             Ok(0) => break,
             Ok(n) => {
@@ -419,6 +474,7 @@ fn read_capped(r: &mut dyn std::io::Read) -> Vec<u8> {
                     v.extend_from_slice(&buf[..n]);
                 }
             }
+            Err(e) if e.kind() == std::io::ErrorKind::WouldBlock => continue,
             Err(_) => break,
         }
     }
