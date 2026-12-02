@@ -104,18 +104,16 @@ pub fn log(kind: &str, msg: &str) {
     // then waits for the lock like always.
     let mut sidecar_absent = false;
     let mut lock_held = false;
-    // the sidecar open FAILED for a reason other than "not there"
-    // (foreign-owned file, unwritable state dir). That state is not
-    // transient like a flock held mid-rotation: it survives process
-    // exit, so a drop-until-cleared rule would disable auditing
-    // forever and silently. The sidecar cannot be locked by US in
-    // this state, and its (foreign) owner cannot be rotated past
-    // either — but refusing everything punishes the audit log for a
-    // file we can neither fix nor race. Treat it exactly like the
-    // provably-absent case: rotate unguarded, keep appending. The
-    // rename race this tolerates is the one documented in the absent
-    // branch, and losing at most one rotation beats losing every
-    // record from here on.
+    // a NON-ENOENT open failure (foreign-owned sidecar, unwritable
+    // state dir) is NOT the absent case and must never be treated as
+    // it: the file EXISTS and its owner can hold a live LOCK_EX while
+    // making our own open fail (chmod 000 does exactly that), so an
+    // unguarded rename would race a holder we can neither see nor
+    // evict — the audit loss the sidecar lock exists to prevent.
+    // Rotation stays gated. The audit still survives such an outage
+    // the bounded way: appends continue (the log itself is usually
+    // still openable) up to the 1 MiB drop ceiling, and the drop
+    // announces itself once per outage instead of going silent.
     // the Option binding is what keeps the flocking descriptor alive
     // until the rename below; the gate itself reads lock_held.
     // the in-process mutex is taken FIRST (below): it already
@@ -158,13 +156,10 @@ pub fn log(kind: &str, msg: &str) {
             sidecar_absent = true;
             None
         }
-        // not ENOENT but still unusable for us: rotation proceeds
-        // unguarded (see the rationale above); the audit must not die
-        // because one sidecar went foreign.
-        Err(_) => {
-            sidecar_absent = true;
-            None
-        }
+        // exists but is not ours to lock: rotation stays gated (the
+        // holder may be mid-rename), growth is capped by the drop
+        // ceiling below, and the ceiling crossing is announced.
+        Err(_) => None,
     };
 // crude rotation: restart the file when it grew past ~256 KB.
 // Skipped when the cross-process lock was not taken: the holder is

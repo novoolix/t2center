@@ -151,6 +151,23 @@ install -Dm 644 helpers/t2centerd.service /etc/systemd/system/t2centerd.service
 # where a mask stood (opt-out silently destroyed, daemon enabled at
 # next boot). The re-arm branch below repeats this idempotently.
 if [ "$CTL_PREV_MASK" = 1 ]; then
+  # stop the OLD daemon BEFORE re-arming the mask: once the mask is
+  # back, systemctl refuses to stop a masked unit and is-active reads
+  # it as inactive even while the old process still serves root verbs
+  # — the later stop/kill block would probe a masked unit, never see
+  # the orphan, and the previous binary would keep running for the
+  # rest of the boot. With the real unit still loaded here, systemd
+  # can actually track and terminate it.
+  systemctl daemon-reload 2>/dev/null || true
+  systemctl stop t2centerd 2>/dev/null || true
+  if systemctl is-active --quiet t2centerd 2>/dev/null; then
+    echo "note: t2centerd still active under the old unit — escalating to SIGKILL before re-arming the mask" >&2
+    systemctl kill --kill-who=all -s SIGKILL t2centerd 2>/dev/null || true
+    _kill_settle=0
+    while [ "$_kill_settle" -lt 4 ] && systemctl is-active --quiet t2centerd 2>/dev/null; do
+      sleep 0.5; _kill_settle=$((_kill_settle+1))
+    done
+  fi
   ln -sf /dev/null /etc/systemd/system/t2centerd.service || true
 fi
 install -Dm 755 "$CTL" /usr/local/bin/t2centerd
