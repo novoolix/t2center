@@ -633,7 +633,19 @@ else
     if systemctl is-active --quiet t2centerd 2>/dev/null; then
       echo "note: t2centerd still RUNNING despite the opt-out — stopping it so the old binary stops serving" >&2
       systemctl stop t2centerd 2>/dev/null || true
-      systemctl is-active --quiet t2centerd 2>/dev/null && echo "warning: t2centerd refuses to stop — old binary still active, investigate manually" >&2
+      if systemctl is-active --quiet t2centerd 2>/dev/null; then
+        # a live root daemon serving verbs IS the same risk the mask
+        # branches escalate for — an unmasked orphan must not survive
+        # the install just because its enable state differs. Same
+        # SIGKILL escalation + bounded settle as the masked paths.
+        echo "note: t2centerd ignores SIGTERM — escalating to SIGKILL" >&2
+        systemctl kill -s SIGKILL t2centerd 2>/dev/null || true
+        for _ks in 1 2 3 4; do
+          systemctl is-active --quiet t2centerd 2>/dev/null || break
+          sleep 0.5
+        done
+        systemctl is-active --quiet t2centerd 2>/dev/null && echo "warning: t2centerd refuses even SIGKILL — old binary still active, investigate manually" >&2
+      fi
     fi
     echo "note: t2centerd was disabled outside the GUI (pre-install state=$CTL_PREV_EN) — staying disabled; run systemctl enable t2centerd, then re-run install.sh to re-arm the rollout marker" >&2
   elif ! systemctl enable t2centerd >/dev/null 2>&1; then
@@ -686,21 +698,41 @@ else
     # silently never fires. Sum the unit tokens to whole seconds.
     CTL_RESTART_SEC=$(systemctl show -p RestartSec --value t2centerd 2>/dev/null | awk '
       function secs(tok) {
-        if (tok ~ /us$/)  return substr(tok,1,length(tok)-2)/1000000
-        if (tok ~ /ms$/)  return substr(tok,1,length(tok)-2)/1000
-        if (tok ~ /min$/) return substr(tok,1,length(tok)-3)*60
-        if (tok ~ /s$/)   return substr(tok,1,length(tok)-1)
-        if (tok ~ /h$/)   return substr(tok,1,length(tok)-1)*3600
-        if (tok ~ /d$/)   return substr(tok,1,length(tok)-1)*86400
+        # ORDER MATTERS: multi-letter and s-suffixed units BEFORE the
+        # bare s$/y$/w$ catch-alls (weeks would otherwise hit s$), and
+        # a value like [2][months] arrives as TWO tokens: join them.
+        if (tok ~ /us$/)        return substr(tok,1,length(tok)-2)/1000000
+        if (tok ~ /ms$/)        return substr(tok,1,length(tok)-2)/1000
+        if (tok ~ /min$/)       return substr(tok,1,length(tok)-3)*60
+        if (tok ~ /weeks?$/)    return substr(tok,1,length(tok)-((tok ~ /s$/) ? 5 : 4))*604800
+        if (tok ~ /months?$/)   return substr(tok,1,length(tok)-((tok ~ /s$/) ? 6 : 5))*2592000
+        if (tok ~ /years?$/)    return substr(tok,1,length(tok)-((tok ~ /s$/) ? 5 : 4))*31536000
+        if (tok ~ /s$/)         return substr(tok,1,length(tok)-1)
+        if (tok ~ /h$/)         return substr(tok,1,length(tok)-1)*3600
+        if (tok ~ /d$/)         return substr(tok,1,length(tok)-1)*86400
+        if (tok ~ /w$/)         return substr(tok,1,length(tok)-1)*604800
+        if (tok ~ /y$/)         return substr(tok,1,length(tok)-1)*31536000
         return -1
       }
       { if ($0 ~ /infinity/) { print "inf"; exit }
+        j = ""; n2 = 0
+        for (i = 1; i <= NF; i++) {
+          if ($i ~ /^[0-9]+$/ && i < NF && $(i+1) ~ /^[a-z]+$/) { j = j (n2 ? " " : "") $i $(i+1); i++; n2++ }
+          else { j = j (n2 ? " " : "") $i; n2++ }
+        }
+        n = split(j, u, " ")
         t = 0; ok = 1
-        for (i = 1; i <= NF; i++) { v = secs($i); if (v < 0) { ok = 0; break } t += v }
+        for (i = 1; i <= n; i++) { v = secs(u[i]); if (v < 0) { ok = 0; break } t += v }
         print (ok ? int(t) : "x") }' || true)
     case "$CTL_RESTART_SEC" in
-      ''|*[!0-9]*) ;; # unknown or inf: keep the windows (a unit that
-                      # never auto-respawns cannot crash-loop past them)
+      ''|inf) ;; # property missing or never respawns: a unit that
+                 # never auto-respawns cannot crash-loop past the windows
+      x) # UNPARSEABLE span: trusting the 4 s window would be a guess —
+         # an interval above it is entirely possible (e.g. a unit set to
+         # respawn every hour), and then a pong inside one serving window
+         # proves nothing. Degrade like the explicit >= 4 s case.
+         echo "warning: t2centerd RestartSec is not a parseable timespan ($CTL_RESTART_SEC) — the rest-proof window cannot be trusted; the daemon stays UNROUTED until it is" >&2
+         CTL_RESTART_SEC_BAD=1;;
       *) if [ "$CTL_RESTART_SEC" -ge 4 ]; then
            echo "warning: t2centerd RestartSec=${CTL_RESTART_SEC}s is >= the 4s rest-proof window — the health probe cannot tell a crash-loop from a healthy daemon; the daemon stays UNROUTED until the probe windows are raised" >&2
            CTL_RESTART_SEC_BAD=1
