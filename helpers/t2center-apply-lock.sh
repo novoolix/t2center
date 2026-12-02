@@ -219,7 +219,13 @@ helper_apply_lock() {
     # Name the CURRENT holders instead: any live process with this
     # lock path open on any fd is one. One /proc glob on the refusal
     # path only; a missing or stale hit falls back to the stamp.
-    _bal_holders=$(ls -l /proc/[0-9]*/fd/* 2>/dev/null | grep -F " $_bal_lock" | awk -F/ '{print $3}' | sort -u | tr '\n' ' ')
+    # close OUR fd 9 FIRST: the flock just failed, so the lock is not
+    # ours, and an open fd 9 would make this very scan list the just-
+    # refused process as a holder — pointing the operator at the wrong
+    # PID. After the close the scan names only other processes; $$ is
+    # filtered as belt and braces for the forking scanner.
+    exec 9<&-
+    _bal_holders=$(ls -l /proc/[0-9]*/fd/* 2>/dev/null | grep -F " $_bal_lock" | awk -F/ '{print $3}' | grep -vw "$$" | sort -u | tr '\n' ' ')
     _bal_owner=$(sed -n '1s/[[:space:]]*$//p' "$_bal_lock" 2>/dev/null)
     if [ -n "$_bal_holders" ]; then
       # live holder PIDs beat the stamp: the stamp may name a process
@@ -230,10 +236,9 @@ helper_apply_lock() {
     else
       echo "reject: another $_bal_verb apply run is active — refusing to change anything" >&2
     fi
-    # the refusal hands nothing back: close OUR fd 9 so a same-process
-    # retry is not falsely rejected by the fd-9 probe as an inherited
-    # descriptor. The lock itself was never taken on this path.
-    exec 9<&-
+    # fd 9 was already closed above before the holder scan; the lock
+    # itself was never taken on this path, so a same-process retry
+    # starts from the clean probe state.
     return 1
   fi
 # stamp on the held fd: the previous holder's line may be LONGER than
