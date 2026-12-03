@@ -16,6 +16,7 @@ VER=$(cat VERSION)
 ARCH=$(dpkg --print-architecture)
 STAGE=$(mktemp -d /tmp/t2center-deb.XXXXXX)
 trap 'rm -rf "$STAGE"' EXIT
+install -d "$STAGE/DEBIAN"
 
 install -Dm 755 "$BIN" "$STAGE/usr/local/bin/t2center"
 install -Dm 755 "$CTL" "$STAGE/usr/local/bin/t2centerd"
