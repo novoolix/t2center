@@ -62,7 +62,14 @@ helper_apply_lock() {
     # the reclaim itself, so a lock timeout falls through to the
     # best-effort re-checked path below: narrower, never worse.
     if [ "$(id -u)" = 0 ]; then
-      if [ -L /run/lock/.t2c-bootstrap ]; then rm -f /run/lock/.t2c-bootstrap 2>/dev/null || true; fi
+      # an attacker may pre-seed the bootstrap path with a DIRECTORY:
+      # open(2) on a dir fails EISDIR, the ||-guard swallows it, and
+      # the whole reclaim runs unsynchronised — a silent bypass of the
+      # lock's only purpose. A plain dir carries no data worth
+      # keeping: clear both shapes before opening. (A NON-root holder
+      # of a pre-opened fd cannot be cleared — same residual as the
+      # timeout path below: fall through, never worse.)
+      if [ -L /run/lock/.t2c-bootstrap ] || [ -d /run/lock/.t2c-bootstrap ]; then rm -rf /run/lock/.t2c-bootstrap 2>/dev/null || true; fi
       exec 8<>/run/lock/.t2c-bootstrap 2>/dev/null || true
       if [ -e /proc/self/fd/8 ]; then flock -w 5 8 || true; fi
     fi

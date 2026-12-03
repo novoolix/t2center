@@ -167,21 +167,17 @@ pub fn session_live(uid: u32) -> bool {
     if uid == 0 {
         return true; // root CLI / admin path stays
     }
-    let p = format!("/run/user/{uid}");
-    let dir_ok = match std::fs::symlink_metadata(&p) {
-        Ok(md) => {
-            use std::os::unix::fs::MetadataExt;
-            // logind's runtime dir is a directory owned by the uid; a
-            // plain file or fifo at that path would fake liveness
-            md.is_dir() && !md.file_type().is_symlink() && md.uid() == uid
-        }
-        Err(_) => false,
-    };
-    // the runtime dir alone is NOT a human being present: `loginctl
-    // enable-linger` creates it with no login at all, and any
-    // user@.service instance keeps it alive unattended. logind's user
-    // record adds the actual presence signal this gate always meant.
-    dir_ok && session_active_per_logind(uid)
+    // The daemon unit runs with ProtectHome=true, and in that mount
+    // namespace /run/user is masked to an empty inaccessible dir — the
+    // runtime-dir probe this gate used would fail for EVERY logged-in
+    // user, permanently, and the failure only ever showed up in a live
+    // install (the install-time socket probe connects as uid 0 and
+    // short-circuits). /run/systemd is NOT masked there, so the logind
+    // user record is the signal that survives the sandbox, and it is
+    // also the stronger one: it is what logind itself maintains, while
+    // the runtime dir exists for linger-only and unattended user@
+    // instances too. One signal, the authoritative one.
+    session_active_per_logind(uid)
 }
 
 /// Third gate for every mutating verb: membership in a system admin
@@ -272,6 +268,13 @@ pub fn peer_is_admin(uid: u32) -> bool {
         // buffer binding would otherwise turn such a read into a silent
         // use-after-free. One owned name + one plain gid bounds the
         // buffer-alive invariant to the FFI calls that need it.
+        // pw_name NULL-check: glibc fills it for every real record, but
+        // a corrupt NSS module could hand back a NULL char* — from_ptr
+        // on it is UB; fail closed like every other unreadable record.
+        if pwst.pw_name.is_null() {
+            dlog("error", &format!("passwd record for uid {uid} has no name; refusing"));
+            return false;
+        }
         let pw_name = std::ffi::CStr::from_ptr(pwst.pw_name).to_owned();
         let pw_gid = pwst.pw_gid;
         // getgrouplist answers -1 and writes the needed count into n
