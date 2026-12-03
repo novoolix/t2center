@@ -324,10 +324,15 @@ mux_restore() {
         echo "note: it could not be read whether the Intel-first mux write landed before the signal — verify gpu-power-prefs before the next boot" >&2
       fi
     else
-      # a readable value that is NOT Intel-first: this run's write did
-      # not take effect — say so instead of leaving the operator with
-      # no verdict on the panel routing.
-      echo "note: the mux variable does not read as Intel-first — the panel routing was not switched by this interrupted run" >&2
+      # a readable value that is NOT Intel-first. While a write was in
+      # flight this is not proof of a clean non-write (the same reason
+      # the refusal branch compares full bytes), so demand a boot
+      # check; without a write in flight the verdict is solid.
+      if [ "$_mwrote" = 1 ]; then
+        echo "note: the mux variable does not read as Intel-first after an interrupted write — verify gpu-power-prefs before the next boot" >&2
+      else
+        echo "note: the mux variable does not read as Intel-first — the panel routing was not switched by this interrupted run" >&2
+      fi
     fi
     exit "$1"
   }
@@ -363,17 +368,17 @@ mux_restore() {
   # change that never started.
   _mwrote=1
   if ! printf '%b' "$_mfmt\\001\\000\\000\\000" > "$_mf" 2>/dev/null; then
-    # Do not trust the write's atomicity — verify by reading the value
-    # back: a readable non-Intel value proves nothing landed, and only
-    # then may the boot-check stay silent. Unreadable or Intel-first
-    # despite the refusal demand a boot check right here, so the signal
+    # Do not trust the write's atomicity — verify byte-for-byte against
+    # the pre-write backup: identical means nothing landed and the
+    # boot-check may stay silent; any difference (or an unreadable
+    # variable) demands the boot check right here, so the signal
     # handler's transient-read note never has to carry this case.
-    _mkbr=$(od -A n -t u1 -j 4 -N 1 "$_mf" 2>/dev/null | tr -d ' ')
     _mwrote=0
-    if [ -z "$_mkbr" ] || [ "$_mkbr" = 1 ]; then
-      echo "note: the mux value could not be confirmed unchanged after the refused write — verify gpu-power-prefs before the next boot" >&2
+    if ! cmp -s "$_mf" "$_mbak" 2>/dev/null; then
+      echo "note: the mux value changed although the write was refused — verify gpu-power-prefs before the next boot" >&2
     fi
     if chattr +i "$_mf" 2>/dev/null; then _mux_open=0; else \
+      _mwarned=1
       echo "note: the refused mux write left the variable UNPINNED — re-pin it (chattr +i) before the next boot" >&2; fi
     trap - HUP INT TERM QUIT USR1 USR2 PIPE ALRM
     echo "note: efivarfs refused the Intel-first mux write — the mux is left alone; set it manually" >&2
@@ -398,6 +403,7 @@ mux_restore() {
       echo "note: the Intel-first mux write did not survive the read-back — the previous value was restored from $_mbak" >&2
     fi
     if chattr +i "$_mf" 2>/dev/null; then _mux_open=0; else \
+      _mwarned=1
       echo "note: the mux variable could not be re-pinned immutable after the failed write/undo — re-pin it (chattr +i) before the next boot" >&2; fi
     trap - HUP INT TERM QUIT USR1 USR2 PIPE ALRM
     return 2
