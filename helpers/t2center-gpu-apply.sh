@@ -1,9 +1,12 @@
 #!/bin/sh
 # t2center dGPU health helper (run via the control daemon, or directly when already root).
 # Usage: t2center-gpu-apply.sh <status|repair>
-# status reads live state only. repair fixes a GPU setup broken by an earlier change:
-# it restores the dGPU driver config from the first-touch backups and rebuilds every
-# installed kernel's initrd, then verifies each one actually carries the storage drivers.
+# status reads live state only. repair fixes a GPU setup broken by an earlier
+# change: it recovers the boot config from its snapshot, removes a dGPU
+# blacklist that contradicts the display wiring, keeps the connector
+# mitigation in the grub defaults, and rebuilds every installed kernel's
+# initrd — then verifies each one actually carries the storage driver the
+# root device needs.
 # A toggle that never finishes writing its initramfs bricked a real MacBookPro16,1 this
 # way (33 MB initrd with ZERO modules -> 'ALERT! UUID=... does not exist'); repair is
 # the way back out of that state, and it verifies instead of trusting update-initramfs.
@@ -84,27 +87,55 @@ panel_drv() {
   done
   echo unknown
 }
-# The driver backing the mounted root device — the storage module an
-# initrd MUST carry or that boot drops to 'ALERT! UUID=... does not
-# exist'. Resolved from the live mount instead of hard-coding nvme:
-# the same helper would misjudge a SATA or virtio root (t2 machines
-# have shipped both). Walks the block device's sysfs parents until a
-# driver link appears; the caller falls back to nvme when the walk
-# finds nothing.
+# Resolve the block backing the mounted root to the storage DRIVERS it
+# needs — nvme here, ahci/sd_mod/virtio_blk on other machines, every
+# layer of an LVM/md stack at once. A correct initrd must carry each of
+# them or that boot drops to 'ALERT! UUID=... does not exist', so the
+# repair must demand exactly what THIS machine's root requires instead
+# of hard-coding nvme (t2 machines have shipped non-nvme roots too).
+# Walks each block device's sysfs parents for a driver link;
+# device-mapper/md layers have none, so their physical members are
+# queued as well. Prints one driver name per line; empty when sysfs
+# says nothing, and the caller falls back to nvme.
 root_drv() {
   _src=$(findmnt -no SOURCE / 2>/dev/null) || return 1
   [ -b "$_src" ] || return 1
   _mm=$(stat -c '%t:%T' "$_src" 2>/dev/null) || return 1
-  _cur=$(readlink -f "/sys/dev/block/$((0x${_mm%%:*})):$((0x${_mm##*:}))") || return 1
-  _i=0
-  while [ "$_i" -lt 8 ]; do
-    if [ -e "$_cur/device/driver" ]; then
-      basename "$(readlink -f "$_cur/device/driver")"
-      return 0
-    fi
-    [ "$_cur" = /sys ] && break
-    _cur=$(dirname "$_cur")
-    _i=$((_i+1))
+  _q=$(readlink -f "/sys/dev/block/$((0x${_mm%%:*})):$((0x${_mm##*:}))") || return 1
+  _seen=0
+  while [ -n "$_q" ] && [ "$_seen" -lt 8 ]; do
+    _blk=${_q%% *}
+    if [ "$_q" = "$_blk" ]; then _q=""; else _q=${_q#* }; fi
+    _seen=$((_seen+1))
+    _cur=$_blk
+    _i=0
+    while [ "$_i" -lt 8 ]; do
+      if [ -e "$_cur/device/driver" ]; then
+        basename "$(readlink -f "$_cur/device/driver")"
+        break
+      fi
+      [ "$_cur" = /sys ] && break
+      _cur=$(dirname "$_cur")
+      _i=$((_i+1))
+    done
+    # device-mapper / md layers have no driver of their own: queue
+    # their physical members and resolve those too.
+    for _s in "$_blk"/slaves/*/; do
+      [ -d "$_s" ] || continue
+      _q="$_q $(readlink -f "$_s")"
+    done
+  done
+  return 0
+}
+# True when the kernel carries this storage driver built in: then a
+# correct initrd holds NO module for it and demanding one would fail a
+# healthy machine forever. The t2 kernels keep their root storage as a
+# module, but the check must not assume that about every install.
+drv_builtin() {
+  local _b
+  for _b in /lib/modules/*/modules.builtin; do
+    [ -f "$_b" ] || continue
+    grep -q "/$1\.ko$" "$_b" && return 0
   done
   return 1
 }
@@ -580,11 +611,12 @@ case "$ACT" in
   repair)
     dirs_root_owned || exit 3
     lock_gpu || exit 5
-# The repair route owns NO toggle: it never writes the blacklist, never
-# edits the grub defaults, never touches the mux. It only puts files
-# back, regenerates the boot config, rebuilds every initrd and verifies
-# the results. Every step is idempotent: running it on a healthy
-# system changes nothing observable.
+# The repair route owns NO toggle: it never BLACKLISTS the dGPU and never
+# touches the mux. It removes a blacklist that contradicts the display
+# wiring, keeps the connector mitigation in the grub defaults where the
+# wiring needs it, restores the boot config from its snapshot, rebuilds
+# every initrd and verifies the results. Every step is idempotent:
+# running it on a healthy system changes nothing observable.
 # Refuse to decide anything through a planted symlink at any name this
 # route reads, restores or writes.
     for _rp in "$BL" "$BL.t2center-bak" /etc/default/grub \
@@ -614,13 +646,30 @@ case "$ACT" in
 #    consistent blacklist (mux Intel) or no blacklist at all is the
 #    user's chosen state and stays exactly as it is.
     _bl_removed=0; _grub_regen=0; _svc_off=0
-    if [ -f "$BL" ] && ! mux_intel; then
-      rm -f "$BL" || { echo "error: cannot remove $BL" >&2; exit 4; }
-      _bl_removed=1
-      if [ "$(panel_drv)" = "amdgpu" ]; then
-        echo "note: dGPU blacklisted while the panel hangs on the AMD card — blacklist removed; it would black the screen at next boot" >&2
+    if [ -f "$BL" ]; then
+# Removing a user's deliberate blacklist needs EVIDENCE that it is the
+# black-screen contradiction, not absence of data. Two signals count:
+# the mux efivar present and confirmed non-Intel, or the panel
+# demonstrably driven by amdgpu right now. Mux unreadable AND panel not
+# on AMD (rc 2 + no amdgpu) is undetermined: keep the blacklist and
+# say so — silently destroying a chosen dGPU-off state is the damage
+# class this verb must not join.
+      _muxrc=0; mux_intel || _muxrc=$?
+      if [ "$_muxrc" = 1 ] || [ "$(panel_drv)" = "amdgpu" ]; then
+        if [ ! -e "$BL.t2center-bak" ]; then
+          cp -p "$BL" "$BL.t2center-bak.new" \
+            && mv -f "$BL.t2center-bak.new" "$BL.t2center-bak" \
+            || { rm -f "$BL.t2center-bak.new"; echo "error: cannot snapshot $BL before removing it" >&2; exit 4; }
+        fi
+        rm -f "$BL" || { echo "error: cannot remove $BL" >&2; exit 4; }
+        _bl_removed=1
+        if [ "$(panel_drv)" = "amdgpu" ]; then
+          echo "note: dGPU blacklisted while the panel hangs on the AMD card — blacklist removed; it would black the screen at next boot" >&2
+        else
+          echo "note: dGPU blacklisted while the mux routes the display through it — blacklist removed; it would black the screen at next boot" >&2
+        fi
       else
-        echo "note: dGPU blacklisted while the mux routes the display through it — blacklist removed; it would black the screen at next boot" >&2
+        echo "note: dGPU blacklisted but the display routing cannot be determined (no gpu-power-prefs efivar, panel not on AMD) — blacklist kept; it may be the user's chosen dGPU-off state" >&2
       fi
     fi
 # 3) Phantom-connector mitigation: with the panel on Intel and the
@@ -712,14 +761,24 @@ case "$ACT" in
       echo "error: /usr/bin/lsinitramfs is missing — install initramfs-tools-tools or initramfs-tools before repairing the boot chain" >&2
       exit 4
     fi
-# The module an initrd must carry is whatever driver backs the mounted
-# root — nvme here, ahci/virtio_blk on other machines. Hard-coding
-# nvme would demand a module a SATA-root kernel cannot even build and
-# fail a healthy machine forever. sysfs says nothing -> assume nvme.
-# The grep accepts any path layout (lsinitramfs prefixes vary with
-# initramfs-tools versions) and only the trailing module name.
-    _rootdrv=$(root_drv) || _rootdrv=nvme
-    _ko="lib/modules/.*/kernel/.*/${_rootdrv}\.ko$"
+# Which modules the initrd must carry comes from the live root device:
+# nvme here, ahci/sd_mod on other machines, every layer of an LVM/md
+# stack at once. Hard-coding nvme would demand a module a SATA-root
+# kernel cannot even build and fail a healthy machine forever. sysfs
+# says nothing -> assume nvme. The sysfs SCSI disk driver is named
+# 'sd' but its loadable module is sd_mod.ko, and a driver compiled
+# into the kernel needs NO module in the initrd at all — demanding one
+# would fail a healthy machine the same way. The grep accepts any path
+# layout (lsinitramfs prefixes vary with initramfs-tools versions) and
+# only the trailing module name.
+    _rootdrvs=$(root_drv) || _rootdrvs=""
+    [ -n "$_rootdrvs" ] || _rootdrvs=nvme
+    _mods=""
+    for _d in $_rootdrvs; do
+      case "$_d" in sd) _d=sd_mod ;; esac
+      drv_builtin "$_d" && continue
+      _mods="$_mods $_d"
+    done
     for _v in /boot/vmlinuz-*; do
       [ -e "$_v" ] || continue
       _k=${_v#/boot/vmlinuz-}
@@ -730,10 +789,20 @@ case "$ACT" in
         echo "note: /boot/vmlinuz-$_k has no /lib/modules/$_k — orphaned kernel skipped; remove it with apt purge" >&2
         continue
       fi
-      if ! /usr/bin/lsinitramfs "/boot/initrd.img-$_k" 2>/dev/null | grep -q "$_ko"; then
-        echo "note: /boot/initrd.img-$_k lacks the $_rootdrv storage driver — regenerating" >&2
+      _lst=$(/usr/bin/lsinitramfs "/boot/initrd.img-$_k" 2>/dev/null || true)
+      _lack=""
+      for _m in $_mods; do
+        printf '%s\n' "$_lst" | grep -q "lib/modules/.*/kernel/.*/${_m}\.ko$" || _lack="$_lack $_m"
+      done
+      if [ -n "$_lack" ]; then
+        echo "note: /boot/initrd.img-$_k lacks the storage driver(s):$_lack — regenerating" >&2
         ( 9<&-; update-initramfs -u -k "$_k" ) || { _bad="$_bad $_k"; continue; }
-        if ! /usr/bin/lsinitramfs "/boot/initrd.img-$_k" 2>/dev/null | grep -q "$_ko"; then
+        _lst=$(/usr/bin/lsinitramfs "/boot/initrd.img-$_k" 2>/dev/null || true)
+        _lack=""
+        for _m in $_mods; do
+          printf '%s\n' "$_lst" | grep -q "lib/modules/.*/kernel/.*/${_m}\.ko$" || _lack="$_lack $_m"
+        done
+        if [ -n "$_lack" ]; then
           _bad="$_bad $_k"
         else
           _rebuilt=$((_rebuilt+1))
