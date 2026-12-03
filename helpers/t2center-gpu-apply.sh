@@ -291,9 +291,19 @@ grub_preamble_ok() {
 # intact and defeat the regional cut. The entry delimiter matches
 # grub_cfg_sane: whitespace, not a literal space, so a tab-separated
 # `menuentry<TAB>"title"` bounds the region too.
-  local region
-  region=$(awk '/^[[:space:]]*(menuentry|submenu)[[:space:]]/{exit} {print}' "$1")
-  [ -n "$region" ] || return 1
+# The probe is SELF-CONTAINED, not caller-ordered: awk also fails when
+# NO entry line exists anywhere (empty file, unreadable file, header
+# truncated right before the first entry). grub_cfg_sane rejects those
+# shapes too, but the callers pair the two checks in different orders
+# and a future caller must not be able to take a preamble verdict from
+# a file with no entries at all. The || _probe_rc capture is required:
+# under set -e a failing command substitution in an assignment aborts
+# the whole helper, and "no entry here" is a verdict, not a crash.
+  local region _probe_rc=0
+  region=$(awk '/^[[:space:]]*(menuentry|submenu)[[:space:]]/{seen=1; exit} {print} END{if (!seen) exit 2}' "$1") || _probe_rc=$?
+  if [ "$_probe_rc" -ne 0 ] || [ -z "$region" ]; then
+    return 1
+  fi
   printf '%s\n' "$region" | grep -qE '^[[:space:]]*set default=' \
     && printf '%s\n' "$region" | grep -qE '^[[:space:]]*set timeout='
 }
