@@ -326,6 +326,16 @@ fn build_content(state: &Rc<AppState>, win: &Window) {
                 sidebar_list.select_row(Some(&row));
             }
             stack.set_visible_child_name(&pg);
+// the visible-child mirror that syncs the content-header title
+// is connected AFTER this hook: a hook switch it never observed
+// would leave the header stuck on the overview default. Apply the
+// same title/icon the mirror would have, and remember the page so
+// a rebuild keeps it.
+            if let Some((_, title, icon)) = stack_pages.get(i) {
+                page_title_lbl.set_label(title);
+                head_icon.set_icon_name(Some(icon));
+                *state.current_page.borrow_mut() = pg.clone();
+            }
         }
     }
     {
