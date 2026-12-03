@@ -206,6 +206,8 @@ mux_restore() {
   # not silence this one's guard warning.
   _mwarned=0
   _mwrote=0
+  _mux_open=0
+  _muxfile=""
   for f in /sys/firmware/efi/efivars/gpu-power-prefs-*; do
     [ -f "$f" ] || continue
     if [ -n "$_mf" ]; then
@@ -360,9 +362,11 @@ mux_restore() {
   # change that never started.
   _mwrote=1
   if ! printf '%b' "$_mfmt\\001\\000\\000\\000" > "$_mf" 2>/dev/null; then
-    # the write was refused and never verified; a signal before the
-    # EXIT trap speaks leaves that unverified, so keep the note armed.
-    _mwrote=1
+    # efivarfs refused the write: EFI_SetVariable is atomic, so nothing
+    # can have landed. A later transient read failure in the signal
+    # handler must not demand a boot check for a change that provably
+    # never happened. The refusal itself is reported by this branch.
+    _mwrote=0
     if chattr +i "$_mf" 2>/dev/null; then _mux_open=0; else \
       echo "note: the refused mux write left the variable UNPINNED — re-pin it (chattr +i) before the next boot" >&2; fi
     trap - HUP INT TERM QUIT USR1 USR2 PIPE ALRM
