@@ -290,12 +290,16 @@ pub fn log(kind: &str, msg: &str) {
 }
 
 /// Copy everything the outbox collected during an outage into the
-/// main log, then truncate it. Caller holds the sidecar lock (the
-/// only moment both files are touched together). Read is capped: a
-/// hostile writer that filled the outbox past its per-writer cap via
-/// many processes must not make one log() call allocate without
-/// bound — the copy keeps the TAIL (the newest records are the ones
-/// an operator reads first).
+/// main log, then replace it with the compacted copy. Caller holds
+/// the sidecar lock (the only moment both files are touched
+/// together) — that flock is what serialises drains across
+/// processes: a second drain can only start where the first still
+/// holds the sidecar, which LOCK_EX forbids, so two drains can never
+/// clobber each other's rename. Read is capped: a hostile writer
+/// that filled the outbox past its per-writer cap via many processes
+/// must not make one log() call allocate without bound — the copy
+/// keeps the TAIL (the newest records are the ones an operator reads
+/// first).
 fn drain_outbox(path: &std::path::Path) {
     const DRAIN_CAP: u64 = 1 << 20;
     const SWAP_BUF: usize = 64 * 1024;
@@ -352,45 +356,54 @@ fn drain_outbox(path: &std::path::Path) {
     // cannot plant at all.
     let swap = outbox.with_file_name("app.log.outbox.swap");
     let _ = std::fs::remove_file(&swap);
+    let mut tmp = match std::fs::OpenOptions::new()
+        .create_new(true)
+        .write(true)
+        .mode(0o600)
+        .open(&swap)
     {
-        let Ok(mut tmp) = std::fs::OpenOptions::new()
-            .create_new(true)
-            .write(true)
-            .mode(0o600)
-            .open(&swap)
-        else {
+        Ok(t) => t,
+        Err(e) => {
+            // a swap that survives unlink would silently disable the
+            // recovery path forever; shout instead of returning quiet
+            // (an unwritable dir fails the rename below just as hard).
+            eprintln!(
+                "t2center: cannot create {} to drain the outbox: {}",
+                swap.display(),
+                e
+            );
             return;
-        };
-        // stream the remainder [copied, md.len()) into the swap file
-        // in bounded chunks; no total cap here is needed because the
-        // outbox can only be filled by drop-path writers each capped
-        // at 64 KiB, and a one-shot hostile write is written out
-        // exactly once, then replaced.
-        if md.len() > copied {
-            if ob.seek(std::io::SeekFrom::Start(copied)).is_err() {
-                let _ = std::fs::remove_file(&swap);
-                return;
+        }
+    };
+    // stream the remainder [copied, md.len()) into the swap file
+    // in bounded chunks; no total cap here is needed because the
+    // outbox can only be filled by drop-path writers each capped
+    // at 64 KiB, and a one-shot hostile write is written out
+    // exactly once, then replaced.
+    if md.len() > copied {
+        if ob.seek(std::io::SeekFrom::Start(copied)).is_err() {
+            let _ = std::fs::remove_file(&swap);
+            return;
+        }
+        let mut buf = vec![0u8; SWAP_BUF];
+        let mut done = copied;
+        while done < md.len() {
+            let want = SWAP_BUF.min((md.len() - done) as usize);
+            let n = match std::io::Read::by_ref(&mut ob).take(want as u64).read(&mut buf) {
+                Ok(n) if n == want => n,
+                // short read on a file we believe is static: the
+                // truncator struck. Abort the swap: outbox stays
+                // untouched, next drain re-copies the head.
+                _ => break,
+            };
+            if tmp.write_all(&buf[..n]).is_err() {
+                break;
             }
-            let mut buf = vec![0u8; SWAP_BUF];
-            let mut done = copied;
-            while done < md.len() {
-                let want = SWAP_BUF.min((md.len() - done) as usize);
-                let n = match std::io::Read::by_ref(&mut ob).take(want as u64).read(&mut buf) {
-                    Ok(n) if n == want => n,
-                    // short read on a file we believe is static: the
-                    // truncator struck. Abort the swap: outbox stays
-                    // untouched, next drain re-copies the head.
-                    _ => break,
-                };
-                if tmp.write_all(&buf[..n]).is_err() {
-                    break;
-                }
-                done += n as u64;
-            }
-            if done < md.len() {
-                let _ = std::fs::remove_file(&swap);
-                return;
-            }
+            done += n as u64;
+        }
+        if done < md.len() {
+            let _ = std::fs::remove_file(&swap);
+            return;
         }
     }
     // Final gate immediately before the commit: any size change
@@ -408,8 +421,26 @@ fn drain_outbox(path: &std::path::Path) {
         let _ = std::fs::remove_file(&swap);
         return;
     }
+    // Durability BEFORE visibility: the rename only guarantees the
+    // documented crash property (never lose the staged tail) once the
+    // swap's bytes are on stable storage; an fsync failure aborts the
+    // commit instead of publishing a file that a power loss could
+    // empty. The directory fsync after the rename anchors the new
+    // name itself — best effort, the old name was already durable.
+    if tmp.sync_all().is_err() {
+        drop(tmp);
+        let _ = std::fs::remove_file(&swap);
+        return;
+    }
+    drop(tmp);
     if std::fs::rename(&swap, &outbox).is_err() {
         let _ = std::fs::remove_file(&swap);
+        return;
+    }
+    if let Some(dir) = outbox.parent() {
+        if let Ok(d) = std::fs::File::open(dir) {
+            let _ = d.sync_all();
+        }
     }
 }
 
