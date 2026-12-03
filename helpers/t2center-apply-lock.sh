@@ -70,18 +70,29 @@ helper_apply_lock() {
       # root-side "clear it and recreate" fix races the very
       # concurrent-helper case the lock exists for (renaming a live
       # lock away makes the two helpers flock DIFFERENT inodes, the
-      # serialisation silently gone). /run itself is root-owned 0755:
-      # a non-root user cannot create anything under it, so a private
-      # 0700 dir there offers one stable inode with nothing to
-      # reclaim and no rename race. A failing mkdir means the dir
-      # already exists — created by a concurrent root helper or
-      # earlier this boot (tmpfs, fresh each boot) — and the open
-      # below lands on the same inode either way. The old
-      # /run/lock/.t2c-bootstrap is simply abandoned: never opened
+      # serialisation silently gone). The private 0700 dir therefore
+      # goes under the root-owned state dir: a non-root user cannot
+      # create anything there, so there is nothing to reclaim and no
+      # rename race — one stable inode, forever. It also stays
+      # writable inside the daemon's ProtectSystem=strict sandbox
+      # (/run would be read-only there, only its own dedicated dirs
+      # are not). mkdir failing just means the dir already exists
+      # (created earlier this boot or by a concurrent root helper)
+      # and the open below lands on the same inode either way. The
+      # old /run/lock/.t2c-bootstrap is abandoned: never opened
       # again, it can hold nothing hostage.
-      mkdir -m 700 /run/t2center-lock 2>/dev/null || true
-      exec 8<>/run/t2center-lock/bootstrap 2>/dev/null || true
+      mkdir -m 700 /var/lib/t2center/lock 2>/dev/null || true
+      # the defence rests on this dir being root-owned (nothing
+      # hostile can exist under it). mkdir succeeding proves that
+      # (its parent is root-owned); mkdir FAILING does not — a
+      # pre-existing foreign dir would be silently accepted. Verify
+      # instead: a non-root dir gets no flock at all and falls
+      # through to the re-checked best-effort path below.
+      if [ -d /var/lib/t2center/lock ] && [ ! -L /var/lib/t2center/lock ] \
+         && [ "$(stat -c '%u %a' /var/lib/t2center/lock)" = "0 700" ]; then
+      exec 8<>/var/lib/t2center/lock/bootstrap 2>/dev/null || true
       if [ -e /proc/self/fd/8 ]; then flock -w 5 8 || true; fi
+      fi
     fi
     if [ -L /run/lock/t2center ] || [ ! -d /run/lock/t2center ] || [ "$(stat -c '%u' /run/lock/t2center)" != "0" ]; then
 # /run/lock is 1777: on a fresh box (or after /run/lock was cleared) any
