@@ -621,26 +621,28 @@ case "$ACT" in
       ( 9<&-; systemctl mask amdgpu-off.service ) >/dev/null 2>&1 || true
       echo "note: leftover amdgpu-off.service disabled and masked" >&2
     fi
-# 5) Boot menu: regenerate when the live cfg is missing, damaged or
-#    still lacks the recovery entries the repair stands for. The
-#    snapshot round-trip (first-touch, temp+rename) guards update-grub's
-#    truncate-then-write exactly like the old toggle route did.
-    if [ ! -f "$GRUBCFG" ] || ! grub_cfg_sane "$GRUBCFG" || ! grub_preamble_ok "$GRUBCFG"; then
+# 5) Boot menu: regenerate when the live cfg is missing, damaged, when
+#    grub_recover flagged a forced regeneration (restored snapshot or
+#    defaults-vs-live divergence), or when the mitigation step just
+#    wrote new defaults. The snapshot round-trip (first-touch,
+#    temp+rename) guards update-grub's truncate-then-write exactly like
+#    the old toggle route did.
+    if [ ! -f "$GRUBCFG" ] || ! grub_cfg_sane "$GRUBCFG" || ! grub_preamble_ok "$GRUBCFG" \
+       || [ "$GRUB_NEEDS_REGEN" = 1 ]; then
       _need_grub=1
     fi
     if [ "$_need_grub" = 1 ]; then
       if [ ! -e "$GRUBCFG.t2center-bak" ] && [ -f "$GRUBCFG" ]; then
-        if grub_cfg_sane "$GRUBCFG"; then _recap_sane=1; else _recap_sane=0; fi
         cp -p "$GRUBCFG" "$GRUBCFG.t2center-bak.new" \
           && mv -f "$GRUBCFG.t2center-bak.new" "$GRUBCFG.t2center-bak" \
           || { rm -f "$GRUBCFG.t2center-bak.new"; echo "error: cannot snapshot grub.cfg before regenerating it" >&2; exit 4; }
       fi
       ( 9<&-; update-grub ) || {
         if [ -f "$GRUBCFG.t2center-bak" ] && [ ! -L "$GRUBCFG.t2center-bak" ] && mv -f "$GRUBCFG.t2center-bak" "$GRUBCFG"; then
-          if [ "${_recap_sane:-1}" = 0 ]; then
-            echo "error: update-grub failed — the pre-run copy put back FAILS the sanity check: the live grub.cfg is not proven bootable; run update-grub manually and verify the boot menu" >&2
+          if grub_cfg_sane "$GRUBCFG" && grub_preamble_ok "$GRUBCFG"; then
+            echo "error: update-grub failed — grub.cfg restored from the pre-run snapshot and verified sane; fix the update-grub cause and run repair again" >&2
           else
-            echo "error: update-grub failed — grub.cfg restored from the pre-run snapshot; fix the update-grub cause and run repair again" >&2
+            echo "error: update-grub failed — the pre-run copy put back FAILS the sanity check: the live grub.cfg is not proven bootable; run update-grub manually and verify the boot menu" >&2
           fi
         else
           echo "error: update-grub failed — recover grub.cfg manually from $GRUBCFG.t2center-bak" >&2
@@ -682,11 +684,10 @@ case "$ACT" in
       fi
       [ -f "/boot/initrd.img-$_k" ] || _missing="$_missing $_k"
     done
-# 7) Verdict. The running kernel's initrd is the one a broken one would
-#    hide behind until the next reboot, so its absence is fatal; any
-#    other broken kernel fails the repair too — a half-repaired boot
-#    chain is the state this verb exists to end.
-    _run=$(uname -r)
+# 7) Verdict. A failed or unverified regeneration for ANY installed
+#    kernel fails the repair: a half-repaired boot chain is the state
+#    this verb exists to end, and a kernel that shows up in the boot
+#    menu must be bootable.
     if [ -n "$_bad" ]; then
       echo "error: repair could NOT produce a complete initrd for:$_bad — regenerate manually (update-initramfs -u -k <version>) and check disk space (/boot) and /lib/modules" >&2
       exit 4
