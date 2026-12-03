@@ -3,6 +3,7 @@
 //! the real power helper spawned through the daemon's exec path. QA hooks
 //! are armed here (debug build + master switch) so the socket and the
 //! rollout file never touch system paths during the test.
+use std::os::unix::fs::PermissionsExt;
 use std::os::unix::net::UnixListener;
 
 #[test]
@@ -302,6 +303,142 @@ fn gpu_helper_mux_probe_classifies_read_value_and_missing() {
     // skipped, and with only that entry present the verdict is unknown
     std::fs::write(dir.join("gpu-power-prefs-test"), []).unwrap();
     probe(2);
+}
+
+/// mux_restore must behave, not just exist. Run the extracted function
+/// against a fixture efivar tree under a fake root with chattr stubbed
+/// (calls logged) and stat stubbed (fake root reads as root-owned), then
+/// assert the resulting BYTES: the happy path rewrites the value to 01
+/// while keeping the live variable's own attribute header, and leaves a
+/// complete undo copy; every unsafe target (symlinked undo copy,
+/// group-writable fake root, corrupt efivar, duplicate efivars, a
+/// refused write) leaves the efivar byte-identical; and when the
+/// read-back cannot confirm Intel-first (here: a doctored od so the
+/// probe denies it), the backup is restored AND the variable is pinned
+/// immutable again on that failure path too.
+#[test]
+fn gpu_helper_mux_restore_behaviour_fixtures() {
+    let src = std::fs::read_to_string(
+        std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("helpers/t2center-gpu-apply.sh"),
+    )
+    .expect("helper source must be readable");
+    let lines: Vec<&str> = src.lines().collect();
+    let extract = |sig: &str| -> String {
+        let open = lines
+            .iter()
+            .position(|l| l.starts_with(sig))
+            .expect(sig);
+        let close = open
+            + 1
+            + lines[open + 1..]
+                .iter()
+                .position(|l| *l == "}")
+                .expect(sig);
+        lines[open..=close].join("\n")
+    };
+    let root = std::path::Path::new(env!("CARGO_TARGET_TMPDIR"))
+        .join("mux-restore")
+        .join("root");
+    let glob = "/sys/firmware/efi/efivars/gpu-power-prefs-*";
+    let body = {
+        let probe = extract("mux_intel() {").replace(glob, &root.join("efivars/gpu-power-prefs-*").to_string_lossy());
+        // /root first, then the glob: the fake root's own path contains
+        // "/root", so swapping the order would rewrite the inserted path.
+        let restore = extract("mux_restore() {")
+            .replace("/root", &root.to_string_lossy())
+            .replace(glob, &root.join("efivars/gpu-power-prefs-*").to_string_lossy());
+        format!(
+            "SB={root}\nchattr() {{ echo \"$*\" >> \"$SB/chattr.log\"; }}\nstat() {{ echo 0; }}\n{probe}\n{restore}\n",
+            root = root.display()
+        )
+    };
+    let efivar = root.join("efivars/gpu-power-prefs-test");
+    let bak = root.join("gpu-power-prefs.pre-t2center.bak");
+    let log = root.join("chattr.log");
+    let amd: [u8; 8] = [0x07, 0, 0, 0, 0x07, 0, 0, 0];
+    let intel: [u8; 8] = [0x07, 0, 0, 0, 0x01, 0, 0, 0];
+    let fresh = |value: Option<&[u8]>| {
+        std::fs::remove_dir_all(&root).ok();
+        std::fs::create_dir_all(root.join("efivars")).unwrap();
+        // the fake root must pass the same integrity bar as the real
+        // /root, whatever the target tmpdir's inherited mode is
+        std::fs::set_permissions(&root, std::fs::Permissions::from_mode(0o755)).unwrap();
+        std::fs::write(&log, "").unwrap();
+        if let Some(v) = value {
+            std::fs::write(&efivar, v).unwrap();
+        }
+    };
+    let run = |tail: &str| -> i32 {
+        std::process::Command::new("bash")
+            .arg("-c")
+            .arg(format!("{body}{tail}"))
+            .status()
+            .expect("bash must run")
+            .code()
+            .unwrap()
+    };
+    let bytes = |p: &std::path::Path| -> Vec<u8> { std::fs::read(p).unwrap_or_default() };
+
+    // happy path: confirmed AMD-first efivar -> Intel-first bytes,
+    // the live header preserved, complete undo copy, pin dropped once
+    // and re-applied once.
+    fresh(Some(&amd));
+    assert_eq!(run("mux_restore"), 0);
+    assert_eq!(bytes(&efivar), intel, "the mux write must land value 01");
+    assert_eq!(bytes(&bak), amd, "the undo copy must hold the raw old bytes");
+    let l = std::fs::read_to_string(&log).unwrap();
+    assert!(l.contains("-i") && !l.contains("+i\n+i"), "pin dropped and re-applied exactly once: {l}");
+
+    // a pre-planted symlink as the undo copy: refuse without touching the efivar
+    fresh(Some(&amd));
+    std::fs::write(root.join("sentinel"), b"do-not-write-through").unwrap();
+    std::os::unix::fs::symlink(root.join("sentinel"), &bak).unwrap();
+    assert_eq!(run("mux_restore"), 2);
+    assert_eq!(bytes(&efivar), amd, "symlinked backup must abort before any write");
+    assert_eq!(&bytes(&root.join("sentinel")), b"do-not-write-through");
+
+    // an unsafe (group/world-writable) root: refuse before staging anything
+    fresh(Some(&amd));
+    std::fs::set_permissions(&root, std::fs::Permissions::from_mode(0o777)).unwrap();
+    assert_eq!(run("mux_restore"), 2);
+    assert_eq!(bytes(&efivar), amd, "writable root must abort before any write");
+    assert!(!bak.exists(), "nothing may be staged into an unsafe root");
+    std::fs::set_permissions(&root, std::fs::Permissions::from_mode(0o755)).unwrap();
+
+    // corrupt efivar (zero bytes): the byte gate rejects the undo copy,
+    // so the write never happens
+    fresh(Some(&[]));
+    assert_eq!(run("mux_restore"), 2);
+    assert!(!bak.exists(), "a truncated source must never become the undo copy");
+
+    // two gpu-power-prefs entries: no basis to act at all
+    fresh(Some(&amd));
+    std::fs::write(root.join("efivars/gpu-power-prefs-other"), amd).unwrap();
+    assert_eq!(run("mux_restore"), 2);
+    assert_eq!(bytes(&efivar), amd);
+    assert!(!bak.exists());
+
+    // efivarfs refuses the write (read-only file): the variable must be
+    // pinned immutable again on this path too
+    fresh(Some(&amd));
+    std::fs::set_permissions(&efivar, std::fs::Permissions::from_mode(0o444)).unwrap();
+    assert_eq!(run("mux_restore"), 2);
+    assert_eq!(bytes(&efivar), amd);
+    let l = std::fs::read_to_string(&log).unwrap();
+    assert!(l.contains("+i"), "a refused write must still re-pin the variable: {l}");
+    std::fs::set_permissions(&efivar, std::fs::Permissions::from_mode(0o644)).unwrap();
+
+    // the read-back cannot confirm Intel-first (od doctored so the probe
+    // denies it): the old bytes are restored AND re-pinned, rc 2.
+    fresh(Some(&amd));
+    assert_eq!(
+        run("od() { printf '  9 9\\n'; }\nmux_restore"),
+        2,
+        "a denied read-back must undo and report failure"
+    );
+    assert_eq!(bytes(&efivar), amd, "a failed read-back must restore the backup");
+    let l = std::fs::read_to_string(&log).unwrap();
+    assert!(l.contains("+i"), "the undo path must not leave the variable unpinned: {l}");
 }
 
 /// The in-helper staged-payload gate, driven as behavior instead of

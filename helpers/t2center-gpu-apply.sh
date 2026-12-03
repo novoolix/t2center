@@ -168,9 +168,13 @@ drv_builtin() {
 # machine this box measured. The repair's target wiring is Intel-first
 # (value 01), so a CONFIRMED non-Intel value gets written back. An
 # unknown mux (no readable efivar) proves nothing and is never written.
+# The 4-byte attribute header is copied from the live variable so other
+# firmware generations keep their own flags; the payload becomes the
+# little-endian value 01. The old raw bytes (header + value) are kept
+# first-touch under /root as the undo copy, size-gated: a truncated undo
+# source would put half-written firmware bytes back on the failure path.
 # rc: 0 = Intel-first now confirmed, 2 = left untouched (with the reason
-# already on stderr). The old raw bytes (4-byte attribute header + value)
-# are kept first-touch under /root as the undo copy.
+# already on stderr).
 mux_restore() {
   _mf=""
   for f in /sys/firmware/efi/efivars/gpu-power-prefs-*; do
@@ -186,44 +190,81 @@ mux_restore() {
     echo "note: the gpu-power-prefs efivar is a symlink — the mux is left alone" >&2
     return 2
   fi
+  # /root holds the undo copy: same dir-integrity bar dirs_root_owned
+  # applies to the other snapshot locations.
+  if [ -L /root ]; then
+    echo "note: /root is a symlink — no safe place for the mux backup; the mux is left alone" >&2
+    return 2
+  fi
+  if [ "$(stat -c '%u' /root 2>/dev/null)" != "0" ] \
+     || find /root -maxdepth 0 -perm /g+w,o+w 2>/dev/null | grep -Fxq /root; then
+    echo "note: /root is not a clean root-owned directory — no safe place for the mux backup; the mux is left alone" >&2
+    return 2
+  fi
   _mbak=/root/gpu-power-prefs.pre-t2center.bak
   if [ -L "$_mbak" ]; then
     echo "note: $_mbak is a symlink — refusing to use it as the mux backup" >&2
     return 2
   fi
   if [ ! -e "$_mbak" ]; then
-    # first-touch like every other snapshot here: the oldest known raw
-    # bytes are the undo copy, never overwritten by a later run.
-    cat "$_mf" > "$_mbak" 2>/dev/null \
-      || { echo "note: cannot back up the mux efivar to $_mbak — the mux is left alone" >&2; return 2; }
+    # O_EXCL temp + mv like every other snapshot here (a fixed staging
+    # name could be pre-planted and cat would write through it), plus a
+    # byte-count gate: attribute header (4) + at least one value byte
+    # must survive, or the undo would restore half-written firmware.
+    _mbtmp=$(mktemp /root/gpu-power-prefs.t2c.XXXXXX) \
+      || { echo "note: cannot create the mux backup temp in /root — the mux is left alone" >&2; return 2; }
+    _bak_ok=0
+    if cat "$_mf" > "$_mbtmp" 2>/dev/null; then
+      _srcb=$(wc -c < "$_mf" 2>/dev/null || true)
+      _bakb=$(wc -c < "$_mbtmp" 2>/dev/null || true)
+      if [ -n "$_srcb" ] && [ "$_srcb" = "$_bakb" ] && [ "$_bakb" -ge 5 ]; then _bak_ok=1; fi
+    fi
+    if [ "$_bak_ok" != 1 ]; then
+      rm -f "$_mbtmp"
+      echo "note: could not capture a complete backup of the mux efivar — the mux is left alone" >&2
+      return 2
+    fi
+    mv -f "$_mbtmp" "$_mbak" \
+      || { rm -f "$_mbtmp"; echo "note: cannot move the mux backup into place — the mux is left alone" >&2; return 2; }
   fi
-  # efivarfs pins established variables immutable; drop the pin, write
-  # the whole attribute (header 0x07 + value 01 = Intel-first), re-pin.
   if ! chattr -i "$_mf" 2>/dev/null; then
     echo "note: cannot unlock the gpu-power-prefs efivar — the mux is left alone; set it manually" >&2
     return 2
   fi
-  if ! printf '\007\000\000\000\001\000\000\000' > "$_mf" 2>/dev/null; then
+  # header bytes straight off the live variable (od -t o1 prints each
+  # byte as exactly 3 octal digits, so the escape can never be extended
+  # by a following digit); fallback = volatile+boot+runtime (0x07) as
+  # verified on the MacBookPro16,1 family.
+  _mfmt=""
+  for _mb in $(od -A n -t o1 -N 4 "$_mf" 2>/dev/null); do
+    _mfmt="$_mfmt\\$_mb"
+  done
+  [ -n "$_mfmt" ] || _mfmt='\007\000\000\000'
+  if ! printf "$_mfmt\\001\\000\\000\\000" > "$_mf" 2>/dev/null; then
     chattr +i "$_mf" 2>/dev/null || true
     echo "note: efivarfs refused the Intel-first mux write — the mux is left alone; set it manually" >&2
     return 2
   fi
-  chattr +i "$_mf" 2>/dev/null || echo "note: the mux was written but could not be pinned immutable again" >&2
-  # read the value back through the same probe the status verb uses: any
-  # verdict but confirmed-Intel means the write did not land — undo it
-  # from the backup instead of leaving a half-applied firmware change.
+  # read the FULL payload region back, not just the routing flag byte:
+  # the write must have landed the complete little-endian value 01.
+  # Any verdict but that exact payload means the write did not land —
+  # undo it from the backup instead of leaving a half-applied firmware
+  # change, and re-pin the variable on EVERY path after this point,
+  # also when the undo itself fails: an unpinned firmware variable is
+  # the protection this function must not silently drop.
+  _mv=$(od -A n -t u1 -j 4 -N 4 "$_mf" 2>/dev/null | tr -s ' ' ';')
+  _mexp=$(printf '\001\000\000\000' | od -A n -t u1 | tr -s ' ' ';')
   _vrc=0; mux_intel || _vrc=$?
-  if [ "$_vrc" != 0 ]; then
-    # the re-pin above locked the file; the undo must unlock it first
-    chattr -i "$_mf" 2>/dev/null || true
-    if cat "$_mbak" > "$_mf" 2>/dev/null; then
-      chattr +i "$_mf" 2>/dev/null || true
-      echo "note: the Intel-first mux write did not survive the read-back — the previous value was restored from $_mbak" >&2
-    else
+  if [ "$_vrc" != 0 ] || [ "$_mv" != "$_mexp" ]; then
+    if ! cat "$_mbak" > "$_mf" 2>/dev/null; then
       echo "note: the Intel-first mux write did not verify AND the undo failed — verify gpu-power-prefs before the next boot (old bytes in $_mbak)" >&2
+    else
+      echo "note: the Intel-first mux write did not survive the read-back — the previous value was restored from $_mbak" >&2
     fi
+    chattr +i "$_mf" 2>/dev/null || true
     return 2
   fi
+  chattr +i "$_mf" 2>/dev/null || echo "note: the mux was written but could not be pinned immutable again" >&2
   return 0
 }
 
