@@ -556,6 +556,41 @@ fn gpu_helper_mux_restore_behaviour_fixtures() {
     let l = std::fs::read_to_string(&log).unwrap();
     assert!(l.contains("+i"), "the abort must re-pin the variable: {l}");
 
+    // the same pre-read abort with a FAILING re-pin: the operator must
+    // hear the pin failure exactly once, and the EXIT guard must retry
+    // the pin on the way out (repin.log counts attempts).
+    fresh(Some(&amd));
+    let guard_def_pre = format!("{}\n", extract("mux_repin_guard() {"));
+    let body_pre_fail = body_preunreadable.replace(
+        "chattr() { echo \"$*\" >> \"$SB/chattr.log\"; }",
+        "chattr() { case \"$1\" in +i) echo \"attempt\" >> \"$SB/repin.log\"; echo \"chattr: Operation not permitted\" >&2; return 1;; *) echo \"$*\" >> \"$SB/chattr.log\";; esac; }",
+    );
+    assert_ne!(body_pre_fail, body_preunreadable, "the failing-repin abort variant must modify the stub");
+    let out = std::process::Command::new("bash")
+        .arg("-c")
+        .arg(format!("{body_pre_fail}{guard_def_pre}trap 'mux_repin_guard' EXIT\nmux_restore"))
+        .stdout(std::process::Stdio::piped())
+        .stderr(std::process::Stdio::piped())
+        .output()
+        .expect("bash must run");
+    assert_eq!(out.status.code(), Some(2));
+    let err = String::from_utf8_lossy(&out.stderr).to_string();
+    assert_eq!(
+        err.matches("left the variable UNPINNED").count(),
+        1,
+        "the abort-path pin failure must be stated exactly once: {err}"
+    );
+    assert!(
+        !err.contains("abnormal exit"),
+        "the guard must not add a second voice for the same failure: {err}"
+    );
+    let attempts = std::fs::read_to_string(root.join("repin.log")).unwrap_or_default();
+    assert_eq!(
+        attempts.matches("attempt").count(),
+        2,
+        "the EXIT guard must retry the failed abort-path pin: {attempts}"
+    );
+
     // od unreadable from the start: the header cannot be read, so the
     // variable is never unlocked and no header is ever invented for it.
     fresh(Some(&amd));
