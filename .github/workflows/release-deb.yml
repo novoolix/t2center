@@ -1,0 +1,39 @@
+name: release-deb
+
+# Push a version tag (e.g. v0.13.0) and this workflow builds the release
+# binaries on Ubuntu 24.04, packages the .deb with scripts/make-deb.sh and
+# attaches it to the tag's GitHub release.
+on:
+  push:
+    tags: ['v*']
+
+permissions:
+  contents: write
+
+jobs:
+  deb:
+    runs-on: ubuntu-24.04
+    steps:
+      - uses: actions/checkout@v4
+      - name: Install build dependencies
+        run: |
+          sudo apt-get update
+          sudo apt-get install -y --no-install-recommends \
+            libgtk-4-dev libadwaita-1-dev pkg-config dpkg-dev
+      - uses: dtolnay/rust-toolchain@stable
+      - name: Build release binaries
+        run: cargo build --release
+      - name: Package .deb
+        run: bash scripts/make-deb.sh
+      - name: Attach .deb to the release
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          VER=$(cat VERSION)
+          ARCH=$(dpkg --print-architecture)
+          gh release create "$GITHUB_REF_NAME" \
+            "t2center_${VER}_${ARCH}.deb" \
+            --title "T2 Center $VER" \
+            --generate-notes || \
+          gh release upload "$GITHUB_REF_NAME" \
+            "t2center_${VER}_${ARCH}.deb" --clobber

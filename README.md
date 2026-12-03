@@ -169,15 +169,18 @@ locales/        de, en, es, fr, hi, it, ja, ko, nl, pl, pt, ru, tr, uk, zh-CN, z
 
 ## Build & install
 
+Grab the packaged **.deb** from the
+[releases page](https://github.com/novoolix/t2center/releases) —
+`sudo apt install ./t2center_<version>_amd64.deb` is all it takes
+(binaries, helpers, polkit policy, systemd units, icon and menu entry).
+
+Building from source:
+
 ```sh
 cargo build --release
-sudo ./install.sh
+sudo ./install.sh          # same file layout as the .deb
+bash scripts/make-deb.sh   # optional: package the tree as a .deb
 ```
-
-`install.sh` installs the app, the control daemon and backlight daemon
-with their systemd units, the helper scripts under
-`/usr/local/lib/t2center/helpers/` and the polkit action definition,
-then restarts what is running.
 
 ## Translations
 
