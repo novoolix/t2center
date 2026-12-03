@@ -36,6 +36,7 @@ pub fn components() -> Vec<Component> {
         Component { pkg: Some("t2-touchid"), svc: Some("kait2en-t2-touchid"), svc_static_ok: false, title_key: "setup-touchid", fix: None },
         Component { pkg: Some("apple-t2-audio-config"), svc: None, svc_static_ok: false, title_key: "setup-audio", fix: None },
         Component { pkg: None, svc: None, svc_static_ok: false, title_key: "setup-mmap", fix: Some("mmap") },
+        Component { pkg: None, svc: None, svc_static_ok: false, title_key: "setup-atkey", fix: Some("atkey") },
         Component { pkg: Some("apfs-dkms"), svc: None, svc_static_ok: false, title_key: "setup-apfs", fix: None },
     ]
 }
@@ -113,6 +114,68 @@ pub fn apply_mmap_fix() -> Result<(), String> {
     }
 }
 
+/// XKB layout the keyboard currently reports (first source, e.g. "de").
+pub fn current_xkb_layout() -> Option<String> {
+    let out = std::process::Command::new("gsettings")
+        .args(["get", "org.gnome.desktop.input-sources", "sources"])
+        .output()
+        .ok()?;
+    if !out.status.success() {
+        return None;
+    }
+    let s = String::from_utf8_lossy(&out.stdout);
+// output shape: [('xkb', 'de')] — take the FIRST source pair
+    let tail = s.split("xkb', '").nth(1)?;
+    tail.split("')").next().map(|l| l.trim().to_string())
+}
+
+/// True when the layout is already a Mac variant — then the Option/AltGr
+/// key positions match the physical print and the row is OK.
+pub fn atkey_fix_present() -> bool {
+    let out = match std::process::Command::new("gsettings")
+        .args(["get", "org.gnome.desktop.input-sources", "sources"])
+        .output()
+    {
+        Ok(o) if o.status.success() => o,
+        _ => return false,
+    };
+    let s = String::from_utf8_lossy(&out.stdout);
+    s.contains("mac")
+}
+
+/// Switch the GNOME keyboard source to the Mac variant of the current
+/// layout (e.g. de -> de mac_nodeadkeys), so @ sits on right-Alt+L and \\
+/// on right-Alt+Shift+7 exactly like on macOS. Entirely user-level:
+/// gsettings only, no pkexec, survives reboots.
+pub fn apply_atkey_fix() -> Result<(), String> {
+    let layout = current_xkb_layout().ok_or("cannot read current keyboard layout")?;
+// mac_nodeadkeys exists for the layouts T2 Macs actually ship;
+// anything else falls back to the plain mac variant.
+    let known_mac_nodeadkeys = ["de", "dk", "no", "pt"];
+    let variant = if known_mac_nodeadkeys.contains(&layout.as_str()) {
+        "mac_nodeadkeys"
+    } else {
+        "mac"
+    };
+// first source is the active one: the mac variant leads, the
+// plain layout stays second as a visible fallback the user can
+// switch to with the input-source menu.
+    let src = format!("[('xkb', '{layout}+{variant}'), ('xkb', '{layout}')]");
+    let r = std::process::Command::new("gsettings")
+        .args([
+            "set",
+            "org.gnome.desktop.input-sources",
+            "sources",
+            &src,
+        ])
+        .output();
+    match r {
+        Ok(o) if o.status.success() => Ok(()),
+        Ok(o) => Err(String::from_utf8_lossy(&o.stderr).trim().to_string()),
+        Err(e) => Err(e.to_string()),
+    }
+}
+
 fn cmd_ok(prog: &str, args: &[&str]) -> bool {
     std::process::Command::new(prog)
         .args(args)
@@ -181,6 +244,15 @@ fn check(c: &Component) -> Verdict {
                     Verdict::Ok
                 } else {
                     Verdict::Inactive
+                }
+            }
+            "atkey" => {
+// no GNOME input-sources readable = nothing to fix here;
+// a Mac-variant source already in the list = done.
+                match current_xkb_layout() {
+                    None => Verdict::Ok,
+                    Some(_) if atkey_fix_present() => Verdict::Ok,
+                    Some(_) => Verdict::Inactive,
                 }
             }
             _ => Verdict::Ok,
@@ -461,6 +533,18 @@ fn run_apply_component(st: &AppState, c: &Component) -> bool {
             }
         };
     }
+    if let Some("atkey") = c.fix {
+        return match apply_atkey_fix() {
+            Ok(()) => {
+                st.toast(&tr("setup-atkey-applied"));
+                true
+            }
+            Err(e) => {
+                st.toast(&format!("{}: {}", tr("setup-failed"), e));
+                false
+            }
+        };
+    }
     let mut ok = true;
     let pkg_ok = match c.pkg {
         None => repo_present(),
@@ -561,5 +645,16 @@ mod tests {
         let all = components();
         let mmap = all.iter().find(|c| c.fix == Some("mmap")).expect("mmap row");
         assert!(mmap.pkg.is_none() && mmap.svc.is_none());
+    }
+
+    #[test]
+    fn atkey_row_is_a_user_level_fix() {
+// like the mmap row: no apt package, no systemd unit — the helper
+// allowlists must never see it (names_match_helper_allowlists skips
+// pkg-less rows, which only holds while this stays true).
+        let all = components();
+        let atk = all.iter().find(|c| c.fix == Some("atkey")).expect("atkey row");
+        assert!(atk.pkg.is_none() && atk.svc.is_none());
+        assert_eq!(atk.title_key, "setup-atkey");
     }
 }
