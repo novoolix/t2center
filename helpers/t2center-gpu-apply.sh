@@ -190,6 +190,24 @@ mux_restore() {
     echo "note: the gpu-power-prefs efivar is a symlink — the mux is left alone" >&2
     return 2
   fi
+  # header bytes straight off the live variable, BEFORE anything is
+  # unlocked or staged: od -t o1 prints each byte as exactly 3 octal
+  # digits, so four well-formed tokens are the only accepted shape.
+  # Anything else (short read, unrecognised od output) aborts the whole
+  # operation WITHOUT touching the variable — a header that cannot be
+  # read is never replaced by a default one, because the default
+  # belongs to this firmware generation and can be wrong on another.
+  _mfmt=""; _mtok=0
+  for _mb in $(od -A n -t o1 -N 4 "$_mf" 2>/dev/null); do
+    case "$_mb" in
+      [0-7][0-7][0-7]) _mfmt="$_mfmt\\$_mb"; _mtok=$((_mtok+1)) ;;
+      *) _mtok=0; break ;;
+    esac
+  done
+  if [ "$_mtok" != 4 ]; then
+    echo "note: the gpu-power-prefs attribute header could not be read as four known bytes — the mux is left alone; set it manually" >&2
+    return 2
+  fi
   # /root holds the undo copy: same dir-integrity bar dirs_root_owned
   # applies to the other snapshot locations.
   if [ -L /root ]; then
@@ -208,24 +226,24 @@ mux_restore() {
   fi
   if [ ! -e "$_mbak" ]; then
     # O_EXCL temp + mv like every other snapshot here (a fixed staging
-    # name could be pre-planted and cat would write through it), plus a
-    # byte-count gate: the complete attribute (4-byte header + 4-byte
-    # little-endian value — the measured size of gpu-power-prefs on
-    # this firmware) must survive. Anything shorter is a truncated or
-    # foreign variable: the write below would silently EXTEND it to 8
-    # bytes and the undo would restore half-written firmware, so such
-    # a source is never acted on at all.
+    # name could be pre-planted and cat would write through it), plus an
+    # EXACT size gate: gpu-power-prefs on this firmware is exactly 8
+    # bytes (4-byte attribute header + 4-byte little-endian value,
+    # measured live). A shorter or longer variable is truncated or a
+    # foreign format — the write below emits exactly 8 bytes and would
+    # silently shorten a longer one while the undo would restore a
+    # half-written firmware state, so anything but 8 is never acted on.
     _mbtmp=$(mktemp /root/gpu-power-prefs.t2c.XXXXXX) \
       || { echo "note: cannot create the mux backup temp in /root — the mux is left alone" >&2; return 2; }
     _bak_ok=0
     if cat "$_mf" > "$_mbtmp" 2>/dev/null; then
       _srcb=$(wc -c < "$_mf" 2>/dev/null || true)
       _bakb=$(wc -c < "$_mbtmp" 2>/dev/null || true)
-      if [ -n "$_srcb" ] && [ "$_srcb" = "$_bakb" ] && [ "$_bakb" -ge 8 ]; then _bak_ok=1; fi
+      if [ -n "$_srcb" ] && [ "$_srcb" = "$_bakb" ] && [ "$_bakb" -eq 8 ]; then _bak_ok=1; fi
     fi
     if [ "$_bak_ok" != 1 ]; then
       rm -f "$_mbtmp"
-      echo "note: could not capture a complete backup of the mux efivar — the mux is left alone" >&2
+      echo "note: could not capture a complete 8-byte backup of the mux efivar — the mux is left alone" >&2
       return 2
     fi
     mv -f "$_mbtmp" "$_mbak" \
@@ -235,37 +253,36 @@ mux_restore() {
     echo "note: cannot unlock the gpu-power-prefs efivar — the mux is left alone; set it manually" >&2
     return 2
   fi
-  # header bytes straight off the live variable (od -t o1 prints each
-  # byte as exactly 3 octal digits — a token that is not exactly three
-  # octal digits is unrecognised output and the copy is abandoned, not
-  # trusted). %b keeps the escape sequence a DATA argument so firmware
-  # bytes never reach printf as a format string; fallback = volatile+
-  # boot+runtime (0x07) as verified on the MacBookPro16,1 family.
-  _mfmt=""
-  for _mb in $(od -A n -t o1 -N 4 "$_mf" 2>/dev/null); do
-    case "$_mb" in
-      [0-7][0-7][0-7]) _mfmt="$_mfmt\\$_mb" ;;
-      *) _mfmt=""; break ;;
-    esac
-  done
-  [ -n "$_mfmt" ] || _mfmt='\007\000\000\000'
+  # From here until the re-pin below, a process kill (the daemon's
+  # timeout group-kill, a signal) would leave the firmware variable
+  # UNPINNED with no diagnostic — a signal trap re-pins it before
+  # dying. The EXIT trap belongs to the repair route (warn_note) and is
+  # left alone: clearing only these signal traps and exiting non-zero
+  # still lets warn_note speak.
+  trap 'chattr +i "$_mf" 2>/dev/null; trap - HUP INT TERM; exit 143' HUP INT TERM
+  # %b keeps the escape sequence a DATA argument so firmware bytes
+  # never reach printf as a format string (probed in dash, the declared
+  # interpreter, and in bash).
   if ! printf '%b' "$_mfmt\\001\\000\\000\\000" > "$_mf" 2>/dev/null; then
     chattr +i "$_mf" 2>/dev/null \
       || echo "note: the refused mux write left the variable UNPINNED — re-pin it (chattr +i) before the next boot" >&2
+    trap - HUP INT TERM
     echo "note: efivarfs refused the Intel-first mux write — the mux is left alone; set it manually" >&2
     return 2
   fi
-  # read the FULL payload region back, not just the routing flag byte:
-  # the write must have landed the complete little-endian value 01.
-  # Any verdict but that exact payload means the write did not land —
-  # undo it from the backup instead of leaving a half-applied firmware
-  # change, and re-pin the variable on EVERY path after this point,
-  # also when the undo itself fails: an unpinned firmware variable is
-  # the protection this function must not silently drop.
+  # read the FULL attribute back, not just the routing flag bytes:
+  # the variable must still measure exactly 8 bytes (nothing truncated
+  # or left over) AND carry the complete little-endian value 01. Any
+  # other shape means the write did not land — undo it from the backup
+  # instead of leaving a half-applied firmware change, and re-pin the
+  # variable on EVERY path after this point, also when the undo itself
+  # fails: an unpinned firmware variable is the protection this
+  # function must not silently drop.
+  _mtot=$(wc -c < "$_mf" 2>/dev/null || true)
   _mv=$(od -A n -t u1 -j 4 -N 4 "$_mf" 2>/dev/null | tr -s ' ' ';')
   _mexp=$(printf '\001\000\000\000' | od -A n -t u1 | tr -s ' ' ';')
   _vrc=0; mux_intel || _vrc=$?
-  if [ "$_vrc" != 0 ] || [ "$_mv" != "$_mexp" ]; then
+  if [ "$_mtot" != 8 ] || [ "$_vrc" != 0 ] || [ "$_mv" != "$_mexp" ]; then
     if ! cat "$_mbak" > "$_mf" 2>/dev/null; then
       echo "note: the Intel-first mux write did not verify AND the undo failed — verify gpu-power-prefs before the next boot (old bytes in $_mbak)" >&2
     else
@@ -273,9 +290,11 @@ mux_restore() {
     fi
     chattr +i "$_mf" 2>/dev/null \
       || echo "note: the mux variable could not be re-pinned immutable after the failed write/undo — re-pin it (chattr +i) before the next boot" >&2
+    trap - HUP INT TERM
     return 2
   fi
   chattr +i "$_mf" 2>/dev/null || echo "note: the mux was written but could not be pinned immutable again" >&2
+  trap - HUP INT TERM
   return 0
 }
 

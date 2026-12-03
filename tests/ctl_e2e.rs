@@ -417,20 +417,28 @@ fn gpu_helper_mux_restore_behaviour_fixtures() {
     assert!(!bak.exists(), "nothing may be staged into an unsafe root");
     std::fs::set_permissions(&root, std::fs::Permissions::from_mode(0o755)).unwrap();
 
-    // corrupt efivar (zero bytes): the byte gate rejects the undo copy,
-    // so the write never happens
+    // corrupt efivar (zero bytes): the header read finds no tokens and
+    // the write never happens
     fresh(Some(&[]));
     assert_eq!(run("mux_restore"), 2);
     assert!(!bak.exists(), "a truncated source must never become the undo copy");
 
-    // a short 5-byte attribute (header + 1 value byte): the write would
-    // silently extend it to 8 bytes and the undo would restore a
-    // half-written variable — the full-attribute gate refuses the
-    // whole operation instead.
+    // a short 5-byte attribute: not the known 8-byte shape — the whole
+    // operation is refused before the variable is ever unlocked.
     fresh(Some(&[0x07, 0, 0, 0, 0x07]));
     assert_eq!(run("mux_restore"), 2);
     assert_eq!(bytes(&efivar), vec![0x07, 0, 0, 0, 0x07], "a short attribute must not be rewritten");
     assert!(!bak.exists(), "a short attribute must not become the undo copy");
+    let l = std::fs::read_to_string(&log).unwrap();
+    assert!(!l.contains("-i"), "shape refusal must not unlock the variable: {l}");
+
+    // a 12-byte foreign-format attribute: the exact-size gate refuses
+    // it instead of letting the 8-byte write silently truncate it.
+    let long_attr: Vec<u8> = vec![0x07, 0, 0, 0, 0x07, 0, 0, 0, 0, 0, 0, 0];
+    fresh(Some(&long_attr));
+    assert_eq!(run("mux_restore"), 2);
+    assert_eq!(bytes(&efivar), long_attr, "a foreign-size attribute must not be rewritten");
+    assert!(!bak.exists(), "a foreign-size attribute must not become the undo copy");
 
     // two gpu-power-prefs entries: no basis to act at all
     fresh(Some(&amd));
@@ -449,11 +457,25 @@ fn gpu_helper_mux_restore_behaviour_fixtures() {
     assert!(l.contains("+i"), "a refused write must still re-pin the variable: {l}");
     std::fs::set_permissions(&efivar, std::fs::Permissions::from_mode(0o644)).unwrap();
 
-    // the read-back cannot confirm Intel-first (od doctored so the probe
-    // denies it): the old bytes are restored AND re-pinned, rc 2.
+    // od unreadable from the start: the header cannot be read, so the
+    // variable is never unlocked and no header is ever invented for it.
     fresh(Some(&amd));
     assert_eq!(
         run("od() { printf '  9 9\\n'; }\nmux_restore"),
+        2,
+        "an unreadable header must abort before any mutation"
+    );
+    assert_eq!(bytes(&efivar), amd, "unreadable header must leave the efivar untouched");
+    assert!(!bak.exists(), "unreadable header must not stage a backup");
+    let l = std::fs::read_to_string(&log).unwrap();
+    assert!(l.is_empty(), "unreadable header must never reach chattr: {l}");
+
+    // od works for the header but garbles payload reads (-j probes):
+    // the write lands, the read-back denies it, the old bytes are
+    // restored AND re-pinned, rc 2.
+    fresh(Some(&amd));
+    assert_eq!(
+        run("od() { case \"$*\" in *-j*) printf '  9 9\\n' ;; *) /usr/bin/od \"$@\" ;; esac; }\nmux_restore"),
         2,
         "a denied read-back must undo and report failure"
     );
