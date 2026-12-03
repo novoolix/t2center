@@ -346,3 +346,65 @@ fn oversized_line_in_one_chunk_hits_the_cap() {
     let reply = String::from_utf8_lossy(&buf[..n]).to_string();
     assert!(reply.contains("reject[6]"), "reply was: {reply}");
 }
+
+/// The grub preamble probe decides whether a boot config looks intact;
+/// run it as behavior against the shapes real grub.cfgs carry, not by
+/// grepping the helper for regexes. The stock Ubuntu 00_header template
+/// emits `set default=`/`set timeout=` INSIDE if/fi blocks — a probe
+/// anchored at column 0 called every intact Ubuntu config damaged:
+/// status reported grub_recovery_pending forever and the on-route
+/// post-write verify would have rolled a successful regeneration back
+/// to the pre-run snapshot. The function is extracted verbatim from
+/// the helper at test time so the helper's actual probe is under test.
+#[test]
+fn grub_preamble_probe_accepts_indented_ubuntu_defaults() {
+    let src = std::fs::read_to_string(
+        std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("helpers/t2center-gpu-apply.sh"),
+    )
+    .expect("helper source must be readable");
+    // extract grub_preamble_ok() { ... } up to the column-0 closing brace
+    let lines: Vec<&str> = src.lines().collect();
+    let open = lines
+        .iter()
+        .position(|l| l.starts_with("grub_preamble_ok() {"))
+        .expect("grub_preamble_ok must exist in the helper");
+    let close = open
+        + 1
+        + lines[open + 1..]
+            .iter()
+            .position(|l| *l == "}")
+            .expect("grub_preamble_ok must close at column 0");
+    let body = lines[open..=close].join("\n");
+
+    let dir = std::path::Path::new(env!("CARGO_TARGET_TMPDIR")).join("grub-preamble");
+    std::fs::create_dir_all(&dir).unwrap();
+    let probe = |name: &str, content: &str| -> bool {
+        let f = dir.join(name);
+        std::fs::write(&f, content).unwrap();
+        // probe runs in a fresh bash: the extracted function only
+        std::process::Command::new("bash")
+            .arg("-c")
+            .arg(format!("{body}\ngrub_preamble_ok \"$1\"", ))
+            .arg("probe")
+            .arg(&f)
+            .status()
+            .expect("bash must run")
+            .success()
+    };
+    // the Ubuntu 00_header shape: defaults live inside if/fi, indented
+    assert!(
+        probe("ubuntu.cfg", "if [ \"${next_entry}\" ] ; then\n   set default=\"${next_entry}\"\nelse\n   set default=\"0\"\nfi\n   set timeout=0\n"),
+        "indented defaults (stock Ubuntu) must count as an intact preamble"
+    );
+    // a hand-written or upstream config may keep them at column 0
+    assert!(
+        probe("plain.cfg", "set default=0\nset timeout=5\n"),
+        "column-0 defaults must still count"
+    );
+    // the truncated header this probe exists for: entries present,
+    // defaults stanza gone
+    assert!(
+        !probe("no-defaults.cfg", "# generated\nmenuentry \"x\" {\n linux /vmlinuz\n}\n"),
+        "a config without any defaults line must fail the probe"
+    );
+}

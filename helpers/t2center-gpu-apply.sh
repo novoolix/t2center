@@ -266,7 +266,14 @@ grub_preamble_ok() {
 # indented variants are legal — requiring them reverted intact configs
 # to stale snapshots (a false-damage verdict). Accept them as extra
 # evidence wherever they appear, but the defaults lines decide.
-  grep -qE '^set (default|timeout)=' "$1"
+# the defaults lines are indented THERE TOO: the stock Ubuntu
+# 00_header template emits `set default=` and `set timeout=` inside
+# if/fi blocks (3-4 leading spaces), never at column 0 on a normal
+# install. A column-0 bar here called every intact Ubuntu config
+# damaged — status screamed grub_recovery_pending forever and the
+# on-route post-write verify would have rolled a successful
+# regeneration back to the pre-run snapshot.
+  grep -qE '^[[:space:]]*set (default|timeout)=' "$1"
 }
 
 # AUTO-RECOVERY from an interrupted regeneration: a hard budget kill

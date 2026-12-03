@@ -1576,17 +1576,39 @@ mod tests {
         routed.sort_unstable();
         let mut listed_sorted = listed.clone();
         listed_sorted.sort_unstable();
-        listed_sorted.dedup();
-        routed.dedup();
-        assert_eq!(listed_sorted, routed, "factory marker and the exec table drifted");
+        // "EXACTLY" means multiset equality AND per-side uniqueness:
+        // a verb listed twice in the marker or in HELPERS is a defect
+        // this gate exists to catch, so uniqueness is asserted by
+        // name before the sets are compared — a bare dedup would
+        // collapse duplicates silently and a bare multiset compare
+        // would fail with an opaque array diff instead of naming the
+        // defect.
+        let mut routed_unique = routed.clone();
+        routed_unique.dedup();
+        assert_eq!(
+            routed_unique.len(),
+            routed.len(),
+            "the exec table lists a command token twice"
+        );
+        let mut listed_unique = listed_sorted.clone();
+        listed_unique.dedup();
+        assert_eq!(
+            listed_unique.len(),
+            listed_sorted.len(),
+            "the rollout marker lists a verb twice — one line per verb"
+        );
+        assert_eq!(listed_unique, routed_unique, "factory marker and the exec table drifted");
         // a verb no helper will EVER implement must die at the
         // whitelist gate regardless of the caller's admin membership.
         // deliberately a word that is not a real helper elsewhere in
         // the product (setup IS one, just polkit-routed): the probe
         // must stay unknown-command even if routing ever broadens.
+        // probed as a NON-admin uid: if routing did ever grow a
+        // colliding token, the admin gate would refuse before any
+        // spawn instead of the test executing a helper privileged.
         let r = exec_command(
             &CtlReq { cmd: "zz-not-a-verb".into(), args: vec![] },
-            0,
+            65534,
             1,
         );
         assert!(!r.ok && r.stderr.contains("unknown command"), "reply: {r:?}");
@@ -1718,7 +1740,7 @@ mod tests {
         let r = exec_command(&CtlReq { cmd: "ping".into(), args: vec![] }, 1000, 1);
         assert!(r.ok && r.stdout == "pong");
         // unknown verbs never reach a spawn (reject before the lock)
-        let r = exec_command(&CtlReq { cmd: "setup".into(), args: vec![] }, 1000, 1);
+        let r = exec_command(&CtlReq { cmd: "zz-not-a-verb".into(), args: vec![] }, 1000, 1);
         assert!(!r.ok);
         let _ = M::<()>::new(()); // keep M referenced for clarity
     }
