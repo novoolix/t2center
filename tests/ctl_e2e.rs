@@ -701,6 +701,10 @@ fn gpu_helper_mux_restore_behaviour_fixtures() {
     let mk = extract("  _mkill() {");
     // the body ends at the handler's own closing brace (one indent level)
     let mk = mk.split("\n  }\n").next().unwrap_or(&mk).to_string();
+    assert!(
+        mk.contains("exit \"$1\""),
+        "_mkill body extraction must reach the handler's exit: {mk}"
+    );
     assert_eq!(
         mk.matches("trap - HUP").count(),
         1,
@@ -713,7 +717,7 @@ fn gpu_helper_mux_restore_behaviour_fixtures() {
         "_mkill must disarm the signal traps before touching the variable: {mk}"
     );
 
-    // set -e abort inside the unlock window (no signal at all): the    // set -e abort inside the unlock window (no signal at all): the
+    // set -e abort inside the unlock window (no signal at all): the
     // repair route's EXIT guard must still re-pin. Simulated exactly as
     // the repair branch wires it: guard on EXIT, window flag open.
     fresh(Some(&amd));
