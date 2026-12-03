@@ -62,36 +62,25 @@ helper_apply_lock() {
     # the reclaim itself, so a lock timeout falls through to the
     # best-effort re-checked path below: narrower, never worse.
     if [ "$(id -u)" = 0 ]; then
-      # The bootstrap path lives in /run/lock (1777): every shape an
-      # attacker can plant there (regular file they hold flock'd
-      # forever, directory that makes open fail EISDIR, symlink onto
-      # an attacker inode) defeats a lock that merely opens it. So:
-      # (1) RENAME any pre-seed into a private mktemp quarantine —
-      # rename(2) never follows the final component, no attacker
-      # content is touched and nothing is rm -rf'd through an
-      # attacker-influenced name; (2) recreate it OURSELVES under
-      # noclobber (O_EXCL: cannot land on a raced-in symlink) and
-      # umask 077, so the inode is root-created 0600 and non-root
-      # cannot open it AT ALL — an advisory lock they cannot take is
-      # a stall they cannot cause. If a racer re-seeds between the
-      # rename and the create, retry once, then open and flock
-      # anyway: worst case is the bounded 5s wait and the same
-      # best-effort fall-through as a lock timeout: narrower, never
-      # worse.
-      _bal_bqd=$(mktemp -d /run/lock/.t2c-bqd.XXXXXXXX 2>/dev/null) || _bal_bqd=""
-      _bal_um=$(umask); umask 077
-      _bal_bt=0
-      while [ "$_bal_bt" -lt 2 ]; do
-        [ -n "$_bal_bqd" ] && { mv -f /run/lock/.t2c-bootstrap "$_bal_bqd/" 2>/dev/null || true; }
-        if (set -C; : > /run/lock/.t2c-bootstrap) 2>/dev/null; then break; fi
-        _bal_bt=$((_bal_bt+1))
-      done
-      umask "$_bal_um"
-      # the quarantine only ever holds attacker junk (a file/dir/link
-      # that was in OUR bootstrap path); the unguessable mktemp name
-      # makes rm -rf on it safe the same way the main reclaim's is.
-      [ -n "$_bal_bqd" ] && rm -rf "$_bal_bqd" 2>/dev/null || true
-      exec 8<>/run/lock/.t2c-bootstrap 2>/dev/null || true
+      # The bootstrap lock must sit where a hostile local user cannot
+      # plant ANYTHING: /run/lock is 1777, and every shape planted
+      # there (a file they hold flock'd forever, a directory that
+      # makes open fail EISDIR, a symlink onto their own inode)
+      # defeats a lock that merely opens the path — while every
+      # root-side "clear it and recreate" fix races the very
+      # concurrent-helper case the lock exists for (renaming a live
+      # lock away makes the two helpers flock DIFFERENT inodes, the
+      # serialisation silently gone). /run itself is root-owned 0755:
+      # a non-root user cannot create anything under it, so a private
+      # 0700 dir there offers one stable inode with nothing to
+      # reclaim and no rename race. A failing mkdir means the dir
+      # already exists — created by a concurrent root helper or
+      # earlier this boot (tmpfs, fresh each boot) — and the open
+      # below lands on the same inode either way. The old
+      # /run/lock/.t2c-bootstrap is simply abandoned: never opened
+      # again, it can hold nothing hostage.
+      mkdir -m 700 /run/t2center-lock 2>/dev/null || true
+      exec 8<>/run/t2center-lock/bootstrap 2>/dev/null || true
       if [ -e /proc/self/fd/8 ]; then flock -w 5 8 || true; fi
     fi
     if [ -L /run/lock/t2center ] || [ ! -d /run/lock/t2center ] || [ "$(stat -c '%u' /run/lock/t2center)" != "0" ]; then

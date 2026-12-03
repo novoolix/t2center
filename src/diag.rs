@@ -299,52 +299,92 @@ pub fn log(kind: &str, msg: &str) {
 fn drain_outbox(path: &std::path::Path) {
     const DRAIN_CAP: u64 = 1 << 20;
     let outbox = path.with_file_name("app.log.outbox");
-    let Ok(md) = outbox.metadata() else { return };
+    // O_NOFOLLOW on every end, same discipline as the sidecar open:
+    // log_path() has fallbacks (config dir, even "."), so either file
+    // can sit in a directory someone else steers; a planted symlink
+    // must not make a locked drain read, append into, or truncate
+    // someone else's file (a symlink at either name is simply skipped).
+    // ONE fd for size/read/truncate: the truncation offset below can
+    // only be trusted if it refers to the very fd that was read.
+    use std::io::{Read as _, Seek as _, Write as _};
+    use std::os::unix::fs::OpenOptionsExt;
+    use std::os::unix::io::AsRawFd;
+    let Ok(mut ob) = std::fs::OpenOptions::new()
+        .read(true)
+        .write(true)
+        .custom_flags(libc::O_NOFOLLOW)
+        .open(&outbox)
+    else {
+        return;
+    };
+    let Ok(md) = ob.metadata() else { return };
     if md.len() == 0 {
         return;
     }
-    // O_NOFOLLOW on BOTH ends, same discipline as the sidecar open:
-    // log_path() has fallbacks (config dir, even "."), so the outbox
-    // can end up in a directory someone else steers; a planted
-    // symlink there must not make a locked drain read or truncate
-    // someone else's file. A symlink at the outbox name is simply
-    // skipped (the append path's own open is what created or refused
-    // it; nothing here needs to follow it).
-    use std::io::Read as _;
-    use std::os::unix::fs::OpenOptionsExt;
-    let Ok(data) = (|| -> std::io::Result<Vec<u8>> {
-        let mut f = std::fs::OpenOptions::new().read(true).custom_flags(libc::O_NOFOLLOW).open(&outbox)?;
-        // bounded read: read_to_end would allocate the WHOLE hostile
-        // outbox (many writers x 1 MiB cap each) before the tail cut
-        // threw most of it away. Seek back from EOF instead, so the
-        // allocation is the cap, not the file.
-        let len = f.metadata()?.len();
-        let skip = len.saturating_sub(DRAIN_CAP);
-        if skip > 0 {
-            use std::io::Seek as _;
-            f.seek(std::io::SeekFrom::Start(skip))?;
-        }
-        let mut v = Vec::with_capacity((len - skip) as usize + 1);
-        f.read_to_end(&mut v)?;
-        Ok(v)
-    })() else {
+    // read from the FRONT with a hard take(): chronological order into
+    // the main log, and at most DRAIN_CAP bytes per locked drain. A
+    // hostile multi-process flood can only push the outbox past the
+    // cap by N x 64 KiB; each drain moves CAP bytes out and compacts
+    // exactly what it copied, so it converges. If a writer appended
+    // during the drain the compaction is skipped (see below): the head
+    // re-copies next time — duplicates, never destroyed un-copied.
+    let mut data = Vec::with_capacity(md.len().min(DRAIN_CAP) as usize);
+    if std::io::Read::by_ref(&mut ob).take(DRAIN_CAP).read_to_end(&mut data).is_err() {
         return;
-    };
-    // the main log gets the SAME O_NOFOLLOW discipline as the outbox
-    // ends: path shares log_path()'s fallbacks (config dir, even "."),
-    // and a symlink planted there would append drained attacker bytes
-    // into whatever file it names, via create(true).
-    if let Ok(mut f) = std::fs::OpenOptions::new().create(true).append(true).custom_flags(libc::O_NOFOLLOW).open(path) {
-        use std::io::Write;
-        if f.write_all(&data[..]).is_ok() {
-            // truncate only after the bytes are in the main log: a
-            // crash before this point duplicates, never loses.
-            if let Ok(s2) = std::fs::OpenOptions::new()
-                .write(true)
-                .custom_flags(libc::O_NOFOLLOW)
-                .open(&outbox)
-            {
-                let _ = s2.set_len(0);
+    }
+    // the main log gets the same O_NOFOLLOW discipline: a symlink
+    // planted there would append drained attacker bytes into whatever
+    // file it names, via create(true).
+    if let Ok(mut f) = std::fs::OpenOptions::new()
+        .create(true)
+        .append(true)
+        .custom_flags(libc::O_NOFOLLOW)
+        .open(path)
+    {
+        if f.write_all(&data).is_ok() {
+            // Drop exactly what was copied, keep everything else: the
+            // remainder is shifted down and the file truncated to the
+            // new end. The compaction runs only when a re-stat proves
+            // NO writer appended during the drain — otherwise the
+            // outbox is left untouched and the next locked drain
+            // re-copies the head: duplicates, per the documented
+            // contract, but never bytes destroyed un-copied. A
+            // shrunken file (attacker truncating their own audit
+            // trail) takes the same untouched path.
+            let copied = data.len() as u64;
+            if ob.metadata().map(|m| m.len()).unwrap_or(0) == md.len() {
+                // shift the remainder onto the copied head, one chunk
+                // at a time: read a chunk, then write it at a position
+                // `copied` bytes BEHIND where it was read, so a write
+                // can never clobber bytes not yet read (forward
+                // memmove). copy_file_range on the same inode with
+                // overlapping ranges is kernel-dependent; this is
+                // not, and the chunk buffer keeps the memory bound.
+                const SHIFT_BUF: usize = 64 * 1024;
+                let mut buf = vec![0u8; SHIFT_BUF];
+                let mut inoff = copied;
+                let mut done = copied;
+                while done < md.len() {
+                    let want = SHIFT_BUF.min((md.len() - done) as usize);
+                    if ob.seek(std::io::SeekFrom::Start(inoff)).is_err() {
+                        break;
+                    }
+                    let n = match std::io::Read::by_ref(&mut ob).take(want as u64).read(&mut buf) {
+                        Ok(n) if n == want => n,
+                        _ => break,
+                    };
+                    if ob.seek(std::io::SeekFrom::Start(done - copied)).is_err() {
+                        break;
+                    }
+                    if ob.write_all(&buf[..n]).is_err() {
+                        break;
+                    }
+                    inoff += n as u64;
+                    done += n as u64;
+                }
+                if done >= md.len() {
+                    let _ = unsafe { libc::ftruncate(ob.as_raw_fd(), (md.len() - copied) as libc::off_t) };
+                }
             }
         }
     }
