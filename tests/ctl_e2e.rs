@@ -591,6 +591,45 @@ fn gpu_helper_mux_restore_behaviour_fixtures() {
         "the EXIT guard must retry the failed abort-path pin: {attempts}"
     );
 
+    // same abort shape but the EXIT guard's retry SUCCEEDS (first +i
+    // fails, second passes): the window must close silently — exactly
+    // one stated pin failure, no guard voice, both attempts logged.
+    fresh(Some(&amd));
+    let body_pre_retry_ok = body_preunreadable.replace(
+        "chattr() { echo \"$*\" >> \"$SB/chattr.log\"; }",
+        "chattr() { case \"$1\" in +i) echo \"attempt\" >> \"$SB/repin.log\"; if [ \"$(wc -l < \"$SB/repin.log\" 2>/dev/null || echo 1)\" -ge 2 ]; then echo \"$*\" >> \"$SB/chattr.log\"; else echo \"chattr: transient failure\" >&2; return 1; fi;; *) echo \"$*\" >> \"$SB/chattr.log\";; esac; }",
+    );
+    assert_ne!(body_pre_retry_ok, body_preunreadable, "the retry-succeeds variant must modify the stub");
+    let out = std::process::Command::new("bash")
+        .arg("-c")
+        .arg(format!("{body_pre_retry_ok}{guard_def_pre}trap 'mux_repin_guard' EXIT\nmux_restore"))
+        .stdout(std::process::Stdio::piped())
+        .stderr(std::process::Stdio::piped())
+        .output()
+        .expect("bash must run");
+    assert_eq!(out.status.code(), Some(2));
+    let err = String::from_utf8_lossy(&out.stderr).to_string();
+    assert_eq!(
+        err.matches("left the variable UNPINNED").count(),
+        1,
+        "the failed first pin must be stated exactly once: {err}"
+    );
+    assert!(
+        !err.contains("abnormal exit"),
+        "a guard retry that succeeds must stay silent: {err}"
+    );
+    let l = std::fs::read_to_string(&log).unwrap();
+    assert!(
+        l.contains("+i"),
+        "the successful guard retry must actually pin: {l}"
+    );
+    let attempts = std::fs::read_to_string(root.join("repin.log")).unwrap_or_default();
+    assert_eq!(
+        attempts.matches("attempt").count(),
+        2,
+        "both the failed first pin and the successful retry must be attempted: {attempts}"
+    );
+
     // od unreadable from the start: the header cannot be read, so the
     // variable is never unlocked and no header is ever invented for it.
     fresh(Some(&amd));
