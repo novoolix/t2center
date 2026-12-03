@@ -696,6 +696,17 @@ fn gpu_helper_mux_restore_behaviour_fixtures() {
         "no write was in flight — the unknown-landing note must not fire: {err}"
     );
 
+    // structural pin for handler re-entrancy: the disarm must come
+    // FIRST in _mkill, so a second signal landing while the handler
+    // runs cannot re-enter it and pin twice.
+    let mk = extract("  _mkill() {");
+    let disarm = mk.find("trap - HUP").expect("the handler must disarm its traps");
+    let pin = mk.find("chattr +i").expect("the handler must re-pin");
+    assert!(
+        disarm < pin,
+        "_mkill must disarm the signal traps before touching the variable: {mk}"
+    );
+
     // set -e abort inside the unlock window (no signal at all): the
     // repair route's EXIT guard must still re-pin. Simulated exactly as
     // the repair branch wires it: guard on EXIT, window flag open.
