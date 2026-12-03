@@ -397,13 +397,15 @@ fn grub_preamble_probe_accepts_indented_ubuntu_defaults() {
             .success()
     };
     // the Ubuntu 00_header shape: defaults live inside if/fi, indented
+    // (a real config also carries entries — the probe is
+    // self-contained and rejects entry-less input regardless)
     assert!(
-        probe("ubuntu.cfg", "if [ \"${next_entry}\" ] ; then\n   set default=\"${next_entry}\"\nelse\n   set default=\"0\"\nfi\n   set timeout=0\n"),
+        probe("ubuntu.cfg", "if [ \"${next_entry}\" ] ; then\n   set default=\"${next_entry}\"\nelse\n   set default=\"0\"\nfi\n   set timeout=0\nmenuentry \"x\" {\n linux /vmlinuz\n initrd /initrd\n}\n"),
         "indented defaults (stock Ubuntu) must count as an intact preamble"
     );
     // a hand-written or upstream config may keep them at column 0
     assert!(
-        probe("plain.cfg", "set default=0\nset timeout=5\n"),
+        probe("plain.cfg", "set default=0\nset timeout=5\nmenuentry \"x\" {\n linux /vmlinuz\n initrd /initrd\n}\n"),
         "column-0 defaults must still count"
     );
     // the truncated header this probe exists for: entries present,
@@ -446,5 +448,19 @@ fn grub_preamble_probe_accepts_indented_ubuntu_defaults() {
     assert!(
         !probe("tab-entry-tail.cfg", "menuentry\t\"x\" {\n linux /vmlinuz\n initrd /initrd\n}\n   set default=\"0\"\n   set timeout=5\n"),
         "a tab-separated first entry must fail the probe too"
+    );
+    // a header truncated right BEFORE the first entry: no entry line
+    // exists anywhere, so the region would silently be the whole
+    // file — the probe must reject entry-less input on its own, not
+    // by trusting the caller to run the sanity walk first
+    assert!(
+        !probe("header-only.cfg", "# generated header\n   set default=\"0\"\n   set timeout=5\nif [ \"${next_entry}\" ] ; then\nfi\n"),
+        "a config with defaults but no menu entry at all must fail the probe"
+    );
+    // the empty-input edges: no bytes, and whitespace-only content
+    assert!(!probe("empty.cfg", ""), "an empty config must fail the probe");
+    assert!(
+        !probe("blank.cfg", "\n\n   \n"),
+        "a whitespace-only config must fail the probe"
     );
 }
