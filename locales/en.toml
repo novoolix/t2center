@@ -595,10 +595,10 @@ lig-config-untestable = "The saved profile could not be verified (python3 missin
 
 # GPU repair verb
 gpu-repair = "Repair GPU setup"
-gpu-repair-caption = "Checks every kernel's initramfs and restores the dGPU driver config from backup"
-gpu-repair-body = "Verifies that every installed kernel's initramfs carries the storage driver, restores the dGPU driver configuration from the backup taken before the first change, and regenerates the boot menu only if it is damaged. A half-written initramfs is what drops the machine to an 'ALERT! UUID=... does not exist' shell at boot — this repairs exactly that. On a healthy system it changes nothing."
+gpu-repair-caption = "Checks every kernel's initramfs and fixes a dGPU driver config that contradicts the panel"
+gpu-repair-body = "Verifies that every installed kernel's initramfs carries the storage driver, removes a dGPU driver blacklist that contradicts the panel wiring, and regenerates the boot menu only if it is damaged. A half-written initramfs is what drops the machine to an 'ALERT! UUID=... does not exist' shell at boot — this repairs exactly that. On a healthy system it changes nothing."
 gpu-repair-confirm-title = "Repair the GPU setup?"
-gpu-repair-confirm-body = "Checks every installed kernel's initramfs and rebuilds any that lack the storage driver, restores the dGPU driver config from the pre-change backup, and regenerates the boot menu only if it is damaged. Rebuilding an initramfs takes up to a minute per kernel."
+gpu-repair-confirm-body = "Checks every installed kernel's initramfs and rebuilds any that lack the storage driver, removes a dGPU driver blacklist that contradicts the panel wiring, and regenerates the boot menu only if it is damaged. Rebuilding an initramfs takes up to a minute per kernel; changes take effect at the next boot."
 gpu-repair-confirm-btn = "Repair"
 gpu-repair-applied = "GPU setup verified — nothing needed repair."
 gpu-repair-applied-reboot = "GPU setup repaired — reboot to boot with the rebuilt initramfs."

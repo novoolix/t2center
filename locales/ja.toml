@@ -597,10 +597,10 @@ lig-config-untestable = "保存されたプロファイルを検証できませ�
 
 # GPU repair verb
 gpu-repair = "GPU設定を修復"
-gpu-repair-caption = "各カーネルのinitramfsを確認し、バックアップからGPUドライバー設定を復元します"
-gpu-repair-body = "インストール済みすべてのカーネルのinitramfsにストレージドライバが含まれるかを確認し、最初の変更前に取得したバックアップからGPUドライバー設定を復元し、ブートメニューが破損している場合のみ再生成します。書きかけのinitramfsは、起動時に機械を「ALERT! UUID=... does not exist」シェルに落とすまさに原因であり、この機能はそれを正確に修復します。正常なシステムでは何も変更しません。"
+gpu-repair-caption = "各カーネルのinitramfsを確認し、パネル接続と矛盾するGPUドライバー設定を修復します"
+gpu-repair-body = "インストール済みすべてのカーネルのinitramfsにストレージドライバが含まれるかを確認し、パネル接続と矛盾するGPUドライブラストリストを解除し、ブートメニューが破損している場合のみ再生成します。書きかけのinitramfsは、起動時に機械を「ALERT! UUID=... does not exist」シェルに落とすまさに原因であり、この機能はそれを正確に修復します。正常なシステムでは何も変更しません。"
 gpu-repair-confirm-title = "GPU設定を修復しますか？"
-gpu-repair-confirm-body = "インストール済みすべてのカーネルのinitramfsを確認し、ストレージドライバが欠けているものを再構築し、変更前のバックアップからGPUドライバー設定を復元し、破損している場合のみブートメニューを再生成します。initramfsの再構築には1カーネルあたり最大1分ほどかかります。"
+gpu-repair-confirm-body = "インストール済みすべてのカーネルのinitramfsを確認し、ストレージドライバが欠けているものを再構築し、パネル接続と矛盾するGPUドライブラストリストを解除し、破損している場合のみブートメニューを再生成します。initramfsの再構築には1カーネルあたり最大1分ほどかかります。変更は次回起動時から有効です。"
 gpu-repair-confirm-btn = "修復"
 gpu-repair-applied = "GPU設定を検証しました — 修復は不要でした。"
 gpu-repair-applied-reboot = "GPU設定を修復しました — 新しいinitramfsで起動するために再起動してください。"

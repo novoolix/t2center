@@ -597,10 +597,10 @@ lig-config-untestable = "저장된 프로파일을 확인 할 수 없습니다 (
 
 # GPU repair verb
 gpu-repair = "GPU 설정 복구"
-gpu-repair-caption = "모든 커널의 initramfs를 확인하고 백업에서 GPU 드라이버 구성을 복원합니다"
-gpu-repair-body = "설치된 모든 커널의 initramfs에 저장 장치 드라이버가 포함되는지 확인하고, 첫 변경 이전의 백업에서 GPU 드라이버 구성을 복원하며, 부팅 메뉴가 손상된 경우에만 다시 생성합니다. 도중에 끊겨 쓰인 initramfs는 부팅 시 기계를 'ALERT! UUID=... does not exist' 셸로 떨어뜨리는 바로 그 원인이며, 이 기능이 정확히 그것을 복구합니다. 정상적인 시스템에서는 아무것도 바꾸지 않습니다."
+gpu-repair-caption = "모든 커널의 initramfs를 확인하고 패널 연결과 모순되는 GPU 드라이버 구성을 고칩니다"
+gpu-repair-body = "설치된 모든 커널의 initramfs에 저장 장치 드라이버가 포함되는지 확인하고, 패널 연결과 모순되는 GPU 드라이버 블랙리스트를 제거하며, 부팅 메뉴가 손상된 경우에만 다시 생성합니다. 도중에 끊겨 쓰인 initramfs는 부팅 시 기계를 'ALERT! UUID=... does not exist' 셸로 떨어뜨리는 바로 그 원인이며, 이 기능이 정확히 그것을 복구합니다. 정상적인 시스템에서는 아무것도 바꾸지 않습니다."
 gpu-repair-confirm-title = "GPU 설정을 복구할까요?"
-gpu-repair-confirm-body = "설치된 모든 커널의 initramfs를 확인하고 저장 장치 드라이버가 없는 것을 다시 생성하며, 변경 전 백업에서 GPU 드라이버 구성을 복원하고 손상된 경우에만 부팅 메뉴를 다시 생성합니다. initramfs 재생성에는 커널당 최대 1분가량 걸릴 수 있습니다."
+gpu-repair-confirm-body = "설치된 모든 커널의 initramfs를 확인하고 저장 장치 드라이버가 없는 것을 다시 생성하며, 패널 연결과 모순되는 GPU 드라이버 블랙리스트를 제거하고 손상된 경우에만 부팅 메뉴를 다시 생성합니다. initramfs 재생성에는 커널당 최대 1분가량 걸릴 수 있습니다; 변경은 다음 부팅부터 적용됩니다."
 gpu-repair-confirm-btn = "복구"
 gpu-repair-applied = "GPU 설정을 확인했습니다 — 복구할 것이 없었습니다."
 gpu-repair-applied-reboot = "GPU 설정이 복구되었습니다 — 새로 만든 initramfs로 부팅하려면 다시 시작하세요."

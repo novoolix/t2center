@@ -597,10 +597,10 @@ lig-config-untestable = "Opgeslagen profiel kan niet worden gecontroleerd (pytho
 
 # GPU repair verb
 gpu-repair = "GPU-configuratie repareren"
-gpu-repair-caption = "Controleert het initramfs van elke kernel en herstelt de GPU-driverconfiguratie uit de back-up"
-gpu-repair-body = "Controleert of het initramfs van elke geïnstalleerde kernel de opslagdriver bevat, herstelt de GPU-driverconfiguratie uit de back-up vóór de eerste wijziging en regenereert het opstartmenu alleen als het beschadigd is. Een halfgeschreven initramfs brengt de machine precies in de shell met 'ALERT! UUID=... does not exist' bij het opstarten — dat repareert deze knop. Op een gezond systeem verandert hij niets."
+gpu-repair-caption = "Controleert het initramfs van elke kernel en herstelt een GPU-driverconfiguratie die het paneel tegenspreekt"
+gpu-repair-body = "Controleert of het initramfs van elke geïnstalleerde kernel de opslagdriver bevat, verwijdert een GPU-driver-blacklist die in strijd is met de paneelaansluiting en regenereert het opstartmenu alleen als het beschadigd is. Een halfgeschreven initramfs brengt de machine precies in de shell met 'ALERT! UUID=... does not exist' bij het opstarten — dat repareert deze knop. Op een gezond systeem verandert hij niets."
 gpu-repair-confirm-title = "GPU-configuratie repareren?"
-gpu-repair-confirm-body = "Controleert het initramfs van elke geïnstalleerde kernel en herbouwt die zonder opslagdriver, herstelt de GPU-driverconfiguratie uit de back-up vóór de wijziging en regenereert het opstartmenu alleen bij beschadiging. Een initramfs herbouwen duurt tot een minuut per kernel."
+gpu-repair-confirm-body = "Controleert het initramfs van elke geïnstalleerde kernel en herbouwt die zonder opslagdriver, verwijdert een GPU-driver-blacklist die in strijd is met de paneelaansluiting en regenereert het opstartmenu alleen bij beschadiging. Een initramfs herbouwen duurt tot een minuut per kernel; wijzigingen gelden bij de volgende start."
 gpu-repair-confirm-btn = "Repareren"
 gpu-repair-applied = "GPU-configuratie gecontroleerd — er was niets te repareren."
 gpu-repair-applied-reboot = "GPU-configuratie gerepareerd — herstart om met het nieuwe initramfs op te starten."

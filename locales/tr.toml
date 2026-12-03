@@ -597,10 +597,10 @@ lig-config-untestable = "Kayıtlı profil doğrulanamadı (python3 eksik veya ok
 
 # GPU repair verb
 gpu-repair = "GPU kurulumunu onar"
-gpu-repair-caption = "Her çekirdeğin initramfs'ini denetler ve GPU sürücü yapılandırmasını yedekten geri yükler"
-gpu-repair-body = "Kurulu her çekirdeğin initramfs'inde depolama sürücüsünün bulunup bulunmadığını denetler, GPU sürücü yapılandırmasını ilk değişiklikten önce alınan yedekten geri yükler ve önyükleme menüsünü yalnızca bozuksa yeniden oluşturur. Yarım yazılmış bir initramfs, makineyi açılışta 'ALERT! UUID=... does not exist' kabuğuna düşüren şeydir — tam olarak bu onarılır. Sağlıklı bir sistemde hiçbir şeyi değiştirmez."
+gpu-repair-caption = "Her çekirdeğin initramfs'ini denetler ve ekranla çelişen GPU sürücü yapılandırmasını düzeltir"
+gpu-repair-body = "Kurulu her çekirdeğin initramfs'inde depolama sürücüsünün bulunup bulunmadığını denetler, ekran bağlantısıyla çelişen GPU sürücü blacklist'ini kaldırır ve önyükleme menüsünü yalnızca bozuksa yeniden oluşturur. Yarım yazılmış bir initramfs, makineyi açılışta 'ALERT! UUID=... does not exist' kabuğuna düşüren şeydir — tam olarak bu onarılır. Sağlıklı bir sistemde hiçbir şeyi değiştirmez."
 gpu-repair-confirm-title = "GPU kurulumu onarılsın mı?"
-gpu-repair-confirm-body = "Kurulu her çekirdeğin initramfs'ini denetler, depolama sürücüsü olmayanları yeniden oluşturur, GPU sürücü yapılandırmasını değişiklik öncesi yedekten geri yükler ve önyükleme menüsünü yalnızca bozuksa yeniden oluşturur. Bir initramfs'in yeniden oluşturulması çekirdek başına bir dakikaya kadar sürer."
+gpu-repair-confirm-body = "Kurulu her çekirdeğin initramfs'ini denetler, depolama sürücüsü olmayanları yeniden oluşturur, ekran bağlantısıyla çelişen GPU sürücü blacklist'ini kaldırır ve önyükleme menüsünü yalnızca bozuksa yeniden oluşturur. Bir initramfs'in yeniden oluşturulması çekirdek başına bir dakikaya kadar sürer; değişiklikler bir sonraki önyüklemede etkili olur."
 gpu-repair-confirm-btn = "Onar"
 gpu-repair-applied = "GPU kurulumu denetlendi — onarılacak bir şey yoktu."
 gpu-repair-applied-reboot = "GPU kurulumu onarıldı — yeniden oluşturulan initramfs ile açılmak için yeniden başlatın."

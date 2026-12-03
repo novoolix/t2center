@@ -597,10 +597,10 @@ lig-config-untestable = "Le profil enregistré n'a pas pu être vérifié (pytho
 
 # GPU repair verb
 gpu-repair = "Réparer la configuration GPU"
-gpu-repair-caption = "Vérifie l'initramfs de chaque noyau et restaure la configuration du pilote GPU depuis la sauvegarde"
-gpu-repair-body = "Vérifie que l'initramfs de chaque noyau installé contient le pilote de stockage, restaure la configuration du pilote GPU à partir de la sauvegarde prise avant la première modification et ne régénère le menu de démarrage que s'il est endommagé. Un initramfs à demi écrit est ce qui fait tomber la machine dans le shell 'ALERT! UUID=... does not exist' au démarrage — c'est exactement ce que répare ce bouton. Sur un système sain, il ne change rien."
+gpu-repair-caption = "Vérifie l'initramfs de chaque noyau et corrige une configuration du pilote GPU contraire au câblage de l'écran"
+gpu-repair-body = "Vérifie que l'initramfs de chaque noyau installé contient le pilote de stockage, retire une liste noire du pilote GPU contraire au câblage de l'écran et ne régénère le menu de démarrage que s'il est endommagé. Un initramfs à demi écrit est ce qui fait tomber la machine dans le shell 'ALERT! UUID=... does not exist' au démarrage — c'est exactement ce que répare ce bouton. Sur un système sain, il ne change rien."
 gpu-repair-confirm-title = "Réparer la configuration GPU ?"
-gpu-repair-confirm-body = "Vérifie l'initramfs de chaque noyau installé et reconstruit ceux qui n'ont pas le pilote de stockage, restaure la configuration du pilote GPU depuis la sauvegarde antérieure et ne régénère le menu de démarrage qu'en cas de dommage. La reconstruction d'un initramfs prend jusqu'à une minute par noyau."
+gpu-repair-confirm-body = "Vérifie l'initramfs de chaque noyau installé et reconstruit ceux qui n'ont pas le pilote de stockage, retire une liste noire du pilote GPU contraire au câblage de l'écran et ne régénère le menu de démarrage qu'en cas de dommage. La reconstruction d'un initramfs prend jusqu'à une minute par noyau ; les changements prennent effet au démarrage suivant."
 gpu-repair-confirm-btn = "Réparer"
 gpu-repair-applied = "Configuration GPU vérifiée — rien à réparer."
 gpu-repair-applied-reboot = "Configuration GPU réparée — redémarrez pour démarrer sur l'initramfs reconstruit."

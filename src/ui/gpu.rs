@@ -156,6 +156,7 @@ fn repair_row(state: &Rc<AppState>) -> adw::ActionRow {
         alert.set_default_response(Some("cancel"));
         alert.set_close_response("cancel");
         alert.connect_response(None, move |_, resp| {
+            btn2.set_sensitive(true);
             if resp != "apply" {
                 return;
             }
@@ -196,7 +197,6 @@ fn repair_row(state: &Rc<AppState>) -> adw::ActionRow {
                 });
                 st2.toast(&format!("{}: {}", tr("pw-apply-failed"), detail));
             }
-            btn2.set_sensitive(true);
         });
         if let Some(win) = st.window.borrow().as_ref() {
             alert.present(Some(win));
