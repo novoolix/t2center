@@ -283,9 +283,20 @@ fn gpu_helper_mux_probe_classifies_read_value_and_missing() {
             "/sys/firmware/efi/efivars/gpu-power-prefs-*",
             &dir.join("gpu-power-prefs-*").to_string_lossy(),
         );
+        let canonical = {
+            let co = lines
+                .iter()
+                .position(|l| l.starts_with("mux_canonical() {"))
+                .expect("mux_canonical must exist in the helper");
+            let cc = co + 1 + lines[co + 1..]
+                .iter()
+                .position(|l| *l == "}")
+                .expect("mux_canonical must close at column 0");
+            lines[co..=cc].join("\n")
+        };
         let rc = std::process::Command::new("bash")
             .arg("-c")
-            .arg(format!("{body}\nmux_intel"))
+            .arg(format!("{canonical}\n{body}\nmux_intel"))
             .status()
             .expect("bash must run")
             .code()
@@ -352,8 +363,9 @@ fn gpu_helper_mux_restore_behaviour_fixtures() {
         let restore = extract("mux_restore() {")
             .replace("/root", &root.to_string_lossy())
             .replace(glob, &root.join("efivars/gpu-power-prefs-*").to_string_lossy());
+        let canonical = extract("mux_canonical() {");
         format!(
-            "SB={root}\nset -eu\nchattr() {{ echo \"$*\" >> \"$SB/chattr.log\"; }}\nstat() {{ echo 0; }}\n{probe}\n{restore}\n",
+            "SB={root}\nset -eu\nchattr() {{ echo \"$*\" >> \"$SB/chattr.log\"; }}\nstat() {{ echo 0; }}\n{probe}\n{canonical}\n{restore}\n",
             root = root.display()
         )
     };
@@ -687,6 +699,14 @@ fn gpu_helper_mux_restore_behaviour_fixtures() {
     assert!(
         l.contains("+i"),
         "the guard must retry the pin when lsattr denies immutability: {l}"
+    );
+
+    // one canonical definition, no drifted copies: the octal constant
+    // pipeline may appear exactly once in the whole helper.
+    assert_eq!(
+        src.matches("printf '\\001\\000\\000\\000' | od").count(),
+        1,
+        "the canonical Intel-first constant must be defined exactly once"
     );
 
     // od unreadable from the start: the header cannot be read, so the

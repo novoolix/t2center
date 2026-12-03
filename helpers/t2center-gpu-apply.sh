@@ -71,12 +71,19 @@ dirs_root_owned() {
 # whose bytes cannot be read must NOT count as "confirmed not Intel" —
 # it proves nothing, and acting on it could silently undo a chosen
 # dGPU-off state.
+# the canonical Intel-first routing value as the od decimal token
+# string (";1;0;0;0"): EVERY verdict in this helper — probe, write
+# verification, signal handler — compares against this one definition,
+# so no drift between copies can silently split the truth standard.
+mux_canonical() {
+  printf '\001\000\000\000' | od -A n -t u1 | tr -s ' ' ';'
+}
 mux_intel() {
   # the WHOLE 4-byte value must equal the canonical Intel-first
   # little-endian 01 00 00 00 — a value with the low byte set but
   # anything else non-zero is corrupt, and corrupt counts as
   # non-Intel so the repair rewrites the canonical form.
-  _muxe=$(printf '\001\000\000\000' | od -A n -t u1 | tr -s ' ' ';')
+  _muxe=$(mux_canonical)
   _muxv=""
   for f in /sys/firmware/efi/efivars/gpu-power-prefs-*; do
     [ -f "$f" ] || continue
@@ -366,7 +373,7 @@ mux_restore() {
   # one syscall; the per-signal exit codes keep the interrupt identifiable.
   # constant computed once, OUTSIDE the handler: the verdict compares
   # the routing value against this without forking more per signal.
-  _mkbe=$(printf '\001\000\000\000' | od -A n -t u1 | tr -s ' ' ';')
+  _mkbe=$(mux_canonical)
   trap '_mkill 129' HUP
   trap '_mkill 130' INT
   trap '_mkill 143' TERM
@@ -389,7 +396,7 @@ mux_restore() {
     # lsattr — verifiably immutable closes the window (the guard stays
     # out of a state this run never opened); anything else keeps it
     # open so the guard re-pins on the way out.
-    _mattr=$(lsattr "$_mf" 2>/dev/null | cut -d ' ' -f 1 || true)
+    _mattr=$(lsattr "$_mf" 2>/dev/null | awk '{print $1}')
     case "$_mattr" in
       *i*) _mux_open=0 ;;
     esac
@@ -460,7 +467,7 @@ mux_restore() {
   # function must not silently drop.
   _mtot=$(wc -c < "$_mf" 2>/dev/null || true)
   _mv=$(od -A n -t u1 -j 4 -N 4 "$_mf" 2>/dev/null | tr -s ' ' ';')
-  _mexp=$(printf '\001\000\000\000' | od -A n -t u1 | tr -s ' ' ';')
+  _mexp=$(mux_canonical)
   _vrc=0; mux_intel || _vrc=$?
   if [ "$_mtot" != 8 ] || [ "$_vrc" != 0 ] || [ "$_mv" != "$_mexp" ]; then
     if ! cat "$_mbak" > "$_mf" 2>/dev/null; then
