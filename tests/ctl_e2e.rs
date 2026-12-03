@@ -470,20 +470,24 @@ fn gpu_helper_mux_restore_behaviour_fixtures() {
         !err.contains("changed although the write was refused"),
         "a byte-identical refused write must not demand a boot check: {err}"
     );
+    assert!(
+        !err.contains("could not be read after the refused write"),
+        "a readable refused write must not claim an unreadable value: {err}"
+    );
 
-    // refused write whose value ALSO differs from the backup (cmp
-    // fails): the boot check must be demanded right here, not carried
-    // by the signal handler.
+    // refused write whose read-back differs from this run's pre-write
+    // bytes (the 3rd non-j od call — the post-write read — reports a
+    // different value): the boot check must be demanded right here.
     fresh(Some(&amd));
     std::fs::set_permissions(&efivar, std::fs::Permissions::from_mode(0o444)).unwrap();
-    let body_cmpfail = body.replace(
+    let body_changed = body.replace(
         "chattr() { echo \"$*\" >> \"$SB/chattr.log\"; }",
-        "cmp() { return 1; }\nchattr() { echo \"$*\" >> \"$SB/chattr.log\"; }",
+        "od() { case \"$*\" in *-j*) /usr/bin/od \"$@\" ;; *) n=$(cat \"$SB/odn\" 2>/dev/null || echo 0); n=$((n+1)); echo \"$n\" > \"$SB/odn\"; if [ \"$n\" -ge 3 ]; then echo \" 7 0 0 0 9 0 0 0\"; else /usr/bin/od \"$@\"; fi ;; esac; }\nchattr() { echo \"$*\" >> \"$SB/chattr.log\"; }",
     );
-    assert_ne!(body_cmpfail, body, "the failing-cmp variant must actually modify the stub");
+    assert_ne!(body_changed, body, "the changed-readback variant must actually modify the stub");
     let out = std::process::Command::new("bash")
         .arg("-c")
-        .arg(format!("{body_cmpfail}mux_restore"))
+        .arg(format!("{body_changed}mux_restore"))
         .stdout(std::process::Stdio::piped())
         .stderr(std::process::Stdio::piped())
         .output()
@@ -493,6 +497,33 @@ fn gpu_helper_mux_restore_behaviour_fixtures() {
     assert!(
         err.contains("changed although the write was refused"),
         "a refused write with a changed value must demand a boot check: {err}"
+    );
+
+    // refused write whose read-back is unreadable: an honest
+    // could-not-be-read note, NOT the mislabelled "changed" claim.
+    fresh(Some(&amd));
+    std::fs::set_permissions(&efivar, std::fs::Permissions::from_mode(0o444)).unwrap();
+    let body_unreadable = body.replace(
+        "chattr() { echo \"$*\" >> \"$SB/chattr.log\"; }",
+        "od() { case \"$*\" in *-j*) /usr/bin/od \"$@\" ;; *) n=$(cat \"$SB/odn\" 2>/dev/null || echo 0); n=$((n+1)); echo \"$n\" > \"$SB/odn\"; if [ \"$n\" -ge 3 ]; then printf ''; return 1; else /usr/bin/od \"$@\"; fi ;; esac; }\nchattr() { echo \"$*\" >> \"$SB/chattr.log\"; }",
+    );
+    assert_ne!(body_unreadable, body, "the unreadable-readback variant must actually modify the stub");
+    let out = std::process::Command::new("bash")
+        .arg("-c")
+        .arg(format!("{body_unreadable}mux_restore"))
+        .stdout(std::process::Stdio::piped())
+        .stderr(std::process::Stdio::piped())
+        .output()
+        .expect("bash must run");
+    assert_eq!(out.status.code(), Some(2));
+    let err = String::from_utf8_lossy(&out.stderr).to_string();
+    assert!(
+        err.contains("could not be read after the refused write"),
+        "an unreadable post-refusal value needs its own note: {err}"
+    );
+    assert!(
+        !err.contains("changed although the write was refused"),
+        "an unreadable value must not be mislabelled as changed: {err}"
     );
     std::fs::set_permissions(&efivar, std::fs::Permissions::from_mode(0o644)).unwrap();
 

@@ -367,16 +367,26 @@ mux_restore() {
   # transient od read failure there must not demand a boot check for a
   # change that never started.
   _mwrote=1
+  # the exact bytes as they stand BEFORE this run's write: the refused
+  # write check compares against these, not against the persistent
+  # first-touch backup, which may predate this run's state entirely.
+  _mpre=$(od -A n -t u1 "$_mf" 2>/dev/null | tr -s ' ')
   if ! printf '%b' "$_mfmt\\001\\000\\000\\000" > "$_mf" 2>/dev/null; then
-    # Do not trust the write's atomicity — verify byte-for-byte against
-    # the pre-write backup: identical means nothing landed and the
-    # boot-check may stay silent; any difference (or an unreadable
-    # variable) demands the boot check right here, so the signal
-    # handler's transient-read note never has to carry this case.
-    _mwrote=0
-    if ! cmp -s "$_mf" "$_mbak" 2>/dev/null; then
+    # Do not trust the write's atomicity — read the value back and
+    # compare against this run's pre-write bytes. Identical proves
+    # nothing landed; a difference demands the boot check; unreadable
+    # gets its own honest note instead of being mislabelled "changed"
+    # (the same three-state shape the signal handler uses). The
+    # in-flight marker clears only once the check has completed: a
+    # signal landing mid-check still gets the conservative in-flight
+    # wording from the handler rather than a clean verdict.
+    _mpost=$(od -A n -t u1 "$_mf" 2>/dev/null | tr -s ' ')
+    if [ -z "$_mpost" ] || [ -z "$_mpre" ]; then
+      echo "note: the mux value could not be read after the refused write — verify gpu-power-prefs before the next boot" >&2
+    elif [ "$_mpost" != "$_mpre" ]; then
       echo "note: the mux value changed although the write was refused — verify gpu-power-prefs before the next boot" >&2
     fi
+    _mwrote=0
     if chattr +i "$_mf" 2>/dev/null; then _mux_open=0; else \
       _mwarned=1
       echo "note: the refused mux write left the variable UNPINNED — re-pin it (chattr +i) before the next boot" >&2; fi
