@@ -204,6 +204,30 @@ UI strings live in `locales/*.toml` (16 languages, English fallback). A
 test enforces key parity in both directions plus non-empty values, so a
 new string must be added to every locale file in the same change.
 
+## Ecosystem
+
+T2 Center does not reimplement any T2 driver. It drives the stack the
+[t2linux](https://t2linux.org) community already builds and maintains —
+the Setup page installs and checks exactly these upstream components:
+
+| Component | Used for | Upstream |
+|---|---|---|
+| `linux-t2` kernel | T2 hardware support (BCE, SMC, audio, mux) | [t2linux/kernel](https://github.com/t2linux/kernel) · maintained by [AdityaGarg8](https://github.com/AdityaGarg8) |
+| t2 APT repo | all packages below install from it | [AdityaGarg8/t2-ubuntu-repo](https://github.com/AdityaGarg8/t2-ubuntu-repo) |
+| `t2fanrd` | fan control daemon; the Fan page writes its config | [GnomedDev/T2FanRD](https://github.com/GnomedDev/T2FanRD) |
+| `tiny-dfr` | Touch Bar renderer; the Touch Bar page edits its config | [AsahiLinux/tiny-dfr](https://github.com/AsahiLinux/tiny-dfr) |
+| `t2-touchid` | fingerprint verification via the SEP | [kaiT2en/KaiT2en-Fedora](https://github.com/kaiT2en/KaiT2en-Fedora) (André Eikmeyer) |
+| `apple-t2-audio-config` | T2 audio device config | [kekrby/t2-better-audio](https://github.com/kekrby/t2-better-audio) |
+| factory DSP configs | speaker/mic filter chains for the MBP 16" 2019 | derived from [lemmyg/t2-apple-audio-dsp](https://github.com/lemmyg/t2-apple-audio-dsp) (T2 Linux team, MIT) |
+| `t2-ncm` | NetworkManager config for the T2 bridge network | [t2-ubuntu-repo](https://github.com/AdityaGarg8/t2-ubuntu-repo) |
+| `tlp` | CPU power presets written by the Power page | [linrunner/tlp](https://github.com/linrunner/TLP) |
+| `apfs-dkms` | optional APFS driver for reading the macOS volume | [linux-apfs/linux-apfs-rw](https://github.com/linux-apfs/linux-apfs-rw) |
+
+GPU mux repair uses the efivarfs interface (`gpu-power-prefs`) as
+documented in the [t2linux wiki](https://wiki.t2linux.org/guides/hybrid-graphics/).
+If this app is useful, the credit belongs to the upstream maintainers —
+T2 Center only puts a GUI on their work.
+
 ## License
 
 MIT — see [LICENSE](LICENSE).
