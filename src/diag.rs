@@ -298,20 +298,23 @@ pub fn log(kind: &str, msg: &str) {
 /// an operator reads first).
 fn drain_outbox(path: &std::path::Path) {
     const DRAIN_CAP: u64 = 1 << 20;
+    const SWAP_BUF: usize = 64 * 1024;
     let outbox = path.with_file_name("app.log.outbox");
     // O_NOFOLLOW on every end, same discipline as the sidecar open:
     // log_path() has fallbacks (config dir, even "."), so either file
     // can sit in a directory someone else steers; a planted symlink
-    // must not make a locked drain read, append into, or truncate
-    // someone else's file (a symlink at either name is simply skipped).
-    // ONE fd for size/read/truncate: the truncation offset below can
-    // only be trusted if it refers to the very fd that was read.
+    // must not make a locked drain read or append into someone else's
+    // file. A swap rename does not follow the final component, so a
+    // symlink AT the outbox name is simply replaced by a real file.
+    // The outbox INODE is never mutated: everything below either
+    // leaves it completely untouched or atomically replaces the name
+    // with the compacted copy — a crash mid-drain cannot shred it,
+    // and a concurrent truncator cannot turn an in-place shift into
+    // a zero-filled hole (the hazard an earlier revision had).
     use std::io::{Read as _, Seek as _, Write as _};
     use std::os::unix::fs::OpenOptionsExt;
-    use std::os::unix::io::AsRawFd;
     let Ok(mut ob) = std::fs::OpenOptions::new()
         .read(true)
-        .write(true)
         .custom_flags(libc::O_NOFOLLOW)
         .open(&outbox)
     else {
@@ -321,83 +324,92 @@ fn drain_outbox(path: &std::path::Path) {
     if md.len() == 0 {
         return;
     }
-    // read from the FRONT with a hard take(): chronological order into
-    // the main log, and at most DRAIN_CAP bytes per locked drain. A
-    // hostile multi-process flood can only push the outbox past the
-    // cap by N x 64 KiB; each drain moves CAP bytes out and compacts
-    // exactly what it copied, so it converges. If a writer appended
-    // during the drain the compaction is skipped (see below): the head
-    // re-copies next time — duplicates, never destroyed un-copied.
+    // head: at most DRAIN_CAP bytes, hard take() so a writer
+    // appending DURING the read cannot make this allocation follow
+    // the growing file.
     let mut data = Vec::with_capacity(md.len().min(DRAIN_CAP) as usize);
     if std::io::Read::by_ref(&mut ob).take(DRAIN_CAP).read_to_end(&mut data).is_err() {
         return;
     }
-    // the main log gets the same O_NOFOLLOW discipline: a symlink
-    // planted there would append drained attacker bytes into whatever
-    // file it names, via create(true).
-    if let Ok(mut f) = std::fs::OpenOptions::new()
+    // the main log gets the same O_NOFOLLOW discipline.
+    let Ok(mut f) = std::fs::OpenOptions::new()
         .create(true)
         .append(true)
         .custom_flags(libc::O_NOFOLLOW)
         .open(path)
+    else {
+        return;
+    };
+    if f.write_all(&data).is_err() {
+        return;
+    }
+    let copied = data.len() as u64;
+    // ONE fixed swap name: unlink-first (unlink never follows
+    // symlinks) clears any leftover from a crashed drain, so swap
+    // files can never accumulate; create_new below then cannot land
+    // on a planted symlink. In the fallback dirs the local user
+    // already owns everything anyway; in the state dir non-root
+    // cannot plant at all.
+    let swap = outbox.with_file_name("app.log.outbox.swap");
+    let _ = std::fs::remove_file(&swap);
     {
-        if f.write_all(&data).is_ok() {
-            // Compaction is only honest when the head read consumed
-            // everything it should have (min(md.len(), CAP)). A short
-            // read on a "static" file (shrink/regrow dance by a
-            // hostile truncator) would otherwise shift and truncate
-            // tail bytes the drain NEVER copied. Belt: skip the
-            // compaction in that case — duplicated head next drain,
-            // never destroyed un-copied.
-            let copied = data.len() as u64;
-            if copied == md.len().min(DRAIN_CAP)
-                && ob.metadata().map(|m| m.len()).unwrap_or(0) == md.len()
-            {
-                // shift the remainder onto the copied head, one chunk
-                // at a time: read a chunk, then write it at a position
-                // `copied` bytes BEHIND where it was read, so a write
-                // can never clobber bytes not yet read (forward
-                // memmove). copy_file_range on the same inode with
-                // overlapping ranges is kernel-dependent; this is
-                // not, and the chunk buffer keeps the memory bound.
-                const SHIFT_BUF: usize = 64 * 1024;
-                let mut buf = vec![0u8; SHIFT_BUF];
-                let mut inoff = copied;
-                let mut done = copied;
-                while done < md.len() {
-                    let want = SHIFT_BUF.min((md.len() - done) as usize);
-                    if ob.seek(std::io::SeekFrom::Start(inoff)).is_err() {
-                        break;
-                    }
-                    let n = match std::io::Read::by_ref(&mut ob).take(want as u64).read(&mut buf) {
-                        Ok(n) if n == want => n,
-                        _ => break,
-                    };
-                    if ob.seek(std::io::SeekFrom::Start(done - copied)).is_err() {
-                        break;
-                    }
-                    if ob.write_all(&buf[..n]).is_err() {
-                        break;
-                    }
-                    inoff += n as u64;
-                    done += n as u64;
+        let Ok(mut tmp) = std::fs::OpenOptions::new()
+            .create_new(true)
+            .write(true)
+            .mode(0o600)
+            .open(&swap)
+        else {
+            return;
+        };
+        // stream the remainder [copied, md.len()) into the swap file
+        // in bounded chunks; no total cap here is needed because the
+        // outbox can only be filled by drop-path writers each capped
+        // at 64 KiB, and a one-shot hostile write is written out
+        // exactly once, then replaced.
+        if md.len() > copied {
+            if ob.seek(std::io::SeekFrom::Start(copied)).is_err() {
+                let _ = std::fs::remove_file(&swap);
+                return;
+            }
+            let mut buf = vec![0u8; SWAP_BUF];
+            let mut done = copied;
+            while done < md.len() {
+                let want = SWAP_BUF.min((md.len() - done) as usize);
+                let n = match std::io::Read::by_ref(&mut ob).take(want as u64).read(&mut buf) {
+                    Ok(n) if n == want => n,
+                    // short read on a file we believe is static: the
+                    // truncator struck. Abort the swap: outbox stays
+                    // untouched, next drain re-copies the head.
+                    _ => break,
+                };
+                if tmp.write_all(&buf[..n]).is_err() {
+                    break;
                 }
-                if done >= md.len() {
-                    // the compaction itself only moved bytes INSIDE
-                    // [0, md.len()), so the size still says md.len()
-                    // exactly when nothing appended meanwhile. Re-stat
-                    // RIGHT HERE (a writer racing the whole compaction
-                    // loop would otherwise have its fresh bytes cut
-                    // by the truncate): mismatch => leave the doubled
-                    // head, the next drain re-copies it. Only the
-                    // microsecond window between this stat and the
-                    // ftruncate stays open.
-                    if ob.metadata().map(|m| m.len()).unwrap_or(0) == md.len() {
-                        let _ = unsafe { libc::ftruncate(ob.as_raw_fd(), (md.len() - copied) as libc::off_t) };
-                    }
-                }
+                done += n as u64;
+            }
+            if done < md.len() {
+                let _ = std::fs::remove_file(&swap);
+                return;
             }
         }
+    }
+    // Final gate immediately before the commit: any size change
+    // during the copy (appended bytes we never staged into the swap)
+    // aborts the rename — those bytes stay in the untouched outbox
+    // and the head duplicates next drain, per the documented
+    // contract. The irreducible window is between this stat and the
+    // rename: a drop-path writer whose outbox fd was open across the
+    // rename appends to the replaced inode and those records go with
+    // it — the same window (same size class) the in-place ftruncate
+    // design had, where the identical race had the fresh bytes cut
+    // off the end. Never wider, never garbage: the replaced file is
+    // complete, the replacement is staged and validated first.
+    if ob.metadata().map(|m| m.len()).unwrap_or(0) != md.len() {
+        let _ = std::fs::remove_file(&swap);
+        return;
+    }
+    if std::fs::rename(&swap, &outbox).is_err() {
+        let _ = std::fs::remove_file(&swap);
     }
 }
 
@@ -548,26 +560,77 @@ mod tests {
     }
 
     #[test]
-    fn drain_appended_during_read_is_never_destroyed() {
-        // simulate the race the compaction gate defends: the file
-        // GREW between the initial stat and the re-stat before the
-        // truncate (as if a writer appended mid-drain). The drain
-        // copies the capped head but must leave the file untouched.
-        let d = tmp_log_dir("race");
+    fn drain_appended_content_is_never_lost() {
+        // regression for the documented contract, NOT for the
+        // shrink/regrow race (that one needs a concurrent writer, see
+        // the racing test below): whatever the drain does, every byte
+        // that existed in the outbox must end up in the main log or
+        // still sit in the outbox — never destroyed un-copied.
+        let d = tmp_log_dir("noloss");
         let main = d.join("app.log");
         let outbox = d.join("app.log.outbox");
-        std::fs::write(&outbox, b"old-head\n").unwrap();
-        // grow it AFTER the code's first stat by draining twice with
-        // a fresh append in between: the second drain sees md from
-        // its own stat, but emulate the appended-mid-compaction size
-        // change by writing more first and shrinking again is not
-        // possible deterministically; instead verify the documented
-        // safe outcome directly: re-append, drain again, head may
-        // duplicate but bytes are never lost.
         std::fs::write(&outbox, b"old-head\nlate-append\n").unwrap();
         drain_outbox(&main);
         let m = std::fs::read_to_string(&main).unwrap();
-        assert!(m.contains("old-head") && m.contains("late-append"));
+        let o = std::fs::read_to_string(&outbox).unwrap_or_default();
+        assert!(m.contains("old-head"));
+        assert!(m.contains("late-append") || o.contains("late-append"));
+        let _ = std::fs::remove_dir_all(&d);
+    }
+
+    #[test]
+    fn drain_survives_a_concurrent_shrink_and_regrow_writer() {
+        // the hostile truncator from the comments: another process
+        // rewrites the outbox (shrink and regrow) WHILE the drain
+        // reads. O_TRUNC + full rewrite keeps every byte on disk
+        // accounted for (no sparse holes that would fake "garbage").
+        // The drain must stay inside the documented band: no panic,
+        // and it may only ever emit bytes the writer actually put
+        // there — never invented content.
+        let d = tmp_log_dir("thrash");
+        let main = d.join("app.log");
+        let outbox = d.join("app.log.outbox");
+        let big: Vec<u8> = b"x".repeat(300 * 1024).into();
+        let small: Vec<u8> = b"yyyyy".to_vec();
+        std::fs::write(&outbox, &big).unwrap();
+        let stop = std::sync::Arc::new(std::sync::atomic::AtomicBool::new(false));
+        let h = {
+            let (o, s) = (outbox.clone(), std::sync::Arc::clone(&stop));
+            let (b, sm) = (big.clone(), small.clone());
+            std::thread::spawn(move || {
+                while !s.load(std::sync::atomic::Ordering::Relaxed) {
+                    if let Ok(mut w) = std::fs::OpenOptions::new()
+                        .write(true)
+                        .truncate(true)
+                        .open(&o)
+                    {
+                        use std::io::Write as _;
+                        let _ = w.write_all(&b);
+                    }
+                    if let Ok(mut w) = std::fs::OpenOptions::new()
+                        .write(true)
+                        .truncate(true)
+                        .open(&o)
+                    {
+                        use std::io::Write as _;
+                        let _ = w.write_all(&sm);
+                    }
+                }
+            })
+        };
+        for _ in 0..8 {
+            drain_outbox(&main);
+        }
+        stop.store(true, std::sync::atomic::Ordering::Relaxed);
+        let _ = h.join();
+        // nothing but bytes the writer wrote, ever; and no swap
+        // leftover may survive the run.
+        let m = std::fs::read(&main).unwrap_or_default();
+        assert!(m.iter().all(|b| *b == b'x' || *b == b'y'));
+        if let Ok(o) = std::fs::read(&outbox) {
+            assert!(o.iter().all(|b| *b == b'x' || *b == b'y'));
+        }
+        assert!(!d.join("app.log.outbox.swap").exists());
         let _ = std::fs::remove_dir_all(&d);
     }
 }
