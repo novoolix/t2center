@@ -366,11 +366,15 @@ mux_restore() {
   # flight: a signal BEFORE this line means nothing was written, and a
   # transient od read failure there must not demand a boot check for a
   # change that never started.
-  _mwrote=1
   # the exact bytes as they stand BEFORE this run's write: the refused
   # write check compares against these, not against the persistent
   # first-touch backup, which may predate this run's state entirely.
   _mpre=$(od -A n -t u1 "$_mf" 2>/dev/null | tr -s ' ')
+  # in-flight marker armed ONLY for the write itself: a signal before
+  # the printf — including one during the pre-read above — changed
+  # nothing, and must not get the handler's conservative in-flight
+  # wording.
+  _mwrote=1
   if ! printf '%b' "$_mfmt\\001\\000\\000\\000" > "$_mf" 2>/dev/null; then
     # Do not trust the write's atomicity — read the value back and
     # compare against this run's pre-write bytes. Identical proves
@@ -381,8 +385,10 @@ mux_restore() {
     # signal landing mid-check still gets the conservative in-flight
     # wording from the handler rather than a clean verdict.
     _mpost=$(od -A n -t u1 "$_mf" 2>/dev/null | tr -s ' ')
-    if [ -z "$_mpost" ] || [ -z "$_mpre" ]; then
+    if [ -z "$_mpost" ]; then
       echo "note: the mux value could not be read after the refused write — verify gpu-power-prefs before the next boot" >&2
+    elif [ -z "$_mpre" ]; then
+      echo "note: the mux value was unreadable before the refused write and cannot be compared after it — verify gpu-power-prefs before the next boot" >&2
     elif [ "$_mpost" != "$_mpre" ]; then
       echo "note: the mux value changed although the write was refused — verify gpu-power-prefs before the next boot" >&2
     fi
