@@ -331,8 +331,9 @@ mux_restore() {
     fi
     exit "$1"
   }
-  # Every catchable signal that can end this shell (dash has no default-
-  # death list; an explicit arm is the only safe shape). Re-pinning costs
+  # Every catchable signal terminates this shell by default (dash's
+  # default action for all of them is exit), so each must be armed
+  # explicitly to re-pin the mux inside the unlock window. Re-pinning costs
   # one syscall; the per-signal exit codes keep the interrupt identifiable.
   trap '_mkill 129' HUP
   trap '_mkill 130' INT
@@ -362,11 +363,16 @@ mux_restore() {
   # change that never started.
   _mwrote=1
   if ! printf '%b' "$_mfmt\\001\\000\\000\\000" > "$_mf" 2>/dev/null; then
-    # efivarfs refused the write: EFI_SetVariable is atomic, so nothing
-    # can have landed. A later transient read failure in the signal
-    # handler must not demand a boot check for a change that provably
-    # never happened. The refusal itself is reported by this branch.
+    # Do not trust the write's atomicity — verify by reading the value
+    # back: a readable non-Intel value proves nothing landed, and only
+    # then may the boot-check stay silent. Unreadable or Intel-first
+    # despite the refusal demand a boot check right here, so the signal
+    # handler's transient-read note never has to carry this case.
+    _mkbr=$(od -A n -t u1 -j 4 -N 1 "$_mf" 2>/dev/null | tr -d ' ')
     _mwrote=0
+    if [ -z "$_mkbr" ] || [ "$_mkbr" = 1 ]; then
+      echo "note: the mux value could not be confirmed unchanged after the refused write — verify gpu-power-prefs before the next boot" >&2
+    fi
     if chattr +i "$_mf" 2>/dev/null; then _mux_open=0; else \
       echo "note: the refused mux write left the variable UNPINNED — re-pin it (chattr +i) before the next boot" >&2; fi
     trap - HUP INT TERM QUIT USR1 USR2 PIPE ALRM
@@ -397,7 +403,8 @@ mux_restore() {
     return 2
   fi
   if chattr +i "$_mf" 2>/dev/null; then _mux_open=0; else \
-    echo "note: the mux was written but could not be pinned immutable again" >&2; fi
+    _mwarned=1
+    echo "note: the mux was written but could not be pinned immutable again — re-pin it (chattr +i) before the next boot" >&2; fi
   trap - HUP INT TERM QUIT USR1 USR2 PIPE ALRM
   return 0
 }
