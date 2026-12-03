@@ -408,13 +408,6 @@ mux_restore() {
   # so the repair route's EXIT guard also covers a set -e abort, which
   # carries no signal at all and would otherwise die with the firmware
   # variable left mutable.
-  # %b keeps the escape sequence a DATA argument so firmware bytes
-  # never reach printf as a format string (probed in dash, the declared
-  # interpreter, and in bash). The flag lets the signal handler's
-  # unknown-landing note fire ONLY when a write was genuinely in
-  # flight: a signal BEFORE this line means nothing was written, and a
-  # transient od read failure there must not demand a boot check for a
-  # change that never started.
   # the exact bytes as they stand BEFORE this run's write: the refused
   # write check compares against these, not against the persistent
   # first-touch backup, which may predate this run's state entirely.
@@ -432,7 +425,11 @@ mux_restore() {
   # in-flight marker armed ONLY for the write itself: a signal before
   # the printf — including one during the pre-read above — changed
   # nothing, and must not get the handler's conservative in-flight
-  # wording.
+  # wording. The flag lets the signal handler's unknown-landing note
+  # fire ONLY when a write was genuinely in flight.
+  # %b keeps the escape sequence a DATA argument so firmware bytes
+  # never reach printf as a format string (probed in dash, the declared
+  # interpreter, and in bash).
   _mwrote=1
   if ! printf '%b' "$_mfmt\\001\\000\\000\\000" > "$_mf" 2>/dev/null; then
     # Do not trust the write's atomicity — read the value back and
@@ -467,7 +464,7 @@ mux_restore() {
   # function must not silently drop.
   _mtot=$(wc -c < "$_mf" 2>/dev/null || true)
   _mv=$(od -A n -t u1 -j 4 -N 4 "$_mf" 2>/dev/null | tr -s ' ' ';')
-  _mexp=$(mux_canonical)
+  _mexp=$_mkbe  # reuse the call's hoisted canonical value
   _vrc=0; mux_intel || _vrc=$?
   if [ "$_mtot" != 8 ] || [ "$_vrc" != 0 ] || [ "$_mv" != "$_mexp" ]; then
     if ! cat "$_mbak" > "$_mf" 2>/dev/null; then
