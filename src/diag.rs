@@ -342,17 +342,17 @@ fn drain_outbox(path: &std::path::Path) {
         .open(path)
     {
         if f.write_all(&data).is_ok() {
-            // Drop exactly what was copied, keep everything else: the
-            // remainder is shifted down and the file truncated to the
-            // new end. The compaction runs only when a re-stat proves
-            // NO writer appended during the drain — otherwise the
-            // outbox is left untouched and the next locked drain
-            // re-copies the head: duplicates, per the documented
-            // contract, but never bytes destroyed un-copied. A
-            // shrunken file (attacker truncating their own audit
-            // trail) takes the same untouched path.
+            // Compaction is only honest when the head read consumed
+            // everything it should have (min(md.len(), CAP)). A short
+            // read on a "static" file (shrink/regrow dance by a
+            // hostile truncator) would otherwise shift and truncate
+            // tail bytes the drain NEVER copied. Belt: skip the
+            // compaction in that case — duplicated head next drain,
+            // never destroyed un-copied.
             let copied = data.len() as u64;
-            if ob.metadata().map(|m| m.len()).unwrap_or(0) == md.len() {
+            if copied == md.len().min(DRAIN_CAP)
+                && ob.metadata().map(|m| m.len()).unwrap_or(0) == md.len()
+            {
                 // shift the remainder onto the copied head, one chunk
                 // at a time: read a chunk, then write it at a position
                 // `copied` bytes BEHIND where it was read, so a write
