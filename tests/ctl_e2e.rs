@@ -619,9 +619,10 @@ fn gpu_helper_mux_restore_behaviour_fixtures() {
         "a guard retry that succeeds must stay silent: {err}"
     );
     let l = std::fs::read_to_string(&log).unwrap();
-    assert!(
-        l.contains("+i"),
-        "the successful guard retry must actually pin: {l}"
+    assert_eq!(
+        l.matches("+i").count(),
+        1,
+        "exactly the retry's successful pin may pass through chattr: {l}"
     );
     let attempts = std::fs::read_to_string(root.join("repin.log")).unwrap_or_default();
     assert_eq!(
@@ -731,9 +732,14 @@ fn gpu_helper_mux_restore_behaviour_fixtures() {
     let out = child.wait_with_output().expect("child must be waitable");
     assert_eq!(out.status.code(), Some(143));
     let err = String::from_utf8_lossy(&out.stderr).to_string();
+    assert_eq!(
+        err.matches("could not be re-pinned after a signal").count(),
+        1,
+        "a failing re-pin in the handler must warn exactly once: {err}"
+    );
     assert!(
-        err.contains("could not be re-pinned after a signal"),
-        "a failing re-pin in the handler must warn the operator: {err}"
+        !err.contains("abnormal exit"),
+        "the guard must not add a second voice for the same pin failure: {err}"
     );
     // the window flag tracks the PHYSICAL pin state: the handler's
     // re-pin failed, so the repair route's EXIT guard must attempt the
@@ -924,6 +930,19 @@ fn gpu_helper_mux_restore_behaviour_fixtures() {
     assert!(
         mk.contains("_mkbusy"),
         "_mkill must fence re-entry with the busy flag, not by disarming: {mk}"
+    );
+
+    // the window flag must open BEFORE the unlock command: any signal
+    // landing right after chattr -i succeeded still finds the guard
+    // armed when the handler's re-pin fails.
+    let mr = extract("mux_restore() {");
+    let open_at = mr.find("_mux_open=1").expect("mux_restore must open the window flag");
+    let unlock_at = mr
+        .find("chattr -i \"$_mf\"")
+        .expect("mux_restore must unlock the variable");
+    assert!(
+        open_at < unlock_at,
+        "the window flag must be set before the unlock attempt: {mr}"
     );
 
     // set -e abort inside the unlock window (no signal at all): the

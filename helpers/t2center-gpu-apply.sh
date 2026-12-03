@@ -367,7 +367,14 @@ mux_restore() {
   trap '_mkill 140' USR2
   trap '_mkill 141' PIPE
   trap '_mkill 142' ALRM
+  # The window flag opens BEFORE the unlock attempt, not after it: a
+  # signal landing in the instant after chattr -i succeeded — before
+  # any later line could run — must still find the flag set, so the
+  # handler's re-pin failure leaves the EXIT guard armed. A failed
+  # unlock leaves the flag set too; the guard's chattr +i on the
+  # still-pinned variable succeeds trivially and closes it silently.
   _muxfile="$_mf"
+  _mux_open=1
   if ! chattr -i "$_mf" 2>/dev/null; then
     trap - HUP INT TERM QUIT USR1 USR2 PIPE ALRM
     echo "note: cannot unlock the gpu-power-prefs efivar — the mux is left alone; set it manually" >&2
@@ -377,7 +384,6 @@ mux_restore() {
   # so the repair route's EXIT guard also covers a set -e abort, which
   # carries no signal at all and would otherwise die with the firmware
   # variable left mutable.
-  _mux_open=1
   # %b keeps the escape sequence a DATA argument so firmware bytes
   # never reach printf as a format string (probed in dash, the declared
   # interpreter, and in bash). The flag lets the signal handler's
