@@ -482,6 +482,34 @@ fn gpu_helper_mux_restore_behaviour_fixtures() {
     assert_eq!(bytes(&efivar), amd, "a failed read-back must restore the backup");
     let l = std::fs::read_to_string(&log).unwrap();
     assert!(l.contains("+i"), "the undo path must not leave the variable unpinned: {l}");
+
+    // SIGTERM while the helper is parked between write and read-back
+    // (here: a slow od probe): the handler must re-pin the variable
+    // and exit 143, not die silently with the firmware unlocked. The
+    // value written before the signal stays — it is the target value,
+    // and the next repair run verifies it idempotently.
+    fresh(Some(&amd));
+    let child = std::process::Command::new("bash")
+        .arg("-c")
+        .arg(format!(
+            "{body}od() {{ case \"$*\" in *-j*) sleep 5 ;; *) /usr/bin/od \"$@\" ;; esac; }}\nmux_restore"
+        ))
+        .spawn()
+        .expect("bash must run");
+    let written = std::time::Instant::now();
+    while bytes(&efivar) != intel && written.elapsed() < std::time::Duration::from_secs(4) {
+        std::thread::sleep(std::time::Duration::from_millis(50));
+    }
+    assert_eq!(bytes(&efivar), intel, "the write must land before the probe stalls");
+    std::process::Command::new("kill")
+        .arg("-TERM")
+        .arg(child.id().to_string())
+        .status()
+        .expect("kill must run");
+    let out = child.wait_with_output().expect("child must be waitable");
+    assert_eq!(out.status.code(), Some(143), "the TERM handler must exit with 128+15");
+    let l = std::fs::read_to_string(&log).unwrap();
+    assert!(l.contains("+i"), "a signalled helper must not leave the variable unpinned: {l}");
 }
 
 /// The in-helper staged-payload gate, driven as behavior instead of

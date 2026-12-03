@@ -249,17 +249,33 @@ mux_restore() {
     mv -f "$_mbtmp" "$_mbak" \
       || { rm -f "$_mbtmp"; echo "note: cannot move the mux backup into place — the mux is left alone" >&2; return 2; }
   fi
+  # Arm the signal trap BEFORE dropping the pin, so no signal can land
+  # in the gap between arming and unlocking. From the unlock until the
+  # re-pin below, HUP/INT/TERM (systemctl stop, an interrupt) would
+  # otherwise leave the firmware variable unpinned with no diagnostic;
+  # the handler re-pins and warns if that itself fails. Be honest about
+  # the limit: a SIGKILL — which is exactly how the daemon's timeout
+  # kills its process group — is uncatchable by any handler, so on that
+  # death the variable stays unpinned until the next repair run, which
+  # verifies and re-pins it idempotently. Each signal exits with its
+  # own 128+signum status, so the caller sees which one interrupted
+  # the repair; the EXIT trap of the repair route still fires and says
+  # whether a reboot is required regardless.
+  _mkill() {
+    if ! chattr +i "$_mf" 2>/dev/null; then
+      echo "note: the mux variable could not be re-pinned after a signal — re-pin it (chattr +i) before the next boot" >&2
+    fi
+    trap - HUP INT TERM
+    exit "$1"
+  }
+  trap '_mkill 129' HUP
+  trap '_mkill 130' INT
+  trap '_mkill 143' TERM
   if ! chattr -i "$_mf" 2>/dev/null; then
+    trap - HUP INT TERM
     echo "note: cannot unlock the gpu-power-prefs efivar — the mux is left alone; set it manually" >&2
     return 2
   fi
-  # From here until the re-pin below, a process kill (the daemon's
-  # timeout group-kill, a signal) would leave the firmware variable
-  # UNPINNED with no diagnostic — a signal trap re-pins it before
-  # dying. The EXIT trap belongs to the repair route (warn_note) and is
-  # left alone: clearing only these signal traps and exiting non-zero
-  # still lets warn_note speak.
-  trap 'chattr +i "$_mf" 2>/dev/null; trap - HUP INT TERM; exit 143' HUP INT TERM
   # %b keeps the escape sequence a DATA argument so firmware bytes
   # never reach printf as a format string (probed in dash, the declared
   # interpreter, and in bash).
