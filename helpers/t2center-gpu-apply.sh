@@ -121,7 +121,7 @@ case "$_mm" in
 esac
   _q=$(readlink -f "/sys/dev/block/$((0x${_mm%%:*})):$((0x${_mm##*:}))") || return 1
   _seen=0
-  while [ -n "$_q" ] && [ "$_seen" -lt 8 ]; do
+  while [ -n "$_q" ] && [ "$_seen" -lt 32 ]; do
     _blk=${_q%% *}
     if [ "$_q" = "$_blk" ]; then _q=""; else _q=${_q#* }; fi
     _seen=$((_seen+1))
@@ -143,6 +143,10 @@ esac
       _q="$_q $(readlink -f "$_s")"
     done
   done
+# Members still queued when the bound was hit: the driver list is
+# demonstrably incomplete. Returning nothing switches the caller to
+# the undetermined-root rule instead of trusting a truncated stack.
+  [ -n "$_q" ] && return 1
   return 0
 }
 # True when a kernel carries this storage driver built in: then a
@@ -732,7 +736,11 @@ warn_note() {
           echo "note: dGPU blacklisted while the mux routes the display through it — blacklist removed; it would black the screen at next boot" >&2
         fi
       else
-        echo "note: dGPU blacklisted but the display routing cannot be determined (no gpu-power-prefs efivar, panel not on AMD) — blacklist kept; it may be the user's chosen dGPU-off state" >&2
+        if [ "$_muxrc" = 0 ]; then
+          echo "note: dGPU blacklisted and the mux is confirmed Intel-first — consistent dGPU-off state, blacklist kept" >&2
+        else
+          echo "note: dGPU blacklisted but the display routing cannot be determined (no gpu-power-prefs efivar, panel not on AMD) — blacklist kept; it may be the user's chosen dGPU-off state" >&2
+        fi
       fi
     fi
 # 3) Phantom-connector mitigation: with the panel on Intel and the
@@ -800,8 +808,10 @@ warn_note() {
           else
             echo "error: update-grub failed — the pre-run copy put back FAILS the sanity check: the live grub.cfg is not proven bootable; run update-grub manually and verify the boot menu" >&2
           fi
-        else
+        elif [ -e "$GRUBCFG.t2center-bak" ]; then
           echo "error: update-grub failed — recover grub.cfg manually from $GRUBCFG.t2center-bak" >&2
+        else
+          echo "error: update-grub failed — no pre-run snapshot of grub.cfg existed to restore; regenerate with update-grub once the cause is fixed" >&2
         fi
         exit 4
       }
@@ -877,9 +887,9 @@ warn_note() {
 # either: it could never be satisfied and would rebuild the initrd on
 # every run. With the depfiles not yet generated (freshly installed
 # kernel) the safe side is to demand the module.
-      _mods=""
+      _mods=""; _bi=0
       for _d in $_drvlist; do
-        drv_builtin "/lib/modules/$_k/modules.builtin" "$_d" && continue
+        if drv_builtin "/lib/modules/$_k/modules.builtin" "$_d"; then _bi=1; continue; fi
         if [ -f "/lib/modules/$_k/modules.dep" ] \
            && ! grep -Eq "(^|/)${_d}\.ko(\.(zst|xz|gz))?:?" "/lib/modules/$_k/modules.dep"; then
           echo "note: $_d names no module of kernel $_k — not demanded of its initrd" >&2
@@ -887,9 +897,16 @@ warn_note() {
         fi
         _mods="$_mods $_d"
       done
+# Nothing left to demand: fine when the stack is built into THIS
+# kernel, but if none of the resolved names was built-in, the walk
+# resolved only pseudo-drivers and no real check would run at all.
+# Fall back to the at-least-one-storage-module rule so a module-free
+# initrd cannot pass on an unverified stack.
+      _vun=$_unknown
+      if [ -z "$_mods" ] && [ "$_bi" = 0 ]; then _vun=1; fi
       _lst=$(/usr/bin/lsinitramfs "/boot/initrd.img-$_k" 2>/dev/null || true)
       _lack=""
-      if [ "$_unknown" = 1 ]; then
+      if [ "$_vun" = 1 ]; then
         printf '%s\n' "$_lst" | grep -Eq "lib/modules/.*/kernel/drivers/.*(nvme|ahci|sd_mod|virtio_blk|libata|mpt3sas|mpi3mr|megasas|uas|usb-storage)[_a-z0-9]*${_kok}" \
           || _lack=" storage"
       else
@@ -909,17 +926,26 @@ warn_note() {
 # goes back: the machine boots what it booted before this run instead
 # of a newer-but-still-broken file.
         _irbak="/boot/initrd.img-$_k.t2center-old"
-        _irtmp=$(mktemp "/boot/initrd-$_k.t2c.XXXXXX") \
-          || { echo "error: cannot create snapshot temp in /boot (disk full?)" >&2; exit 4; }
-        if ! cp -p "/boot/initrd.img-$_k" "$_irtmp" || ! mv -f "$_irtmp" "$_irbak"; then
-          rm -f "$_irtmp"
-          echo "error: cannot snapshot /boot/initrd.img-$_k before regenerating it (disk space in /boot?)" >&2
+        if [ -L "$_irbak" ] || { [ -e "$_irbak" ] && [ ! -f "$_irbak" ]; }; then
+          echo "error: $_irbak is not a regular file — remove it before repairing" >&2
           exit 4
+        fi
+        if [ ! -e "$_irbak" ]; then
+# First-touch like every other snapshot: an older one already there
+# is the oldest known copy and must not be overwritten by a possibly
+# already-broken current file.
+          _irtmp=$(mktemp "/boot/initrd-$_k.t2c.XXXXXX") \
+            || { echo "error: cannot create snapshot temp in /boot (disk full?)" >&2; exit 4; }
+          if ! cp -p "/boot/initrd.img-$_k" "$_irtmp" || ! mv -f "$_irtmp" "$_irbak"; then
+            rm -f "$_irtmp"
+            echo "error: cannot snapshot /boot/initrd.img-$_k before regenerating it (disk space in /boot?)" >&2
+            exit 4
+          fi
         fi
         ( 9<&-; update-initramfs -u -k "$_k" ) || { restore_initrd "/boot/initrd.img-$_k" "$_irbak"; _bad="$_bad $_k"; continue; }
         _lst=$(/usr/bin/lsinitramfs "/boot/initrd.img-$_k" 2>/dev/null || true)
         _lack=""
-        if [ "$_unknown" = 1 ]; then
+        if [ "$_vun" = 1 ]; then
           printf '%s\n' "$_lst" | grep -Eq "lib/modules/.*/kernel/drivers/.*(nvme|ahci|sd_mod|virtio_blk|libata|mpt3sas|mpi3mr|megasas|uas|usb-storage)[_a-z0-9]*${_kok}" \
             || _lack=" storage"
         else
