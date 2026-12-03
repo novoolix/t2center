@@ -599,6 +599,36 @@ fn gpu_helper_mux_restore_behaviour_fixtures() {
     let l = std::fs::read_to_string(&log).unwrap();
     assert!(l.contains("+i"), "USR1 must re-pin as well: {l}");
 
+    // success path whose final re-pin fails: this is a completed repair,
+    // not an abnormal exit — the operator must hear about the pin
+    // failure exactly ONCE, and the EXIT guard must retry the pin yet
+    // stay silent.
+    fresh(Some(&amd));
+    let out = std::process::Command::new("bash")
+        .arg("-c")
+        .arg(format!("{body_fail}{guard_def}trap 'mux_repin_guard' EXIT\nmux_restore"))
+        .stdout(std::process::Stdio::piped())
+        .stderr(std::process::Stdio::piped())
+        .output()
+        .expect("bash must run");
+    assert_eq!(out.status.code(), Some(0), "a written mux with a failed pin still repairs");
+    let err = String::from_utf8_lossy(&out.stderr).to_string();
+    assert_eq!(
+        err.matches("could not be pinned immutable again").count(),
+        1,
+        "the pin failure must be stated exactly once: {err}"
+    );
+    assert!(
+        !err.contains("abnormal exit"),
+        "a completed repair must not be mislabelled an abnormal exit: {err}"
+    );
+    let attempts = std::fs::read_to_string(root.join("repin.log")).unwrap_or_default();
+    assert_eq!(
+        attempts.matches("attempt").count(),
+        2,
+        "the EXIT guard must still retry the pin after the stated failure: {attempts}"
+    );
+
     // a signal whose handler ALSO cannot read the routing byte (od -j
     // fails there too): the operator must still be told the write may
     // have landed — a silent boot-file change is not acceptable.
