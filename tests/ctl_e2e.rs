@@ -553,7 +553,6 @@ fn gpu_helper_mux_restore_behaviour_fixtures() {
         "a good post-read must not be blamed: {err}"
     );
     std::fs::set_permissions(&efivar, std::fs::Permissions::from_mode(0o644)).unwrap();
-    std::fs::set_permissions(&efivar, std::fs::Permissions::from_mode(0o644)).unwrap();
 
     // od unreadable from the start: the header cannot be read, so the
     // variable is never unlocked and no header is ever invented for it.

@@ -316,9 +316,12 @@ mux_restore() {
     # landed: the panel wiring is firmware-changed and only a reboot
     # activates it. The repair route's own reboot note keys on
     # _mux_set, which a signalled run never reaches — say it here.
-    # A byte that cannot be read at all must NOT silence that: the
-    # write may have landed before the signal, and a silent boot-file
-    # change is the exact risk class this helper refuses elsewhere.
+    # A byte that cannot be read at must NOT silence the boot check
+    # WHILE A WRITE WAS IN FLIGHT: it may have landed before the
+    # signal, and a silent boot-file change is the exact risk class
+    # this helper refuses elsewhere. With no write started there is
+    # nothing that could have landed, and the inner gate below keeps
+    # the note honest instead of demanding a boot check for nothing.
     _mkb=$(od -A n -t u1 -j 4 -N 1 "$_mf" 2>/dev/null | tr -d ' ')
     if [ "$_mkb" = 1 ]; then
       echo "note: the Intel-first mux value is already in place — the panel switches over at the next reboot" >&2
@@ -391,7 +394,9 @@ mux_restore() {
     # signal landing mid-check still gets the conservative in-flight
     # wording from the handler rather than a clean verdict.
     _mpost=$(od -A n -t u1 "$_mf" 2>/dev/null | tr -s ' ')
-    if [ -z "$_mpost" ]; then
+    if [ -z "$_mpost" ] && [ -z "$_mpre" ]; then
+      echo "note: the mux value was unreadable both before and after the refused write — verify gpu-power-prefs before the next boot" >&2
+    elif [ -z "$_mpost" ]; then
       echo "note: the mux value could not be read after the refused write — verify gpu-power-prefs before the next boot" >&2
     elif [ -z "$_mpre" ]; then
       echo "note: the mux value was unreadable before the refused write and cannot be compared after it — verify gpu-power-prefs before the next boot" >&2
