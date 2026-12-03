@@ -1,3 +1,5 @@
+<p align="center"><img src="docs/logo.png" width="128" height="128" alt="T2 Center logo"></p>
+
 # T2 Center
 
 **A control center for Apple T2 Macs running Linux.**
