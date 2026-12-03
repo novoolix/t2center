@@ -72,13 +72,18 @@ dirs_root_owned() {
 # it proves nothing, and acting on it could silently undo a chosen
 # dGPU-off state.
 mux_intel() {
+  # the WHOLE 4-byte value must equal the canonical Intel-first
+  # little-endian 01 00 00 00 — a value with the low byte set but
+  # anything else non-zero is corrupt, and corrupt counts as
+  # non-Intel so the repair rewrites the canonical form.
+  _muxe=$(printf '\001\000\000\000' | od -A n -t u1 | tr -s ' ' ';')
   _muxv=""
   for f in /sys/firmware/efi/efivars/gpu-power-prefs-*; do
     [ -f "$f" ] || continue
-    _muxv=$(od -A n -t u1 -j 4 -N 1 "$f" 2>/dev/null | tr -d ' ')
+    _muxv=$(od -A n -t u1 -j 4 -N 4 "$f" 2>/dev/null | tr -s ' ' ';')
     case "$_muxv" in
       '') continue ;; # unreadable/corrupt entry: keep searching
-      1) return 0 ;;
+      "$_muxe") return 0 ;;
       *) return 1 ;;
     esac
   done
@@ -329,7 +334,6 @@ mux_restore() {
     # nothing that could have landed, and the inner gate below keeps
     # the note honest instead of demanding a boot check for nothing.
     _mkb=$(od -A n -t u1 -j 4 -N 4 "$_mf" 2>/dev/null | tr -s ' ' ';')
-    _mkbe=$(printf '\001\000\000\000' | od -A n -t u1 | tr -s ' ' ';')
     if [ "$_mkb" = "$_mkbe" ]; then
       echo "note: the Intel-first mux value is already in place — the panel switches over at the next reboot" >&2
     elif [ -z "$_mkb" ]; then
@@ -360,6 +364,9 @@ mux_restore() {
   # default action for all of them is exit), so each must be armed
   # explicitly to re-pin the mux inside the unlock window. Re-pinning costs
   # one syscall; the per-signal exit codes keep the interrupt identifiable.
+  # constant computed once, OUTSIDE the handler: the verdict compares
+  # the routing value against this without forking more per signal.
+  _mkbe=$(printf '\001\000\000\000' | od -A n -t u1 | tr -s ' ' ';')
   trap '_mkill 129' HUP
   trap '_mkill 130' INT
   trap '_mkill 143' TERM
@@ -371,16 +378,21 @@ mux_restore() {
   # The window flag opens BEFORE the unlock attempt, not after it: a
   # signal landing in the instant after chattr -i succeeded — before
   # any later line could run — must still find the flag set, so the
-  # handler's re-pin failure leaves the EXIT guard armed. A failed
-  # unlock leaves the flag set too; the guard's chattr +i on the
-  # still-pinned variable succeeds trivially and closes it silently.
+  # handler's re-pin failure leaves the EXIT guard armed. On a FAILED
+  # unlock the flag is only cleared when lsattr verifies the attribute
+  # is still on; an unverifiable state keeps the guard armed.
   _muxfile="$_mf"
   _mux_open=1
   if ! chattr -i "$_mf" 2>/dev/null; then
-    # the attribute never came off: the variable is still physically
-    # pinned, so the window closes again right here and the EXIT guard
-    # stays out of a state this run never opened.
-    _mux_open=0
+    # do NOT assume the attribute is still on: a failing chattr can be
+    # transient and land after the pin already came off. Verify with
+    # lsattr — verifiably immutable closes the window (the guard stays
+    # out of a state this run never opened); anything else keeps it
+    # open so the guard re-pins on the way out.
+    _mattr=$(lsattr "$_mf" 2>/dev/null | cut -d ' ' -f 1 || true)
+    case "$_mattr" in
+      *i*) _mux_open=0 ;;
+    esac
     trap - HUP INT TERM QUIT USR1 USR2 PIPE ALRM
     echo "note: cannot unlock the gpu-power-prefs efivar — the mux is left alone; set it manually" >&2
     return 2

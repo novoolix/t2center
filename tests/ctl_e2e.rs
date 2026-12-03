@@ -274,7 +274,7 @@ fn gpu_helper_mux_probe_classifies_read_value_and_missing() {
     std::fs::create_dir_all(&dir).unwrap();
     let write_var = |name: &str, value: u8| {
         let mut bytes = vec![0x07, 0x00, 0x00, 0x00]; // attribute header
-        bytes.push(value);
+        bytes.extend_from_slice(&[value, 0x00, 0x00, 0x00]); // LE value
         std::fs::write(dir.join(name), bytes).unwrap();
     };
     let probe = |expect: i32| {
@@ -297,9 +297,13 @@ fn gpu_helper_mux_probe_classifies_read_value_and_missing() {
     }
     probe(2); // no efivar at all: proves nothing
     write_var("gpu-power-prefs-test", 1);
-    probe(0); // 1 = Intel-first
+    probe(0); // 01 00 00 00 = Intel-first
     write_var("gpu-power-prefs-test", 7);
-    probe(1); // 7 = AMD-first: a confirmed foreign routing
+    probe(1); // 07 00 00 00 = AMD-first: a confirmed foreign routing
+    // a corrupt value with the low byte set but a non-zero upper byte
+    // is NOT Intel-first: the whole 4-byte value must match.
+    std::fs::write(dir.join("gpu-power-prefs-test"), [0x07, 0x00, 0x00, 0x00, 0x01, 0x01, 0x00, 0x00]).unwrap();
+    probe(1);
     // a corrupt/empty entry must not count as confirmed-anything: it is
     // skipped, and with only that entry present the verdict is unknown
     std::fs::write(dir.join("gpu-power-prefs-test"), []).unwrap();
@@ -482,7 +486,7 @@ fn gpu_helper_mux_restore_behaviour_fixtures() {
     std::fs::set_permissions(&efivar, std::fs::Permissions::from_mode(0o444)).unwrap();
     let body_changed = body.replace(
         "chattr() { echo \"$*\" >> \"$SB/chattr.log\"; }",
-        "od() { case \"$*\" in *-j*) /usr/bin/od \"$@\" ;; *) n=$(cat \"$SB/odn\" 2>/dev/null || echo 0); n=$((n+1)); echo \"$n\" > \"$SB/odn\"; if [ \"$n\" -ge 3 ]; then echo \" 7 0 0 0 9 0 0 0\"; else /usr/bin/od \"$@\"; fi ;; esac; }\nchattr() { echo \"$*\" >> \"$SB/chattr.log\"; }",
+        "od() { case \"$*\" in *-j*) /usr/bin/od \"$@\" ;; *efivars*) n=$(cat \"$SB/odn\" 2>/dev/null || echo 0); n=$((n+1)); echo \"$n\" > \"$SB/odn\"; if [ \"$n\" -ge 3 ]; then echo \" 7 0 0 0 9 0 0 0\"; else /usr/bin/od \"$@\"; fi ;; *) /usr/bin/od \"$@\" ;; esac; }\nchattr() { echo \"$*\" >> \"$SB/chattr.log\"; }",
     );
     assert_ne!(body_changed, body, "the changed-readback variant must actually modify the stub");
     let out = std::process::Command::new("bash")
@@ -505,7 +509,7 @@ fn gpu_helper_mux_restore_behaviour_fixtures() {
     std::fs::set_permissions(&efivar, std::fs::Permissions::from_mode(0o444)).unwrap();
     let body_unreadable = body.replace(
         "chattr() { echo \"$*\" >> \"$SB/chattr.log\"; }",
-        "od() { case \"$*\" in *-j*) /usr/bin/od \"$@\" ;; *) n=$(cat \"$SB/odn\" 2>/dev/null || echo 0); n=$((n+1)); echo \"$n\" > \"$SB/odn\"; if [ \"$n\" -ge 3 ]; then printf ''; return 1; else /usr/bin/od \"$@\"; fi ;; esac; }\nchattr() { echo \"$*\" >> \"$SB/chattr.log\"; }",
+        "od() { case \"$*\" in *-j*) /usr/bin/od \"$@\" ;; *efivars*) n=$(cat \"$SB/odn\" 2>/dev/null || echo 0); n=$((n+1)); echo \"$n\" > \"$SB/odn\"; if [ \"$n\" -ge 3 ]; then printf ''; return 1; else /usr/bin/od \"$@\"; fi ;; *) /usr/bin/od \"$@\" ;; esac; }\nchattr() { echo \"$*\" >> \"$SB/chattr.log\"; }",
     );
     assert_ne!(body_unreadable, body, "the unreadable-readback variant must actually modify the stub");
     let out = std::process::Command::new("bash")
@@ -532,7 +536,7 @@ fn gpu_helper_mux_restore_behaviour_fixtures() {
     fresh(Some(&amd));
     let body_preunreadable = body.replace(
         "chattr() { echo \"$*\" >> \"$SB/chattr.log\"; }",
-        "od() { case \"$*\" in *-j*) /usr/bin/od \"$@\" ;; *) n=$(cat \"$SB/odn\" 2>/dev/null || echo 0); n=$((n+1)); echo \"$n\" > \"$SB/odn\"; if [ \"$n\" -eq 2 ]; then printf ''; return 1; else /usr/bin/od \"$@\"; fi ;; esac; }\nchattr() { echo \"$*\" >> \"$SB/chattr.log\"; }",
+        "od() { case \"$*\" in *-j*) /usr/bin/od \"$@\" ;; *efivars*) n=$(cat \"$SB/odn\" 2>/dev/null || echo 0); n=$((n+1)); echo \"$n\" > \"$SB/odn\"; if [ \"$n\" -eq 2 ]; then printf ''; return 1; else /usr/bin/od \"$@\"; fi ;; *) /usr/bin/od \"$@\" ;; esac; }\nchattr() { echo \"$*\" >> \"$SB/chattr.log\"; }",
     );
     assert_ne!(body_preunreadable, body, "the unreadable-pre-read variant must actually modify the stub");
     let out = std::process::Command::new("bash")
@@ -637,7 +641,7 @@ fn gpu_helper_mux_restore_behaviour_fixtures() {
     fresh(Some(&amd));
     let body_nolock = body.replace(
         "chattr() { echo \"$*\" >> \"$SB/chattr.log\"; }",
-        "chattr() { case \"$1\" in -i) echo \"chattr: Operation not permitted\" >&2; return 1;; *) echo \"$*\" >> \"$SB/chattr.log\";; esac; }",
+        "chattr() { case \"$1\" in -i) echo \"chattr: Operation not permitted\" >&2; return 1;; *) echo \"$*\" >> \"$SB/chattr.log\";; esac; }\nlsattr() { echo \"----i---------e------- ${2:-$1}\"; }",
     );
     assert_ne!(body_nolock, body, "the failing-unlock variant must modify the stub");
     let out = std::process::Command::new("bash")
@@ -661,6 +665,28 @@ fn gpu_helper_mux_restore_behaviour_fixtures() {
     assert!(
         !l.contains("+i"),
         "no re-pin may run for an unlock that never succeeded: {l}"
+    );
+
+    // the same failed unlock but lsattr reports the attribute OFF (the
+    // pin came off behind the failing chattr): the window must stay
+    // open and the EXIT guard must re-pin.
+    fresh(Some(&amd));
+    let body_nolock_loose = body.replace(
+        "chattr() { echo \"$*\" >> \"$SB/chattr.log\"; }",
+        "chattr() { case \"$1\" in -i) echo \"chattr: Operation not permitted\" >&2; return 1;; *) echo \"$*\" >> \"$SB/chattr.log\";; esac; }\nlsattr() { echo \"--------------e------- ${2:-$1}\"; }",
+    );
+    let out = std::process::Command::new("bash")
+        .arg("-c")
+        .arg(format!("{body_nolock_loose}{guard_def_pre}trap 'mux_repin_guard' EXIT\nmux_restore"))
+        .stdout(std::process::Stdio::piped())
+        .stderr(std::process::Stdio::piped())
+        .output()
+        .expect("bash must run");
+    assert_eq!(out.status.code(), Some(2));
+    let l = std::fs::read_to_string(&log).unwrap();
+    assert!(
+        l.contains("+i"),
+        "the guard must retry the pin when lsattr denies immutability: {l}"
     );
 
     // od unreadable from the start: the header cannot be read, so the
