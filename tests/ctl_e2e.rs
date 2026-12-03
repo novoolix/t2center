@@ -599,6 +599,38 @@ fn gpu_helper_mux_restore_behaviour_fixtures() {
     let l = std::fs::read_to_string(&log).unwrap();
     assert!(l.contains("+i"), "USR1 must re-pin as well: {l}");
 
+    // a signal whose handler ALSO cannot read the routing byte (od -j
+    // fails there too): the operator must still be told the write may
+    // have landed — a silent boot-file change is not acceptable.
+    fresh(Some(&amd));
+    let parked4 = root.join("parked");
+    let child = std::process::Command::new("bash")
+        .arg("-c")
+        .arg(format!(
+            "{body}od() {{ case \"$*\" in *-j*) if [ ! -e \"$SB/parked\" ]; then touch \"$SB/parked\"; sleep 5; else printf ''; return 1; fi ;; *) /usr/bin/od \"$@\" ;; esac; }}\nmux_restore"
+        ))
+        .stdout(std::process::Stdio::piped())
+        .stderr(std::process::Stdio::piped())
+        .spawn()
+        .expect("bash must run");
+    let written = std::time::Instant::now();
+    while !parked4.exists() && written.elapsed() < std::time::Duration::from_secs(4) {
+        std::thread::sleep(std::time::Duration::from_millis(50));
+    }
+    assert!(parked4.exists());
+    std::process::Command::new("kill")
+        .arg("-TERM")
+        .arg(child.id().to_string())
+        .status()
+        .expect("kill must run");
+    let out = child.wait_with_output().expect("child must be waitable");
+    assert_eq!(out.status.code(), Some(143));
+    let err = String::from_utf8_lossy(&out.stderr).to_string();
+    assert!(
+        err.contains("could not be read whether the Intel-first mux write landed"),
+        "an unreadable routing byte at signal time must warn about the unknown state: {err}"
+    );
+
     // set -e abort inside the unlock window (no signal at all): the
     // repair route's EXIT guard must still re-pin. Simulated exactly as
     // the repair branch wires it: guard on EXIT, window flag open.
