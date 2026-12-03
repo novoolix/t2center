@@ -160,6 +160,20 @@ drv_builtin() {
   [ -f "$_f" ] || return 1
   grep -qE "/${_d}(\.ko(\.(zst|xz|gz))?)?$" "$_f"
 }
+# mux_restore's unlock window, tracked so an unexpected shell death
+# (a set -e abort — no signal, so no trap handler runs) still re-pins
+# the firmware variable through the repair route's EXIT trap. The
+# signal handlers below re-pin directly; this guard is the catch-all.
+_mux_open=0
+_muxfile=""
+mux_repin_guard() {
+  [ "$_mux_open" = 1 ] || return 0
+  _mux_open=0
+  if ! chattr +i "$_muxfile" 2>/dev/null; then
+    echo "note: the mux variable could not be re-pinned after an abnormal exit — re-pin it (chattr +i) before the next boot" >&2
+  fi
+  return 0
+}
 # Restore the Intel-first display routing in the gpu-power-prefs efivar.
 # This hardware routes the internal panel by firmware default through the
 # AMD card; every macOS boot and every failed-boot recovery silently
@@ -265,24 +279,40 @@ mux_restore() {
     if ! chattr +i "$_mf" 2>/dev/null; then
       echo "note: the mux variable could not be re-pinned after a signal — re-pin it (chattr +i) before the next boot" >&2
     fi
-    trap - HUP INT TERM
+    _mux_open=0
+    trap - HUP INT TERM QUIT USR1 USR2 PIPE ALRM
     exit "$1"
   }
+  # Every catchable signal that can end this shell (dash has no default-
+  # death list; an explicit arm is the only safe shape). Re-pinning costs
+  # one syscall; the per-signal exit codes keep the interrupt identifiable.
   trap '_mkill 129' HUP
   trap '_mkill 130' INT
   trap '_mkill 143' TERM
+  trap '_mkill 131' QUIT
+  trap '_mkill 138' USR1
+  trap '_mkill 140' USR2
+  trap '_mkill 141' PIPE
+  trap '_mkill 142' ALRM
+  _muxfile="$_mf"
   if ! chattr -i "$_mf" 2>/dev/null; then
-    trap - HUP INT TERM
+    trap - HUP INT TERM QUIT USR1 USR2 PIPE ALRM
     echo "note: cannot unlock the gpu-power-prefs efivar — the mux is left alone; set it manually" >&2
     return 2
   fi
+  # From here until the re-pin below the variable is UNPINNED: track that
+  # so the repair route's EXIT guard also covers a set -e abort, which
+  # carries no signal at all and would otherwise die with the firmware
+  # variable left mutable.
+  _mux_open=1
   # %b keeps the escape sequence a DATA argument so firmware bytes
   # never reach printf as a format string (probed in dash, the declared
   # interpreter, and in bash).
   if ! printf '%b' "$_mfmt\\001\\000\\000\\000" > "$_mf" 2>/dev/null; then
     chattr +i "$_mf" 2>/dev/null \
       || echo "note: the refused mux write left the variable UNPINNED — re-pin it (chattr +i) before the next boot" >&2
-    trap - HUP INT TERM
+    _mux_open=0
+    trap - HUP INT TERM QUIT USR1 USR2 PIPE ALRM
     echo "note: efivarfs refused the Intel-first mux write — the mux is left alone; set it manually" >&2
     return 2
   fi
@@ -306,11 +336,13 @@ mux_restore() {
     fi
     chattr +i "$_mf" 2>/dev/null \
       || echo "note: the mux variable could not be re-pinned immutable after the failed write/undo — re-pin it (chattr +i) before the next boot" >&2
-    trap - HUP INT TERM
+    _mux_open=0
+    trap - HUP INT TERM QUIT USR1 USR2 PIPE ALRM
     return 2
   fi
   chattr +i "$_mf" 2>/dev/null || echo "note: the mux was written but could not be pinned immutable again" >&2
-  trap - HUP INT TERM
+  _mux_open=0
+  trap - HUP INT TERM QUIT USR1 USR2 PIPE ALRM
   return 0
 }
 
@@ -864,7 +896,11 @@ warn_note() {
 # silence after files were already changed). warn_note itself stays
 # silent while nothing was mutated, so arming it early is harmless;
 # the success path exits 0 and the trap only fires on non-zero.
-    trap '[ $? -ne 0 ] && warn_note' EXIT
+# mux_repin_guard closes the same hole for the mux: a set -e abort
+# inside mux_restore's unlock window carries no signal, so no trap
+# handler runs — the guard re-pins through this EXIT path instead
+# (it no-ops unless the window is actually open).
+    trap '_rexs=$?; mux_repin_guard; [ $_rexs -ne 0 ] && warn_note' EXIT
 
     if [ -f "$BL" ]; then
 # Removing a user's deliberate blacklist needs EVIDENCE that it is the
