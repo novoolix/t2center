@@ -101,6 +101,10 @@ root_drv() {
   _src=$(findmnt -no SOURCE / 2>/dev/null) || return 1
   [ -b "$_src" ] || return 1
   _mm=$(stat -c '%t:%T' "$_src" 2>/dev/null) || return 1
+# %t/%T are hex; anything but plain hex would poison the arithmetic
+case "$_mm" in
+  *[!0-9a-fA-F:]*|'') return 1 ;;
+esac
   _q=$(readlink -f "/sys/dev/block/$((0x${_mm%%:*})):$((0x${_mm##*:}))") || return 1
   _seen=0
   while [ -n "$_q" ] && [ "$_seen" -lt 8 ]; do
@@ -127,17 +131,16 @@ root_drv() {
   done
   return 0
 }
-# True when the kernel carries this storage driver built in: then a
+# True when a kernel carries this storage driver built in: then a
 # correct initrd holds NO module for it and demanding one would fail a
 # healthy machine forever. The t2 kernels keep their root storage as a
-# module, but the check must not assume that about every install.
+# module, but the check must not assume that about every install. The
+# builtin list writes bare module names on some kernels and .ko (with
+# optional compression) on others, so accept both.
 drv_builtin() {
-  local _b
-  for _b in /lib/modules/*/modules.builtin; do
-    [ -f "$_b" ] || continue
-    grep -q "/$1\.ko$" "$_b" && return 0
-  done
-  return 1
+  local _f=$1 _d=$2
+  [ -f "$_f" ] || return 1
+  grep -qE "/${_d}(\.ko(\.(zst|xz|gz))?)?$" "$_f"
 }
 
 # Cross-route serialization: the daemon holds a per-command lock, but
@@ -655,7 +658,8 @@ case "$ACT" in
 # say so — silently destroying a chosen dGPU-off state is the damage
 # class this verb must not join.
       _muxrc=0; mux_intel || _muxrc=$?
-      if [ "$_muxrc" = 1 ] || [ "$(panel_drv)" = "amdgpu" ]; then
+      _panel=$(panel_drv)
+      if [ "$_muxrc" = 1 ] || [ "$_panel" = "amdgpu" ]; then
         if [ ! -e "$BL.t2center-bak" ]; then
           cp -p "$BL" "$BL.t2center-bak.new" \
             && mv -f "$BL.t2center-bak.new" "$BL.t2center-bak" \
@@ -663,7 +667,7 @@ case "$ACT" in
         fi
         rm -f "$BL" || { echo "error: cannot remove $BL" >&2; exit 4; }
         _bl_removed=1
-        if [ "$(panel_drv)" = "amdgpu" ]; then
+        if [ "$_panel" = "amdgpu" ]; then
           echo "note: dGPU blacklisted while the panel hangs on the AMD card — blacklist removed; it would black the screen at next boot" >&2
         else
           echo "note: dGPU blacklisted while the mux routes the display through it — blacklist removed; it would black the screen at next boot" >&2
@@ -772,13 +776,18 @@ case "$ACT" in
 # layout (lsinitramfs prefixes vary with initramfs-tools versions) and
 # only the trailing module name.
     _rootdrvs=$(root_drv) || _rootdrvs=""
-    [ -n "$_rootdrvs" ] || _rootdrvs=nvme
-    _mods=""
+    _drvlist=""
     for _d in $_rootdrvs; do
       case "$_d" in sd) _d=sd_mod ;; esac
-      drv_builtin "$_d" && continue
-      _mods="$_mods $_d"
+      case " $_drvlist " in *" $_d "*) ;; *) _drvlist="$_drvlist $_d" ;; esac
     done
+# When sysfs named no storage driver at all (unreadable root, exotic
+# layout), demanding nvme would punish a SATA machine and demanding
+# nothing would wave a module-free initrd through. Fall back to the
+# rule "the initrd must carry AT LEAST ONE well-known storage module".
+    _unknown=0
+    if [ -z "$_drvlist" ]; then _unknown=1; fi
+    _kok='\.ko(\.(zst|xz|gz))?$'
     for _v in /boot/vmlinuz-*; do
       [ -e "$_v" ] || continue
       _k=${_v#/boot/vmlinuz-}
@@ -789,19 +798,38 @@ case "$ACT" in
         echo "note: /boot/vmlinuz-$_k has no /lib/modules/$_k — orphaned kernel skipped; remove it with apt purge" >&2
         continue
       fi
+# Which drivers THIS kernel needs as modules: a driver built into one
+# kernel needs no module in ITS initrd, but a different installed
+# kernel may ship it modularly — the built-in test must run per
+# kernel or the mixed case silently skips the check that matters.
+      _mods=""
+      for _d in $_drvlist; do
+        drv_builtin "/lib/modules/$_k/modules.builtin" "$_d" && continue
+        _mods="$_mods $_d"
+      done
       _lst=$(/usr/bin/lsinitramfs "/boot/initrd.img-$_k" 2>/dev/null || true)
       _lack=""
-      for _m in $_mods; do
-        printf '%s\n' "$_lst" | grep -q "lib/modules/.*/kernel/.*/${_m}\.ko$" || _lack="$_lack $_m"
-      done
+      if [ "$_unknown" = 1 ]; then
+        printf '%s\n' "$_lst" | grep -Eq "lib/modules/.*/kernel/drivers/.*(nvme|ahci|sd_mod|virtio_blk|libata|mpt3sas|mpi3mr|megasas|uas|usb-storage)[_a-z0-9]*${_kok}" \
+          || _lack=" storage"
+      else
+        for _m in $_mods; do
+          printf '%s\n' "$_lst" | grep -Eq "lib/modules/.*/kernel/.*/${_m}${_kok}" || _lack="$_lack $_m"
+        done
+      fi
       if [ -n "$_lack" ]; then
         echo "note: /boot/initrd.img-$_k lacks the storage driver(s):$_lack — regenerating" >&2
         ( 9<&-; update-initramfs -u -k "$_k" ) || { _bad="$_bad $_k"; continue; }
         _lst=$(/usr/bin/lsinitramfs "/boot/initrd.img-$_k" 2>/dev/null || true)
         _lack=""
-        for _m in $_mods; do
-          printf '%s\n' "$_lst" | grep -q "lib/modules/.*/kernel/.*/${_m}\.ko$" || _lack="$_lack $_m"
-        done
+        if [ "$_unknown" = 1 ]; then
+          printf '%s\n' "$_lst" | grep -Eq "lib/modules/.*/kernel/drivers/.*(nvme|ahci|sd_mod|virtio_blk|libata|mpt3sas|mpi3mr|megasas|uas|usb-storage)[_a-z0-9]*${_kok}" \
+            || _lack=" storage"
+        else
+          for _m in $_mods; do
+            printf '%s\n' "$_lst" | grep -Eq "lib/modules/.*/kernel/.*/${_m}${_kok}" || _lack="$_lack $_m"
+          done
+        fi
         if [ -n "$_lack" ]; then
           _bad="$_bad $_k"
         else
