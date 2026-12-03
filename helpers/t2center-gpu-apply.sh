@@ -284,12 +284,16 @@ grub_preamble_ok() {
 # reads a truncated header as intact. Verified against the live Ubuntu
 # config: every `set default=`/`set timeout=` line it generates sits
 # before the first entry, so the region costs nothing on real files.
-# A file with no entries at all is judged whole-file: grub_cfg_sane
-# already rejects entry-less configs, this probe only adds the header
-# dimension.
+# A file whose FIRST line already opens a menu entry lost its header
+# entirely: that is damage, and the probe must fail it, not re-read
+# the whole file — later fallback and recovery stanzas carry defaults
+# lines, so an unanchored second pass would call a header-less config
+# intact and defeat the regional cut. The entry delimiter matches
+# grub_cfg_sane: whitespace, not a literal space, so a tab-separated
+# `menuentry<TAB>"title"` bounds the region too.
   local region
-  region=$(awk '/^[[:space:]]*(menuentry|submenu) /{exit} {print}' "$1")
-  [ -n "$region" ] || region=$(cat "$1")
+  region=$(awk '/^[[:space:]]*(menuentry|submenu)[[:space:]]/{exit} {print}' "$1")
+  [ -n "$region" ] || return 1
   printf '%s\n' "$region" | grep -qE '^[[:space:]]*set default=' \
     && printf '%s\n' "$region" | grep -qE '^[[:space:]]*set timeout='
 }

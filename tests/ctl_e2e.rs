@@ -430,4 +430,21 @@ fn grub_preamble_probe_accepts_indented_ubuntu_defaults() {
         !probe("tail-defaults.cfg", "# header truncated\nmenuentry \"x\" {\n linux /vmlinuz\n initrd /initrd\n}\n   set default=\"0\"\n   set timeout=5\n"),
         "defaults lines only AFTER the first entry must not pass a preamble probe"
     );
+    // the same damage with NO comment before the entry: the first
+    // line opens a menu entry, the header is gone entirely — an
+    // empty preamble region is a failure, never a whole-file re-read
+    assert!(
+        !probe("first-line-entry.cfg", "menuentry \"x\" {\n linux /vmlinuz\n initrd /initrd\n}\n   set default=\"0\"\n   set timeout=5\n"),
+        "a config whose first line is a menu entry has no preamble and must fail the probe"
+    );
+    // entry delimiter is whitespace, not a literal space, matching
+    // the sanity walk: a tab-separated entry still bounds the region
+    assert!(
+        probe("tab-entry.cfg", "   set default=\"0\"\n   set timeout=5\nmenuentry\t\"x\" {\n linux /vmlinuz\n initrd /initrd\n}\n"),
+        "a tab after menuentry must still bound the preamble region"
+    );
+    assert!(
+        !probe("tab-entry-tail.cfg", "menuentry\t\"x\" {\n linux /vmlinuz\n initrd /initrd\n}\n   set default=\"0\"\n   set timeout=5\n"),
+        "a tab-separated first entry must fail the probe too"
+    );
 }
