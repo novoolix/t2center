@@ -1556,18 +1556,29 @@ mod tests {
 
     #[test]
     fn un_routed_verbs_refuse_before_any_spawn() {
-        // the rollout marker gates the SERVER, not just client routing:
-        // gpu is never in the factory marker (P0 ships power only), so a
-        // direct wire request must be refused regardless of arguments
-        // and regardless of the caller's admin membership.
-        // production rollout path, no QA hooks armed in a release test
-        assert!(!crate::ctl::rollout_lists("gpu"), "factory marker must not list gpu");
+        // the rollout marker gates the SERVER, not just client routing.
+        // the factory marker routes every apply verb (admin-group and
+        // live-session gates carry the authorisation), so the refusal
+        // invariant now lives on the marker FILE: it must list exactly
+        // the routed verbs, and a wire request for anything the marker
+        // does not route must still be refused before any spawn.
+        let marker = std::fs::read_to_string("helpers/t2centerd-rollout")
+            .expect("factory marker must exist next to the service file");
+        let listed: Vec<&str> = marker
+            .lines()
+            .map(str::trim)
+            .map(|l| l.split('#').next().unwrap_or("").trim())
+            .filter(|l| !l.is_empty())
+            .collect();
+        assert_eq!(listed, vec!["power", "fan", "lighting", "touchbar", "gpu"]);
+        // a verb no helper implements must die at the whitelist gate,
+        // regardless of the caller's admin membership.
         let r = exec_command(
-            &CtlReq { cmd: "gpu".into(), args: v(&["on"]) },
+            &CtlReq { cmd: "setup".into(), args: v(&["status"]) },
             0,
             1,
         );
-        assert!(!r.ok && r.stderr.contains("rollout"), "reply: {r:?}");
+        assert!(!r.ok && r.stderr.contains("unknown command"), "reply: {r:?}");
     }
 
     #[test]

@@ -1,1 +1,9 @@
+# daemon-routed verbs: one per line, '#' comments allowed.
+# All apply verbs run through t2centerd; the daemon's admin-group and
+# live-session gates replace the per-click polkit prompt. Withdraw a
+# verb here (or delete this file) to send it back to the pkexec route.
 power
+fan
+lighting
+touchbar
+gpu
