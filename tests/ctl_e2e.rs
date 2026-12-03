@@ -348,7 +348,7 @@ fn gpu_helper_mux_restore_behaviour_fixtures() {
             .replace("/root", &root.to_string_lossy())
             .replace(glob, &root.join("efivars/gpu-power-prefs-*").to_string_lossy());
         format!(
-            "SB={root}\nchattr() {{ echo \"$*\" >> \"$SB/chattr.log\"; }}\nstat() {{ echo 0; }}\n{probe}\n{restore}\n",
+            "SB={root}\nset -eu\nchattr() {{ echo \"$*\" >> \"$SB/chattr.log\"; }}\nstat() {{ echo 0; }}\n{probe}\n{restore}\n",
             root = root.display()
         )
     };
@@ -488,18 +488,23 @@ fn gpu_helper_mux_restore_behaviour_fixtures() {
     // and exit 143, not die silently with the firmware unlocked. The
     // value written before the signal stays — it is the target value,
     // and the next repair run verifies it idempotently.
+    // The od stub marks the park BEFORE sleeping so the signal is only
+    // delivered once the helper is demonstrably inside the read-back
+    // probe, not in the microsecond window between write and park.
     fresh(Some(&amd));
+    let parked = root.join("parked");
     let child = std::process::Command::new("bash")
         .arg("-c")
         .arg(format!(
-            "{body}od() {{ case \"$*\" in *-j*) sleep 5 ;; *) /usr/bin/od \"$@\" ;; esac; }}\nmux_restore"
+            "{body}od() {{ case \"$*\" in *-j*) touch \"$SB/parked\"; sleep 5 ;; *) /usr/bin/od \"$@\" ;; esac; }}\nmux_restore"
         ))
         .spawn()
         .expect("bash must run");
     let written = std::time::Instant::now();
-    while bytes(&efivar) != intel && written.elapsed() < std::time::Duration::from_secs(4) {
+    while !parked.exists() && written.elapsed() < std::time::Duration::from_secs(4) {
         std::thread::sleep(std::time::Duration::from_millis(50));
     }
+    assert!(parked.exists(), "the helper must reach the read-back probe");
     assert_eq!(bytes(&efivar), intel, "the write must land before the probe stalls");
     std::process::Command::new("kill")
         .arg("-TERM")
@@ -510,6 +515,101 @@ fn gpu_helper_mux_restore_behaviour_fixtures() {
     assert_eq!(out.status.code(), Some(143), "the TERM handler must exit with 128+15");
     let l = std::fs::read_to_string(&log).unwrap();
     assert!(l.contains("+i"), "a signalled helper must not leave the variable unpinned: {l}");
+
+    // the re-pin itself failing inside the signal handler: the operator
+    // must get the explicit 'could not be re-pinned' warning — this is
+    // the message that says a firmware variable is live-unpinned.
+    fresh(Some(&amd));
+    let body_fail = body.replace(
+        "chattr() { echo \"$*\" >> \"$SB/chattr.log\"; }",
+        "chattr() { case \"$1\" in +i) echo \"chattr: Operation not permitted\" >&2; return 1;; *) echo \"$*\" >> \"$SB/chattr.log\";; esac; }",
+    );
+    assert_ne!(body_fail, body, "the failing-chattr variant must actually modify the stub");
+    let parked2 = root.join("parked");
+    let child = std::process::Command::new("bash")
+        .arg("-c")
+        .arg(format!(
+            "{body_fail}od() {{ case \"$*\" in *-j*) touch \"$SB/parked\"; sleep 5 ;; *) /usr/bin/od \"$@\" ;; esac; }}\nmux_restore"
+        ))
+        .stdout(std::process::Stdio::piped())
+        .stderr(std::process::Stdio::piped())
+        .spawn()
+        .expect("bash must run");
+    let written = std::time::Instant::now();
+    while !parked2.exists() && written.elapsed() < std::time::Duration::from_secs(4) {
+        std::thread::sleep(std::time::Duration::from_millis(50));
+    }
+    assert!(parked2.exists(), "the helper must reach the probe with failing chattr");
+    std::process::Command::new("kill")
+        .arg("-TERM")
+        .arg(child.id().to_string())
+        .status()
+        .expect("kill must run");
+    let out = child.wait_with_output().expect("child must be waitable");
+    assert_eq!(out.status.code(), Some(143));
+    let err = String::from_utf8_lossy(&out.stderr).to_string();
+    assert!(
+        err.contains("could not be re-pinned after a signal"),
+        "a failing re-pin in the handler must warn the operator: {err}"
+    );
+
+    // a different signal (USR1) hits the same handler: every catchable
+    // signal is armed, not just the three the daemon would ever send.
+    fresh(Some(&amd));
+    let parked3 = root.join("parked");
+    let child = std::process::Command::new("bash")
+        .arg("-c")
+        .arg(format!(
+            "{body}od() {{ case \"$*\" in *-j*) touch \"$SB/parked\"; sleep 5 ;; *) /usr/bin/od \"$@\" ;; esac; }}\nmux_restore"
+        ))
+        .spawn()
+        .expect("bash must run");
+    let written = std::time::Instant::now();
+    while !parked3.exists() && written.elapsed() < std::time::Duration::from_secs(4) {
+        std::thread::sleep(std::time::Duration::from_millis(50));
+    }
+    assert!(parked3.exists());
+    std::process::Command::new("kill")
+        .arg("-USR1")
+        .arg(child.id().to_string())
+        .status()
+        .expect("kill must run");
+    let out = child.wait_with_output().expect("child must be waitable");
+    assert_eq!(out.status.code(), Some(138), "USR1 must exit with 128+10");
+    let l = std::fs::read_to_string(&log).unwrap();
+    assert!(l.contains("+i"), "USR1 must re-pin as well: {l}");
+
+    // set -e abort inside the unlock window (no signal at all): the
+    // repair route's EXIT guard must still re-pin. Simulated exactly as
+    // the repair branch wires it: guard on EXIT, window flag open.
+    fresh(Some(&amd));
+    let guard = extract("mux_repin_guard() {")
+        .replace("\"$_muxfile\"", &format!("\"{}\"", efivar.to_string_lossy()));
+    let g = std::process::Command::new("bash")
+        .arg("-c")
+        .arg(format!(
+            "SB={root}\nchattr() {{ echo \"$*\" >> \"$SB/chattr.log\"; }}\n{guard}\n_mux_open=1\n_muxfile=\"{efivar}\"\ntrap 'mux_repin_guard' EXIT\nset -eu\nfalse\n",
+            root = root.display(),
+            efivar = efivar.to_string_lossy()
+        ))
+        .status()
+        .expect("bash must run");
+    assert!(!g.success(), "the simulated abort must end non-zero");
+    let l = std::fs::read_to_string(&log).unwrap();
+    assert!(l.contains("+i"), "a set -e abort must not leave the variable unpinned: {l}");
+    // and the guard is inert when the window never opened
+    std::fs::write(&log, "").unwrap();
+    let g = std::process::Command::new("bash")
+        .arg("-c")
+        .arg(format!(
+            "SB={root}\nchattr() {{ echo \"$*\" >> \"$SB/chattr.log\"; }}\n{guard}\ntrap 'mux_repin_guard' EXIT\nexit 3\n",
+            root = root.display()
+        ))
+        .status()
+        .expect("bash must run");
+    assert_eq!(g.code(), Some(3));
+    let l = std::fs::read_to_string(&log).unwrap();
+    assert!(l.is_empty(), "the guard must no-op outside the unlock window: {l}");
 }
 
 /// The in-helper staged-payload gate, driven as behavior instead of
