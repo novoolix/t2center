@@ -39,6 +39,19 @@ pub fn set_level(l: u8) {
 }
 
 pub fn log_path() -> PathBuf {
+    // unit tests must never write the operator's real audit log: the
+    // authorisation-gate tests exercise refusal paths that log, and a
+    // `cargo test` run would otherwise litter the user's app.log with
+    // synthetic "refusing" lines that read like live faults. Redirect
+    // to a per-PID temp dir under `cfg(test)` so the on-disk GUI log
+    // stays clean; production builds keep the state-dir path untouched.
+    #[cfg(test)]
+    {
+        let d = std::env::temp_dir().join(format!("t2c-testlog-{}", std::process::id()));
+        let _ = std::fs::create_dir_all(&d);
+        return d.join("app.log");
+    }
+    #[cfg(not(test))]
     dirs::state_dir()
         .unwrap_or_else(|| dirs::config_dir().unwrap_or_else(|| PathBuf::from(".")))
         .join("t2center")
