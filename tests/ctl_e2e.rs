@@ -220,6 +220,88 @@ fn gpu_helper_verbs_are_status_and_repair_only() {
         src.contains("lsinitramfs") && src.contains("nvme"),
         "the repair route lost its per-kernel initrd verification"
     );
+    // repair also owns the display routing: this hardware's firmware
+    // default puts the panel on the AMD card after every macOS boot,
+    // and the panel then pins the dGPU at full power. The repair route
+    // must therefore restore the Intel-first gpu-power-prefs — but only
+    // behind a CONFIRMED non-Intel read, never on an unreadable efivar.
+    assert!(
+        src.contains("mux_restore() {") && src.contains("mux_restore || _mrc=$?"),
+        "the repair route lost its Intel-first mux restoration"
+    );
+    let gated = src
+        .find("if [ \"$_muxrc\" = 1 ]; then\n      _mrc=0")
+        .is_some();
+    assert!(
+        gated,
+        "the mux write must only run when mux_intel confirmed a non-Intel value"
+    );
+}
+
+/// The mux probe decides every gpu-power-prefs decision in the helper:
+/// value byte 1 = Intel-first (rc 0), any other readable value = a
+/// confirmed foreign routing (rc 1), nothing readable = proves nothing
+/// (rc 2 — never act on it). Run the extracted probe against fake
+/// efivar files (4-byte attribute header + value) instead of trusting
+/// grep on the helper source.
+#[test]
+fn gpu_helper_mux_probe_classifies_read_value_and_missing() {
+    let src = std::fs::read_to_string(
+        std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("helpers/t2center-gpu-apply.sh"),
+    )
+    .expect("helper source must be readable");
+    let lines: Vec<&str> = src.lines().collect();
+    let open = lines
+        .iter()
+        .position(|l| l.starts_with("mux_intel() {"))
+        .expect("mux_intel must exist in the helper");
+    let close = open
+        + 1
+        + lines[open + 1..]
+            .iter()
+            .position(|l| *l == "}")
+            .expect("mux_intel must close at column 0");
+    let body = lines[open..=close].join("\n");
+    assert!(
+        body.contains("gpu-power-prefs-"),
+        "extracted mux_intel lost its efivar glob"
+    );
+    let dir = std::path::Path::new(env!("CARGO_TARGET_TMPDIR"))
+        .join("mux-probe")
+        .join("efivars");
+    std::fs::create_dir_all(&dir).unwrap();
+    let write_var = |name: &str, value: u8| {
+        let mut bytes = vec![0x07, 0x00, 0x00, 0x00]; // attribute header
+        bytes.push(value);
+        std::fs::write(dir.join(name), bytes).unwrap();
+    };
+    let probe = |expect: i32| {
+        // the probe runs against a fixture dir, not the real efivars
+        let body = body.replace(
+            "/sys/firmware/efi/efivars/gpu-power-prefs-*",
+            &dir.join("gpu-power-prefs-*").to_string_lossy(),
+        );
+        let rc = std::process::Command::new("bash")
+            .arg("-c")
+            .arg(format!("{body}\nmux_intel"))
+            .status()
+            .expect("bash must run")
+            .code()
+            .unwrap();
+        assert_eq!(rc, expect);
+    };
+    for f in std::fs::read_dir(&dir).unwrap() {
+        std::fs::remove_file(f.unwrap().path()).unwrap();
+    }
+    probe(2); // no efivar at all: proves nothing
+    write_var("gpu-power-prefs-test", 1);
+    probe(0); // 1 = Intel-first
+    write_var("gpu-power-prefs-test", 7);
+    probe(1); // 7 = AMD-first: a confirmed foreign routing
+    // a corrupt/empty entry must not count as confirmed-anything: it is
+    // skipped, and with only that entry present the verdict is unknown
+    std::fs::write(dir.join("gpu-power-prefs-test"), []).unwrap();
+    probe(2);
 }
 
 /// The in-helper staged-payload gate, driven as behavior instead of
