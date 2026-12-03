@@ -449,13 +449,51 @@ fn gpu_helper_mux_restore_behaviour_fixtures() {
     assert!(!bak.exists());
 
     // efivarfs refuses the write (read-only file): the variable must be
-    // pinned immutable again on this path too
+    // pinned immutable again on this path too, and the full-byte
+    // comparison against the backup must CONFIRM the value unchanged —
+    // no boot-check note for a provably clean refusal.
     fresh(Some(&amd));
     std::fs::set_permissions(&efivar, std::fs::Permissions::from_mode(0o444)).unwrap();
-    assert_eq!(run("mux_restore"), 2);
+    let out = std::process::Command::new("bash")
+        .arg("-c")
+        .arg(format!("{body}mux_restore"))
+        .stdout(std::process::Stdio::piped())
+        .stderr(std::process::Stdio::piped())
+        .output()
+        .expect("bash must run");
+    assert_eq!(out.status.code(), Some(2));
     assert_eq!(bytes(&efivar), amd);
     let l = std::fs::read_to_string(&log).unwrap();
     assert!(l.contains("+i"), "a refused write must still re-pin the variable: {l}");
+    let err = String::from_utf8_lossy(&out.stderr).to_string();
+    assert!(
+        !err.contains("changed although the write was refused"),
+        "a byte-identical refused write must not demand a boot check: {err}"
+    );
+
+    // refused write whose value ALSO differs from the backup (cmp
+    // fails): the boot check must be demanded right here, not carried
+    // by the signal handler.
+    fresh(Some(&amd));
+    std::fs::set_permissions(&efivar, std::fs::Permissions::from_mode(0o444)).unwrap();
+    let body_cmpfail = body.replace(
+        "chattr() { echo \"$*\" >> \"$SB/chattr.log\"; }",
+        "cmp() { return 1; }\nchattr() { echo \"$*\" >> \"$SB/chattr.log\"; }",
+    );
+    assert_ne!(body_cmpfail, body, "the failing-cmp variant must actually modify the stub");
+    let out = std::process::Command::new("bash")
+        .arg("-c")
+        .arg(format!("{body_cmpfail}mux_restore"))
+        .stdout(std::process::Stdio::piped())
+        .stderr(std::process::Stdio::piped())
+        .output()
+        .expect("bash must run");
+    assert_eq!(out.status.code(), Some(2));
+    let err = String::from_utf8_lossy(&out.stderr).to_string();
+    assert!(
+        err.contains("changed although the write was refused"),
+        "a refused write with a changed value must demand a boot check: {err}"
+    );
     std::fs::set_permissions(&efivar, std::fs::Permissions::from_mode(0o644)).unwrap();
 
     // od unreadable from the start: the header cannot be read, so the
@@ -691,8 +729,8 @@ fn gpu_helper_mux_restore_behaviour_fixtures() {
     assert_eq!(out.status.code(), Some(143));
     let err = String::from_utf8_lossy(&out.stderr).to_string();
     assert!(
-        err.contains("does not read as Intel-first"),
-        "a readable non-Intel value at signal time must get an explicit verdict: {err}"
+        err.contains("does not read as Intel-first after an interrupted write"),
+        "a readable non-Intel value with a write in flight must demand a boot check: {err}"
     );
 
     // a signal BEFORE any write was started (park inside the chattr
