@@ -209,15 +209,19 @@ mux_restore() {
   if [ ! -e "$_mbak" ]; then
     # O_EXCL temp + mv like every other snapshot here (a fixed staging
     # name could be pre-planted and cat would write through it), plus a
-    # byte-count gate: attribute header (4) + at least one value byte
-    # must survive, or the undo would restore half-written firmware.
+    # byte-count gate: the complete attribute (4-byte header + 4-byte
+    # little-endian value — the measured size of gpu-power-prefs on
+    # this firmware) must survive. Anything shorter is a truncated or
+    # foreign variable: the write below would silently EXTEND it to 8
+    # bytes and the undo would restore half-written firmware, so such
+    # a source is never acted on at all.
     _mbtmp=$(mktemp /root/gpu-power-prefs.t2c.XXXXXX) \
       || { echo "note: cannot create the mux backup temp in /root — the mux is left alone" >&2; return 2; }
     _bak_ok=0
     if cat "$_mf" > "$_mbtmp" 2>/dev/null; then
       _srcb=$(wc -c < "$_mf" 2>/dev/null || true)
       _bakb=$(wc -c < "$_mbtmp" 2>/dev/null || true)
-      if [ -n "$_srcb" ] && [ "$_srcb" = "$_bakb" ] && [ "$_bakb" -ge 5 ]; then _bak_ok=1; fi
+      if [ -n "$_srcb" ] && [ "$_srcb" = "$_bakb" ] && [ "$_bakb" -ge 8 ]; then _bak_ok=1; fi
     fi
     if [ "$_bak_ok" != 1 ]; then
       rm -f "$_mbtmp"
@@ -232,16 +236,22 @@ mux_restore() {
     return 2
   fi
   # header bytes straight off the live variable (od -t o1 prints each
-  # byte as exactly 3 octal digits, so the escape can never be extended
-  # by a following digit); fallback = volatile+boot+runtime (0x07) as
-  # verified on the MacBookPro16,1 family.
+  # byte as exactly 3 octal digits — a token that is not exactly three
+  # octal digits is unrecognised output and the copy is abandoned, not
+  # trusted). %b keeps the escape sequence a DATA argument so firmware
+  # bytes never reach printf as a format string; fallback = volatile+
+  # boot+runtime (0x07) as verified on the MacBookPro16,1 family.
   _mfmt=""
   for _mb in $(od -A n -t o1 -N 4 "$_mf" 2>/dev/null); do
-    _mfmt="$_mfmt\\$_mb"
+    case "$_mb" in
+      [0-7][0-7][0-7]) _mfmt="$_mfmt\\$_mb" ;;
+      *) _mfmt=""; break ;;
+    esac
   done
   [ -n "$_mfmt" ] || _mfmt='\007\000\000\000'
-  if ! printf "$_mfmt\\001\\000\\000\\000" > "$_mf" 2>/dev/null; then
-    chattr +i "$_mf" 2>/dev/null || true
+  if ! printf '%b' "$_mfmt\\001\\000\\000\\000" > "$_mf" 2>/dev/null; then
+    chattr +i "$_mf" 2>/dev/null \
+      || echo "note: the refused mux write left the variable UNPINNED — re-pin it (chattr +i) before the next boot" >&2
     echo "note: efivarfs refused the Intel-first mux write — the mux is left alone; set it manually" >&2
     return 2
   fi
@@ -261,7 +271,8 @@ mux_restore() {
     else
       echo "note: the Intel-first mux write did not survive the read-back — the previous value was restored from $_mbak" >&2
     fi
-    chattr +i "$_mf" 2>/dev/null || true
+    chattr +i "$_mf" 2>/dev/null \
+      || echo "note: the mux variable could not be re-pinned immutable after the failed write/undo — re-pin it (chattr +i) before the next boot" >&2
     return 2
   fi
   chattr +i "$_mf" 2>/dev/null || echo "note: the mux was written but could not be pinned immutable again" >&2
