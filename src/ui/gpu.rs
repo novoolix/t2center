@@ -1,11 +1,13 @@
 //! dGPU module. Live AMD dGPU state: PCI presence/power, driver loaded,
 //! blacklist file, EFI gpu-power-prefs mux, panel owner. The only action
 //! is repair: verify every kernel's initrd carries the storage driver,
-//! restore the dGPU driver config from the pre-tweak backups and
-//! regenerate the boot menu when it is damaged. The old on/off toggle is
-//! gone — an interrupted initramfs rebuild from it bricked this machine,
-//! and with the panel on the dGPU the "disable" lever never saved power
-//! anyway; it blacked the screen or left the card in D0.
+//! restore the Intel-first display routing when firmware reset the mux
+//! back to the AMD card, restore the dGPU driver config from the
+//! pre-tweak backups and regenerate the boot menu when it is damaged.
+//! The old on/off toggle is gone — an interrupted initramfs rebuild from
+//! it bricked this machine, and with the panel on the dGPU the
+//! "disable" lever never saved power anyway; it blacked the screen or
+//! left the card in D0.
 use crate::app::AppState;
 use crate::i18n::tr;
 use crate::privexec;

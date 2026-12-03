@@ -160,6 +160,73 @@ drv_builtin() {
   [ -f "$_f" ] || return 1
   grep -qE "/${_d}(\.ko(\.(zst|xz|gz))?)?$" "$_f"
 }
+# Restore the Intel-first display routing in the gpu-power-prefs efivar.
+# This hardware routes the internal panel by firmware default through the
+# AMD card; every macOS boot and every failed-boot recovery silently
+# resets the variable back to that default, and with the panel on the AMD
+# card the dGPU idles at full power on the shared heatsink — the hot
+# machine this box measured. The repair's target wiring is Intel-first
+# (value 01), so a CONFIRMED non-Intel value gets written back. An
+# unknown mux (no readable efivar) proves nothing and is never written.
+# rc: 0 = Intel-first now confirmed, 2 = left untouched (with the reason
+# already on stderr). The old raw bytes (4-byte attribute header + value)
+# are kept first-touch under /root as the undo copy.
+mux_restore() {
+  _mf=""
+  for f in /sys/firmware/efi/efivars/gpu-power-prefs-*; do
+    [ -f "$f" ] || continue
+    if [ -n "$_mf" ]; then
+      echo "note: more than one gpu-power-prefs efivar — the mux is left alone; set it manually" >&2
+      return 2
+    fi
+    _mf="$f"
+  done
+  [ -n "$_mf" ] || return 2
+  if [ -L "$_mf" ]; then
+    echo "note: the gpu-power-prefs efivar is a symlink — the mux is left alone" >&2
+    return 2
+  fi
+  _mbak=/root/gpu-power-prefs.pre-t2center.bak
+  if [ -L "$_mbak" ]; then
+    echo "note: $_mbak is a symlink — refusing to use it as the mux backup" >&2
+    return 2
+  fi
+  if [ ! -e "$_mbak" ]; then
+    # first-touch like every other snapshot here: the oldest known raw
+    # bytes are the undo copy, never overwritten by a later run.
+    cat "$_mf" > "$_mbak" 2>/dev/null \
+      || { echo "note: cannot back up the mux efivar to $_mbak — the mux is left alone" >&2; return 2; }
+  fi
+  # efivarfs pins established variables immutable; drop the pin, write
+  # the whole attribute (header 0x07 + value 01 = Intel-first), re-pin.
+  if ! chattr -i "$_mf" 2>/dev/null; then
+    echo "note: cannot unlock the gpu-power-prefs efivar — the mux is left alone; set it manually" >&2
+    return 2
+  fi
+  if ! printf '\007\000\000\000\001\000\000\000' > "$_mf" 2>/dev/null; then
+    chattr +i "$_mf" 2>/dev/null || true
+    echo "note: efivarfs refused the Intel-first mux write — the mux is left alone; set it manually" >&2
+    return 2
+  fi
+  chattr +i "$_mf" 2>/dev/null || echo "note: the mux was written but could not be pinned immutable again" >&2
+  # read the value back through the same probe the status verb uses: any
+  # verdict but confirmed-Intel means the write did not land — undo it
+  # from the backup instead of leaving a half-applied firmware change.
+  _vrc=0; mux_intel || _vrc=$?
+  if [ "$_vrc" != 0 ]; then
+    # the re-pin above locked the file; the undo must unlock it first
+    chattr -i "$_mf" 2>/dev/null || true
+    if cat "$_mbak" > "$_mf" 2>/dev/null; then
+      chattr +i "$_mf" 2>/dev/null || true
+      echo "note: the Intel-first mux write did not survive the read-back — the previous value was restored from $_mbak" >&2
+    else
+      echo "note: the Intel-first mux write did not verify AND the undo failed — verify gpu-power-prefs before the next boot (old bytes in $_mbak)" >&2
+    fi
+    return 2
+  fi
+  return 0
+}
+
 # Put a pre-rebuild initrd snapshot back after a rebuild that failed
 # or landed another unverified file: the boot menu then points at
 # exactly what it pointed at before this run. Repair must never leave
@@ -656,12 +723,15 @@ case "$ACT" in
   repair)
     dirs_root_owned || exit 3
     lock_gpu || exit 5
-# The repair route owns NO toggle: it never BLACKLISTS the dGPU and never
-# touches the mux. It removes a blacklist that contradicts the display
-# wiring, keeps the connector mitigation in the grub defaults where the
-# wiring needs it, restores the boot config from its snapshot, rebuilds
-# every initrd and verifies the results. Every step is idempotent:
-# running it on a healthy system changes nothing observable.
+# The repair route owns NO toggle: it never BLACKLISTS the dGPU. It
+# removes a blacklist that contradicts the display wiring, RESTORES the
+# Intel-first display routing in the firmware mux (this hardware's
+# default routes the panel through the AMD card and every macOS boot
+# resets it there — the panel then pins the dGPU at full power on the
+# shared heatsink), keeps the connector mitigation in the grub defaults
+# where the wiring needs it, restores the boot config from its snapshot,
+# rebuilds every initrd and verifies the results. Every step is
+# idempotent: running it on a healthy system changes nothing observable.
 # Refuse to decide anything through a planted symlink at any name this
 # route reads, restores or writes.
     for _rp in "$BL" "$BL.t2center-bak" "$BL.t2center-bak.new" \
@@ -691,14 +761,15 @@ case "$ACT" in
 #    still fatal, so the live driver only picks the wording. A
 #    consistent blacklist (mux Intel) or no blacklist at all is the
 #    user's chosen state and stays exactly as it is.
-    _bl_removed=0; _grub_regen=0; _svc_off=0; _rebuilt=0
+    _bl_removed=0; _grub_regen=0; _svc_off=0; _rebuilt=0; _mux_set=0
 warn_note() {
 # A failure after this route already mutated boot files must still say
 # so: the changes take effect at the next boot, and the caller only
 # sees stderr on failure — silence here would hide that a reboot is
 # now required no matter how the repair ended. A verified initrd
-# rebuild counts too: that new initrd IS the live boot file now.
-  [ "$_bl_removed$_grub_regen$_svc_off" = 000 ] && [ "$_rebuilt" -eq 0 ] && return 0
+# rebuild counts too: that new initrd IS the live boot file now. A
+# mux write counts as well: the panel only switches at the next POST.
+  [ "$_bl_removed$_grub_regen$_svc_off$_mux_set" = 0000 ] && [ "$_rebuilt" -eq 0 ] && return 0
   echo "note: earlier repair steps DID change boot-effective files — a reboot is required even though this run failed; fix the cause and run repair again" >&2
 }
 # One trap covers EVERY exit of this branch — planned refusals and an
@@ -742,6 +813,25 @@ warn_note() {
           echo "note: dGPU blacklisted but the display routing cannot be determined (no gpu-power-prefs efivar, panel not on AMD) — blacklist kept; it may be the user's chosen dGPU-off state" >&2
         fi
       fi
+    fi
+# 2b) Intel-first display routing: this hardware's firmware default puts
+#     the panel on the AMD card, and every macOS boot (and failed-boot
+#     recovery) silently resets gpu-power-prefs back to that — measured
+#     on this machine as the hot dGPU-at-full-power state. The repair's
+#     wiring target is Intel-first, so a CONFIRMED non-Intel value is
+#     written back (full attribute incl. header, efivarfs semantics,
+#     backed up and read-verified inside mux_restore). A mux that merely
+#     cannot be READ proves nothing and is never written, and an
+#     already-Intel mux is left exactly as it is — idempotent.
+    _muxrc=0; mux_intel || _muxrc=$?
+    if [ "$_muxrc" = 1 ]; then
+      _mrc=0; mux_restore || _mrc=$?
+      if [ "$_mrc" = 0 ]; then
+        _mux_set=1
+        echo "note: gpu-power-prefs was AMD-first — restored the Intel-first routing; the panel switches over at the next reboot" >&2
+      fi
+    elif [ "$_muxrc" = 2 ]; then
+      echo "note: the gpu-power-prefs efivar could not be read — the display routing was left alone" >&2
     fi
 # 3) Phantom-connector mitigation: with the panel on Intel and the
 #    driver loaded, amdgpu keeps reporting a connected eDP-2 with no
@@ -980,7 +1070,7 @@ warn_note() {
 #    power-off unit and rebuilt initrds alike. So a reboot is offered
 #    whenever ANY of them happened, not just for initrd rebuilds.
     _reboot=0
-    if [ "$_rebuilt" -gt 0 ] || [ "$_bl_removed" = 1 ] || [ "$_grub_regen" = 1 ] || [ "$_svc_off" = 1 ]; then
+    if [ "$_rebuilt" -gt 0 ] || [ "$_bl_removed" = 1 ] || [ "$_grub_regen" = 1 ] || [ "$_svc_off" = 1 ] || [ "$_mux_set" = 1 ]; then
       _reboot=1
     fi
     echo "APPLIED repair (rebuilt=$_rebuilt reboot_required=$_reboot)"
