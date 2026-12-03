@@ -1056,8 +1056,17 @@ pub fn build_shell(app: &adw::Application, fullscreen: bool) {
 }
 
 pub fn run() {
+// a QA instance must not hand off to a live GUI holding the real
+// app id: with the QA master switch set in a debug build, claim a
+// separate id so screenshot runs open their own window.
+    #[cfg(debug_assertions)]
+    let qa = std::env::var("T2CENTER_QA_ENABLE")
+        .map(|v| !v.is_empty())
+        .unwrap_or(false);
+    #[cfg(not(debug_assertions))]
+    let qa = false;
     let app = adw::Application::builder()
-        .application_id("de.t2center.App")
+        .application_id(if qa { "de.t2center.App.qa" } else { "de.t2center.App" })
         .build();
     app.connect_activate(|app| {
         let mut cfg = AppConfig::load();
