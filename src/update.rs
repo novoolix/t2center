@@ -5,6 +5,8 @@ use std::process::Command;
 
 pub const REPO: &str = "https://github.com/novoolix/t2center";
 pub const AUTHOR_URL: &str = "https://github.com/novoolix";
+/// Release page — the place to grab the packaged .deb for Ubuntu.
+pub const RELEASES_URL: &str = "https://github.com/novoolix/t2center/releases";
 pub const VERSION_URL: &str = "https://raw.githubusercontent.com/novoolix/t2center/main/VERSION";
 
 pub fn current() -> &'static str {

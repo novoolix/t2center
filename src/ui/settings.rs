@@ -480,6 +480,9 @@ pub fn build(state: &Rc<AppState>) -> adw::PreferencesDialog {
     let a_repo = adw::ActionRow::builder().title(tr("about-repo")).subtitle(crate::update::REPO).build();
     a_repo.add_suffix(&open_url(crate::update::REPO));
     agroup.add(&a_repo);
+    let a_dl = adw::ActionRow::builder().title(tr("about-downloads")).subtitle(crate::update::RELEASES_URL).build();
+    a_dl.add_suffix(&open_url(crate::update::RELEASES_URL));
+    agroup.add(&a_dl);
     apage.add(&agroup);
 
     dlg.add(&apage);
