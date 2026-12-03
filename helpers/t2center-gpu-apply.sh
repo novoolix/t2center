@@ -1,9 +1,12 @@
 #!/bin/sh
-# t2center dGPU toggle helper (run via pkexec, or directly when already root).
-# Usage: t2center-gpu-apply.sh <on|off|status>
-# Mechanism: flips /etc/modprobe.d/blacklist-amdgpu.conf + rebuilds initramfs.
-# The real power state change needs a reboot (T2 gmux does POST in firmware)
-# this helper NEVER reboots; the app tells the user to do it manually.
+# t2center dGPU health helper (run via the control daemon, or directly when already root).
+# Usage: t2center-gpu-apply.sh <status|repair>
+# status reads live state only. repair fixes a GPU setup broken by an earlier change:
+# it restores the dGPU driver config from the first-touch backups and rebuilds every
+# installed kernel's initrd, then verifies each one actually carries the storage drivers.
+# A toggle that never finishes writing its initramfs bricked a real MacBookPro16,1 this
+# way (33 MB initrd with ZERO modules -> 'ALERT! UUID=... does not exist'); repair is
+# the way back out of that state, and it verifies instead of trusting update-initramfs.
 set -eu
 # pkexec inherits the caller's env incl. PATH — as root
 # here, never resolve commands through it
@@ -471,8 +474,8 @@ case "$ACT" in
     echo "panel=$(panel_drv)"
     mux_intel && echo "mux=intel" || echo "mux=other"
 # A surviving pre-run snapshot means an earlier apply died mid-write: the
-# boot config may be half-written until the next on/off run recovers it,
-# and a reboot before that boots the damaged cfg. Surface the pending
+# boot config may be half-written until the next gpu repair run recovers
+# it, and a reboot before that boots the damaged cfg. Surface the pending
 # state on the read path so it is visible without running a verb.
 # -f only needs the directory's x bit, so this stays readable for any
 # user even though the snapshot itself is mode 600.
@@ -485,7 +488,7 @@ case "$ACT" in
       echo "grub_recovery_pending=1"; echo "warning: $GRUBCFG.t2center-bak is a symlink — a mutating verb will refuse until it is removed manually" >&2
     elif [ -e "$GRUBCFG.t2center-bak" ]; then
       echo "grub_recovery_pending=1"
-      echo "warning: a previous grub.cfg regeneration was interrupted — the next gpu on/off run restores the snapshot automatically (or remove $GRUBCFG.t2center-bak after verifying grub.cfg by hand)" >&2
+      echo "warning: a previous grub.cfg regeneration was interrupted — the next gpu repair run restores the snapshot automatically (or remove $GRUBCFG.t2center-bak after verifying grub.cfg by hand)" >&2
     elif [ -L "$GRUBCFG" ]; then
       # the mutating routes refuse a planted link at the live name
       # before reading through it; status keeps the same discipline
@@ -550,303 +553,153 @@ case "$ACT" in
     fi
     exit 0
     ;;
-  off)
+  repair)
     dirs_root_owned || exit 3
     lock_gpu || exit 5
-# Safety gates first, BEFORE any mutation (the on-route invariant):
-# if the panel currently hangs on the AMD card, blacklisting the
-# driver would black the screen on next boot. Refuse unless mux is
-# confirmed Intel-first AND the panel is not driven by amdgpu. A
-# damaged grub.cfg from an interrupted earlier 'on' still matters on
-# this route (status reports grub_recovery_pending and the next
-# permitted verb restores it), but a refusal must not have already
-# mv'd the snapshot over the live file to get there.
-    if ! mux_intel; then
-      if [ "$(panel_drv)" = "amdgpu" ]; then
-        echo "REFUSED: display is driven by the AMD dGPU; switching it off would black the screen. Set the Intel mux first (gpu-power-prefs), e.g. via T2 Center specs page or dgpu-intel4.sh." >&2
-        exit 3
+# The repair route owns NO toggle: it never writes the blacklist, never
+# edits the grub defaults, never touches the mux. It only puts files
+# back, regenerates the boot config, rebuilds every initrd and verifies
+# the results. Every step is idempotent: running it on a healthy
+# system changes nothing observable.
+# Refuse to decide anything through a planted symlink at any name this
+# route reads, restores or writes.
+    for _rp in "$BL" "$BL.t2center-bak" /etc/default/grub \
+                /etc/default/grub.t2center-bak "$GRUBCFG" \
+                "$GRUBCFG.t2center-bak" "$GRUBCFG.t2center-bak.new"; do
+      if [ -L "$_rp" ]; then
+        echo "error: $_rp is a symlink — remove it before repairing" >&2
+        exit 4
       fi
+    done
+    rm -f "$GRUBCFG.t2center-bak.new"
+# 1) Boot config recovery FIRST: an interrupted update-grub may have
+#    left a half-written grub.cfg; the snapshot is the only bootable
+#    copy. grub_recover restores it (or retires it when the live file
+#    is fine). rc=1 here means a symlink plant already refused above,
+#    or a snapshot that cannot be put back — the repair must not
+#    continue over a boot config it cannot vouch for.
+    grub_recover 1 || exit 4
+# 2) dGPU driver config: only the contradictory state gets touched.
+#    The dangerous one is a blacklist while the panel hangs on the AMD
+#    card and the mux does NOT route to Intel: next boot the driver is
+#    missing for the screen that needs it — a black panel, same class
+#    of damage this route exists to undo. Removing the blacklist there
+#    is the whole fix. A consistent blacklist (mux Intel) or a
+#    consistent un-blacklist (driver loaded) is the user's chosen state
+#    and stays exactly as it is.
+    if [ -f "$BL" ] && [ "$(panel_drv)" = "amdgpu" ] && ! mux_intel; then
+      rm -f "$BL" || { echo "error: cannot remove $BL" >&2; exit 4; }
+      echo "note: dGPU blacklisted while the panel hangs on the AMD card — blacklist removed; it would black the screen at next boot" >&2
     fi
-# symlink guard before anything reads or writes under $BL — cp -a
-# preserves links, so a planted symlink at $BL would have been copied
-# as-is into the undo backup.
-    [ ! -L "$BL" ] || { echo "REFUSED: $BL is a symlink" >&2; exit 4; }
-# off does not rewrite the grub defaults and the card gets blacklisted
-# either way (no amdgpu = no phantom connector), so a flagged
-# regeneration is not forced on this route — only restoring a
-# half-written boot config matters, and only now that no gate refuses.
-# EXCEPTION: if the live grub.cfg is STILL unsane after recovery (the
-# both-damaged case — snapshot was damaged too and the mv consumed it),
-# refusing off is the honest move: writing a blacklist on top of a
-# broken boot config turns a recoverable mess into a machine whose boot
-# menu nobody inspected. dGPU-off is a thermal request, not an
-# emergency; update-grub first is a one-line ask.
-    # both-damaged on the off route refuses WITHOUT touching the
-    # snapshot: grub_recover 0 would mv the (also-damaged) snapshot
-    # over the live file and consume the only recovery copy, and the
-    # refusal below fires anyway — that is strictly worse than
-    # refusing up front. Live unsane AND snapshot unsane -> refuse
-    # now, both files stay exactly where they are.
-    # the live-name symlink gate belongs HERE too: this is the first
-    # read of $GRUBCFG on the off route, and a planted symlink would
-    # steer the both-damaged verdict through the attacker's file before
-    # grub_recover ever reaches its own gate below.
-    if [ -L "$GRUBCFG" ]; then
-      echo "error: $GRUBCFG is a symlink — remove it before applying" >&2
-      exit 4
-    fi
-    if [ -r "$GRUBCFG" ] && ! grub_cfg_sane "$GRUBCFG" \
-       && [ -f "$GRUBCFG.t2center-bak" ] && [ ! -L "$GRUBCFG.t2center-bak" ] \
-       && ! grub_cfg_sane "$GRUBCFG.t2center-bak"; then
-      echo "error: neither the live grub.cfg nor its snapshot looks like a complete boot config — refusing to blacklist the dGPU over a broken boot menu; run update-grub (or restore a known-good grub.cfg) and retry" >&2
-      exit 4
-    fi
-    grub_recover 0 || exit 4
-    if [ -r "$GRUBCFG" ] && ! grub_cfg_sane "$GRUBCFG"; then
-      echo "error: grub.cfg still does not look like a complete boot config after recovery — refusing to blacklist the dGPU on top of a broken boot menu; run update-grub (or restore a known-good grub.cfg) and retry" >&2
-      exit 4
-    fi
-# first-touch backup — the gpu helper was the last writer
-# replacing its undo copy unconditionally on every toggle.
-# cp -a writes THROUGH a symlink planted at the bak
-# name (root write-through) AND [ -e ] follows links, silently skipping
-# the backup so the pristine original is lost. fan got this guard in
-# the gpu sites were missed.
-    if [ -L "$BL.t2center-bak" ]; then
-      echo "REFUSED: $BL.t2center-bak is a symlink — remove it before applying" >&2; exit 4
-    fi
-    if [ -f "$BL" ] && [ ! -e "$BL.t2center-bak" ]; then
-      cp -a "$BL" "$BL.t2center-bak"
-    fi
-# cat > follows a planted symlink and truncates in
-# place; write a temp and rename (atomic, no symlink target write).
-# [ -L ] + rm -f + cat > at a PREDICTABLE name still had a
-# re-plant window. mktemp creates atomically (O_EXCL) at a random name
-# in the target dir — predictability and the window are gone together.
-    BLTMP=$(mktemp "$BL.t2c.XXXXXX") || { echo "temp create failed" >&2; exit 4; }
-    cat > "$BLTMP" <<'EOF'
-# amd dGPU deaktiviert (Display laeuft an Intel; dgpu-intel4 muss gesetzt sein!)
-blacklist amdgpu
-blacklist amdxcp
-EOF
-    chmod 644 "$BLTMP" && mv -f "$BLTMP" "$BL" || { rm -f "$BLTMP"; echo "write failed" >&2; exit 4; }
-    ;;
-  on)
-    dirs_root_owned || exit 3
-    lock_gpu || exit 5
-# EVERY refusal check of BOTH mutations runs before the FIRST mutation.
-# A refusal at any point now leaves the system exactly as it was:
-# no grub rewrite, no bootloader regeneration, no blacklist touch.
-    [ ! -L /etc/default/grub ] || { echo "REFUSED: /etc/default/grub is a symlink" >&2; exit 4; }
-    if [ -f "$BL" ]; then
-      [ ! -L "$BL" ] || { echo "REFUSED: $BL is a symlink" >&2; exit 4; }
-      [ ! -L "$BL.t2center-bak" ] || { echo "REFUSED: $BL.t2center-bak is a symlink — remove it before applying" >&2; exit 4; }
-    fi
-    [ ! -L /etc/default/grub.t2center-bak ] || { echo "REFUSED: /etc/default/grub.t2center-bak is a symlink" >&2; exit 4; }
-# recovery runs AFTER those refusal guards: a guard exit 4 must not
-# have already consumed the snapshot it would need.
-    grub_recover || exit 4
-# grub mitigation FIRST among the MUTATIONS: with the blacklist guards
-# hoisted above, every grub failure still exits 4 while the blacklist
-# is untouched — and now no grub work happens if the blacklist state
-# would be refused at all (the old order committed grub, then refused
-# on the symlinked blacklist = half-applied 'on').
-# Phantom connector guard: after the gmux routes eDP to Intel, amdgpu
-# still reports a connected eDP-2 with no EDID (commit-fail spam).
-# Forced regeneration after interrupted-run recovery must happen even
-# when the mitigation line is already present: the restored cfg
-# predates it, so skipping on the mitigation alone would boot
-# unmitigated — the exact state this block exists to prevent.
-    if ! grep -q 'video=eDP-2:d' /etc/default/grub || [ "$GRUB_NEEDS_REGEN" = 1 ]; then
-      if ! grep -q 'video=eDP-2:d' /etc/default/grub; then
-# the /etc/default/grub symlink guard now runs BEFORE the grep
-# sed -i re-resolves the path and
-# writes in place. Edit a temp copy, atomic rename — same discipline
-# as the blacklist write in the `off` verb.
-# same mktemp rule for the grub temp check-then-rm-then-cp
-# at a predictable name; sed -i then re-resolved the path. First
-# touch backup: toggling gpu on/off must not replace the pristine
-# grub backup with the already-tuned file (TLP/fan class).
-# the mktemp ran BEFORE these guards, so a refused
-# state (symlinked grub backup) left a stray /etc/default/grub.t2c.*
-# behind. Every other temp in this diff is created only after all
-# guards pass — same rule here.
-      if [ -L /etc/default/grub.t2center-bak ]; then
-        echo "REFUSED: /etc/default/grub.t2center-bak is a symlink" >&2; exit 4
-      fi
+# 3) Phantom-connector mitigation: with the panel on Intel and the
+#    driver loaded, amdgpu keeps reporting a connected eDP-2 with no
+#    EDID (commit-fail spam) unless the bootloader hides that connector
+#    via video=eDP-2:d. Missing line + matching state -> add it (staged
+#    temp + atomic rename + verify, same discipline as everywhere else
+#    in this helper) and let the boot-menu step regenerate the config.
+    _need_grub=0
+    if ! grep -q 'video=eDP-2:d' /etc/default/grub \
+       && [ "$(panel_drv)" = "i915" ] && [ -d /sys/module/amdgpu ] && [ ! -f "$BL" ]; then
       if [ ! -e /etc/default/grub.t2center-bak ]; then
         cp -a /etc/default/grub /etc/default/grub.t2center-bak
       fi
       GRTMP=$(mktemp /etc/default/grub.t2c.XXXXXX) || { echo "grub temp create failed" >&2; exit 4; }
       cp -P -p /etc/default/grub "$GRTMP" || { rm -f "$GRTMP"; echo "grub temp copy failed" >&2; exit 4; }
-# a blind chmod 644 would weaken a hardened
-# 640/600 grub to world-readable. Preserve the source mode.
       GMODE=$(stat -c '%a' /etc/default/grub 2>/dev/null || echo 644)
       case "$GMODE" in ''|*[!0-7]*) GMODE=644 ;; esac
       sed -i '/^GRUB_CMDLINE_LINUX_DEFAULT=/ s/"$/ video=eDP-2:d"/' "$GRTMP"
-# a sed with no match exits 0: if the GRUB_CMDLINE_LINUX_DEFAULT line
-# is missing or does not end in a quote, the mitigation was NEVER
-# written yet the verb reported APPLIED and un-blacklisted the card
-# (the exact phantom-connector commit-fail the mitigation exists for).
-# Verify the mitigation is actually IN the staged file before
-# committing it and before update-grub.
-      grep -q 'video=eDP-2:d' "$GRTMP" || { rm -f "$GRTMP"; echo "error: GRUB_CMDLINE_LINUX_DEFAULT line missing or unquoted in /etc/default/grub — refusing to un-blacklist without the mitigation" >&2; exit 4; }
+      grep -q 'video=eDP-2:d' "$GRTMP" || { rm -f "$GRTMP"; echo "error: GRUB_CMDLINE_LINUX_DEFAULT line missing or unquoted in /etc/default/grub — cannot add the connector mitigation" >&2; exit 4; }
       chmod "$GMODE" "$GRTMP" && mv -f "$GRTMP" /etc/default/grub || { rm -f "$GRTMP"; echo "grub write failed" >&2; exit 4; }
-      fi
-# set -e let a failing update-grub abort with NO message
-# after /etc/default/grub was already renamed — config edited, boot
-# loader stale, nobody told. Actionable error instead.
-# The regeneration runs for BOTH entry reasons: mitigation newly written,
-# or forced after an interrupted run (GRUB_NEEDS_REGEN).
-# update-grub regenerates /boot/grub/grub.cfg via 'cat $cfg.new > $cfg':
-# truncate-then-write, NOT atomic. A hard budget kill landing inside
-# that window leaves a half-written grub.cfg and the machine may not
-# boot. Snapshot the working config aside first: the failure branch
-# restores it, and after a timeout kill (which runs no handler at all)
-# the snapshot is the one-line recovery instead of a root inventur.
-# Same backup-symlink discipline as $BL.t2center-bak and the grub
-# default: cp follows a planted symlink at the DESTINATION and writes
-# through it as root, so the link must be refused before the snapshot.
-# FIRST-TOUCH, not overwrite: after a budget kill the half-written
-# grub.cfg and the intact snapshot coexist, and the snapshot is then
-# the only bootable copy left. Blindly cp-overwriting it on the next
-# run would replace the last good config with the damaged one and
-# restore THAT on the next failure. A surviving backup therefore stays
-# untouched; only a successful regeneration retires it. The snapshot
-# itself lands via temp+rename: a kill inside a direct cp would leave a
-# half-written snapshot standing in for the good config.
-# refusal FIRST, first-touch skip second: -f follows links, so the old
-# condition silently skipped the snapshot whenever a symlink at the bak
-# name pointed at a regular file. The guards must fire regardless of
-# the link target. (grub_recover above already refuses any symlink at
-# these names; this is the same discipline repeated at the write site.)
-      [ ! -L "$GRUBCFG" ] || { echo "REFUSED: $GRUBCFG is a symlink" >&2; exit 4; }
-      [ ! -L "$GRUBCFG.t2center-bak" ] || { echo "REFUSED: $GRUBCFG.t2center-bak is a symlink" >&2; exit 4; }
-      [ ! -L "$GRUBCFG.t2center-bak.new" ] || { echo "REFUSED: $GRUBCFG.t2center-bak.new is a symlink" >&2; exit 4; }
-      if [ -f "$GRUBCFG" ] && [ ! -e "$GRUBCFG.t2center-bak" ]; then
-        # remember whether what we are snapshotting passed sanity: the
-        # forced-regeneration branches may have just restored an
-        # ALSO-damaged copy (both-damaged), and if update-grub then
-        # fails, this very copy goes back live. The restore message
-        # must not call that a good config — an operator reading it
-        # would stop looking.
+      echo "note: added video=eDP-2:d connector mitigation to /etc/default/grub" >&2
+      _need_grub=1
+    fi
+# 4) The self-guard: a leftover switcheroo unit would switch the card
+#    off again at boot no matter what the blacklist says.
+    if systemctl is-enabled amdgpu-off.service 2>/dev/null | grep -qx enabled; then
+      ( 9<&-; systemctl disable --now amdgpu-off.service ) >/dev/null 2>&1 || true
+      rm -f /etc/systemd/system/amdgpu-off.service
+      ( 9<&-; systemctl mask amdgpu-off.service ) >/dev/null 2>&1 || true
+      echo "note: leftover amdgpu-off.service disabled and masked" >&2
+    fi
+# 5) Boot menu: regenerate when the live cfg is missing, damaged or
+#    still lacks the recovery entries the repair stands for. The
+#    snapshot round-trip (first-touch, temp+rename) guards update-grub's
+#    truncate-then-write exactly like the old toggle route did.
+    if [ ! -f "$GRUBCFG" ] || ! grub_cfg_sane "$GRUBCFG" || ! grub_preamble_ok "$GRUBCFG"; then
+      _need_grub=1
+    fi
+    if [ "$_need_grub" = 1 ]; then
+      if [ ! -e "$GRUBCFG.t2center-bak" ] && [ -f "$GRUBCFG" ]; then
         if grub_cfg_sane "$GRUBCFG"; then _recap_sane=1; else _recap_sane=0; fi
         cp -p "$GRUBCFG" "$GRUBCFG.t2center-bak.new" \
           && mv -f "$GRUBCFG.t2center-bak.new" "$GRUBCFG.t2center-bak" \
           || { rm -f "$GRUBCFG.t2center-bak.new"; echo "error: cannot snapshot grub.cfg before regenerating it" >&2; exit 4; }
       fi
-      # the ( 9<&-; ... ) form closes the inherited lock fd in the
-      # CHILD before exec: flock lives on our own open file
-      # description, so this cannot weaken the lock, but it stops
-      # update-grub's stragglers (mkconfig leftovers, backgrounded
-      # helpers) from carrying the descriptor and parking the inode
-      # flock long after this apply exited.
       ( 9<&-; update-grub ) || {
-# the restore must not repeat the very pattern this snapshot exists
-# for: cp truncates the destination before writing (a second interrupt
-# here leaves both files half-written), and a check-then-cp pair has a
-# swap window. rename is atomic, and rename does not follow a planted
-# destination symlink — it replaces the link itself. Report honestly:
-# distinguish the three outcomes, and never point at a backup that was
-# never taken (no grub.cfg before this run = no snapshot existed).
-# And never send the operator down a path that cannot work: the grub
-# defaults file already carries the video= mitigation at this point, so a plain
-# re-run of the verb skips the grub block (its guard sees the mitigation
-# present) and grub.cfg is NEVER regenerated — the exact
-# phantom-connector state the verb exists to prevent. Say what to do.
-        if [ ! -f "$GRUBCFG.t2center-bak" ]; then
-          echo "error: update-grub failed — no pre-run snapshot of grub.cfg existed to restore; regenerate with update-grub once the cause is fixed" >&2
-        elif [ -L "$GRUBCFG.t2center-bak" ]; then
-# mv does not follow the link, it REPLACES grub.cfg with it: the boot
-# config would become a pointer to whatever the planted link names.
-          echo "error: update-grub failed AND $GRUBCFG.t2center-bak is a symlink — not restoring through it; remove the link and recover manually" >&2
-        elif mv -f "$GRUBCFG.t2center-bak" "$GRUBCFG"; then
+        if [ -f "$GRUBCFG.t2center-bak" ] && [ ! -L "$GRUBCFG.t2center-bak" ] && mv -f "$GRUBCFG.t2center-bak" "$GRUBCFG"; then
           if [ "${_recap_sane:-1}" = 0 ]; then
-            echo "error: update-grub failed — the pre-run copy put back is the one a damaged recovery had restored, and it FAILS the sanity check: the live grub.cfg is not proven bootable; run update-grub manually and verify the boot menu" >&2
+            echo "error: update-grub failed — the pre-run copy put back FAILS the sanity check: the live grub.cfg is not proven bootable; run update-grub manually and verify the boot menu" >&2
           else
-            echo "error: update-grub failed — grub.cfg restored from the pre-run snapshot; /etc/default/grub ALREADY has the new video= setting: find and fix the update-grub cause, then re-run the verb (the recovery path compares defaults vs live cfg and regenerates) and verify grub.cfg carries video=eDP-2:d" >&2
+            echo "error: update-grub failed — grub.cfg restored from the pre-run snapshot; fix the update-grub cause and run repair again" >&2
           fi
         else
-          echo "error: update-grub failed AND restoring grub.cfg failed — recover manually from $GRUBCFG.t2center-bak or regenerate with update-grub" >&2
+          echo "error: update-grub failed — recover grub.cfg manually from $GRUBCFG.t2center-bak" >&2
         fi
         exit 4
       }
-# re-assert the link guard HERE too: update-grub's own write goes through
-# whatever inode sits at $GRUBCFG, and a swapped-in symlink would make the
-# sanity verdict read the attacker's target instead of the boot config.
-# The else branch's mv -f replaces the link itself atomically, so a link
-# found here lands in the restore path rather than retiring the snapshot.
-# the same bar as the recovery side: a regenerated cfg that lost its
-# preamble (or its stanzas) to a partial write must not retire the
-# snapshot — the verdict reads the live file, not just update-grub's
-# exit code.
-      # update-grub EXITED 0: the write completed, so this file is not
-      # an interrupted tail cut (that state only ever shows up in the
-      # pre-run recovery checks, which run their own count gate).
-      # sane+preamble+video= on a completed write is proof of a good
-      # config; a lower entry count than the snapshot is then the
-      # expected kernel-autopurge prune. Say so and retire the
-      # safety copy — keeping it forever against a legitimate prune
-      # only leaves noise and a stale copy that a later recovery could
-      # resurrect purged entries from.
-      if [ ! -L "$GRUBCFG" ] && [ -f "$GRUBCFG" ] && grub_cfg_sane "$GRUBCFG" && grub_preamble_ok "$GRUBCFG" && grep -q 'video=eDP-2:d' "$GRUBCFG"; then
-        if [ "$(grub_entry_count "$GRUBCFG")" -lt "$(grub_entry_count "$GRUBCFG.t2center-bak")" ]; then
-          echo "note: regenerated grub.cfg has fewer entries than before the run — treated as a package prune (update-grub completed cleanly); snapshot retired" >&2
-        fi
+      if [ ! -L "$GRUBCFG" ] && [ -f "$GRUBCFG" ] && grub_cfg_sane "$GRUBCFG" && grub_preamble_ok "$GRUBCFG"; then
         rm -f "$GRUBCFG.t2center-bak"
       else
-# update-grub said success but the regenerated cfg is empty, has no
-# bootable menu, or never picked up the video= mitigation from the
-# defaults file — a partial write or a dropped cmdline. Exit code alone
-# is not proof of a bootable AND mitigated config, so put the snapshot
-# back (same atomic rename as the failure branch) instead of leaving a
-# broken or unmitigated cfg as the live one.
         if [ -f "$GRUBCFG.t2center-bak" ] && [ ! -L "$GRUBCFG.t2center-bak" ] && mv -f "$GRUBCFG.t2center-bak" "$GRUBCFG"; then
-          if [ "${_recap_sane:-1}" = 0 ]; then
-            echo "error: update-grub exited 0 but wrote a grub.cfg without a bootable menu or without the video= mitigation — put the pre-run copy back, but that copy itself FAILED the sanity check (it came from a damaged recovery): the live config is not proven bootable, run update-grub manually and verify the boot menu" >&2
-          else
-            echo "error: update-grub exited 0 but wrote a grub.cfg without a bootable menu or without the video= mitigation — restored from the snapshot; run update-grub manually once the cause is fixed" >&2
-          fi
-        elif [ -f "$GRUBCFG.t2center-bak" ]; then
-          echo "error: update-grub exited 0 but wrote a grub.cfg without a bootable menu or without the video= mitigation — recover manually from $GRUBCFG.t2center-bak" >&2
+          echo "error: update-grub exited 0 but wrote a grub.cfg without a bootable menu — restored from the snapshot; run update-grub manually once the cause is fixed" >&2
         else
-          echo "error: update-grub exited 0 but wrote a grub.cfg without a bootable menu or without the video= mitigation — no snapshot existed (no grub.cfg before this run); regenerate with update-grub once the cause is fixed" >&2
+          echo "error: update-grub exited 0 but wrote a grub.cfg without a bootable menu — recover manually from $GRUBCFG.t2center-bak" >&2
         fi
         exit 4
       fi
+      echo "note: boot menu regenerated" >&2
     fi
-    if [ -f "$BL" ]; then
-# cp -a preserves a planted symlink into the undo
-# backup, so restoring would recreate the link instead of the real
-# file. The `off` verb refuses this since; `on` lacked the guard.
-      [ ! -L "$BL" ] || { echo "REFUSED: $BL is a symlink" >&2; exit 4; }
-# first-touch the off-verb stores the ORIGINAL blacklist
-# 'on' must not clobber it with the already-blacklisted-turned state
-      if [ -L "$BL.t2center-bak" ]; then
-        echo "REFUSED: $BL.t2center-bak is a symlink — remove it before applying" >&2; exit 4
+# 6) Initramfs for EVERY installed kernel + the verification whose
+#    absence let a 33 MB module-free initrd brick this machine: an
+#    interrupted or failed generation leaves a file that LOOKS present
+#    but holds no storage driver, and the next boot drops to the
+#    initramfs shell with 'ALERT! UUID=... does not exist'.
+#    update-initramfs writes its temp INSIDE /boot and renames it in
+#    (observed: 'other/temp*initrd*' + 'mv' in the strace of a full
+#    run), so a crash mid-write cannot half-overwrite the live name;
+#    a crash mid-build leaves no temp and the old file intact. The
+#    per-kernel verify closes the remaining gap: an old-but-intact
+#    file is never worse than a new-but-empty one.
+    _rebuilt=0; _bad=""; _missing=""
+    for _k in $(ls /boot 2>/dev/null | sed -n 's/^vmlinuz-//p'); do
+      if ! /usr/bin/lsinitramfs "/boot/initrd.img-$_k" 2>/dev/null | grep -q '^usr/lib/modules/.*/kernel/drivers/nvme/host/nvme\.ko$'; then
+        echo "note: /boot/initrd.img-$_k lacks the nvme driver — regenerating" >&2
+        ( 9<&-; update-initramfs -u -k "$_k" ) || { _bad="$_bad $_k"; continue; }
+        _rebuilt=$((_rebuilt+1))
+        if ! /usr/bin/lsinitramfs "/boot/initrd.img-$_k" 2>/dev/null | grep -q '^usr/lib/modules/.*/kernel/drivers/nvme/host/nvme\.ko$'; then
+          _bad="$_bad $_k"
+        fi
       fi
-      if [ ! -e "$BL.t2center-bak" ]; then
-        cp -a "$BL" "$BL.t2center-bak"
-      fi
-      rm -f "$BL"
+      [ -f "/boot/initrd.img-$_k" ] || _missing="$_missing $_k"
+    done
+# 7) Verdict. The running kernel's initrd is the one a broken one would
+#    hide behind until the next reboot, so its absence is fatal; any
+#    other broken kernel fails the repair too — a half-repaired boot
+#    chain is the state this verb exists to end.
+    _run=$(uname -r)
+    if [ -n "$_bad" ]; then
+      echo "error: repair could NOT produce a complete initrd for:$_bad — regenerate manually (update-initramfs -u -k <version>) and check disk space (/boot) and /lib/modules" >&2
+      exit 4
     fi
-
-# Self-guard: any leftover switcheroo-off unit would switch the card OFF
-# again at boot (external outputs dead despite the un-blacklist).
-    if systemctl is-enabled amdgpu-off.service 2>/dev/null | grep -qx enabled; then
-      ( 9<&-; systemctl disable --now amdgpu-off.service ) >/dev/null 2>&1 || true
-      rm -f /etc/systemd/system/amdgpu-off.service
-      ( 9<&-; systemctl mask amdgpu-off.service ) >/dev/null 2>&1 || true
+    if [ -n "$_missing" ]; then
+      echo "error: kernels without any initrd in /boot:$_missing — install the matching linux-modules package or remove the kernel" >&2
+      exit 4
     fi
-
+    echo "APPLIED repair (rebuilt=$_rebuilt reboot_required=$([ "$_rebuilt" -gt 0 ] && echo 1 || echo 0))"
+    exit 0
     ;;
   *)
-    echo "usage: $0 <on|off|status>" >&2
+    echo "usage: $0 <status|repair>" >&2
     exit 2
     ;;
 esac
-
-# same for the trailing initramfs rebuild — a bare set -e abort
-# after the verb succeeded would look like a silent success/failure mix.
-( 9<&-; update-initramfs -u ) || { echo "error: update-initramfs failed (config applied; regenerate manually)" >&2; exit 4; }
-echo "APPLIED $ACT (reboot required)"

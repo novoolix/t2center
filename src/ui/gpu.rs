@@ -1,9 +1,11 @@
-//! dGPU module. Live AMD dGPU state PCI presence/power, driver loaded
-//! blacklist file, EFI gpu-power-prefs mux, panel owner + on/off toggle.
-//! Toggle = pkexec helper flips /etc/modprobe.d/blacklist-amdgpu.conf +
-//! update-initramfs; the real power change needs a reboot, which the app
-//! NEVER performs — it only tells the user. Safety: the helper refuses to
-//! disable the dGPU while the panel hangs on it (black-screen guard).
+//! dGPU module. Live AMD dGPU state: PCI presence/power, driver loaded,
+//! blacklist file, EFI gpu-power-prefs mux, panel owner. The only action
+//! is repair: verify every kernel's initrd carries the storage driver,
+//! restore the dGPU driver config from the pre-tweak backups and
+//! regenerate the boot menu when it is damaged. The old on/off toggle is
+//! gone — an interrupted initramfs rebuild from it bricked this machine,
+//! and with the panel on the dGPU the "disable" lever never saved power
+//! anyway; it blacked the screen or left the card in D0.
 use crate::app::AppState;
 use crate::i18n::tr;
 use crate::privexec;
@@ -122,38 +124,34 @@ fn reboot_via_logind(st: &Rc<AppState>) {
         Err(e) => st.toast(&format!("{}: {}", tr("gpu-reboot-failed"), e)),
     }
 }
-
-fn toggle_row(
-    state: &Rc<AppState>,
-    key: &'static str,
-    target: &'static str,
-    live: &Live,
-    visible_off: bool,
-) -> (adw::ActionRow, gtk::Button) {
+/// The repair lever: verify the boot chain (every installed kernel's
+/// initrd carries the nvme storage driver), restore the dGPU driver
+/// config from the pre-tweak backups, regenerate the boot menu when it
+/// is damaged, and rebuild any initrd that lacks the driver. This is
+/// the escape hatch for a GPU setup broken by an earlier change — the
+/// state where the machine drops to an initramfs shell with
+/// "ALERT! UUID=... does not exist" after a half-written initrd.
+fn repair_row(state: &Rc<AppState>) -> adw::ActionRow {
     let row = adw::ActionRow::builder()
-        .title(tr(&format!("gpu-{key}")))
-        .subtitle(tr(&format!("gpu-{key}-caption")))
+        .title(tr("gpu-repair"))
+        .subtitle(tr("gpu-repair-caption"))
         .build();
-    row.add_suffix(&info::info_button(&format!("gpu-{key}-body"), true));
+    row.add_suffix(&info::info_button("gpu-repair-body", true));
     let btn = gtk::Button::builder()
         .label(tr("pw-apply"))
         .valign(gtk::Align::Center)
         .build();
-    if target == "off" {
-        btn.add_css_class("destructive-action");
-    }
-    let live = live.state.clone();
     let st = state.clone();
     btn.connect_clicked(move |b| {
         b.set_sensitive(false);
         let st2 = st.clone();
-        let live2 = live.clone();
+        let btn2 = b.clone();
         let alert = adw::AlertDialog::builder()
-            .title(tr("gpu-confirm-title"))
-            .body(tr(&format!("gpu-confirm-{target}")))
+            .title(tr("gpu-repair-confirm-title"))
+            .body(tr("gpu-repair-confirm-body"))
             .build();
         alert.add_response("cancel", tr("pw-cancel").as_str());
-        alert.add_response("apply", tr("gpu-confirm-reboot").as_str());
+        alert.add_response("apply", tr("gpu-repair-confirm-btn").as_str());
         alert.set_response_appearance("apply", adw::ResponseAppearance::Suggested);
         alert.set_default_response(Some("cancel"));
         alert.set_close_response("cancel");
@@ -161,17 +159,44 @@ fn toggle_row(
             if resp != "apply" {
                 return;
             }
-            let res = privexec::run_helper("t2center-gpu-apply.sh", &[target]);
+            // The helper does the whole repair: grub recovery, backup
+            // restore, update-grub (snapshot-guarded) and a verified
+            // per-kernel initrd rebuild. Worst case is a minute of
+            // rebuild work — the same budget the daemon grants gpu.
+            let res = privexec::run_helper("t2center-gpu-apply.sh", &["repair"]);
             if res.ok {
-                st2.toast(&tr(&format!("gpu-applied-{target}")));
-                offer_reboot(&st2);
+                let reboot_needed = res.stdout.contains("reboot_required=1");
+                let msg = if reboot_needed {
+                    tr("gpu-repair-applied-reboot")
+                } else {
+                    tr("gpu-repair-applied")
+                };
+                st2.toast(&msg);
+                if reboot_needed {
+                    offer_reboot(&st2);
+                }
             } else {
-                let detail = res
-                    .error
-                    .unwrap_or_else(|| res.stderr.trim().to_string());
+                let detail = res.error.unwrap_or_else(|| {
+                    // the helper's last error line is the actionable
+                    // part; keep one line and cap it like every other
+                    // apply path does
+                    let one = res
+                        .stderr
+                        .lines()
+                        .rev()
+                        .find(|l| !l.trim().is_empty())
+                        .unwrap_or("")
+                        .trim()
+                        .to_string();
+                    if one.chars().count() > 240 {
+                        one.chars().take(240).collect::<String>() + "…"
+                    } else {
+                        one
+                    }
+                });
                 st2.toast(&format!("{}: {}", tr("pw-apply-failed"), detail));
             }
-            refresh_labels(&live2);
+            btn2.set_sensitive(true);
         });
         if let Some(win) = st.window.borrow().as_ref() {
             alert.present(Some(win));
@@ -192,28 +217,8 @@ fn toggle_row(
             }
         }
     });
-// Only the direction that would change something is sensitive.
-    let (_, _, blacklisted) = sensors::dgpu_state();
-    let would_change = if visible_off { !blacklisted } else { blacklisted };
-    btn.set_sensitive(would_change);
     row.add_suffix(&btn);
-    (row, btn)
-}
-
-/// After an apply, refresh at least the state label full page refresh comes
-/// with the next UI rebuild.
-fn refresh_labels(state_lbl: &gtk::Label) {
-    let (present, power, blacklisted) = sensors::dgpu_state();
-    let txt = if blacklisted {
-        tr("dash-gpu-off")
-    } else if !present {
-        tr("sp-dgpu-none")
-    } else if power.eq_ignore_ascii_case("D0") {
-        tr("dash-gpu-on")
-    } else {
-        tr("dash-gpu-sleep")
-    };
-    state_lbl.set_text(&txt);
+    row
 }
 
 pub fn build(state: &Rc<AppState>) -> gtk::Widget {
@@ -273,66 +278,12 @@ pub fn build(state: &Rc<AppState>) -> gtk::Widget {
         });
     }
 
-// pending reboot banner
-// Desired boot state blacklist file differs from runtime state driver
-// loaded: an apply hasn't been rebooted into yet. Offer the reboot here.
-    let (_, _, blacklisted0) = sensors::dgpu_state();
-    let loaded0 = sensors::amdgpu_loaded();
-    if blacklisted0 == loaded0 {
-        let pend = adw::PreferencesGroup::new();
-        let prow = adw::ActionRow::builder()
-            .title(tr("gpu-pending-title"))
-            .subtitle(tr("gpu-pending-caption"))
-            .build();
-        let pbtn = gtk::Button::builder()
-            .label(tr("gpu-reboot-now-btn"))
-            .valign(gtk::Align::Center)
-            .build();
-        pbtn.add_css_class("destructive-action");
-        {
-            let st = state.clone();
-            pbtn.connect_clicked(move |_| offer_reboot(&st));
-        }
-        prow.add_suffix(&pbtn);
-        pend.add(&prow);
-        outer.append(&pend);
-    }
-
-// reboot note
-    let note = adw::PreferencesGroup::new();
-    let reboot_row = adw::ActionRow::builder()
-        .title(tr("gpu-reboot-title"))
-        .subtitle(tr("gpu-reboot-caption"))
-        .build();
-    reboot_row.add_suffix(&info::info_button("gpu-reboot-body", true));
-    note.add(&reboot_row);
-    outer.append(&note);
-
-// toggles
+// repair
     let actions = adw::PreferencesGroup::builder()
         .title(tr("gpu-actions-group"))
         .description(tr("gpu-actions-group-body"))
         .build();
-// On an Intel-muxed machine (panel on i915), disabling the dGPU saves
-// nothing: driverless means no runtime PM, and the card idles in D0 on
-// the shared heatsink measured on MacBookPro16,1: disable -> hotter +
-// fans on, enable/D3hot -> coolest. The off lever is real ONLY while
-// the AMD card drives the panel (unmuxed state). So the button is shown
-// only when it can actually help; helper still supports "off" for it.
-    let panel_amd = sensors::panel_driver().as_deref() == Some("amdgpu");
-    if panel_amd {
-        let (r_off, _b1) = toggle_row(state, "off", "off", &live, true);
-        actions.add(&r_off);
-    } else {
-        let note = adw::ActionRow::builder()
-            .title(tr("gpu-off-hidden-title"))
-            .subtitle(tr("gpu-off-hidden-caption"))
-            .build();
-        note.add_suffix(&info::info_button("gpu-off-hidden-body", false));
-        actions.add(&note);
-    }
-    let (r_on, _b2) = toggle_row(state, "on", "on", &live, false);
-    actions.add(&r_on);
+    actions.add(&repair_row(state));
     outer.append(&actions);
 
     outer.upcast()

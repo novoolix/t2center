@@ -57,10 +57,10 @@
     <annotate key="org.freedesktop.policykit.exec.path">/usr/local/lib/t2center/helpers/t2center-backlight-apply.sh</annotate>
   </action>
   <action id="de.t2center.App.gpu-apply">
-    <description>Enable or disable the AMD dGPU (T2 Center)</description>
-    <description xml:lang="de">AMD-dGPU in T2 Center aktivieren oder deaktivieren</description>
-    <message>Authentication is required to change the discrete GPU setting</message>
-    <message xml:lang="de">Authentifizierung ist erforderlich, um die diskrete Grafikkarte umzuschalten</message>
+    <description>Repair the GPU and boot configuration (T2 Center)</description>
+    <description xml:lang="de">GPU- und Boot-Konfiguration reparieren (T2 Center)</description>
+    <message>Authentication is required to repair the discrete GPU setup</message>
+    <message xml:lang="de">Authentifizierung ist erforderlich, um die diskrete Grafikkarten-Einrichtung zu reparieren</message>
     <defaults>
       <allow_any>auth_admin</allow_any>
       <allow_inactive>auth_admin</allow_inactive>

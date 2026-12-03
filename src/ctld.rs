@@ -451,7 +451,7 @@ pub fn args_allowed(cmd: &str, a: &[String]) -> bool {
     let s: Vec<&str> = a.iter().map(String::as_str).collect();
     match cmd {
         "power" => s.len() == 1 && is_word(s[0], &["status", "reset", "cool", "balanced", "performance"]),
-        "gpu" => s.len() == 1 && is_word(s[0], &["status", "on", "off"]),
+        "gpu" => s.len() == 1 && is_word(s[0], &["status", "repair"]),
         "fan" => match s.as_slice() {
             ["status"] | ["reset"] => true,
             ["preset", p] => is_word(p, &["quiet", "standard", "full"]),
@@ -1677,7 +1677,10 @@ mod tests {
         assert!(args_allowed("power", &v(&["status"])));
         assert!(!args_allowed("power", &v(&["cool", "extra"])));
         assert!(!args_allowed("power", &v(&["; rm -rf /"])));
-        assert!(args_allowed("gpu", &v(&["off"])));
+        assert!(args_allowed("gpu", &v(&["repair"])));
+        assert!(args_allowed("gpu", &v(&["status"])));
+        assert!(!args_allowed("gpu", &v(&["on"])));
+        assert!(!args_allowed("gpu", &v(&["off"])));
         assert!(!args_allowed("gpu", &v(&["reboot"])));
     }
 
