@@ -166,6 +166,7 @@ drv_builtin() {
 # signal handlers below re-pin directly; this guard is the catch-all.
 _mux_open=0
 _muxfile=""
+_mwarned=0
 mux_repin_guard() {
   [ "$_mux_open" = 1 ] || return 0
   if chattr +i "$_muxfile" 2>/dev/null; then
@@ -175,7 +176,12 @@ mux_repin_guard() {
   # a failed re-pin leaves the flag set on purpose: the variable IS
   # still physically unpinned, so any later exit path may try again —
   # the flag tracks the physical state, not whether a pin was attempted.
-  echo "note: the mux variable could not be re-pinned after an abnormal exit — re-pin it (chattr +i) before the next boot" >&2
+  # One warning per run: a signal handler that already reported the
+  # failure stays reported once, the guard still retries the pin.
+  if [ "$_mwarned" != 1 ]; then
+    _mwarned=1
+    echo "note: the mux variable could not be re-pinned after an abnormal exit — re-pin it (chattr +i) before the next boot" >&2
+  fi
   return 0
 }
 # Restore the Intel-first display routing in the gpu-power-prefs efivar.
@@ -284,7 +290,9 @@ mux_restore() {
       _mux_open=0
     else
       # keep the window open so the repair route's EXIT guard gets one
-      # more attempt at the pin on the way out.
+      # more attempt at the pin on the way out; the warning itself is
+      # stated once — the guard stays quiet about a repeat.
+      _mwarned=1
       echo "note: the mux variable could not be re-pinned after a signal — re-pin it (chattr +i) before the next boot" >&2
     fi
     trap - HUP INT TERM QUIT USR1 USR2 PIPE ALRM
@@ -293,9 +301,14 @@ mux_restore() {
     # landed: the panel wiring is firmware-changed and only a reboot
     # activates it. The repair route's own reboot note keys on
     # _mux_set, which a signalled run never reaches — say it here.
+    # A byte that cannot be read at all must NOT silence that: the
+    # write may have landed before the signal, and a silent boot-file
+    # change is the exact risk class this helper refuses elsewhere.
     _mkb=$(od -A n -t u1 -j 4 -N 1 "$_mf" 2>/dev/null | tr -d ' ')
     if [ "$_mkb" = 1 ]; then
       echo "note: the Intel-first mux value is already in place — the panel switches over at the next reboot" >&2
+    elif [ -z "$_mkb" ]; then
+      echo "note: it could not be read whether the Intel-first mux write landed before the signal — verify gpu-power-prefs before the next boot" >&2
     fi
     exit "$1"
   }
