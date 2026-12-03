@@ -709,6 +709,35 @@ fn gpu_helper_mux_restore_behaviour_fixtures() {
         "the canonical Intel-first constant must be defined exactly once"
     );
 
+    // a transient read-back failure right after a GOOD write: the
+    // first od -j read denies the value, the retry read sees it landed.
+    // The undo is destructive (AMD backup back onto firmware), so a
+    // single transient denial must NOT roll back a landed Intel value.
+    fresh(Some(&amd));
+    let body_hiccup = body.replace(
+        "chattr() { echo \"$*\" >> \"$SB/chattr.log\"; }",
+        "chattr() { echo \"$*\" >> \"$SB/chattr.log\"; }\nod() { case \"$*\" in *-j*) if [ ! -e \"$SB/hiccup\" ]; then touch \"$SB/hiccup\"; echo \" 9 9\"; else /usr/bin/od \"$@\"; fi ;; *) /usr/bin/od \"$@\" ;; esac; }",
+    );
+    assert_ne!(body_hiccup, body, "the transient-readback variant must modify the stub");
+    let out = std::process::Command::new("bash")
+        .arg("-c")
+        .arg(format!("{body_hiccup}mux_restore"))
+        .stdout(std::process::Stdio::piped())
+        .stderr(std::process::Stdio::piped())
+        .output()
+        .expect("bash must run");
+    assert_eq!(out.status.code(), Some(0));
+    assert_eq!(
+        bytes(&efivar),
+        intel,
+        "a transient read-back denial must not undo the landed Intel value"
+    );
+    let err = String::from_utf8_lossy(&out.stderr).to_string();
+    assert!(
+        !err.contains("did not survive the read-back"),
+        "the retry must settle the verdict before any undo: {err}"
+    );
+
     // od unreadable from the start: the header cannot be read, so the
     // variable is never unlocked and no header is ever invented for it.
     fresh(Some(&amd));
