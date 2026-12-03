@@ -328,8 +328,9 @@ mux_restore() {
     # this helper refuses elsewhere. With no write started there is
     # nothing that could have landed, and the inner gate below keeps
     # the note honest instead of demanding a boot check for nothing.
-    _mkb=$(od -A n -t u1 -j 4 -N 1 "$_mf" 2>/dev/null | tr -d ' ')
-    if [ "$_mkb" = 1 ]; then
+    _mkb=$(od -A n -t u1 -j 4 -N 4 "$_mf" 2>/dev/null | tr -s ' ' ';')
+    _mkbe=$(printf '\001\000\000\000' | od -A n -t u1 | tr -s ' ' ';')
+    if [ "$_mkb" = "$_mkbe" ]; then
       echo "note: the Intel-first mux value is already in place — the panel switches over at the next reboot" >&2
     elif [ -z "$_mkb" ]; then
       # Only while a write is genuinely in flight: a signal BEFORE the
@@ -376,6 +377,10 @@ mux_restore() {
   _muxfile="$_mf"
   _mux_open=1
   if ! chattr -i "$_mf" 2>/dev/null; then
+    # the attribute never came off: the variable is still physically
+    # pinned, so the window closes again right here and the EXIT guard
+    # stays out of a state this run never opened.
+    _mux_open=0
     trap - HUP INT TERM QUIT USR1 USR2 PIPE ALRM
     echo "note: cannot unlock the gpu-power-prefs efivar — the mux is left alone; set it manually" >&2
     return 2

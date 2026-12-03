@@ -631,6 +631,38 @@ fn gpu_helper_mux_restore_behaviour_fixtures() {
         "both the failed first pin and the successful retry must be attempted: {attempts}"
     );
 
+    // the unlock itself fails (chattr -i refused): the attribute never
+    // came off, the window must close on the spot — the EXIT guard may
+    // not fire for a state this run never opened.
+    fresh(Some(&amd));
+    let body_nolock = body.replace(
+        "chattr() { echo \"$*\" >> \"$SB/chattr.log\"; }",
+        "chattr() { case \"$1\" in -i) echo \"chattr: Operation not permitted\" >&2; return 1;; *) echo \"$*\" >> \"$SB/chattr.log\";; esac; }",
+    );
+    assert_ne!(body_nolock, body, "the failing-unlock variant must modify the stub");
+    let out = std::process::Command::new("bash")
+        .arg("-c")
+        .arg(format!("{body_nolock}{guard_def_pre}trap 'mux_repin_guard' EXIT\nmux_restore"))
+        .stdout(std::process::Stdio::piped())
+        .stderr(std::process::Stdio::piped())
+        .output()
+        .expect("bash must run");
+    assert_eq!(out.status.code(), Some(2));
+    let err = String::from_utf8_lossy(&out.stderr).to_string();
+    assert!(
+        err.contains("cannot unlock the gpu-power-prefs efivar"),
+        "a failed unlock must say so: {err}"
+    );
+    assert!(
+        !err.contains("abnormal exit"),
+        "the guard must not fire when the attribute never came off: {err}"
+    );
+    let l = std::fs::read_to_string(&log).unwrap();
+    assert!(
+        !l.contains("+i"),
+        "no re-pin may run for an unlock that never succeeded: {l}"
+    );
+
     // od unreadable from the start: the header cannot be read, so the
     // variable is never unlocked and no header is ever invented for it.
     fresh(Some(&amd));
