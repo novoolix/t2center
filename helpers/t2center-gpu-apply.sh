@@ -152,6 +152,18 @@ drv_builtin() {
   [ -f "$_f" ] || return 1
   grep -qE "/${_d}(\.ko(\.(zst|xz|gz))?)?$" "$_f"
 }
+# Put a pre-rebuild initrd snapshot back after a rebuild that failed
+# or landed another unverified file: the boot menu then points at
+# exactly what it pointed at before this run. Repair must never leave
+# a newer-but-still-broken file as the only copy — that is how the
+# machine bricked once already.
+restore_initrd() {
+# $1 = initrd path, $2 = snapshot name
+  [ -f "$2" ] && [ ! -L "$2" ] || return 0
+  mv -f "$2" "$1" \
+    && echo "note: $1 put back from the pre-run snapshot — the rebuild did not land a verified initrd" >&2 \
+    || echo "error: cannot put $2 back at $1 — regenerate manually and verify the boot chain" >&2
+}
 
 # Cross-route serialization: the daemon holds a per-command lock, but
 # the pkexec fallback and manual root runs have none — two gpu applies
@@ -540,7 +552,12 @@ case "$ACT" in
     [ -f "$BL" ] && echo "blacklisted=1" || echo "blacklisted=0"
     [ -d /sys/module/amdgpu ] && echo "loaded=1" || echo "loaded=0"
     echo "panel=$(panel_drv)"
-    mux_intel && echo "mux=intel" || echo "mux=other"
+    _muxst=0; mux_intel || _muxst=$?
+    case $_muxst in
+      0) echo "mux=intel" ;;
+      2) echo "mux=unknown" ;;
+      *) echo "mux=other" ;;
+    esac
 # A surviving pre-run snapshot means an earlier apply died mid-write: the
 # boot config may be half-written until the next gpu repair run recovers
 # it, and a reboot before that boots the damaged cfg. Surface the pending
@@ -659,15 +676,22 @@ case "$ACT" in
 #    still fatal, so the live driver only picks the wording. A
 #    consistent blacklist (mux Intel) or no blacklist at all is the
 #    user's chosen state and stays exactly as it is.
-    _bl_removed=0; _grub_regen=0; _svc_off=0
+    _bl_removed=0; _grub_regen=0; _svc_off=0; _rebuilt=0
 warn_note() {
 # A failure after this route already mutated boot files must still say
 # so: the changes take effect at the next boot, and the caller only
 # sees stderr on failure — silence here would hide that a reboot is
-# now required no matter how the repair ended.
-  [ "$_bl_removed$_grub_regen$_svc_off" = 000 ] && return 0
+# now required no matter how the repair ended. A verified initrd
+# rebuild counts too: that new initrd IS the live boot file now.
+  [ "$_bl_removed$_grub_regen$_svc_off" = 000 ] && [ "$_rebuilt" -eq 0 ] && return 0
   echo "note: earlier repair steps DID change boot-effective files — a reboot is required even though this run failed; fix the cause and run repair again" >&2
 }
+# One trap covers EVERY exit of this branch — planned refusals and an
+# unexpected set -e abort alike (a bare abort would otherwise die in
+# silence after files were already changed). warn_note itself stays
+# silent while nothing was mutated, so arming it early is harmless;
+# the success path exits 0 and the trap only fires on non-zero.
+    trap '[ $? -ne 0 ] && warn_note' EXIT
 
     if [ -f "$BL" ]; then
 # Removing a user's deliberate blacklist needs EVIDENCE that it is the
@@ -681,9 +705,13 @@ warn_note() {
       _panel=$(panel_drv)
       if [ "$_muxrc" = 1 ] || [ "$_panel" = "amdgpu" ]; then
         if [ ! -e "$BL.t2center-bak" ]; then
-          cp -p "$BL" "$BL.t2center-bak.new" \
-            && mv -f "$BL.t2center-bak.new" "$BL.t2center-bak" \
-            || { rm -f "$BL.t2center-bak.new"; echo "error: cannot snapshot $BL before removing it" >&2; exit 4; }
+# O_EXCL temp, not a fixed .new name: a pre-planted symlink at a
+# predictable staging path would turn cp into a root write-through.
+          _bltmp=$(mktemp "$BL.t2c.XXXXXX") \
+            || { echo "error: cannot create snapshot temp in /etc/modprobe.d" >&2; exit 4; }
+          cp -p "$BL" "$_bltmp" \
+            && mv -f "$_bltmp" "$BL.t2center-bak" \
+            || { rm -f "$_bltmp"; echo "error: cannot snapshot $BL before removing it" >&2; exit 4; }
         fi
         rm -f "$BL" || { echo "error: cannot remove $BL" >&2; exit 4; }
         _bl_removed=1
@@ -739,9 +767,13 @@ warn_note() {
     fi
     if [ "$_need_grub" = 1 ]; then
       if [ ! -e "$GRUBCFG.t2center-bak" ] && [ -f "$GRUBCFG" ]; then
-        cp -p "$GRUBCFG" "$GRUBCFG.t2center-bak.new" \
-          && mv -f "$GRUBCFG.t2center-bak.new" "$GRUBCFG.t2center-bak" \
-          || { rm -f "$GRUBCFG.t2center-bak.new"; echo "error: cannot snapshot grub.cfg before regenerating it" >&2; exit 4; }
+# O_EXCL temp, same reason as the blacklist snapshot above.
+        _grbak=$(mktemp "$GRUBCFG.t2c.XXXXXX" 2>/dev/null \
+          || mktemp /tmp/grubcfg-t2c.XXXXXX) \
+          || { echo "error: cannot create grub.cfg snapshot temp" >&2; exit 4; }
+        cp -p "$GRUBCFG" "$_grbak" \
+          && mv -f "$_grbak" "$GRUBCFG.t2center-bak" \
+          || { rm -f "$_grbak"; echo "error: cannot snapshot grub.cfg before regenerating it" >&2; exit 4; }
       fi
       ( 9<&-; update-grub ) || {
         if [ -f "$GRUBCFG.t2center-bak" ] && [ ! -L "$GRUBCFG.t2center-bak" ] && mv -f "$GRUBCFG.t2center-bak" "$GRUBCFG"; then
@@ -753,7 +785,6 @@ warn_note() {
         else
           echo "error: update-grub failed — recover grub.cfg manually from $GRUBCFG.t2center-bak" >&2
         fi
-        warn_note
         exit 4
       }
       if [ ! -L "$GRUBCFG" ] && [ -f "$GRUBCFG" ] && grub_cfg_sane "$GRUBCFG" && grub_preamble_ok "$GRUBCFG" \
@@ -765,7 +796,6 @@ warn_note() {
         else
           echo "error: update-grub exited 0 but wrote a grub.cfg without a bootable menu or without the connector mitigation the defaults ask for — recover manually from $GRUBCFG.t2center-bak" >&2
         fi
-        warn_note
         exit 4
       fi
       echo "note: boot menu regenerated" >&2
@@ -782,10 +812,9 @@ warn_note() {
 #    a crash mid-build leaves no temp and the old file intact. The
 #    per-kernel verify closes the remaining gap: an old-but-intact
 #    file is never worse than a new-but-empty one.
-    _rebuilt=0; _bad=""; _missing=""
+    _bad=""; _missing=""
     if [ ! -x /usr/bin/lsinitramfs ]; then
       echo "error: /usr/bin/lsinitramfs is missing — install initramfs-tools-tools or initramfs-tools before repairing the boot chain" >&2
-      warn_note
       exit 4
     fi
 # Which modules the initrd must carry comes from the live root device:
@@ -852,7 +881,24 @@ warn_note() {
       fi
       if [ -n "$_lack" ]; then
         echo "note: /boot/initrd.img-$_k lacks the storage driver(s):$_lack — regenerating" >&2
-        ( 9<&-; update-initramfs -u -k "$_k" ) || { _bad="$_bad $_k"; continue; }
+        if [ -L "/boot/initrd.img-$_k" ]; then
+          echo "error: /boot/initrd.img-$_k is a symlink — remove it before repairing" >&2
+          exit 4
+        fi
+# Snapshot the old initrd through an O_EXCL temp (a fixed staging name
+# could be pre-planted as a symlink and cp would write through it).
+# If the rebuild fails or lands another unverified file, the snapshot
+# goes back: the machine boots what it booted before this run instead
+# of a newer-but-still-broken file.
+        _irbak="/boot/initrd.img-$_k.t2center-old"
+        _irtmp=$(mktemp "/boot/initrd-$_k.t2c.XXXXXX") \
+          || { echo "error: cannot create snapshot temp in /boot (disk full?)" >&2; exit 4; }
+        if ! cp -p "/boot/initrd.img-$_k" "$_irtmp" || ! mv -f "$_irtmp" "$_irbak"; then
+          rm -f "$_irtmp"
+          echo "error: cannot snapshot /boot/initrd.img-$_k before regenerating it (disk space in /boot?)" >&2
+          exit 4
+        fi
+        ( 9<&-; update-initramfs -u -k "$_k" ) || { restore_initrd "/boot/initrd.img-$_k" "$_irbak"; _bad="$_bad $_k"; continue; }
         _lst=$(/usr/bin/lsinitramfs "/boot/initrd.img-$_k" 2>/dev/null || true)
         _lack=""
         if [ "$_unknown" = 1 ]; then
@@ -864,8 +910,10 @@ warn_note() {
           done
         fi
         if [ -n "$_lack" ]; then
+          restore_initrd "/boot/initrd.img-$_k" "$_irbak"
           _bad="$_bad $_k"
         else
+          rm -f "$_irbak"
           _rebuilt=$((_rebuilt+1))
         fi
       fi
@@ -877,12 +925,10 @@ warn_note() {
 #    menu must be bootable.
     if [ -n "$_bad" ]; then
       echo "error: repair could NOT produce a complete initrd for:$_bad — regenerate manually (update-initramfs -u -k <version>) and check disk space (/boot) and /lib/modules" >&2
-      warn_note
       exit 4
     fi
     if [ -n "$_missing" ]; then
       echo "error: kernels without any initrd in /boot:$_missing — install the matching linux-modules package or remove the kernel" >&2
-      warn_note
       exit 4
     fi
 # 8) Verdict. Every change this route can make takes effect only at the
