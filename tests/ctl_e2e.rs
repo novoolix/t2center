@@ -525,11 +525,11 @@ fn gpu_helper_mux_restore_behaviour_fixtures() {
         !err.contains("changed although the write was refused"),
         "an unreadable value must not be mislabelled as changed: {err}"
     );
-    // refused write whose PRE-write read was the unreadable one (2nd
-    // non-j od call fails, post-read fine): the note must name the
-    // pre-read, not claim the post-read failed.
+    // the PRE-write read (2nd non-j od call) fails while the variable
+    // is fully writable: the before/after verification has no baseline,
+    // so NOTHING may be written — the run aborts before the write with
+    // its own note and re-pins on the way out.
     fresh(Some(&amd));
-    std::fs::set_permissions(&efivar, std::fs::Permissions::from_mode(0o444)).unwrap();
     let body_preunreadable = body.replace(
         "chattr() { echo \"$*\" >> \"$SB/chattr.log\"; }",
         "od() { case \"$*\" in *-j*) /usr/bin/od \"$@\" ;; *) n=$(cat \"$SB/odn\" 2>/dev/null || echo 0); n=$((n+1)); echo \"$n\" > \"$SB/odn\"; if [ \"$n\" -eq 2 ]; then printf ''; return 1; else /usr/bin/od \"$@\"; fi ;; esac; }\nchattr() { echo \"$*\" >> \"$SB/chattr.log\"; }",
@@ -543,16 +543,18 @@ fn gpu_helper_mux_restore_behaviour_fixtures() {
         .output()
         .expect("bash must run");
     assert_eq!(out.status.code(), Some(2));
+    assert_eq!(
+        bytes(&efivar),
+        amd,
+        "an unreadable pre-write baseline must stop the write entirely"
+    );
     let err = String::from_utf8_lossy(&out.stderr).to_string();
     assert!(
-        err.contains("unreadable before the refused write"),
-        "a failed pre-read must be named as such: {err}"
+        err.contains("could not be read before writing — no write was attempted"),
+        "an aborted pre-read must say no write was attempted: {err}"
     );
-    assert!(
-        !err.contains("could not be read after the refused write"),
-        "a good post-read must not be blamed: {err}"
-    );
-    std::fs::set_permissions(&efivar, std::fs::Permissions::from_mode(0o644)).unwrap();
+    let l = std::fs::read_to_string(&log).unwrap();
+    assert!(l.contains("+i"), "the abort must re-pin the variable: {l}");
 
     // od unreadable from the start: the header cannot be read, so the
     // variable is never unlocked and no header is ever invented for it.
@@ -822,8 +824,11 @@ fn gpu_helper_mux_restore_behaviour_fixtures() {
         "no write was in flight — the unknown-landing note must not fire: {err}"
     );
 
-    // structural pins for the handler shape: exactly one disarm, and it
-    // must come before the handler touches the variable.
+    // structural pins for the handler shape: the traps stay ARMED while
+    // the window is open (a shell killed by an uncaught signal never
+    // runs its EXIT trap, which would skip the guard's retry), re-entry
+    // is fenced by the busy flag, and the single disarm comes after the
+    // pin.
     let mk = extract("  _mkill() {");
     // the body ends at the handler's own closing brace (one indent level)
     let mk = mk.split("\n  }\n").next().unwrap_or(&mk).to_string();
@@ -839,8 +844,12 @@ fn gpu_helper_mux_restore_behaviour_fixtures() {
     let disarm = mk.find("trap - HUP").expect("the handler must disarm its traps");
     let pin = mk.find("chattr +i").expect("the handler must re-pin");
     assert!(
-        disarm < pin,
-        "_mkill must disarm the signal traps before touching the variable: {mk}"
+        pin < disarm,
+        "_mkill must keep the traps armed while the window is open and disarm only before exiting: {mk}"
+    );
+    assert!(
+        mk.contains("_mkbusy"),
+        "_mkill must fence re-entry with the busy flag, not by disarming: {mk}"
     );
 
     // set -e abort inside the unlock window (no signal at all): the
