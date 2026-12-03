@@ -277,8 +277,21 @@ grub_preamble_ok() {
 # writes GRUB_DEFAULT and GRUB_TIMEOUT from the same header section, so
 # a config carrying only one of them IS a partial header — accepting
 # either alone lets a half-truncated preamble read as intact.
-  grep -qE '^[[:space:]]*set default=' "$1" \
-    && grep -qE '^[[:space:]]*set timeout=' "$1"
+# the search is REGIONAL, matching the name: only the region BEFORE the
+# first menu entry is the preamble. A header truncated right after the
+# first entry keeps every defaults line that grub-mkconfig emits for
+# fallback and recovery stanzas further down, so an unanchored probe
+# reads a truncated header as intact. Verified against the live Ubuntu
+# config: every `set default=`/`set timeout=` line it generates sits
+# before the first entry, so the region costs nothing on real files.
+# A file with no entries at all is judged whole-file: grub_cfg_sane
+# already rejects entry-less configs, this probe only adds the header
+# dimension.
+  local region
+  region=$(awk '/^[[:space:]]*(menuentry|submenu) /{exit} {print}' "$1")
+  [ -n "$region" ] || region=$(cat "$1")
+  printf '%s\n' "$region" | grep -qE '^[[:space:]]*set default=' \
+    && printf '%s\n' "$region" | grep -qE '^[[:space:]]*set timeout='
 }
 
 # AUTO-RECOVERY from an interrupted regeneration: a hard budget kill

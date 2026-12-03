@@ -422,4 +422,12 @@ fn grub_preamble_probe_accepts_indented_ubuntu_defaults() {
         !probe("timeout-only.cfg", "   set timeout=5\nmenuentry \"x\" {\n linux /vmlinuz\n initrd /initrd\n}\n"),
         "a config missing the default line must fail the probe"
     );
+    // a header truncated right after the first entry keeps the
+    // defaults lines that later fallback stanzas emit — the probe
+    // only looks at the region before the first entry, so this must
+    // fail even though both defaults lines are present further down
+    assert!(
+        !probe("tail-defaults.cfg", "# header truncated\nmenuentry \"x\" {\n linux /vmlinuz\n initrd /initrd\n}\n   set default=\"0\"\n   set timeout=5\n"),
+        "defaults lines only AFTER the first entry must not pass a preamble probe"
+    );
 }
