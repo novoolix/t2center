@@ -819,6 +819,12 @@ fn reap_bounded(child: &mut std::process::Child) -> bool {
             return reject("cannot start error drain");
         }
     };
+    // adaptive wait: helpers are fast (status verbs answer in ~50 ms)
+    // but the heavy ones run for seconds. A fixed 250 ms poll made
+    // every status verb pay a quarter-second of pure latency; ramp
+    // 10->250 ms so the fast path answers promptly and the slow path
+    // keeps the same low wake-up rate it always had.
+    let mut poll_ms: u64 = 10;
     let status = loop {
         match child.try_wait() {
             Ok(Some(st)) => break st,
@@ -877,7 +883,8 @@ fn reap_bounded(child: &mut std::process::Child) -> bool {
                         ),
                     };
                 }
-                std::thread::sleep(std::time::Duration::from_millis(250));
+                std::thread::sleep(std::time::Duration::from_millis(poll_ms));
+                poll_ms = (poll_ms * 2).min(250);
             }
             Err(e) => {
                 // same cleanup as the timeout branch: kill/reap the whole
