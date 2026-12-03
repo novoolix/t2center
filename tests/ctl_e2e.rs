@@ -497,8 +497,10 @@ fn gpu_helper_mux_restore_behaviour_fixtures() {
     let child = std::process::Command::new("bash")
         .arg("-c")
         .arg(format!(
-            "{body}od() {{ case \"$*\" in *-j*) touch \"$SB/parked\"; sleep 5 ;; *) /usr/bin/od \"$@\" ;; esac; }}\nmux_restore"
+            "{body}od() {{ case \"$*\" in *-j*) if [ ! -e \"$SB/parked\" ]; then touch \"$SB/parked\"; sleep 5; else /usr/bin/od \"$@\"; fi ;; *) /usr/bin/od \"$@\" ;; esac; }}\nmux_restore"
         ))
+        .stdout(std::process::Stdio::piped())
+        .stderr(std::process::Stdio::piped())
         .spawn()
         .expect("bash must run");
     let written = std::time::Instant::now();
@@ -514,6 +516,11 @@ fn gpu_helper_mux_restore_behaviour_fixtures() {
         .expect("kill must run");
     let out = child.wait_with_output().expect("child must be waitable");
     assert_eq!(out.status.code(), Some(143), "the TERM handler must exit with 128+15");
+    let err = String::from_utf8_lossy(&out.stderr).to_string();
+    assert!(
+        err.contains("switches over at the next reboot"),
+        "a signalled run whose write already landed must still say a reboot is required: {err}"
+    );
     let l = std::fs::read_to_string(&log).unwrap();
     assert!(l.contains("+i"), "a signalled helper must not leave the variable unpinned: {l}");
 
@@ -533,7 +540,7 @@ fn gpu_helper_mux_restore_behaviour_fixtures() {
     let child = std::process::Command::new("bash")
         .arg("-c")
         .arg(format!(
-            "{body_fail}{guard_def}od() {{ case \"$*\" in *-j*) touch \"$SB/parked\"; sleep 5 ;; *) /usr/bin/od \"$@\" ;; esac; }}\ntrap 'mux_repin_guard' EXIT\nmux_restore"
+            "{body_fail}{guard_def}od() {{ case \"$*\" in *-j*) if [ ! -e \"$SB/parked\" ]; then touch \"$SB/parked\"; sleep 5; else /usr/bin/od \"$@\"; fi ;; *) /usr/bin/od \"$@\" ;; esac; }}\ntrap 'mux_repin_guard' EXIT\nmux_restore"
         ))
         .stdout(std::process::Stdio::piped())
         .stderr(std::process::Stdio::piped())
@@ -573,7 +580,7 @@ fn gpu_helper_mux_restore_behaviour_fixtures() {
     let child = std::process::Command::new("bash")
         .arg("-c")
         .arg(format!(
-            "{body}od() {{ case \"$*\" in *-j*) touch \"$SB/parked\"; sleep 5 ;; *) /usr/bin/od \"$@\" ;; esac; }}\nmux_restore"
+            "{body}od() {{ case \"$*\" in *-j*) if [ ! -e \"$SB/parked\" ]; then touch \"$SB/parked\"; sleep 5; else /usr/bin/od \"$@\"; fi ;; *) /usr/bin/od \"$@\" ;; esac; }}\nmux_restore"
         ))
         .spawn()
         .expect("bash must run");
