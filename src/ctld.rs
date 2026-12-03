@@ -1559,9 +1559,11 @@ mod tests {
         // the rollout marker gates the SERVER, not just client routing.
         // the factory marker routes every apply verb (admin-group and
         // live-session gates carry the authorisation), so the refusal
-        // invariant now lives on the marker FILE: it must list exactly
-        // the routed verbs, and a wire request for anything the marker
-        // does not route must still be refused before any spawn.
+        // invariant now lives on the marker FILE: it must list EXACTLY
+        // the verbs the exec table implements — derived from HELPERS
+        // so a verb added to (or withdrawn from) the table breaks this
+        // test until the marker follows. A wire request for anything
+        // no helper implements must still die at the whitelist gate.
         let marker = std::fs::read_to_string("helpers/t2centerd-rollout")
             .expect("factory marker must exist next to the service file");
         let listed: Vec<&str> = marker
@@ -1570,7 +1572,11 @@ mod tests {
             .map(|l| l.split('#').next().unwrap_or("").trim())
             .filter(|l| !l.is_empty())
             .collect();
-        assert_eq!(listed, vec!["power", "fan", "lighting", "touchbar", "gpu"]);
+        let mut routed: Vec<&str> = super::HELPERS.iter().map(|(c, _)| *c).collect();
+        routed.sort_unstable();
+        let mut listed_sorted = listed.clone();
+        listed_sorted.sort_unstable();
+        assert_eq!(listed_sorted, routed, "factory marker and the exec table drifted");
         // a verb no helper implements must die at the whitelist gate,
         // regardless of the caller's admin membership.
         let r = exec_command(
