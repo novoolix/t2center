@@ -6,6 +6,7 @@
 use std::os::unix::fs::PermissionsExt;
 use std::os::unix::net::UnixListener;
 
+
 #[test]
 fn daemon_roundtrip_through_the_whole_chain() {
     let dir = std::path::Path::new(env!("CARGO_TARGET_TMPDIR")).join("ctl-e2e");
@@ -522,14 +523,17 @@ fn gpu_helper_mux_restore_behaviour_fixtures() {
     fresh(Some(&amd));
     let body_fail = body.replace(
         "chattr() { echo \"$*\" >> \"$SB/chattr.log\"; }",
-        "chattr() { case \"$1\" in +i) echo \"chattr: Operation not permitted\" >&2; return 1;; *) echo \"$*\" >> \"$SB/chattr.log\";; esac; }",
+        "chattr() { case \"$1\" in +i) echo \"attempt\" >> \"$SB/repin.log\"; echo \"chattr: Operation not permitted\" >&2; return 1;; *) echo \"$*\" >> \"$SB/chattr.log\";; esac; }",
     );
     assert_ne!(body_fail, body, "the failing-chattr variant must actually modify the stub");
+    // the repair branch wires mux_repin_guard as the EXIT guard; the
+    // fixture needs the same function present to model that wiring.
+    let guard_def = format!("{}\n", extract("mux_repin_guard() {"));
     let parked2 = root.join("parked");
     let child = std::process::Command::new("bash")
         .arg("-c")
         .arg(format!(
-            "{body_fail}od() {{ case \"$*\" in *-j*) touch \"$SB/parked\"; sleep 5 ;; *) /usr/bin/od \"$@\" ;; esac; }}\nmux_restore"
+            "{body_fail}{guard_def}od() {{ case \"$*\" in *-j*) touch \"$SB/parked\"; sleep 5 ;; *) /usr/bin/od \"$@\" ;; esac; }}\ntrap 'mux_repin_guard' EXIT\nmux_restore"
         ))
         .stdout(std::process::Stdio::piped())
         .stderr(std::process::Stdio::piped())
@@ -551,6 +555,15 @@ fn gpu_helper_mux_restore_behaviour_fixtures() {
     assert!(
         err.contains("could not be re-pinned after a signal"),
         "a failing re-pin in the handler must warn the operator: {err}"
+    );
+    // the window flag tracks the PHYSICAL pin state: the handler's
+    // re-pin failed, so the repair route's EXIT guard must attempt the
+    // pin a second time on the way out (repin.log counts attempts).
+    let attempts = std::fs::read_to_string(root.join("repin.log")).unwrap_or_default();
+    assert_eq!(
+        attempts.matches("attempt").count(),
+        2,
+        "a failed handler re-pin must leave the window open for the EXIT guard: {attempts}"
     );
 
     // a different signal (USR1) hits the same handler: every catchable
