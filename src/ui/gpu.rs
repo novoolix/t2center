@@ -156,15 +156,19 @@ fn repair_row(state: &Rc<AppState>) -> adw::ActionRow {
         alert.set_default_response(Some("cancel"));
         alert.set_close_response("cancel");
         alert.connect_response(None, move |_, resp| {
-            btn2.set_sensitive(true);
             if resp != "apply" {
+                btn2.set_sensitive(true);
                 return;
             }
             // The helper does the whole repair: grub recovery, backup
             // restore, update-grub (snapshot-guarded) and a verified
             // per-kernel initrd rebuild. Worst case is a minute of
             // rebuild work — the same budget the daemon grants gpu.
+            // The button stays dead across the run: a second click
+            // mid-repair would only queue a duplicate apply behind the
+            // flock and flash two verdicts for one operation.
             let res = privexec::run_helper("t2center-gpu-apply.sh", &["repair"]);
+            btn2.set_sensitive(true);
             if res.ok {
                 let reboot_needed = res.stdout.contains("reboot_required=1");
                 let msg = if reboot_needed {
