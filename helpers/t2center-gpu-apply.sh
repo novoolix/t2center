@@ -168,10 +168,14 @@ _mux_open=0
 _muxfile=""
 mux_repin_guard() {
   [ "$_mux_open" = 1 ] || return 0
-  _mux_open=0
-  if ! chattr +i "$_muxfile" 2>/dev/null; then
-    echo "note: the mux variable could not be re-pinned after an abnormal exit — re-pin it (chattr +i) before the next boot" >&2
+  if chattr +i "$_muxfile" 2>/dev/null; then
+    _mux_open=0
+    return 0
   fi
+  # a failed re-pin leaves the flag set on purpose: the variable IS
+  # still physically unpinned, so any later exit path may try again —
+  # the flag tracks the physical state, not whether a pin was attempted.
+  echo "note: the mux variable could not be re-pinned after an abnormal exit — re-pin it (chattr +i) before the next boot" >&2
   return 0
 }
 # Restore the Intel-first display routing in the gpu-power-prefs efivar.
@@ -276,10 +280,13 @@ mux_restore() {
   # the repair; the EXIT trap of the repair route still fires and says
   # whether a reboot is required regardless.
   _mkill() {
-    if ! chattr +i "$_mf" 2>/dev/null; then
+    if chattr +i "$_mf" 2>/dev/null; then
+      _mux_open=0
+    else
+      # keep the window open so the repair route's EXIT guard gets one
+      # more attempt at the pin on the way out.
       echo "note: the mux variable could not be re-pinned after a signal — re-pin it (chattr +i) before the next boot" >&2
     fi
-    _mux_open=0
     trap - HUP INT TERM QUIT USR1 USR2 PIPE ALRM
     exit "$1"
   }
@@ -309,9 +316,8 @@ mux_restore() {
   # never reach printf as a format string (probed in dash, the declared
   # interpreter, and in bash).
   if ! printf '%b' "$_mfmt\\001\\000\\000\\000" > "$_mf" 2>/dev/null; then
-    chattr +i "$_mf" 2>/dev/null \
-      || echo "note: the refused mux write left the variable UNPINNED — re-pin it (chattr +i) before the next boot" >&2
-    _mux_open=0
+    if chattr +i "$_mf" 2>/dev/null; then _mux_open=0; else \
+      echo "note: the refused mux write left the variable UNPINNED — re-pin it (chattr +i) before the next boot" >&2; fi
     trap - HUP INT TERM QUIT USR1 USR2 PIPE ALRM
     echo "note: efivarfs refused the Intel-first mux write — the mux is left alone; set it manually" >&2
     return 2
@@ -334,14 +340,13 @@ mux_restore() {
     else
       echo "note: the Intel-first mux write did not survive the read-back — the previous value was restored from $_mbak" >&2
     fi
-    chattr +i "$_mf" 2>/dev/null \
-      || echo "note: the mux variable could not be re-pinned immutable after the failed write/undo — re-pin it (chattr +i) before the next boot" >&2
-    _mux_open=0
+    if chattr +i "$_mf" 2>/dev/null; then _mux_open=0; else \
+      echo "note: the mux variable could not be re-pinned immutable after the failed write/undo — re-pin it (chattr +i) before the next boot" >&2; fi
     trap - HUP INT TERM QUIT USR1 USR2 PIPE ALRM
     return 2
   fi
-  chattr +i "$_mf" 2>/dev/null || echo "note: the mux was written but could not be pinned immutable again" >&2
-  _mux_open=0
+  if chattr +i "$_mf" 2>/dev/null; then _mux_open=0; else \
+    echo "note: the mux was written but could not be pinned immutable again" >&2; fi
   trap - HUP INT TERM QUIT USR1 USR2 PIPE ALRM
   return 0
 }
@@ -900,7 +905,7 @@ warn_note() {
 # inside mux_restore's unlock window carries no signal, so no trap
 # handler runs — the guard re-pins through this EXIT path instead
 # (it no-ops unless the window is actually open).
-    trap '_rexs=$?; mux_repin_guard; [ $_rexs -ne 0 ] && warn_note' EXIT
+    trap '_rexs=$?; mux_repin_guard; [ "$_rexs" -ne 0 ] && warn_note' EXIT
 
     if [ -f "$BL" ]; then
 # Removing a user's deliberate blacklist needs EVIDENCE that it is the
