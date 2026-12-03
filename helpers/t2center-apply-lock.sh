@@ -90,8 +90,8 @@ helper_apply_lock() {
       # through to the re-checked best-effort path below.
       if [ -d /var/lib/t2center/lock ] && [ ! -L /var/lib/t2center/lock ] \
          && [ "$(stat -c '%u %a' /var/lib/t2center/lock)" = "0 700" ]; then
-      exec 8<>/var/lib/t2center/lock/bootstrap 2>/dev/null || true
-      if [ -e /proc/self/fd/8 ]; then flock -w 5 8 || true; fi
+        exec 8<>/var/lib/t2center/lock/bootstrap 2>/dev/null || true
+        if [ -e /proc/self/fd/8 ]; then flock -w 5 8 || true; fi
       fi
     fi
     if [ -L /run/lock/t2center ] || [ ! -d /run/lock/t2center ] || [ "$(stat -c '%u' /run/lock/t2center)" != "0" ]; then
