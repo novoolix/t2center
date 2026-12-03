@@ -288,6 +288,15 @@ mux_restore() {
       echo "note: the mux variable could not be re-pinned after a signal — re-pin it (chattr +i) before the next boot" >&2
     fi
     trap - HUP INT TERM QUIT USR1 USR2 PIPE ALRM
+    # mux_restore only ever runs after mux_intel CONFIRMED a non-Intel
+    # value, so if the routing byte reads Intel now, this run's write
+    # landed: the panel wiring is firmware-changed and only a reboot
+    # activates it. The repair route's own reboot note keys on
+    # _mux_set, which a signalled run never reaches — say it here.
+    _mkb=$(od -A n -t u1 -j 4 -N 1 "$_mf" 2>/dev/null | tr -d ' ')
+    if [ "$_mkb" = 1 ]; then
+      echo "note: the Intel-first mux value is already in place — the panel switches over at the next reboot" >&2
+    fi
     exit "$1"
   }
   # Every catchable signal that can end this shell (dash has no default-
