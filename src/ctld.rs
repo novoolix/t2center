@@ -1603,11 +1603,14 @@ mod tests {
         // deliberately a word that is not a real helper elsewhere in
         // the product (setup IS one, just polkit-routed): the probe
         // must stay unknown-command even if routing ever broadens.
-        // probed from BOTH caller classes: the admin uid proves the
-        // whitelist refuses before the admin gate is ever consulted;
-        // the non-admin uid means a future routing collision would
-        // refuse at the admin gate instead of spawning privileged
-        // inside the test.
+        // probed from BOTH caller classes: the unknown-token refusal
+        // must not depend on the caller's admin membership at all.
+        // the refusal itself fires at the helper lookup, before the
+        // admin gate is consulted — that is what makes the pair worth
+        // keeping: it pins the lookup as the refusal point for every
+        // caller, and if routing ever grew a colliding token, the
+        // non-admin leg would refuse at the admin gate instead of
+        // spawning privileged inside the test.
         for uid in [1000u32, 65534] {
             let r = exec_command(
                 &CtlReq { cmd: "zz-not-a-verb".into(), args: vec![] },
