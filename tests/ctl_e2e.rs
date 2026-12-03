@@ -631,6 +631,71 @@ fn gpu_helper_mux_restore_behaviour_fixtures() {
         "an unreadable routing byte at signal time must warn about the unknown state: {err}"
     );
 
+    // a signal arriving while the READ-BACK probe is parked, with the
+    // efivar meanwhile readable as a NON-Intel value (simulated by the
+    // test overwriting it during the park): the handler must state
+    // that this run did NOT switch the routing — no silent verdict gap.
+    fresh(Some(&amd));
+    let parked5 = root.join("parked");
+    let child = std::process::Command::new("bash")
+        .arg("-c")
+        .arg(format!(
+            "{body}od() {{ case \"$*\" in *-j*) if [ ! -e \"$SB/parked\" ]; then touch \"$SB/parked\"; sleep 5; else /usr/bin/od \"$@\"; fi ;; *) /usr/bin/od \"$@\" ;; esac; }}\nmux_restore"
+        ))
+        .stdout(std::process::Stdio::piped())
+        .stderr(std::process::Stdio::piped())
+        .spawn()
+        .expect("bash must run");
+    let written = std::time::Instant::now();
+    while !parked5.exists() && written.elapsed() < std::time::Duration::from_secs(4) {
+        std::thread::sleep(std::time::Duration::from_millis(50));
+    }
+    assert!(parked5.exists());
+    std::fs::write(&efivar, amd).unwrap(); // routing reverted behind the helper
+    std::process::Command::new("kill")
+        .arg("-TERM")
+        .arg(child.id().to_string())
+        .status()
+        .expect("kill must run");
+    let out = child.wait_with_output().expect("child must be waitable");
+    assert_eq!(out.status.code(), Some(143));
+    let err = String::from_utf8_lossy(&out.stderr).to_string();
+    assert!(
+        err.contains("does not read as Intel-first"),
+        "a readable non-Intel value at signal time must get an explicit verdict: {err}"
+    );
+
+    // a signal BEFORE any write was started (park inside the chattr
+    // unlock itself) plus a failing od: the unknown-landing note must
+    // stay silent — nothing was in flight, so no boot check to demand.
+    fresh(Some(&amd));
+    let child = std::process::Command::new("bash")
+        .arg("-c")
+        .arg(format!(
+            "{body}chattr() {{ case \"$1\" in -i) touch \"$SB/parked\"; sleep 5;; esac; echo \"$*\" >> \"$SB/chattr.log\"; }}\nod() {{ case \"$*\" in *-j*) return 1;; *) /usr/bin/od \"$@\" ;; esac; }}\nmux_restore"
+        ))
+        .stdout(std::process::Stdio::piped())
+        .stderr(std::process::Stdio::piped())
+        .spawn()
+        .expect("bash must run");
+    let written = std::time::Instant::now();
+    while !root.join("parked").exists() && written.elapsed() < std::time::Duration::from_secs(4) {
+        std::thread::sleep(std::time::Duration::from_millis(50));
+    }
+    assert!(root.join("parked").exists(), "the helper must park in the unlock");
+    std::process::Command::new("kill")
+        .arg("-TERM")
+        .arg(child.id().to_string())
+        .status()
+        .expect("kill must run");
+    let out = child.wait_with_output().expect("child must be waitable");
+    assert_eq!(out.status.code(), Some(143));
+    let err = String::from_utf8_lossy(&out.stderr).to_string();
+    assert!(
+        !err.contains("could not be read whether"),
+        "no write was in flight — the unknown-landing note must not fire: {err}"
+    );
+
     // set -e abort inside the unlock window (no signal at all): the
     // repair route's EXIT guard must still re-pin. Simulated exactly as
     // the repair branch wires it: guard on EXIT, window flag open.

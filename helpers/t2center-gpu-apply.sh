@@ -167,6 +167,7 @@ drv_builtin() {
 _mux_open=0
 _muxfile=""
 _mwarned=0
+_mwrote=0
 mux_repin_guard() {
   [ "$_mux_open" = 1 ] || return 0
   if chattr +i "$_muxfile" 2>/dev/null; then
@@ -201,6 +202,10 @@ mux_repin_guard() {
 # already on stderr).
 mux_restore() {
   _mf=""
+  # per-call warning state: a previous call that failed to re-pin must
+  # not silence this one's guard warning.
+  _mwarned=0
+  _mwrote=0
   for f in /sys/firmware/efi/efivars/gpu-power-prefs-*; do
     [ -f "$f" ] || continue
     if [ -n "$_mf" ]; then
@@ -308,7 +313,17 @@ mux_restore() {
     if [ "$_mkb" = 1 ]; then
       echo "note: the Intel-first mux value is already in place — the panel switches over at the next reboot" >&2
     elif [ -z "$_mkb" ]; then
-      echo "note: it could not be read whether the Intel-first mux write landed before the signal — verify gpu-power-prefs before the next boot" >&2
+      # Only while a write is genuinely in flight: a signal BEFORE the
+      # printf changed nothing, and a transient read failure there must
+      # not demand a boot check for a change that never started.
+      if [ "$_mwrote" = 1 ]; then
+        echo "note: it could not be read whether the Intel-first mux write landed before the signal — verify gpu-power-prefs before the next boot" >&2
+      fi
+    else
+      # a readable value that is NOT Intel-first: this run's write did
+      # not take effect — say so instead of leaving the operator with
+      # no verdict on the panel routing.
+      echo "note: the mux variable does not read as Intel-first — the panel routing was not switched by this interrupted run" >&2
     fi
     exit "$1"
   }
@@ -336,7 +351,12 @@ mux_restore() {
   _mux_open=1
   # %b keeps the escape sequence a DATA argument so firmware bytes
   # never reach printf as a format string (probed in dash, the declared
-  # interpreter, and in bash).
+  # interpreter, and in bash). The flag lets the signal handler's
+  # unknown-landing note fire ONLY when a write was genuinely in
+  # flight: a signal BEFORE this line means nothing was written, and a
+  # transient od read failure there must not demand a boot check for a
+  # change that never started.
+  _mwrote=1
   if ! printf '%b' "$_mfmt\\001\\000\\000\\000" > "$_mf" 2>/dev/null; then
     if chattr +i "$_mf" 2>/dev/null; then _mux_open=0; else \
       echo "note: the refused mux write left the variable UNPINNED — re-pin it (chattr +i) before the next boot" >&2; fi
