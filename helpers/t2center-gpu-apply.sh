@@ -291,6 +291,9 @@ mux_restore() {
   # the repair; the EXIT trap of the repair route still fires and says
   # whether a reboot is required regardless.
   _mkill() {
+    # disarm first: a second signal while this handler runs must not
+    # re-enter it; the pin below then happens exactly once.
+    trap - HUP INT TERM QUIT USR1 USR2 PIPE ALRM
     if chattr +i "$_mf" 2>/dev/null; then
       _mux_open=0
     else
@@ -358,6 +361,9 @@ mux_restore() {
   # change that never started.
   _mwrote=1
   if ! printf '%b' "$_mfmt\\001\\000\\000\\000" > "$_mf" 2>/dev/null; then
+    # the write was refused outright: nothing can have landed, the
+    # signal handler's unknown-landing note must stay silent from here.
+    _mwrote=0
     if chattr +i "$_mf" 2>/dev/null; then _mux_open=0; else \
       echo "note: the refused mux write left the variable UNPINNED — re-pin it (chattr +i) before the next boot" >&2; fi
     trap - HUP INT TERM QUIT USR1 USR2 PIPE ALRM
