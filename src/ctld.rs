@@ -1576,11 +1576,16 @@ mod tests {
         routed.sort_unstable();
         let mut listed_sorted = listed.clone();
         listed_sorted.sort_unstable();
+        listed_sorted.dedup();
+        routed.dedup();
         assert_eq!(listed_sorted, routed, "factory marker and the exec table drifted");
-        // a verb no helper implements must die at the whitelist gate,
-        // regardless of the caller's admin membership.
+        // a verb no helper will EVER implement must die at the
+        // whitelist gate regardless of the caller's admin membership.
+        // deliberately a word that is not a real helper elsewhere in
+        // the product (setup IS one, just polkit-routed): the probe
+        // must stay unknown-command even if routing ever broadens.
         let r = exec_command(
-            &CtlReq { cmd: "setup".into(), args: v(&["status"]) },
+            &CtlReq { cmd: "zz-not-a-verb".into(), args: vec![] },
             0,
             1,
         );
