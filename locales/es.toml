@@ -597,10 +597,10 @@ lig-config-untestable = "No se pudo verificar el perfil guardado (falta python3 
 
 # GPU repair verb
 gpu-repair = "Reparar configuración de GPU"
-gpu-repair-caption = "Comprueba el initramfs de cada kernel y restaura la configuración del controlador GPU desde la copia de seguridad"
-gpu-repair-body = "Verifica que el initramfs de cada kernel instalado contenga el controlador de almacenamiento, restaura la configuración del controlador GPU desde la copia de seguridad previa al primer cambio y solo regenera el menú de arranque si está dañado. Un initramfs a medio escribir es lo que deja la máquina en el shell 'ALERT! UUID=... does not exist' al arrancar; eso es exactamente lo que repara. En un sistema sano no cambia nada."
+gpu-repair-caption = "Comprueba el initramfs de cada kernel y corrige una configuración del controlador GPU que contradice la pantalla"
+gpu-repair-body = "Verifica que el initramfs de cada kernel instalado contenga el controlador de almacenamiento, retira una lista negra del controlador GPU que contradice el cableaje de la pantalla y solo regenera el menú de arranque si está dañado. Un initramfs a medio escribir es lo que deja la máquina en el shell 'ALERT! UUID=... does not exist' al arrancar; eso es exactamente lo que repara. En un sistema sano no cambia nada."
 gpu-repair-confirm-title = "¿Reparar la configuración de GPU?"
-gpu-repair-confirm-body = "Comprueba el initramfs de cada kernel instalado y reconstruye los que carecen del controlador de almacenamiento, restaura la configuración del controlador GPU desde la copia previa al cambio y solo regenera el menú de arranque si está dañado. Reconstruir un initramfs tarda hasta un minuto por kernel."
+gpu-repair-confirm-body = "Comprueba el initramfs de cada kernel instalado y reconstruye los que carecen del controlador de almacenamiento, retira una lista negra del controlador GPU que contradice el cableaje de la pantalla y solo regenera el menú de arranque si está dañado. Reconstruir un initramfs tarda hasta un minuto por kernel; los cambios surten efecto en el próximo arranque."
 gpu-repair-confirm-btn = "Reparar"
 gpu-repair-applied = "Configuración de GPU verificada: no había nada que reparar."
 gpu-repair-applied-reboot = "Configuración de GPU reparada: reinicia para arrancar con el initramfs reconstruido."

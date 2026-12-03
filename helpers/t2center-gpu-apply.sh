@@ -587,8 +587,10 @@ case "$ACT" in
 #    is the whole fix. A consistent blacklist (mux Intel) or a
 #    consistent un-blacklist (driver loaded) is the user's chosen state
 #    and stays exactly as it is.
+    _bl_removed=0; _grub_regen=0; _svc_off=0
     if [ -f "$BL" ] && [ "$(panel_drv)" = "amdgpu" ] && ! mux_intel; then
       rm -f "$BL" || { echo "error: cannot remove $BL" >&2; exit 4; }
+      _bl_removed=1
       echo "note: dGPU blacklisted while the panel hangs on the AMD card — blacklist removed; it would black the screen at next boot" >&2
     fi
 # 3) Phantom-connector mitigation: with the panel on Intel and the
@@ -619,6 +621,7 @@ case "$ACT" in
       ( 9<&-; systemctl disable --now amdgpu-off.service ) >/dev/null 2>&1 || true
       rm -f /etc/systemd/system/amdgpu-off.service
       ( 9<&-; systemctl mask amdgpu-off.service ) >/dev/null 2>&1 || true
+      _svc_off=1
       echo "note: leftover amdgpu-off.service disabled and masked" >&2
     fi
 # 5) Boot menu: regenerate when the live cfg is missing, damaged, when
@@ -649,17 +652,19 @@ case "$ACT" in
         fi
         exit 4
       }
-      if [ ! -L "$GRUBCFG" ] && [ -f "$GRUBCFG" ] && grub_cfg_sane "$GRUBCFG" && grub_preamble_ok "$GRUBCFG"; then
+      if [ ! -L "$GRUBCFG" ] && [ -f "$GRUBCFG" ] && grub_cfg_sane "$GRUBCFG" && grub_preamble_ok "$GRUBCFG" \
+         && { ! grep -q 'video=eDP-2:d' /etc/default/grub 2>/dev/null || grep -q 'video=eDP-2:d' "$GRUBCFG"; }; then
         rm -f "$GRUBCFG.t2center-bak"
       else
         if [ -f "$GRUBCFG.t2center-bak" ] && [ ! -L "$GRUBCFG.t2center-bak" ] && mv -f "$GRUBCFG.t2center-bak" "$GRUBCFG"; then
-          echo "error: update-grub exited 0 but wrote a grub.cfg without a bootable menu — restored from the snapshot; run update-grub manually once the cause is fixed" >&2
+          echo "error: update-grub exited 0 but wrote a grub.cfg without a bootable menu or without the connector mitigation the defaults ask for — restored from the snapshot; run update-grub manually once the cause is fixed" >&2
         else
-          echo "error: update-grub exited 0 but wrote a grub.cfg without a bootable menu — recover manually from $GRUBCFG.t2center-bak" >&2
+          echo "error: update-grub exited 0 but wrote a grub.cfg without a bootable menu or without the connector mitigation the defaults ask for — recover manually from $GRUBCFG.t2center-bak" >&2
         fi
         exit 4
       fi
       echo "note: boot menu regenerated" >&2
+      _grub_regen=1
     fi
 # 6) Initramfs for EVERY installed kernel + the verification whose
 #    absence let a 33 MB module-free initrd brick this machine: an
@@ -673,7 +678,20 @@ case "$ACT" in
 #    per-kernel verify closes the remaining gap: an old-but-intact
 #    file is never worse than a new-but-empty one.
     _rebuilt=0; _bad=""; _missing=""
-    for _k in $(ls /boot 2>/dev/null | sed -n 's/^vmlinuz-//p'); do
+    if [ ! -x /usr/bin/lsinitramfs ]; then
+      echo "error: /usr/bin/lsinitramfs is missing — install initramfs-tools-tools or initramfs-tools before repairing the boot chain" >&2
+      exit 4
+    fi
+    for _v in /boot/vmlinuz-*; do
+      [ -e "$_v" ] || continue
+      _k=${_v#/boot/vmlinuz-}
+      if [ ! -d "/lib/modules/$_k" ]; then
+        # vmlinuz without its module tree: a half-removed kernel install.
+        # update-initramfs cannot build for it and the kernel cannot boot,
+        # so do not fail the whole repair over it — say what to remove.
+        echo "note: /boot/vmlinuz-$_k has no /lib/modules/$_k — orphaned kernel skipped; remove it with apt purge" >&2
+        continue
+      fi
       if ! /usr/bin/lsinitramfs "/boot/initrd.img-$_k" 2>/dev/null | grep -q '^usr/lib/modules/.*/kernel/drivers/nvme/host/nvme\.ko$'; then
         echo "note: /boot/initrd.img-$_k lacks the nvme driver — regenerating" >&2
         ( 9<&-; update-initramfs -u -k "$_k" ) || { _bad="$_bad $_k"; continue; }
@@ -696,7 +714,15 @@ case "$ACT" in
       echo "error: kernels without any initrd in /boot:$_missing — install the matching linux-modules package or remove the kernel" >&2
       exit 4
     fi
-    echo "APPLIED repair (rebuilt=$_rebuilt reboot_required=$([ "$_rebuilt" -gt 0 ] && echo 1 || echo 0))"
+# 8) Verdict. Every change this route can make takes effect only at the
+#    next boot: a removed blacklist, a regenerated boot menu, a masked
+#    power-off unit and rebuilt initrds alike. So a reboot is offered
+#    whenever ANY of them happened, not just for initrd rebuilds.
+    _reboot=0
+    if [ "$_rebuilt" -gt 0 ] || [ "$_bl_removed" = 1 ] || [ "$_grub_regen" = 1 ] || [ "$_svc_off" = 1 ]; then
+      _reboot=1
+    fi
+    echo "APPLIED repair (rebuilt=$_rebuilt reboot_required=$_reboot)"
     exit 0
     ;;
   *)

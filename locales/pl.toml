@@ -597,10 +597,10 @@ lig-config-untestable = "Nie można zweryfikować zapisanego profilu (brak pytho
 
 # GPU repair verb
 gpu-repair = "Napraw konfigurację GPU"
-gpu-repair-caption = "Sprawdza initramfs każdego jądra i przywraca konfigurację sterownika GPU z kopii zapasowej"
-gpu-repair-body = "Sprawdza, czy initramfs każdego zainstalowanego jądra zawiera sterownik pamięci masowej, przywraca konfigurację sterownika GPU z kopii sprzed pierwszej zmiany i regeneruje menu rozruchu tylko gdy jest uszkodzone. Nadpisany w połowie initramfs to dokładnie to, co zrzuca maszynę do powłoki z 'ALERT! UUID=... does not exist' przy starcie — to właśnie naprawia ten przycisk. Na zdrowym systemie nic nie zmienia."
+gpu-repair-caption = "Sprawdza initramfs każdego jądra i poprawia konfigurację sterownika GPU sprzeczną z panelem"
+gpu-repair-body = "Sprawdza, czy initramfs każdego zainstalowanego jądra zawiera sterownik pamięci masowej, usuwa listę blacklist sterownika GPU sprzeczną z okablowaniem panelu i regeneruje menu rozruchu tylko gdy jest uszkodzone. Nadpisany w połowie initramfs to dokładnie to, co zrzuca maszynę do powłoki z 'ALERT! UUID=... does not exist' przy starcie — to właśnie naprawia ten przycisk. Na zdrowym systemie nic nie zmienia."
 gpu-repair-confirm-title = "Naprawić konfigurację GPU?"
-gpu-repair-confirm-body = "Sprawdza initramfs każdego zainstalowanego jądra i przebudowuje te bez sterownika pamięci masowej, przywraca konfigurację sterownika GPU z kopii sprzed zmiany i regeneruje menu rozruchu tylko gdy jest uszkodzone. Przebudowa initramfs trwa do minuty na jądro."
+gpu-repair-confirm-body = "Sprawdza initramfs każdego zainstalowanego jądra i przebudowuje te bez sterownika pamięci masowej, usuwa listę blacklist sterownika GPU sprzeczną z okablowaniem panelu i regeneruje menu rozruchu tylko gdy jest uszkodzone. Przebudowa initramfs trwa do minuty na jądro; zmiany działają od następnego uruchomienia."
 gpu-repair-confirm-btn = "Napraw"
 gpu-repair-applied = "Konfiguracja GPU sprawdzona — nic nie wymagało naprawy."
 gpu-repair-applied-reboot = "Konfiguracja GPU naprawiona — zrestartuj, aby wystartować z nowego initramfs."

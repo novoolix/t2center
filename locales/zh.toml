@@ -597,10 +597,10 @@ lig-config-untestable = "无法验证已保存的配置文件（缺少 python3 �
 
 # GPU repair verb
 gpu-repair = "修复 GPU 配置"
-gpu-repair-caption = "检查每个内核的 initramfs，并从备份恢复独立显卡驱动配置"
-gpu-repair-body = "检查每个已安装内核的 initramfs 是否包含存储驱动，从首次更改前的备份恢复独立显卡驱动配置，并且仅在启动菜单损坏时重新生成它。写了一半的 initramfs 正是让机器在启动时掉进“ALERT! UUID=... does not exist”shell 的原因——这正是该功能的用途。在健康的系统上它不会做任何改动。"
+gpu-repair-caption = "检查每个内核的 initramfs，并修正与屏幕接线矛盾的独立显卡驱动配置"
+gpu-repair-body = "检查每个已安装内核的 initramfs 是否包含存储驱动，移除与屏幕接线矛盾的独立显卡驱动黑名单，并且仅在启动菜单损坏时重新生成它。写了一半的 initramfs 正是让机器在启动时掉进“ALERT! UUID=... does not exist”shell 的原因——这正是该功能的用途。在健康的系统上它不会做任何改动。"
 gpu-repair-confirm-title = "要修复 GPU 配置吗？"
-gpu-repair-confirm-body = "检查每个已安装内核的 initramfs，重建缺少存储驱动的那些，从更改前的备份恢复独立显卡驱动配置，仅在损坏时重新生成启动菜单。重建一个 initramfs 每个内核最多约需一分钟。"
+gpu-repair-confirm-body = "检查每个已安装内核的 initramfs，重建缺少存储驱动的那些，移除与屏幕接线矛盾的独立显卡驱动黑名单，仅在损坏时重新生成启动菜单。重建一个 initramfs 每个内核最多约需一分钟；更改在下次启动时生效。"
 gpu-repair-confirm-btn = "修复"
 gpu-repair-applied = "GPU 配置已校验——无需修复。"
 gpu-repair-applied-reboot = "GPU 配置已修复——重启以使用新的 initramfs 启动。"
