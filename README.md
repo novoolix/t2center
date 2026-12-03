@@ -15,6 +15,22 @@ driven by that one machine's measurements.
 
 ![Overview](docs/screenshots/01-overview.png)
 
+## Download
+
+Get the packaged **.deb** for Ubuntu 24.04 (amd64) from the
+[releases page](https://github.com/novoolix/t2center/releases):
+
+```sh
+sudo apt install ./t2center_<version>_amd64.deb
+```
+
+That installs the app, both daemons with their systemd units, the
+privileged helpers, the polkit policy and the menu entry. Update the
+same way with a newer .deb, or rebuild from source (see
+[Build & install](#build--install)). Requires a T2-patched kernel
+([t2linux](https://t2linux.org)) — a T2 Mac without it is the only
+deal-breaker.
+
 ---
 
 ## Why
