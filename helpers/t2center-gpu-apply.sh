@@ -303,7 +303,6 @@ mux_restore() {
       _mwarned=1
       echo "note: the mux variable could not be re-pinned after a signal — re-pin it (chattr +i) before the next boot" >&2
     fi
-    trap - HUP INT TERM QUIT USR1 USR2 PIPE ALRM
     # mux_restore only ever runs after mux_intel CONFIRMED a non-Intel
     # value, so if the routing byte reads Intel now, this run's write
     # landed: the panel wiring is firmware-changed and only a reboot
@@ -361,9 +360,9 @@ mux_restore() {
   # change that never started.
   _mwrote=1
   if ! printf '%b' "$_mfmt\\001\\000\\000\\000" > "$_mf" 2>/dev/null; then
-    # the write was refused outright: nothing can have landed, the
-    # signal handler's unknown-landing note must stay silent from here.
-    _mwrote=0
+    # the write was refused and never verified; a signal before the
+    # EXIT trap speaks leaves that unverified, so keep the note armed.
+    _mwrote=1
     if chattr +i "$_mf" 2>/dev/null; then _mux_open=0; else \
       echo "note: the refused mux write left the variable UNPINNED — re-pin it (chattr +i) before the next boot" >&2; fi
     trap - HUP INT TERM QUIT USR1 USR2 PIPE ALRM
