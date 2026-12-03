@@ -178,22 +178,9 @@ fn repair_row(state: &Rc<AppState>) -> adw::ActionRow {
                 }
             } else {
                 let detail = res.error.unwrap_or_else(|| {
-                    // the helper's last error line is the actionable
-                    // part; keep one line and cap it like every other
-                    // apply path does
-                    let one = res
-                        .stderr
-                        .lines()
-                        .rev()
-                        .find(|l| !l.trim().is_empty())
-                        .unwrap_or("")
-                        .trim()
-                        .to_string();
-                    if one.chars().count() > 240 {
-                        one.chars().take(240).collect::<String>() + "…"
-                    } else {
-                        one
-                    }
+                    // same shape as the fan/power apply paths: the
+                    // helper's own diagnostics, trimmed to one block
+                    res.stderr.trim().to_string()
                 });
                 st2.toast(&format!("{}: {}", tr("pw-apply-failed"), detail));
             }
