@@ -163,7 +163,13 @@ drv_builtin() {
 # mux_restore's unlock window, tracked so an unexpected shell death
 # (a set -e abort — no signal, so no trap handler runs) still re-pins
 # the firmware variable through the repair route's EXIT trap. The
-# signal handlers below re-pin directly; this guard is the catch-all.
+# signal handlers below re-pin directly; this guard is the catch-all
+# for every route that arms it — mux_restore is only ever called from
+# the repair route, which is exactly such a caller. The per-call reset
+# of the window flags at mux_restore entry is safe for the same
+# reason: the helper process is single-purpose, one repair, one
+# mux_restore call, so no earlier call in the same process can own an
+# open physical window when the reset runs.
 _mux_open=0
 _muxfile=""
 _mwarned=0
