@@ -375,6 +375,11 @@ fn grub_preamble_probe_accepts_indented_ubuntu_defaults() {
             .position(|l| *l == "}")
             .expect("grub_preamble_ok must close at column 0");
     let body = lines[open..=close].join("\n");
+    // the slice must actually contain the probe: if a future nested
+    // column-0 brace cuts it early, fail HERE with a named message
+    // instead of testing a comment-only function whose every case
+    // would hinge on luck.
+    assert!(body.contains("grep -qE"), "extracted grub_preamble_ok lost its grep probe");
 
     let dir = std::path::Path::new(env!("CARGO_TARGET_TMPDIR")).join("grub-preamble");
     std::fs::create_dir_all(&dir).unwrap();
@@ -406,5 +411,15 @@ fn grub_preamble_probe_accepts_indented_ubuntu_defaults() {
     assert!(
         !probe("no-defaults.cfg", "# generated\nmenuentry \"x\" {\n linux /vmlinuz\n}\n"),
         "a config without any defaults line must fail the probe"
+    );
+    // grub-mkconfig writes both defaults lines from the same header
+    // section: a config that lost ONE of them is a partial header
+    assert!(
+        !probe("half-defaults.cfg", "   set default=\"0\"\nmenuentry \"x\" {\n linux /vmlinuz\n initrd /initrd\n}\n"),
+        "a config missing the timeout line must fail the probe"
+    );
+    assert!(
+        !probe("timeout-only.cfg", "   set timeout=5\nmenuentry \"x\" {\n linux /vmlinuz\n initrd /initrd\n}\n"),
+        "a config missing the default line must fail the probe"
     );
 }

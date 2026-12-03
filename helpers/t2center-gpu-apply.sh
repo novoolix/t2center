@@ -273,7 +273,12 @@ grub_preamble_ok() {
 # damaged — status screamed grub_recovery_pending forever and the
 # on-route post-write verify would have rolled a successful
 # regeneration back to the pre-run snapshot.
-  grep -qE '^[[:space:]]*set (default|timeout)=' "$1"
+# BOTH defaults lines are required, each as its own probe: grub-mkconfig
+# writes GRUB_DEFAULT and GRUB_TIMEOUT from the same header section, so
+# a config carrying only one of them IS a partial header — accepting
+# either alone lets a half-truncated preamble read as intact.
+  grep -qE '^[[:space:]]*set default=' "$1" \
+    && grep -qE '^[[:space:]]*set timeout=' "$1"
 }
 
 # AUTO-RECOVERY from an interrupted regeneration: a hard budget kill

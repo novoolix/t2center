@@ -1603,15 +1603,19 @@ mod tests {
         // deliberately a word that is not a real helper elsewhere in
         // the product (setup IS one, just polkit-routed): the probe
         // must stay unknown-command even if routing ever broadens.
-        // probed as a NON-admin uid: if routing did ever grow a
-        // colliding token, the admin gate would refuse before any
-        // spawn instead of the test executing a helper privileged.
-        let r = exec_command(
-            &CtlReq { cmd: "zz-not-a-verb".into(), args: vec![] },
-            65534,
-            1,
-        );
-        assert!(!r.ok && r.stderr.contains("unknown command"), "reply: {r:?}");
+        // probed from BOTH caller classes: the admin uid proves the
+        // whitelist refuses before the admin gate is ever consulted;
+        // the non-admin uid means a future routing collision would
+        // refuse at the admin gate instead of spawning privileged
+        // inside the test.
+        for uid in [1000u32, 65534] {
+            let r = exec_command(
+                &CtlReq { cmd: "zz-not-a-verb".into(), args: vec![] },
+                uid,
+                1,
+            );
+            assert!(!r.ok && r.stderr.contains("unknown command"), "reply: {r:?}");
+        }
     }
 
     #[test]
