@@ -62,14 +62,35 @@ helper_apply_lock() {
     # the reclaim itself, so a lock timeout falls through to the
     # best-effort re-checked path below: narrower, never worse.
     if [ "$(id -u)" = 0 ]; then
-      # an attacker may pre-seed the bootstrap path with a DIRECTORY:
-      # open(2) on a dir fails EISDIR, the ||-guard swallows it, and
-      # the whole reclaim runs unsynchronised — a silent bypass of the
-      # lock's only purpose. A plain dir carries no data worth
-      # keeping: clear both shapes before opening. (A NON-root holder
-      # of a pre-opened fd cannot be cleared — same residual as the
-      # timeout path below: fall through, never worse.)
-      if [ -L /run/lock/.t2c-bootstrap ] || [ -d /run/lock/.t2c-bootstrap ]; then rm -rf /run/lock/.t2c-bootstrap 2>/dev/null || true; fi
+      # The bootstrap path lives in /run/lock (1777): every shape an
+      # attacker can plant there (regular file they hold flock'd
+      # forever, directory that makes open fail EISDIR, symlink onto
+      # an attacker inode) defeats a lock that merely opens it. So:
+      # (1) RENAME any pre-seed into a private mktemp quarantine —
+      # rename(2) never follows the final component, no attacker
+      # content is touched and nothing is rm -rf'd through an
+      # attacker-influenced name; (2) recreate it OURSELVES under
+      # noclobber (O_EXCL: cannot land on a raced-in symlink) and
+      # umask 077, so the inode is root-created 0600 and non-root
+      # cannot open it AT ALL — an advisory lock they cannot take is
+      # a stall they cannot cause. If a racer re-seeds between the
+      # rename and the create, retry once, then open and flock
+      # anyway: worst case is the bounded 5s wait and the same
+      # best-effort fall-through as a lock timeout: narrower, never
+      # worse.
+      _bal_bqd=$(mktemp -d /run/lock/.t2c-bqd.XXXXXXXX 2>/dev/null) || _bal_bqd=""
+      _bal_um=$(umask); umask 077
+      _bal_bt=0
+      while [ "$_bal_bt" -lt 2 ]; do
+        [ -n "$_bal_bqd" ] && { mv -f /run/lock/.t2c-bootstrap "$_bal_bqd/" 2>/dev/null || true; }
+        if (set -C; : > /run/lock/.t2c-bootstrap) 2>/dev/null; then break; fi
+        _bal_bt=$((_bal_bt+1))
+      done
+      umask "$_bal_um"
+      # the quarantine only ever holds attacker junk (a file/dir/link
+      # that was in OUR bootstrap path); the unguessable mktemp name
+      # makes rm -rf on it safe the same way the main reclaim's is.
+      [ -n "$_bal_bqd" ] && rm -rf "$_bal_bqd" 2>/dev/null || true
       exec 8<>/run/lock/.t2c-bootstrap 2>/dev/null || true
       if [ -e /proc/self/fd/8 ]; then flock -w 5 8 || true; fi
     fi
