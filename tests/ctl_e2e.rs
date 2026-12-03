@@ -389,6 +389,18 @@ fn gpu_helper_mux_restore_behaviour_fixtures() {
     let l = std::fs::read_to_string(&log).unwrap();
     assert!(l.contains("-i") && !l.contains("+i\n+i"), "pin dropped and re-applied exactly once: {l}");
 
+    // hostile header bytes (0xFF 0x80 0x0F 0x01): the copy path feeds
+    // them through od's fixed-width octal tokens, so the write must
+    // reproduce them verbatim and keep value 01 — not mangle them into
+    // garbage and not fall back to the default header.
+    fresh(Some(&[0xFF, 0x80, 0x0F, 0x01, 0x07, 0, 0, 0]));
+    assert_eq!(run("mux_restore"), 0);
+    assert_eq!(
+        bytes(&efivar),
+        vec![0xFF, 0x80, 0x0F, 0x01, 0x01, 0, 0, 0],
+        "a hostile header must round-trip byte-for-byte"
+    );
+
     // a pre-planted symlink as the undo copy: refuse without touching the efivar
     fresh(Some(&amd));
     std::fs::write(root.join("sentinel"), b"do-not-write-through").unwrap();
@@ -410,6 +422,15 @@ fn gpu_helper_mux_restore_behaviour_fixtures() {
     fresh(Some(&[]));
     assert_eq!(run("mux_restore"), 2);
     assert!(!bak.exists(), "a truncated source must never become the undo copy");
+
+    // a short 5-byte attribute (header + 1 value byte): the write would
+    // silently extend it to 8 bytes and the undo would restore a
+    // half-written variable — the full-attribute gate refuses the
+    // whole operation instead.
+    fresh(Some(&[0x07, 0, 0, 0, 0x07]));
+    assert_eq!(run("mux_restore"), 2);
+    assert_eq!(bytes(&efivar), vec![0x07, 0, 0, 0, 0x07], "a short attribute must not be rewritten");
+    assert!(!bak.exists(), "a short attribute must not become the undo copy");
 
     // two gpu-power-prefs entries: no basis to act at all
     fresh(Some(&amd));
