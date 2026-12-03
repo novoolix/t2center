@@ -105,8 +105,12 @@ panel_drv() {
 # of hard-coding nvme (t2 machines have shipped non-nvme roots too).
 # Walks each block device's sysfs parents for a driver link;
 # device-mapper/md layers have none, so their physical members are
-# queued as well. Prints one driver name per line; empty when sysfs
-# says nothing, and the caller falls back to nvme.
+# queued as well. Prints one driver name per line; when sysfs says
+# nothing the output is empty and the caller switches to the
+# undetermined-root rule: the initrd must carry at least one
+# well-known storage driver, because demanding nvme here would
+# punish a SATA machine while demanding nothing waves a
+# module-free initrd through.
 root_drv() {
   _src=$(findmnt -no SOURCE / 2>/dev/null) || return 1
   [ -b "$_src" ] || return 1
@@ -159,7 +163,14 @@ drv_builtin() {
 # machine bricked once already.
 restore_initrd() {
 # $1 = initrd path, $2 = snapshot name
-  [ -f "$2" ] && [ ! -L "$2" ] || return 0
+  if [ -L "$2" ]; then
+    echo "error: the snapshot $2 is a symlink — refusing to put it back; regenerate $1 manually and verify the boot chain" >&2
+    return 0
+  fi
+  if [ ! -f "$2" ]; then
+    echo "error: no snapshot $2 exists to restore — the unverified $1 stays live; regenerate manually and verify the boot chain" >&2
+    return 0
+  fi
   mv -f "$2" "$1" \
     && echo "note: $1 put back from the pre-run snapshot — the rebuild did not land a verified initrd" >&2 \
     || echo "error: cannot put $2 back at $1 — regenerate manually and verify the boot chain" >&2
@@ -734,7 +745,14 @@ warn_note() {
     if ! grep -q 'video=eDP-2:d' /etc/default/grub \
        && [ "$(panel_drv)" = "i915" ] && [ -d /sys/module/amdgpu ] && [ ! -f "$BL" ]; then
       if [ ! -e /etc/default/grub.t2center-bak ]; then
-        cp -a /etc/default/grub /etc/default/grub.t2center-bak
+# O_EXCL temp before the copy, same discipline as the blacklist and
+# grub.cfg snapshots: a bare cp to a fixed name would write through a
+# symlink planted between the guard pass and this line.
+        _gdbak=$(mktemp /etc/default/grub.t2c.XXXXXX) \
+          || { echo "error: cannot create grub defaults snapshot temp" >&2; exit 4; }
+        cp -p /etc/default/grub "$_gdbak" \
+          && mv -f "$_gdbak" /etc/default/grub.t2center-bak \
+          || { rm -f "$_gdbak"; echo "error: cannot snapshot /etc/default/grub" >&2; exit 4; }
       fi
       GRTMP=$(mktemp /etc/default/grub.t2c.XXXXXX) || { echo "grub temp create failed" >&2; exit 4; }
       cp -P -p /etc/default/grub "$GRTMP" || { rm -f "$GRTMP"; echo "grub temp copy failed" >&2; exit 4; }
