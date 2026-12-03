@@ -78,8 +78,10 @@ helper_apply_lock() {
       # (/run would be read-only there, only its own dedicated dirs
       # are not). mkdir failing just means the dir already exists
       # (created earlier this boot or by a concurrent root helper)
-      # and the open below lands on the same inode either way. The
-      # old /run/lock/.t2c-bootstrap is abandoned: never opened
+      # — WHICH IS THEN VERIFIED below: only a root-owned 0700 dir
+      # gets opened; a foreign pre-seed is never touched and the
+      # reclaim falls through to the re-checked best-effort path.
+      # The old /run/lock/.t2c-bootstrap is abandoned: never opened
       # again, it can hold nothing hostage.
       mkdir -m 700 /var/lib/t2center/lock 2>/dev/null || true
       # the defence rests on this dir being root-owned (nothing
