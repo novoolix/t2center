@@ -303,14 +303,36 @@ fn drain_outbox(path: &std::path::Path) {
     if md.len() == 0 {
         return;
     }
-    let Ok(data) = std::fs::read(&outbox) else { return };
+    // O_NOFOLLOW on BOTH ends, same discipline as the sidecar open:
+    // log_path() has fallbacks (config dir, even "."), so the outbox
+    // can end up in a directory someone else steers; a planted
+    // symlink there must not make a locked drain read or truncate
+    // someone else's file. A symlink at the outbox name is simply
+    // skipped (the append path's own open is what created or refused
+    // it; nothing here needs to follow it).
+    use std::io::Read as _;
+    use std::os::unix::fs::OpenOptionsExt;
+    let Ok(data) = (|| -> std::io::Result<Vec<u8>> {
+        let mut f = std::fs::OpenOptions::new().read(true).custom_flags(libc::O_NOFOLLOW).open(&outbox)?;
+        let mut v = Vec::new();
+        f.read_to_end(&mut v)?;
+        Ok(v)
+    })() else {
+        return;
+    };
     let skip = data.len().saturating_sub(DRAIN_CAP as usize);
     if let Ok(mut f) = std::fs::OpenOptions::new().create(true).append(true).open(path) {
         use std::io::Write;
         if f.write_all(&data[skip..]).is_ok() {
             // truncate only after the bytes are in the main log: a
             // crash before this point duplicates, never loses.
-            let _ = std::fs::write(&outbox, b"");
+            if let Ok(s2) = std::fs::OpenOptions::new()
+                .write(true)
+                .custom_flags(libc::O_NOFOLLOW)
+                .open(&outbox)
+            {
+                let _ = s2.set_len(0);
+            }
         }
     }
 }

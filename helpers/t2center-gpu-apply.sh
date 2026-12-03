@@ -477,12 +477,17 @@ case "$ACT" in
       # %y not %Y: whole-second mtime granularity plus 0.5s samples
       # would call two writes inside one second "stable" and miss a
       # regeneration still mid-write. %y carries sub-second precision.
-      _gs_prev=$(stat -c %y "$GRUBCFG" 2>/dev/null)
+      # `|| _gs_*=` guards: this helper runs under set -eu and a bare
+      # failing $() in a top-level assignment ABORTS the script — a
+      # grub.cfg mid-write (or briefly gone) would turn the status
+      # verb into a hard rc=2 exit before the empty-string check below
+      # ever runs, exactly the transient state this loop tolerates.
+      _gs_prev=$(stat -c %y "$GRUBCFG" 2>/dev/null) || _gs_prev=
       _gs_stable=0
       _gs_i=0
       while [ "$_gs_i" -lt 4 ]; do
         sleep 0.5
-        _gs_now=$(stat -c %y "$GRUBCFG" 2>/dev/null)
+        _gs_now=$(stat -c %y "$GRUBCFG" 2>/dev/null) || _gs_now=
         # a vanished file reads as two empty strings comparing equal:
         # that is not quiesced, it is gone — never call it stable.
         if [ -n "$_gs_now" ] && [ "$_gs_now" = "$_gs_prev" ]; then _gs_stable=1; break; fi

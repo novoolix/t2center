@@ -621,6 +621,19 @@ elif [ "$CTL_RUNTIME_MASK" = 1 ]; then
       CTL_RELOAD_OK=1
       systemctl daemon-reload \
         || { CTL_RELOAD_OK=0; echo "warning: daemon-reload after ctl runtime-mask re-arm failed — the mask is on disk but may only take effect at the next daemon-reload/reboot" >&2; }
+# same state reporting as the mv path below: an early-parked unit is
+# MASKED, not up. Leaving CTL_STATE=up here would arm the rollout
+# marker (the gate at the end of this section checks for up) and send
+# the GUI to a socket no daemon will ever serve again — the operator
+# opted out, the summary must say masked.
+      if [ "$CTL_RELOAD_OK" = 0 ]; then
+        CTL_STATE=down
+      elif [ "$(readlink /run/systemd/system/t2centerd.service 2>/dev/null)" = /dev/null ]; then
+        CTL_STATE=masked
+      else
+        CTL_STATE=down
+        echo "warning: runtime mask could not be created in /run — the daemon stays unmasked but not running; re-run install to retry" >&2
+      fi
     elif mv -f /etc/systemd/system/t2centerd.service /var/lib/t2center/units/t2centerd.service; then
       CTL_RELOAD_OK=1
       systemctl daemon-reload \
@@ -778,7 +791,7 @@ else
     # "100ms", "1min 30s", "infinity") — never bare integers. A purely
     # numeric parse treats every real value as unknown and the guard
     # silently never fires. Sum the unit tokens to whole seconds.
-    CTL_RESTART_SEC=$(systemctl show -p RestartSec --value t2centerd 2>/dev/null | awk '
+    CTL_RESTART_SEC=$(systemctl show -p RestartUSec --value t2centerd 2>/dev/null | awk '
       function unitsec(n, un) {
         if (un == "")             return n
         if (un == "us")           return n / 1000000
