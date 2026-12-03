@@ -66,11 +66,21 @@ dirs_root_owned() {
 }
 
 # EFI gpu-power-prefs: 4-byte attribute header + value; 1 = Intel-first.
+# rc: 0 = confirmed Intel, 1 = confirmed a value that is NOT Intel,
+# 2 = nothing readable (no efivar, or a corrupt one). An existing file
+# whose bytes cannot be read must NOT count as "confirmed not Intel" —
+# it proves nothing, and acting on it could silently undo a chosen
+# dGPU-off state.
 mux_intel() {
+  _muxv=""
   for f in /sys/firmware/efi/efivars/gpu-power-prefs-*; do
     [ -f "$f" ] || continue
-    v=$(od -A n -t u1 -j 4 -N 1 "$f" | tr -d ' ')
-    if [ "$v" = "1" ]; then return 0; else return 1; fi
+    _muxv=$(od -A n -t u1 -j 4 -N 1 "$f" 2>/dev/null | tr -d ' ')
+    case "$_muxv" in
+      '') continue ;; # unreadable/corrupt entry: keep searching
+      1) return 0 ;;
+      *) return 1 ;;
+    esac
   done
   return 2
 }
@@ -622,7 +632,8 @@ case "$ACT" in
 # running it on a healthy system changes nothing observable.
 # Refuse to decide anything through a planted symlink at any name this
 # route reads, restores or writes.
-    for _rp in "$BL" "$BL.t2center-bak" /etc/default/grub \
+    for _rp in "$BL" "$BL.t2center-bak" "$BL.t2center-bak.new" \
+                /etc/default/grub \
                 /etc/default/grub.t2center-bak "$GRUBCFG" \
                 "$GRUBCFG.t2center-bak" "$GRUBCFG.t2center-bak.new"; do
       if [ -L "$_rp" ]; then
@@ -649,6 +660,15 @@ case "$ACT" in
 #    consistent blacklist (mux Intel) or no blacklist at all is the
 #    user's chosen state and stays exactly as it is.
     _bl_removed=0; _grub_regen=0; _svc_off=0
+warn_note() {
+# A failure after this route already mutated boot files must still say
+# so: the changes take effect at the next boot, and the caller only
+# sees stderr on failure — silence here would hide that a reboot is
+# now required no matter how the repair ended.
+  [ "$_bl_removed$_grub_regen$_svc_off" = 000 ] && return 0
+  echo "note: earlier repair steps DID change boot-effective files — a reboot is required even though this run failed; fix the cause and run repair again" >&2
+}
+
     if [ -f "$BL" ]; then
 # Removing a user's deliberate blacklist needs EVIDENCE that it is the
 # black-screen contradiction, not absence of data. Two signals count:
@@ -733,6 +753,7 @@ case "$ACT" in
         else
           echo "error: update-grub failed — recover grub.cfg manually from $GRUBCFG.t2center-bak" >&2
         fi
+        warn_note
         exit 4
       }
       if [ ! -L "$GRUBCFG" ] && [ -f "$GRUBCFG" ] && grub_cfg_sane "$GRUBCFG" && grub_preamble_ok "$GRUBCFG" \
@@ -744,6 +765,7 @@ case "$ACT" in
         else
           echo "error: update-grub exited 0 but wrote a grub.cfg without a bootable menu or without the connector mitigation the defaults ask for — recover manually from $GRUBCFG.t2center-bak" >&2
         fi
+        warn_note
         exit 4
       fi
       echo "note: boot menu regenerated" >&2
@@ -763,6 +785,7 @@ case "$ACT" in
     _rebuilt=0; _bad=""; _missing=""
     if [ ! -x /usr/bin/lsinitramfs ]; then
       echo "error: /usr/bin/lsinitramfs is missing — install initramfs-tools-tools or initramfs-tools before repairing the boot chain" >&2
+      warn_note
       exit 4
     fi
 # Which modules the initrd must carry comes from the live root device:
@@ -802,9 +825,19 @@ case "$ACT" in
 # kernel needs no module in ITS initrd, but a different installed
 # kernel may ship it modularly — the built-in test must run per
 # kernel or the mixed case silently skips the check that matters.
+# A resolved name that is neither built-in nor a module of this kernel
+# (a bridge or pseudo-driver the walk picked up) must not be demanded
+# either: it could never be satisfied and would rebuild the initrd on
+# every run. With the depfiles not yet generated (freshly installed
+# kernel) the safe side is to demand the module.
       _mods=""
       for _d in $_drvlist; do
         drv_builtin "/lib/modules/$_k/modules.builtin" "$_d" && continue
+        if [ -f "/lib/modules/$_k/modules.dep" ] \
+           && ! grep -Eq "(^|/)${_d}\.ko(\.(zst|xz|gz))?:?" "/lib/modules/$_k/modules.dep"; then
+          echo "note: $_d names no module of kernel $_k — not demanded of its initrd" >&2
+          continue
+        fi
         _mods="$_mods $_d"
       done
       _lst=$(/usr/bin/lsinitramfs "/boot/initrd.img-$_k" 2>/dev/null || true)
@@ -844,10 +877,12 @@ case "$ACT" in
 #    menu must be bootable.
     if [ -n "$_bad" ]; then
       echo "error: repair could NOT produce a complete initrd for:$_bad — regenerate manually (update-initramfs -u -k <version>) and check disk space (/boot) and /lib/modules" >&2
+      warn_note
       exit 4
     fi
     if [ -n "$_missing" ]; then
       echo "error: kernels without any initrd in /boot:$_missing — install the matching linux-modules package or remove the kernel" >&2
+      warn_note
       exit 4
     fi
 # 8) Verdict. Every change this route can make takes effect only at the
