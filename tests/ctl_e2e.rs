@@ -158,6 +158,70 @@ fn helpers_never_detach_from_the_process_group() {
     }
 }
 
+/// The gpu helper speaks exactly <status|repair>: no on/off lever can
+/// creep back through the helper while the daemon whitelist and the UI
+/// both refuse those verbs (the toggle bricked a real machine when its
+/// initramfs rebuild was interrupted, so the surface stays closed).
+/// And the repair route must end in the nvme verification — an initrd
+/// that builds empty is only caught by checking the finished file.
+#[test]
+fn gpu_helper_verbs_are_status_and_repair_only() {
+    let src = std::fs::read_to_string(
+        std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("helpers/t2center-gpu-apply.sh"),
+    )
+    .expect("helper source must be readable");
+    let lines: Vec<&str> = src.lines().collect();
+    let case_at = lines
+        .iter()
+        .position(|l| *l == "case \"$ACT\" in")
+        .expect("the verb dispatch must exist");
+    let case_end = case_at
+        + 1
+        + lines[case_at + 1..]
+            .iter()
+            .position(|l| *l == "esac")
+            .expect("the verb dispatch must close at column 0");
+    let branch_names: Vec<&str> = lines[case_at + 1..case_end]
+        .iter()
+        .filter_map(|l| {
+            let t = l.trim_end();
+            // a real branch label is an indent followed by one bare
+            // word (or '*') and ')' — code that merely ends in ')'
+            // (a $(( )) or $() line) is not one
+            let indented = t.strip_prefix("  ")?;
+            let name = indented.strip_suffix(')')?;
+            if name == "*"
+                || (!name.is_empty() && name.bytes().all(|b| b.is_ascii_alphanumeric() || b == b'_'))
+            {
+                Some(name)
+            } else {
+                None
+            }
+        })
+        .collect();
+    assert_eq!(
+        branch_names,
+        vec!["status", "repair", "*"],
+        "gpu helper must offer exactly status + repair (+ the refusal default)"
+    );
+    // the usage line and the helper header must agree with the dispatch
+    assert!(
+        src.contains("<status|repair>"),
+        "the usage contract must name status and repair"
+    );
+    assert!(
+        !src.contains("\"gpu\" ") && !src.lines().any(|l| l.trim_start().starts_with("on)") || l.trim_start().starts_with("off)")),
+        "no on/off branch may exist on the gpu route"
+    );
+    // repair's core: a rebuilt initrd is verified to carry the nvme
+    // driver — trusting update-initramfs' exit code alone let a
+    // module-free initrd ship and brick the boot chain.
+    assert!(
+        src.contains("lsinitramfs") && src.contains("nvme"),
+        "the repair route lost its per-kernel initrd verification"
+    );
+}
+
 /// The in-helper staged-payload gate, driven as behavior instead of
 /// grepped for strings: the real python block is extracted verbatim
 /// from each helper at test time and executed against the swap shapes
