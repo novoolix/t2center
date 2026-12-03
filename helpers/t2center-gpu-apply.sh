@@ -84,6 +84,30 @@ panel_drv() {
   done
   echo unknown
 }
+# The driver backing the mounted root device — the storage module an
+# initrd MUST carry or that boot drops to 'ALERT! UUID=... does not
+# exist'. Resolved from the live mount instead of hard-coding nvme:
+# the same helper would misjudge a SATA or virtio root (t2 machines
+# have shipped both). Walks the block device's sysfs parents until a
+# driver link appears; the caller falls back to nvme when the walk
+# finds nothing.
+root_drv() {
+  _src=$(findmnt -no SOURCE / 2>/dev/null) || return 1
+  [ -b "$_src" ] || return 1
+  _mm=$(stat -c '%t:%T' "$_src" 2>/dev/null) || return 1
+  _cur=$(readlink -f "/sys/dev/block/$((0x${_mm%%:*})):$((0x${_mm##*:}))") || return 1
+  _i=0
+  while [ "$_i" -lt 8 ]; do
+    if [ -e "$_cur/device/driver" ]; then
+      basename "$(readlink -f "$_cur/device/driver")"
+      return 0
+    fi
+    [ "$_cur" = /sys ] && break
+    _cur=$(dirname "$_cur")
+    _i=$((_i+1))
+  done
+  return 1
+}
 
 # Cross-route serialization: the daemon holds a per-command lock, but
 # the pkexec fallback and manual root runs have none — two gpu applies
@@ -580,18 +604,24 @@ case "$ACT" in
 #    continue over a boot config it cannot vouch for.
     grub_recover 1 || exit 4
 # 2) dGPU driver config: only the contradictory state gets touched.
-#    The dangerous one is a blacklist while the panel hangs on the AMD
-#    card and the mux does NOT route to Intel: next boot the driver is
-#    missing for the screen that needs it — a black panel, same class
-#    of damage this route exists to undo. Removing the blacklist there
-#    is the whole fix. A consistent blacklist (mux Intel) or a
-#    consistent un-blacklist (driver loaded) is the user's chosen state
-#    and stays exactly as it is.
+#    The dangerous one is a blacklist while the mux does NOT route the
+#    display to Intel: the panel hangs on the AMD card and next boot
+#    the driver it needs is blocked — a black panel, same class of
+#    damage this route exists to undo. The current panel owner does
+#    not matter for the decision: if the blacklist already took effect
+#    the panel reads as 'unknown' (no driver at all) and the state is
+#    still fatal, so the live driver only picks the wording. A
+#    consistent blacklist (mux Intel) or no blacklist at all is the
+#    user's chosen state and stays exactly as it is.
     _bl_removed=0; _grub_regen=0; _svc_off=0
-    if [ -f "$BL" ] && [ "$(panel_drv)" = "amdgpu" ] && ! mux_intel; then
+    if [ -f "$BL" ] && ! mux_intel; then
       rm -f "$BL" || { echo "error: cannot remove $BL" >&2; exit 4; }
       _bl_removed=1
-      echo "note: dGPU blacklisted while the panel hangs on the AMD card — blacklist removed; it would black the screen at next boot" >&2
+      if [ "$(panel_drv)" = "amdgpu" ]; then
+        echo "note: dGPU blacklisted while the panel hangs on the AMD card — blacklist removed; it would black the screen at next boot" >&2
+      else
+        echo "note: dGPU blacklisted while the mux routes the display through it — blacklist removed; it would black the screen at next boot" >&2
+      fi
     fi
 # 3) Phantom-connector mitigation: with the panel on Intel and the
 #    driver loaded, amdgpu keeps reporting a connected eDP-2 with no
@@ -682,6 +712,14 @@ case "$ACT" in
       echo "error: /usr/bin/lsinitramfs is missing — install initramfs-tools-tools or initramfs-tools before repairing the boot chain" >&2
       exit 4
     fi
+# The module an initrd must carry is whatever driver backs the mounted
+# root — nvme here, ahci/virtio_blk on other machines. Hard-coding
+# nvme would demand a module a SATA-root kernel cannot even build and
+# fail a healthy machine forever. sysfs says nothing -> assume nvme.
+# The grep accepts any path layout (lsinitramfs prefixes vary with
+# initramfs-tools versions) and only the trailing module name.
+    _rootdrv=$(root_drv) || _rootdrv=nvme
+    _ko="lib/modules/.*/kernel/.*/${_rootdrv}\.ko$"
     for _v in /boot/vmlinuz-*; do
       [ -e "$_v" ] || continue
       _k=${_v#/boot/vmlinuz-}
@@ -692,12 +730,13 @@ case "$ACT" in
         echo "note: /boot/vmlinuz-$_k has no /lib/modules/$_k — orphaned kernel skipped; remove it with apt purge" >&2
         continue
       fi
-      if ! /usr/bin/lsinitramfs "/boot/initrd.img-$_k" 2>/dev/null | grep -q '^usr/lib/modules/.*/kernel/drivers/nvme/host/nvme\.ko$'; then
-        echo "note: /boot/initrd.img-$_k lacks the nvme driver — regenerating" >&2
+      if ! /usr/bin/lsinitramfs "/boot/initrd.img-$_k" 2>/dev/null | grep -q "$_ko"; then
+        echo "note: /boot/initrd.img-$_k lacks the $_rootdrv storage driver — regenerating" >&2
         ( 9<&-; update-initramfs -u -k "$_k" ) || { _bad="$_bad $_k"; continue; }
-        _rebuilt=$((_rebuilt+1))
-        if ! /usr/bin/lsinitramfs "/boot/initrd.img-$_k" 2>/dev/null | grep -q '^usr/lib/modules/.*/kernel/drivers/nvme/host/nvme\.ko$'; then
+        if ! /usr/bin/lsinitramfs "/boot/initrd.img-$_k" 2>/dev/null | grep -q "$_ko"; then
           _bad="$_bad $_k"
+        else
+          _rebuilt=$((_rebuilt+1))
         fi
       fi
       [ -f "/boot/initrd.img-$_k" ] || _missing="$_missing $_k"

@@ -213,9 +213,9 @@ fn gpu_helper_verbs_are_status_and_repair_only() {
         !src.contains("\"gpu\" ") && !src.lines().any(|l| l.trim_start().starts_with("on)") || l.trim_start().starts_with("off)")),
         "no on/off branch may exist on the gpu route"
     );
-    // repair's core: a rebuilt initrd is verified to carry the nvme
-    // driver — trusting update-initramfs' exit code alone let a
-    // module-free initrd ship and brick the boot chain.
+    // repair's core: a rebuilt initrd is verified to carry the live
+    // root device's storage driver — trusting update-initramfs' exit
+    // code alone let a module-free initrd ship and brick the boot chain.
     assert!(
         src.contains("lsinitramfs") && src.contains("nvme"),
         "the repair route lost its per-kernel initrd verification"
