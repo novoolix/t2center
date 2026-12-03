@@ -462,10 +462,19 @@ mux_restore() {
   # variable on EVERY path after this point, also when the undo itself
   # fails: an unpinned firmware variable is the protection this
   # function must not silently drop.
+  # read back, and on a DENIAL re-read once before acting on it: a
+  # single transient efivarfs read hiccup right after a good write must
+  # not undo a landed Intel-first value back to the AMD backup — the
+  # undo is the destructive decision and gets the second sample.
+  _mexp=$_mkbe  # reuse the call's hoisted canonical value
   _mtot=$(wc -c < "$_mf" 2>/dev/null || true)
   _mv=$(od -A n -t u1 -j 4 -N 4 "$_mf" 2>/dev/null | tr -s ' ' ';')
-  _mexp=$_mkbe  # reuse the call's hoisted canonical value
   _vrc=0; mux_intel || _vrc=$?
+  if [ "$_mtot" != 8 ] || [ "$_vrc" != 0 ] || [ "$_mv" != "$_mexp" ]; then
+    _mtot=$(wc -c < "$_mf" 2>/dev/null || true)
+    _mv=$(od -A n -t u1 -j 4 -N 4 "$_mf" 2>/dev/null | tr -s ' ' ';')
+    _vrc=0; mux_intel || _vrc=$?
+  fi
   if [ "$_mtot" != 8 ] || [ "$_vrc" != 0 ] || [ "$_mv" != "$_mexp" ]; then
     if ! cat "$_mbak" > "$_mf" 2>/dev/null; then
       echo "note: the Intel-first mux write did not verify AND the undo failed — verify gpu-power-prefs before the next boot (old bytes in $_mbak)" >&2
