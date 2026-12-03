@@ -185,23 +185,30 @@ fn repair_row(state: &Rc<AppState>) -> adw::ActionRow {
                 st2.toast(&format!("{}: {}", tr("pw-apply-failed"), detail));
             }
         });
-        if let Some(win) = st.window.borrow().as_ref() {
-            alert.present(Some(win));
-            if crate::qa_hook("T2CENTER_TEST_APPLY").is_ok() {
-                let a2 = alert.clone();
-                let attempts = Rc::new(std::cell::Cell::new(0u32));
-                glib::timeout_add_local(
-                    std::time::Duration::from_millis(300),
-                    move || {
-                        let n = attempts.get();
-                        attempts.set(n + 1);
-                        if crate::ui::fan::respond_alert(&a2, "apply") || n > 10 {
-                            return glib::ControlFlow::Break;
-                        }
-                        glib::ControlFlow::Continue
-                    },
-                );
-            }
+        let win_slot = st.window.borrow().clone();
+        let Some(win) = win_slot.as_ref() else {
+            // No window to show the confirmation on: the response
+            // closure would never run, so put the button back up
+            // right here instead of leaving it dead for the page's
+            // lifetime.
+            b.set_sensitive(true);
+            return;
+        };
+        alert.present(Some(win));
+        if crate::qa_hook("T2CENTER_TEST_APPLY").is_ok() {
+            let a2 = alert.clone();
+            let attempts = Rc::new(std::cell::Cell::new(0u32));
+            glib::timeout_add_local(
+                std::time::Duration::from_millis(300),
+                move || {
+                    let n = attempts.get();
+                    attempts.set(n + 1);
+                    if crate::ui::fan::respond_alert(&a2, "apply") || n > 10 {
+                        return glib::ControlFlow::Break;
+                    }
+                    glib::ControlFlow::Continue
+                },
+            );
         }
     });
     row.add_suffix(&btn);
