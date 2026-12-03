@@ -525,6 +525,34 @@ fn gpu_helper_mux_restore_behaviour_fixtures() {
         !err.contains("changed although the write was refused"),
         "an unreadable value must not be mislabelled as changed: {err}"
     );
+    // refused write whose PRE-write read was the unreadable one (2nd
+    // non-j od call fails, post-read fine): the note must name the
+    // pre-read, not claim the post-read failed.
+    fresh(Some(&amd));
+    std::fs::set_permissions(&efivar, std::fs::Permissions::from_mode(0o444)).unwrap();
+    let body_preunreadable = body.replace(
+        "chattr() { echo \"$*\" >> \"$SB/chattr.log\"; }",
+        "od() { case \"$*\" in *-j*) /usr/bin/od \"$@\" ;; *) n=$(cat \"$SB/odn\" 2>/dev/null || echo 0); n=$((n+1)); echo \"$n\" > \"$SB/odn\"; if [ \"$n\" -eq 2 ]; then printf ''; return 1; else /usr/bin/od \"$@\"; fi ;; esac; }\nchattr() { echo \"$*\" >> \"$SB/chattr.log\"; }",
+    );
+    assert_ne!(body_preunreadable, body, "the unreadable-pre-read variant must actually modify the stub");
+    let out = std::process::Command::new("bash")
+        .arg("-c")
+        .arg(format!("{body_preunreadable}mux_restore"))
+        .stdout(std::process::Stdio::piped())
+        .stderr(std::process::Stdio::piped())
+        .output()
+        .expect("bash must run");
+    assert_eq!(out.status.code(), Some(2));
+    let err = String::from_utf8_lossy(&out.stderr).to_string();
+    assert!(
+        err.contains("unreadable before the refused write"),
+        "a failed pre-read must be named as such: {err}"
+    );
+    assert!(
+        !err.contains("could not be read after the refused write"),
+        "a good post-read must not be blamed: {err}"
+    );
+    std::fs::set_permissions(&efivar, std::fs::Permissions::from_mode(0o644)).unwrap();
     std::fs::set_permissions(&efivar, std::fs::Permissions::from_mode(0o644)).unwrap();
 
     // od unreadable from the start: the header cannot be read, so the
