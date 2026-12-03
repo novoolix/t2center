@@ -314,16 +314,29 @@ fn drain_outbox(path: &std::path::Path) {
     use std::os::unix::fs::OpenOptionsExt;
     let Ok(data) = (|| -> std::io::Result<Vec<u8>> {
         let mut f = std::fs::OpenOptions::new().read(true).custom_flags(libc::O_NOFOLLOW).open(&outbox)?;
-        let mut v = Vec::new();
+        // bounded read: read_to_end would allocate the WHOLE hostile
+        // outbox (many writers x 1 MiB cap each) before the tail cut
+        // threw most of it away. Seek back from EOF instead, so the
+        // allocation is the cap, not the file.
+        let len = f.metadata()?.len();
+        let skip = len.saturating_sub(DRAIN_CAP);
+        if skip > 0 {
+            use std::io::Seek as _;
+            f.seek(std::io::SeekFrom::Start(skip))?;
+        }
+        let mut v = Vec::with_capacity((len - skip) as usize + 1);
         f.read_to_end(&mut v)?;
         Ok(v)
     })() else {
         return;
     };
-    let skip = data.len().saturating_sub(DRAIN_CAP as usize);
-    if let Ok(mut f) = std::fs::OpenOptions::new().create(true).append(true).open(path) {
+    // the main log gets the SAME O_NOFOLLOW discipline as the outbox
+    // ends: path shares log_path()'s fallbacks (config dir, even "."),
+    // and a symlink planted there would append drained attacker bytes
+    // into whatever file it names, via create(true).
+    if let Ok(mut f) = std::fs::OpenOptions::new().create(true).append(true).custom_flags(libc::O_NOFOLLOW).open(path) {
         use std::io::Write;
-        if f.write_all(&data[skip..]).is_ok() {
+        if f.write_all(&data[..]).is_ok() {
             // truncate only after the bytes are in the main log: a
             // crash before this point duplicates, never loses.
             if let Ok(s2) = std::fs::OpenOptions::new()
