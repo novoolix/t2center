@@ -212,6 +212,7 @@ mux_restore() {
   # not silence this one's guard warning.
   _mwarned=0
   _mwrote=0
+  _mkbusy=0
   _mux_open=0
   _muxfile=""
   for f in /sys/firmware/efi/efivars/gpu-power-prefs-*; do
@@ -299,9 +300,14 @@ mux_restore() {
   # the repair; the EXIT trap of the repair route still fires and says
   # whether a reboot is required regardless.
   _mkill() {
-    # disarm first: a second signal while this handler runs must not
-    # re-enter it; the pin below then happens exactly once.
-    trap - HUP INT TERM QUIT USR1 USR2 PIPE ALRM
+    # keep the traps armed for the WHOLE handler: a second signal
+    # lands as another (synchronous) invocation which the busy flag
+    # below returns from at once. Disarming first instead would make
+    # any later signal a default death, and a shell killed by an
+    # uncaught signal does NOT run its EXIT trap — the guard retry
+    # would be skipped exactly when the re-pin failed.
+    if [ "$_mkbusy" = 1 ]; then return; fi
+    _mkbusy=1
     if chattr +i "$_mf" 2>/dev/null; then
       _mux_open=0
     else
@@ -316,7 +322,7 @@ mux_restore() {
     # landed: the panel wiring is firmware-changed and only a reboot
     # activates it. The repair route's own reboot note keys on
     # _mux_set, which a signalled run never reaches — say it here.
-    # A byte that cannot be read at must NOT silence the boot check
+    # A byte that cannot be read at all must NOT silence the boot check
     # WHILE A WRITE WAS IN FLIGHT: it may have landed before the
     # signal, and a silent boot-file change is the exact risk class
     # this helper refuses elsewhere. With no write started there is
@@ -343,6 +349,10 @@ mux_restore() {
         echo "note: the mux variable does not read as Intel-first — the panel routing was not switched by this interrupted run" >&2
       fi
     fi
+    # the window is closed by the re-pin above: only now leave the
+    # traps, so no later signal can default-kill the shell before it
+    # exits (which would skip the EXIT guard).
+    trap - HUP INT TERM QUIT USR1 USR2 PIPE ALRM
     exit "$1"
   }
   # Every catchable signal terminates this shell by default (dash's
@@ -379,6 +389,16 @@ mux_restore() {
   # write check compares against these, not against the persistent
   # first-touch backup, which may predate this run's state entirely.
   _mpre=$(od -A n -t u1 "$_mf" 2>/dev/null | tr -s ' ')
+  if [ -z "$_mpre" ]; then
+    # the before/after verification needs a readable baseline; without
+    # it the write cannot be verified at all, so do not write.
+    if chattr +i "$_mf" 2>/dev/null; then _mux_open=0; else \
+      _mwarned=1
+      echo "note: the unreadable mux value left the variable UNPINNED — re-pin it (chattr +i) before the next boot" >&2; fi
+    trap - HUP INT TERM QUIT USR1 USR2 PIPE ALRM
+    echo "note: the mux value could not be read before writing — no write was attempted; set the mux manually" >&2
+    return 2
+  fi
   # in-flight marker armed ONLY for the write itself: a signal before
   # the printf — including one during the pre-read above — changed
   # nothing, and must not get the handler's conservative in-flight
@@ -394,12 +414,8 @@ mux_restore() {
     # signal landing mid-check still gets the conservative in-flight
     # wording from the handler rather than a clean verdict.
     _mpost=$(od -A n -t u1 "$_mf" 2>/dev/null | tr -s ' ')
-    if [ -z "$_mpost" ] && [ -z "$_mpre" ]; then
-      echo "note: the mux value was unreadable both before and after the refused write — verify gpu-power-prefs before the next boot" >&2
-    elif [ -z "$_mpost" ]; then
+    if [ -z "$_mpost" ]; then
       echo "note: the mux value could not be read after the refused write — verify gpu-power-prefs before the next boot" >&2
-    elif [ -z "$_mpre" ]; then
-      echo "note: the mux value was unreadable before the refused write and cannot be compared after it — verify gpu-power-prefs before the next boot" >&2
     elif [ "$_mpost" != "$_mpre" ]; then
       echo "note: the mux value changed although the write was refused — verify gpu-power-prefs before the next boot" >&2
     fi
