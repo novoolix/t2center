@@ -242,21 +242,28 @@ pub fn apply_atkey_fix() -> Result<(), String> {
     }
 }
 
-fn cmd_ok(prog: &str, args: &[&str]) -> bool {
-    std::process::Command::new(prog)
-        .args(args)
+/// dpkg's two-letter status: only 'ii' means the package is really in place.
+fn status_is_installed(out: &str) -> bool {
+    out.trim() == "ii"
+}
+
+fn pkg_status(name: &str) -> bool {
+    std::process::Command::new("dpkg-query")
+        .args(["-W", "-f=${db:Status-Abbrev}", name])
         .output()
-        .map(|o| o.status.success())
+        .map(|o| o.status.success() && status_is_installed(&String::from_utf8_lossy(&o.stdout)))
         .unwrap_or(false)
 }
 
 fn pkg_installed(name: &str) -> bool {
-// 'KERNEL' matches either flavour of the t2 kernel package.
+// 'rc' (removed, config files left behind) still answers a plain
+// dpkg-query -W: such a row read as installed, the install verb was
+// skipped and enable died with "Unit file tlp.service does not exist".
+// Only the fully installed status counts.
     if name == "KERNEL" {
-        return cmd_ok("dpkg-query", &["-W", "-f={Version}", "linux-t2"])
-            || cmd_ok("dpkg-query", &["-W", "-f={Version}", "linux-t2-lts"]);
+        return pkg_status("linux-t2") || pkg_status("linux-t2-lts");
     }
-    cmd_ok("dpkg-query", &["-W", "-f={Version}", name])
+    pkg_status(name)
 }
 
 /// Repo feed file present.
@@ -772,6 +779,18 @@ mod tests {
                 assert!(svcs.split_whitespace().any(|x| x == s), "svc {s} not allowlisted");
             }
         }
+    }
+
+    #[test]
+    fn removed_with_config_left_is_not_installed() {
+// dpkg -W answers an 'rc' package (removed, config files kept) with a
+// version string; treating any successful answer as installed skipped
+// the install verb and enable then died on the missing unit file.
+        assert!(status_is_installed("ii"));
+        assert!(!status_is_installed("rc"));
+        assert!(!status_is_installed("un"));
+        assert!(!status_is_installed("iU"));
+        assert!(!status_is_installed(""));
     }
 
     #[test]
