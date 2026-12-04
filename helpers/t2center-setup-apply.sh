@@ -198,7 +198,14 @@ case "$CMD" in
       rest="$rest $s"
     done
 # shellcheck disable=SC2086  # word-splitting rest is intended
-    [ -n "$rest" ] && systemctl enable --now $rest
+    rc_rest=0
+    if [ -n "$rest" ]; then systemctl enable --now $rest || rc_rest=$?; fi
+    if [ "$rc_rest" != 0 ]; then
+# the ENABLED token must not cover services whose enable failed either:
+# the success line only ever lands over an all-green run
+        echo "error: failed to enable:$rest (systemctl rc=$rc_rest)" >&2
+        exit "$rc_rest"
+    fi
     [ "$TB_RC" = 0 ] || exit "$TB_RC"
     echo "ENABLED $*"
     ;;

@@ -1078,8 +1078,11 @@ gtk-update-icon-cache -q /usr/share/icons/hicolor 2>/dev/null || true
 # here): a source install on a box that already has tiny-dfr must place
 # the boot drop-in too, or the bar dies on the next reboot. The script
 # itself no-ops (TOUCHBAR_SKIPPED) when tiny-dfr is absent or masked.
-/usr/local/lib/t2center/helpers/t2center-touchbar-init.sh >/dev/null 2>&1 \
-  || echo "note: touch bar bring-up reported a problem — see the touch bar page / journalctl" >&2
+# stdout carries only the marker contract, stderr carries the reason —
+# keep stdout quiet, surface stderr so a source-install failure is
+# diagnosable from the install log.
+tb_reason=$(/usr/local/lib/t2center/helpers/t2center-touchbar-init.sh 2>&1 >/dev/null) \
+  || echo "note: touch bar bring-up reported a problem — ${tb_reason:-see journalctl}; see the touch bar page" >&2
 # the counter used to lie; count what is actually on disk instead.
 # find, not ls-with-glob: with nullglob an unmatched glob leaves ls
 # with NO arguments and it lists the CWD instead of reporting 0.
