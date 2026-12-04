@@ -100,7 +100,10 @@ systemctl restart t2centerd || true
 if [ -x /usr/local/lib/t2center/helpers/t2center-touchbar-init.sh ] && ! [ -L /usr/local/lib/t2center/helpers/t2center-touchbar-init.sh ]; then
 # never exec through a planted symlink: mirror the helper's and
 # postrm's anti-follow stance at every call site
-    /usr/local/lib/t2center/helpers/t2center-touchbar-init.sh \
+    # timeout mirrors the setup helper's call: a wedged systemctl must
+    # not hang dpkg through the postinst; the helper's TERM handler
+    # reverts the bus and exits before the KILL lands
+    timeout -k 10 150 /usr/local/lib/t2center/helpers/t2center-touchbar-init.sh \
       || echo "note: touch bar bring-up reported a problem — the bar may stay keyboard-only (reason above, also in journalctl)" >&2
 fi
 update-desktop-database /usr/share/applications || true
@@ -183,7 +186,10 @@ if [ "$1" = remove ] || [ "$1" = purge ]; then
 # INDEPENDENTLY of the other — a machine that only ever saw the old
 # file must not keep it behind the new one's existence check
     o=$d/enable.conf
-    if [ -f "$o" ] && ! [ -L "$o" ] && {
+    # [ ! -L "$d" ]: [ -f "$o" ] would traverse a symlinked drop-in DIR
+    # and rm the target through it, breaking the "leave the tree alone"
+    # promise the branch above just made
+    if [ ! -L "$d" ] && [ -f "$o" ] && ! [ -L "$o" ] && {
         printf '[Install]\nWantedBy=multi-user.target\n' | cmp -s - "$o" ||
         printf '[Unit]\nWantedBy=multi-user.target\n' | cmp -s - "$o"; }; then
         rm -f "$o"; ours=1
