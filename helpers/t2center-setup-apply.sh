@@ -34,7 +34,14 @@ bring_up_tiny_dfr() {
 # exact-match case would read the SUCCESS path as a failure
   case "$out" in
     *TOUCHBAR_READY*)   echo TOUCHBAR_READY ;;
-    *TOUCHBAR_SKIPPED*) echo "note: touchbar bring-up skipped (tiny-dfr absent or masked)" >&2 ;;
+    *TOUCHBAR_SKIPPED*) if [ "$CMD" = enable ]; then
+# an EXPLICIT enable that does nothing (unit absent or masked) is a
+# failed request, not a note: the Setup UI must not green-light it
+                        echo "error: tiny-dfr not enabled (unit absent or masked)" >&2
+                        TB_RC=5
+                      else
+                        echo "note: touchbar bring-up skipped (tiny-dfr absent or masked)" >&2
+                      fi ;;
     *)                  echo "error: touchbar bring-up failed — the bar stays keyboard-only" >&2
                         TB_RC=5 ;;
   esac
@@ -165,8 +172,10 @@ case "$CMD" in
       [ "$p" = tiny-dfr ] || continue
       bring_up_tiny_dfr
     done
-    echo "INSTALLED $*"
+# the success token comes LAST: a UI grepping stdout for INSTALLED must
+# never see it on a run that ends rc=5 over a dead bar
     [ "$TB_RC" = 0 ] || exit "$TB_RC"
+    echo "INSTALLED $*"
     ;;
   enable)
     shift
@@ -190,8 +199,8 @@ case "$CMD" in
     done
 # shellcheck disable=SC2086  # word-splitting rest is intended
     [ -n "$rest" ] && systemctl enable --now $rest
-    echo "ENABLED $*"
     [ "$TB_RC" = 0 ] || exit "$TB_RC"
+    echo "ENABLED $*"
     ;;
   *)
     usage
