@@ -631,7 +631,7 @@ fn run_apply_component(st: &Rc<AppState>, c: &Component) -> bool {
             }) {
                 Ok(_) => {
                     let started = std::time::Instant::now();
-                    let mut rx_opt = Some(rx);
+                    let rx_opt = Some(rx);
                     let _ = glib::timeout_add_local(std::time::Duration::from_millis(300), {
                         let st = st.clone();
                         move || {
