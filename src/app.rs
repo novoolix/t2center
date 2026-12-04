@@ -248,6 +248,11 @@ fn build_content(state: &Rc<AppState>, win: &Window) {
                 continue;
             }
         }
+// the audio page edits the DSP filter-chain conf — with no measured
+// profile for this model there is nothing to edit, so no page.
+        if id == "audio" && !setup::dsp_supported() {
+            continue;
+        }
         let page: gtk::Widget = match id {
 // real touchpad page (gsettings only, no root).
             "touchpad" => page_wrap(&touchpad::build(state)).upcast(),

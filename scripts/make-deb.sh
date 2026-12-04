@@ -36,6 +36,7 @@ install -m 755 helpers/t2center-fan-apply.sh       "$STAGE/usr/local/lib/t2cente
 install -m 755 helpers/t2center-gpu-apply.sh       "$STAGE/usr/local/lib/t2center/helpers/"
 install -m 755 helpers/t2center-power-apply.sh     "$STAGE/usr/local/lib/t2center/helpers/"
 install -m 755 helpers/t2center-setup-apply.sh     "$STAGE/usr/local/lib/t2center/helpers/"
+install -m 755 helpers/t2center-audio-seed.sh      "$STAGE/usr/local/lib/t2center/helpers/"
 install -m 755 helpers/t2center-touchbar-init.sh   "$STAGE/usr/local/lib/t2center/helpers/"
 install -m 755 helpers/t2center-touchbar-apply.sh  "$STAGE/usr/local/lib/t2center/helpers/"
 install -m 644 factory/10-t2_161_speakers.conf "$STAGE/usr/local/lib/t2center/factory/"
@@ -61,7 +62,12 @@ install -Dm 644 helpers/t2center-backlightd.service \
 # deb install on stock desktop boxes (pkgProblemResolver::Resolve, measured
 # live). Skipping the Recommends only costs the Power page its backend, which
 # the Setup page installs explicitly. The other t2linux feature daemons stay
-# Recommends as well (Setup page installs them).
+# Recommends as well (Setup page installs them). The two LV2 hosts the
+# shipped DSP confs instantiate (calf BassEnhancer, lsp mb_compressor) are
+# Recommends too: apple-t2-audio-config only drops the confs, and without
+# the plugin binaries pipewire's filter-chain aborts ("can't load plugin
+# type 'lv2'") and pipewire.service crash-loops on status 254 — measured
+# live on a fresh second machine.
 cat > "$STAGE/DEBIAN/control" <<EOF
 Package: t2center
 Version: $VER
@@ -69,7 +75,7 @@ Section: utils
 Priority: optional
 Architecture: $ARCH
 Depends: libc6 (>= 2.35), libgtk-4-1 (>= 4.14), libadwaita-1-0 (>= 1.4), policykit-1, python3, acl, curl
-Recommends: tlp, t2fanrd, tiny-dfr, t2-touchid, apple-t2-audio-config, t2-ncm
+Recommends: tlp, t2fanrd, tiny-dfr, t2-touchid, apple-t2-audio-config, t2-ncm, calf-plugins, lsp-plugins-lv2
 Maintainer: novoolix <novoolix@users.noreply.github.com>
 Homepage: https://github.com/novoolix/t2center
 Description: control center for Apple T2 Macs on Linux
@@ -119,6 +125,23 @@ if [ ! -e /etc/t2center/daemon-rollout ]; then
        && command -v python3 >/dev/null 2>&1 && command -v setfacl >/dev/null 2>&1; then
         install -m 644 /usr/local/lib/t2center/factory/daemon-rollout /etc/t2center/daemon-rollout
     fi
+fi
+# --- Audio DSP per-user seeding ------------------------------------------------
+# PipeWire only reads ~/.config/pipewire/pipewire.conf.d, so the T2 speaker/
+# mic confs have to live in every human user's home: on a machine that never
+# ran the manual t2linux audio steps the Audio page shows "conf missing"
+# (measured on a fresh deb install). One shared script seeds it — same code
+# path as the Setup assistant's audio-dsp verb and install.sh. It refuses to
+# seed unless the FULL filter-chain plugin set is present (LV2-capable
+# pipewire, calf + lsp bundles, the T2 FIR wavs, swh LADSPA plugins): a conf
+# without any one of them makes pipewire's filter-chain abort or the DSP node
+# fail at start ("start node error -2") — measured, no audio at all. rc=4/5
+# is that refusal: informational only, the Setup page repairs and re-seeds.
+if [ -x /usr/local/lib/t2center/helpers/t2center-audio-seed.sh ] \
+   && ! [ -L /usr/local/lib/t2center/helpers/t2center-audio-seed.sh ]; then
+# never exec through a planted symlink: anti-follow stance at every call site
+    timeout -k 10 60 /usr/local/lib/t2center/helpers/t2center-audio-seed.sh \
+      || echo "note: audio DSP confs NOT seeded — prerequisites incomplete (reason above); the Setup page can repair this" >&2
 fi
 # Touch Bar: the composite USB device only exposes its DRM display on
 # configuration 2, the DRM driver is a module on kernel 6.15+, and the
@@ -179,6 +202,13 @@ done
 # pins the newline semantics that a printf '%s' refactor would break)
 if ! grep -qF "printf '%s\\n' \"\$DROPIN_CONTENT\" > \"\$t\"" "$HB"; then
     echo "FATAL: $HB no longer writes DROPIN_CONTENT with a trailing newline — postrm's byte-exact cmp would orphan the drop-in" >&2
+    exit 1
+fi
+
+# the seeding script must be shipped: the postinst above and the setup
+# helper's audio-dsp verb both exec this exact path
+if [ ! -f "$STAGE/usr/local/lib/t2center/helpers/t2center-audio-seed.sh" ]; then
+    echo "FATAL: audio seed helper not staged — postinst and setup page cannot seed the DSP confs" >&2
     exit 1
 fi
 
