@@ -21,6 +21,16 @@ if ! awk -v v="$VER" '/^\[package\]/{inpkg=1;next} /^\[/{inpkg=0} inpkg && $0 ==
     echo "FATAL: VERSION ($VER) and Cargo.toml version disagree — bump both" >&2
     exit 1
 fi
+# the staged binary embeds CARGO_PKG_VERSION at ITS compile time, so a stale
+# target/release (compiled before the bump) would ship a package named
+# $VER showing an older About/version to the user. Assert the number is
+# really inside the binary that goes into the deb.
+# grep WITHOUT -q reads to EOF: with pipefail a -q early exit SIGPIPEs
+# strings and the pipeline fails even when the version matched.
+if ! strings "$BIN" | grep -cE "(^|[^0-9.])${VER}([^0-9.]|$)" > /dev/null; then
+    echo "FATAL: $BIN does not embed version $VER — run cargo build --release after the bump" >&2
+    exit 1
+fi
 ARCH=$(dpkg --print-architecture)
 STAGE=$(mktemp -d /tmp/t2center-deb.XXXXXX)
 trap 'rm -rf "$STAGE"' EXIT
