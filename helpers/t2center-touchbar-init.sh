@@ -176,6 +176,11 @@ if [ -L "$d" ] || { [ -e "$d" ] && [ ! -d "$d" ]; } || { [ -e "$f" ] && [ -L "$f
 # planted symlink at the directory name, and a planted FILE at $d
 # would otherwise surface as a cryptic mktemp error
     echo "touchbar-init: reject: $d is a symlink or not a directory (or $f is a symlink)" >&2
+# no report-before-revert here: report() sets the marker and disarms
+# the trap's revert, but an earlier crashed run may have left config 2
+# — the bus-state invariant holds on EVERY FAILED exit
+    if ! systemctl is-active --quiet tiny-dfr 2>/dev/null; then revert_dead_bus; fi
+    [ -n "$rev_note" ] && echo "touchbar-init: $rev_note" >&2
     report TOUCHBAR_FAILED
     exit 1
 fi
@@ -186,6 +191,8 @@ else
     [ -d "$d" ] || install -d "$d"
     t=$(mktemp "$d/.99-t2center-boot.XXXXXX") || {
         echo "touchbar-init: cannot write in $d" >&2
+        if ! systemctl is-active --quiet tiny-dfr 2>/dev/null; then revert_dead_bus; fi
+        [ -n "$rev_note" ] && echo "touchbar-init: $rev_note" >&2
         report TOUCHBAR_FAILED
         exit 1
     }
@@ -275,7 +282,7 @@ done
 # alone: postinst runs on every apt upgrade and must not flicker the panel.
 if [ "$swatched" = 1 ] && systemctl is-active --quiet tiny-dfr; then
     :
-else
+elif [ "$swatched" = 1 ]; then
 # The start must land AFTER appletbdrm rebound on config 2: the
 # re-enumeration is asynchronous and an early start dies on the
 # BindsTo= dependency job, unretried. Retry the start itself (bounded)

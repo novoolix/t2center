@@ -97,7 +97,9 @@ systemctl restart t2centerd || true
 # configuration 2, the DRM driver is a module on kernel 6.15+, and the
 # distro's tiny-dfr unit is static. All of that is handled by exactly one
 # script — the same one the Setup helper runs — never inlined here.
-if [ -x /usr/local/lib/t2center/helpers/t2center-touchbar-init.sh ]; then
+if [ -x /usr/local/lib/t2center/helpers/t2center-touchbar-init.sh ] && ! [ -L /usr/local/lib/t2center/helpers/t2center-touchbar-init.sh ]; then
+# never exec through a planted symlink: mirror the helper's and
+# postrm's anti-follow stance at every call site
     /usr/local/lib/t2center/helpers/t2center-touchbar-init.sh \
       || echo "note: touch bar bring-up reported a problem — the bar may stay keyboard-only (reason above, also in journalctl)" >&2
 fi
@@ -145,7 +147,7 @@ done
 # literals end in \n, so the helper's write must append exactly one.
 # Pin the write form (the constant VALUES are asserted above; this
 # pins the newline semantics that a printf '%s' refactor would break)
-if ! grep -qF "printf '%s\\n' \"\$DROPIN_CONTENT\"" "$HB"; then
+if ! grep -qF "printf '%s\\n' \"\$DROPIN_CONTENT\" > \"\$t\"" "$HB"; then
     echo "FATAL: $HB no longer writes DROPIN_CONTENT with a trailing newline — postrm's byte-exact cmp would orphan the drop-in" >&2
     exit 1
 fi

@@ -1081,11 +1081,14 @@ gtk-update-icon-cache -q /usr/share/icons/hicolor 2>/dev/null || true
 # stdout carries only the marker contract, stderr carries the reason —
 # keep stdout quiet, surface stderr so a source-install failure is
 # diagnosable from the install log.
-tb_reason=$(/usr/local/lib/t2center/helpers/t2center-touchbar-init.sh 2>&1 >/dev/null) \
-  || { # stderr was captured, not shown: collapse it to ONE line and
-       # print it once so the install log stays line-structured
-       tb_reason=$(printf '%s' "$tb_reason" | tr '\n' ' ' | tr -s ' ')
+tb_helper=/usr/local/lib/t2center/helpers/t2center-touchbar-init.sh
+if [ -x "$tb_helper" ] && ! [ -L "$tb_helper" ]; then
+# stderr was captured, not shown: collapse it to ONE line and
+# print it once so the install log stays line-structured
+tb_reason=$("$tb_helper" 2>&1 >/dev/null) \
+  || { tb_reason=$(printf '%s' "$tb_reason" | tr '\n' ' ' | tr -s ' ')
        echo "note: touch bar bring-up failed — ${tb_reason:-see journalctl}" >&2; }
+fi
 # the counter used to lie; count what is actually on disk instead.
 # find, not ls-with-glob: with nullglob an unmatched glob leaves ls
 # with NO arguments and it lists the CWD instead of reporting 0.

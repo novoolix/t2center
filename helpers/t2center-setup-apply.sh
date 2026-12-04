@@ -26,7 +26,7 @@ bring_up_tiny_dfr() {
 # not outlive a later success (or vice versa).
   TB_RC=0
   ti=/usr/local/lib/t2center/helpers/t2center-touchbar-init.sh
-  if [ ! -x "$ti" ]; then
+  if [ ! -x "$ti" ] || [ -L "$ti" ]; then
     echo "warning: $ti missing — run install.sh or reinstall the package first" >&2
     TB_RC=5
     return 0
