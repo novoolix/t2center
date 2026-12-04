@@ -1,4 +1,4 @@
-<p align="center"><img src="docs/logo.png" width="128" height="128" alt="T2 Center logo"></p>
+![T2 Center](assets/social-preview.png)
 
 # T2 Center
 
@@ -233,3 +233,5 @@ T2 Center only puts a GUI on their work.
 ## License
 
 MIT — see [LICENSE](LICENSE).
+
+<p align="center"><img src="docs/logo.png" width="96" height="96" alt="T2 Center logo"></p>
