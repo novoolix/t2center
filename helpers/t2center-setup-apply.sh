@@ -17,6 +17,11 @@ usage() { echo "usage: $0 <add-repo|install <pkg...>|enable <service...>>" >&2; 
 # installed, or masked by the admin) is informational only.
 TB_RC=0
 bring_up_tiny_dfr() {
+# each call reflects its own attempt: bring-up is idempotent and
+# self-retrying, so with a repeated tiny-dfr argument the LAST call's
+# state is the real one — a stale failure from an earlier attempt must
+# not outlive a later success (or vice versa).
+  TB_RC=0
   ti=/usr/local/lib/t2center/helpers/t2center-touchbar-init.sh
   if [ ! -x "$ti" ]; then
     echo "warning: $ti missing — run install.sh or reinstall the package first" >&2
@@ -24,11 +29,14 @@ bring_up_tiny_dfr() {
     return 0
   fi
   out=$("$ti" || true)
+# the marker is matched as a substring: systemctl's own chatter
+# ("Created symlink ...") shares stdout with the marker line, an
+# exact-match case would read the SUCCESS path as a failure
   case "$out" in
-    TOUCHBAR_READY)  echo "$out" ;;
-    TOUCHBAR_SKIPPED) echo "note: touchbar bring-up skipped (tiny-dfr absent or masked)" >&2 ;;
-    *)               echo "error: touchbar bring-up failed — the bar stays keyboard-only" >&2
-                     TB_RC=5 ;;
+    *TOUCHBAR_READY*)   echo TOUCHBAR_READY ;;
+    *TOUCHBAR_SKIPPED*) echo "note: touchbar bring-up skipped (tiny-dfr absent or masked)" >&2 ;;
+    *)                  echo "error: touchbar bring-up failed — the bar stays keyboard-only" >&2
+                        TB_RC=5 ;;
   esac
 }
 
