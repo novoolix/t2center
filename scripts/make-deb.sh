@@ -106,14 +106,16 @@ EOF
 cat > "$STAGE/DEBIAN/postrm" <<'EOF'
 #!/bin/sh
 set -e
-if [ "$1" = purge ]; then
-# purge means "forget this program configured anything": undo our
-# [Install] drop-in for the static tiny-dfr unit so t2center leaves no
-# boot-time hold on a foreign service. Only a file that contains exactly
-# our own lines is ever removed — user-edited drop-ins stay untouched.
+if [ "$1" = remove ] || [ "$1" = purge ]; then
+# undo our [Install] drop-in for the static tiny-dfr unit so removing
+# t2center leaves no boot-time hold on a foreign service. Only a
+# drop-in that is byte-for-byte ours is touched — user-edited ones stay.
+# The static unit is only enable-able through that drop-in, so the
+# multi-user.target.wants symlink it produced is ours to remove too.
     f=/etc/systemd/system/tiny-dfr.service.d/enable.conf
     if [ -f "$f" ] && printf '[Install]\nWantedBy=multi-user.target\n' | cmp -s - "$f"; then
         rm -f "$f"
+        rm -f /etc/systemd/system/multi-user.target.wants/tiny-dfr.service
         rmdir /etc/systemd/system/tiny-dfr.service.d 2>/dev/null || true
     fi
 fi

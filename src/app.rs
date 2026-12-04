@@ -1057,13 +1057,16 @@ pub fn build_shell(app: &adw::Application, fullscreen: bool) {
 
 pub fn run() {
 // a QA instance must not hand off to a live GUI holding the real
-// app id: with the QA master switch set in a debug build, claim a
-// separate id so screenshot runs open their own window.
-    #[cfg(debug_assertions)]
+// app id: with the QA master switch set in a build that has QA
+// hooks at all, claim a separate id so screenshot runs open their
+// own window. The gate must mirror lib.rs::qa_hook exactly — hooks
+// are also live in `--features qa-hooks` release builds, and a QA
+// run there must not share the real id either.
+    #[cfg(any(debug_assertions, feature = "qa-hooks"))]
     let qa = std::env::var("T2CENTER_QA_ENABLE")
         .map(|v| v == "1")
         .unwrap_or(false);
-    #[cfg(not(debug_assertions))]
+    #[cfg(not(any(debug_assertions, feature = "qa-hooks")))]
     let qa = false;
     let app = adw::Application::builder()
         .application_id(if qa { "de.t2center.App.qa" } else { "de.t2center.App" })
