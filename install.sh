@@ -217,7 +217,7 @@ systemctl daemon-reload || echo "warning: systemctl daemon-reload failed — uni
 # schema gates, JSON/TOML validators; on a minimal box without it every
 # verb failed with interpreter errors swallowed by 2>/dev/null redirects.
 # Say it plainly once, at install time.
-command -v python3 >/dev/null 2>&1 || echo "warning: python3 is NOT installed — the Beleuchtung/Lüfter helper verbs will fail; install python3" >&2
+command -v python3 >/dev/null 2>&1 || echo "warning: python3 is NOT installed — the lighting/fan helper verbs will fail; install python3" >&2
 # the shared apply lock audits its lock dir's ACLs and REFUSES every
 # mutating verb without both acl tools; the package is Priority:required
 # on Ubuntu, but a stripped image can lack it — say so at install time

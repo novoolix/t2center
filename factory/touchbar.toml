@@ -1,7 +1,7 @@
-# T2 Center — Standard-Belegung (T2-Linux Werkslayout, komplettes Set).
-# Reset im Touch-Bar-Tab lädt genau diese Datei nach /etc/tiny-dfr/config.toml.
-# Primary (ohne Fn): F1–F12, Drucken, Ruhezustand, Uhr, Akku.
-# Media (mit Fn): 11 Medien-/Helligkeits-Icons + Uhr.
+# T2 Center — default layout (t2linux factory layout, full set).
+# The Touch Bar tab's Reset loads exactly this file into /etc/tiny-dfr/config.toml.
+# Primary (Fn off): F1–F12, Print, Sleep, clock, battery.
+# Media (Fn held): 11 media/brightness icons + clock.
 
 MediaLayerDefault = false
 DoublePressSwitchLayers = 200
