@@ -138,6 +138,11 @@ case "$CMD" in
         echo 0 > "$pdir/bConfigurationValue" 2>/dev/null || true
         echo 2 > "$pdir/bConfigurationValue" 2>/dev/null || true
       done
+# kernel 6.15+ builds the Touch Bar DRM driver as a module
+# (appletbdrm): until it binds, the DRM device tiny-dfr's unit BindsTo=
+# never appears and its start dies with "dependency job failed". The
+# built-in on older t2 kernels simply reports 'not found' here.
+      modprobe appletbdrm 2>/dev/null || true
     done
     echo "INSTALLED $*"
     ;;
@@ -145,6 +150,16 @@ case "$CMD" in
     shift
     [ $# -ge 1 ] || usage
     for s in "$@"; do allow "$s" "$SVCS_OK"; done
+# tiny-dfr ships STATIC (postinst only starts it once, no [Install]
+# section): plain systemctl enable is a no-op and the bar dies after
+# every reboot. Give it a boot target the same way the .deb postinst
+# does, before enabling.
+    for s in "$@"; do
+      [ "$s" = tiny-dfr ] || continue
+      install -d /etc/systemd/system/tiny-dfr.service.d
+      printf '[Unit]\nWantedBy=multi-user.target\n' > /etc/systemd/system/tiny-dfr.service.d/enable.conf
+    done
+    systemctl daemon-reload || true
     systemctl enable --now "$@"
     echo "ENABLED $*"
     ;;
