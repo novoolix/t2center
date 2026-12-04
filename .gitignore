@@ -3,3 +3,4 @@
 *.orig
 *.deb
 /dsp
+__pycache__/
