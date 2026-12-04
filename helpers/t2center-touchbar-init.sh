@@ -52,7 +52,37 @@ report() {
     reported=1
     printf '%s\n' "$1"
 }
+# A config-2 bus with no live renderer strands the bar: neither panel
+# nor keyboard function. revert_dead_bus puts every reachable 05ac:8302
+# back on config 1; it runs on hard failures AND on unexpected set -e
+# aborts (via the EXIT trap below), so no exit path can leave the bar
+# stranded. It never runs on SKIPPED exits (the report lands first): a
+# missing or masked unit is an admin decision, foreign bus state there
+# is not ours to touch.
+revert_dead_bus() {
+    rev_note=""
+    for d2 in /sys/bus/usb/devices/*/idVendor; do
+        [ "$(cat "$d2" 2>/dev/null)" = "05ac" ] || continue
+        p2=$(dirname "$d2")
+        [ "$(cat "$p2/idProduct" 2>/dev/null)" = "8302" ] || continue
+        [ "$(cat "$p2/bConfigurationValue" 2>/dev/null)" = "2" ] || continue
+        echo 1 > "$p2/bConfigurationValue" 2>/dev/null || true
+        back=$(cat "$p2/bConfigurationValue" 2>/dev/null || echo "?")
+        if [ "$back" = "1" ]; then
+            echo "touchbar-init: reverted bus to config 1 so the bar keeps its keyboard function" >&2
+        else
+            rev_note="revert to config 1 failed (bus now $back) — the bar may stay without keyboard function"
+        fi
+    done
+# the loop's last test is usually false (no match): without this the
+# function returns 1 and set -e aborts the very script that just
+# repaired the bus
+    return 0
+}
 trap 'if [ -z "$reported" ]; then
+        if ! systemctl is-active --quiet tiny-dfr 2>/dev/null; then
+            revert_dead_bus
+        fi
         echo "touchbar-init: aborted unexpectedly" >&2
         report TOUCHBAR_FAILED
         exit 1
@@ -184,25 +214,22 @@ else
         i=$((i + 1))
     done
     if [ "$started" = 0 ]; then
-        fail="${fail:+$fail; }tiny-dfr start failed after re-enumeration (service=$(systemctl is-active tiny-dfr 2>/dev/null))${mp_note:+; $mp_note}"
+# the inner is-active exits non-zero on an inactive unit: without || true
+# that status propagates through the assignment, set -e aborts here, and
+# the $fail reason never reaches the report (only the trap's revert runs)
+        svc_state=$(systemctl is-active tiny-dfr 2>/dev/null || true)
+        fail="${fail:+$fail; }tiny-dfr start failed after re-enumeration (service=$svc_state)${mp_note:+; $mp_note}"
     fi
 fi
 
-# We own the bus switch only as long as the renderer runs: if bring-up
-# failed AND no renderer is live, undo it so the bar keeps its keyboard
-# function. A bar that ended this run working is left on config 2 even
-# when boot persistence is broken — ripping a LIVE panel back to config
-# 1 would strand it immediately, and USB resets to config 1 on reboot
-# anyway. A switch this run did not make is left alone either: we did
-# not strand it, and reversing it would break a working setup.
-if [ -n "$fail" ] && [ -n "$flip_dir" ] && ! systemctl is-active --quiet tiny-dfr; then
-    echo 1 > "$flip_dir/bConfigurationValue" 2>/dev/null || true
-    back=$(cat "$flip_dir/bConfigurationValue" 2>/dev/null || echo "?")
-    if [ "$back" != "1" ]; then
-        fail="${fail:+$fail; }revert to config 1 failed (bus now $back) — the bar may stay without keyboard function"
-    else
-        echo "touchbar-init: reverted bus to config 1 so the bar keeps its keyboard function" >&2
-    fi
+# The revert keys on the BUS STATE, not on who flipped it: config 2 with
+# no live renderer is a stranded bar regardless of whether this run, an
+# earlier run, or a crashed run put it there — and restoring keyboard
+# function strictly beats a dead panel. A LIVE renderer is never ripped
+# back: the bar works now, and USB resets to config 1 on reboot anyway.
+if [ -n "$fail" ] && ! systemctl is-active --quiet tiny-dfr; then
+    revert_dead_bus
+    if [ -n "$rev_note" ]; then fail="${fail:+$fail; }$rev_note"; fi
 fi
 
 if [ -n "$fail" ]; then
