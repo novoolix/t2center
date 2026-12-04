@@ -164,8 +164,12 @@ def render_mic(d, mic):
     L.append(f"            audio.rate       = {rate}")
     L.append("            audio.channels   = 1")
     L.append("            audio.position   = [MONO]")
-    L.append(f'            node.description = "{d["node.description"].replace(" Speakers", "")} DSP Mic"')
-    L.append(f'            media.name       = "{d["media.name"].replace(" Speakers", "")} DSP Mic"')
+    # base model name from the speaker graph label ("MacBook Pro 15,1 DSP
+    # Speakers" / "MacBook Air 8,1 Speakers"); appending " DSP Mic" to an
+    # already-DSP'd label would double the word
+    base = d["node.description"].replace(" DSP Speakers", "").replace(" Speakers", "")
+    L.append(f'            node.description = "{base} DSP Mic"')
+    L.append(f'            media.name       = "{base} DSP Mic"')
     L.append("            filter.graph = {")
     L.append("                nodes = [")
     L.append("                    { type = ladspa name = preamp plugin = amp_1181 label = amp")
