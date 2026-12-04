@@ -224,7 +224,10 @@ def requirements(txts):
     lv2, ladspa = set(), set()
     for txt in txts:
         for m in re.finditer(r'type = lv2\b[^}]*?plugin = "([^"]+)"', txt, re.S):
-            lv2.add(URI2BUNDLE[m.group(1)])
+            uri = m.group(1)
+            if uri not in URI2BUNDLE:
+                raise SystemExit(f"gen-dsp-confs: LV2 URI {uri} has no bundle mapping — extend URI2BUNDLE")
+            lv2.add(URI2BUNDLE[uri])
         for m in re.finditer(r'type = ladspa\b[^}]*?plugin = (\S+)', txt, re.S):
             ladspa.add(m.group(1))
     lines = [f"lv2 {b}" for b in sorted(lv2)]
