@@ -13,6 +13,14 @@ BLD=target/release/backlightd
     echo "FATAL: release binaries missing — run cargo build --release first" >&2; exit 1; }
 
 VER=$(cat VERSION)
+# the binary embeds CARGO_PKG_VERSION for the About box while the deb
+# names itself after VERSION: divergent files would ship a package and
+# an About screen that disagree — assert lock-step like the postrm
+# literals above
+if ! grep -qF "version = \"$VER\"" Cargo.toml; then
+    echo "FATAL: VERSION ($VER) and Cargo.toml version disagree — bump both" >&2
+    exit 1
+fi
 ARCH=$(dpkg --print-architecture)
 STAGE=$(mktemp -d /tmp/t2center-deb.XXXXXX)
 trap 'rm -rf "$STAGE"' EXIT
