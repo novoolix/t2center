@@ -138,6 +138,11 @@ modprobe_out=$(modprobe appletbdrm 2>&1) || mp_note="modprobe appletbdrm: $modpr
 
 swatched=0
 flip_dir=""
+# exactly one Touch Bar per T2 Mac (firmware fact, not coincidence): the
+# loop breaks at the first 05ac:8302 device on purpose — a second one
+# would mean unexpected hardware and reverting only flip_dir could then
+# strand an untracked bar, so single-device coverage is the explicit
+# assumption of this script.
 for d in /sys/bus/usb/devices/*/idVendor; do
     [ "$(cat "$d" 2>/dev/null)" = "05ac" ] || continue
     pdir=$(dirname "$d")
@@ -155,7 +160,7 @@ for d in /sys/bus/usb/devices/*/idVendor; do
     done
     if [ "$got" = "2" ]; then swatched=1; flip_dir=$pdir; break; fi
 done
-[ "$swatched" = 1 ] || fail="no 05ac:8302 device reached USB config 2 — the bar stays keyboard-only${mp_note:+; $mp_note}"
+[ "$swatched" = 1 ] || fail="${fail:+$fail; }no 05ac:8302 device reached USB config 2 — the bar stays keyboard-only${mp_note:+; $mp_note}"
 
 # Bring the service up unless it is already healthy. A healthy bar is left
 # alone: postinst runs on every apt upgrade and must not flicker the panel.
@@ -193,7 +198,11 @@ fi
 if [ -n "$fail" ] && [ -n "$flip_dir" ] && ! systemctl is-active --quiet tiny-dfr; then
     echo 1 > "$flip_dir/bConfigurationValue" 2>/dev/null || true
     back=$(cat "$flip_dir/bConfigurationValue" 2>/dev/null || echo "?")
-    echo "touchbar-init: reverted bus to config $back so the bar keeps its keyboard function" >&2
+    if [ "$back" != "1" ]; then
+        fail="${fail:+$fail; }revert to config 1 failed (bus now $back) — the bar may stay without keyboard function"
+    else
+        echo "touchbar-init: reverted bus to config 1 so the bar keeps its keyboard function" >&2
+    fi
 fi
 
 if [ -n "$fail" ]; then

@@ -47,10 +47,12 @@ install -Dm 644 helpers/t2center-backlightd.service \
         "$STAGE/etc/systemd/system/t2center-backlightd.service"
 
 # control: hard deps = what the BINARY and every apply route need. tlp is a
-# hard dep because the Power page writes TLP drop-ins: apt silently SKIPS a
-# Recommends whose install would remove another package, and tlp removes
-# power-profiles-daemon — as a Recommends it never lands on stock Ubuntu.
-# The other t2linux feature daemons stay Recommends (Setup page installs them).
+# RECOMMENDS, not a hard dep: tlp Conflicts with power-profiles-daemon, which
+# gnome-shell merely Recommends, and a hard Depends makes apt refuse the whole
+# deb install on stock desktop boxes (pkgProblemResolver::Resolve, measured
+# live). Skipping the Recommends only costs the Power page its backend, which
+# the Setup page installs explicitly. The other t2linux feature daemons stay
+# Recommends as well (Setup page installs them).
 cat > "$STAGE/DEBIAN/control" <<EOF
 Package: t2center
 Version: $VER
