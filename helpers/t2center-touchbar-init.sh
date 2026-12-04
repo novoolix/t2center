@@ -55,11 +55,12 @@ report() {
 }
 # A config-2 bus with no live renderer strands the bar: neither panel
 # nor keyboard function. revert_dead_bus puts every reachable 05ac:8302
-# back on config 1; it runs on hard failures AND on unexpected set -e
-# aborts (via the EXIT trap below), so no exit path can leave the bar
-# stranded. It never runs on SKIPPED exits (the report lands first): a
-# missing or masked unit is an admin decision, foreign bus state there
-# is not ours to touch.
+# back on config 1; it runs on hard failures, on the SKIPPED paths (an
+# absent unit rules out any live renderer, a masked unit cannot render:
+# masking is a decision about the daemon, not about a dead keyboard),
+# AND on unexpected set -e/signal aborts (traps below) — so no exit
+# path can leave the bar stranded. Only a LIVE renderer is ever left
+# on config 2.
 revert_dead_bus() {
     rev_note=""
     for d2 in /sys/bus/usb/devices/*/idVendor; do
@@ -130,6 +131,11 @@ UNIT_OK=0
 [ -e /usr/lib/systemd/system/tiny-dfr.service ] && UNIT_OK=1
 if [ "$UNIT_OK" = 0 ]; then
     echo "touchbar-init: tiny-dfr not installed — nothing brought up" >&2
+    # not installed means no renderer can exist: if an earlier or
+    # crashed run left the bus on config 2, the bar is stranded
+    # without keyboard function even though THIS run skips. The
+    # revert keys on bus state, not on who flipped it.
+    revert_dead_bus
     report TOUCHBAR_SKIPPED
     exit 0
 fi
@@ -142,7 +148,12 @@ if unit_state=$(systemctl is-enabled tiny-dfr 2>&1); then
 fi
 [ -n "$unit_state" ] || unit_state=unknown
 if [ "$unit_state" = masked ]; then
-    echo "touchbar-init: tiny-dfr is masked (admin decision) — not touching the USB bus" >&2
+    echo "touchbar-init: tiny-dfr is masked (admin decision) — not starting it" >&2
+    # masking is a decision about the DAEMON, not about leaving the
+    # keyboard dead: a masked unit cannot be a live renderer, so a
+    # config-2 bus left by any earlier run is a stranded bar — the
+    # bus-state revert invariant applies here too (revert only, no start)
+    revert_dead_bus
     report TOUCHBAR_SKIPPED
     exit 0
 fi
@@ -208,6 +219,19 @@ modprobe_out=$(modprobe appletbdrm 2>&1) || mp_note="modprobe appletbdrm: $modpr
 # note for the failure line; only warn on genuine load failures.
 if [ -n "$mp_note" ] && ! printf '%s' "$modprobe_out" | grep -qi "not found"; then
     echo "touchbar-init: warning: $mp_note" >&2
+# a genuine load failure means the DRM device can never appear: the
+# config flip (10x2s) and start retries (8x1s) are all guaranteed to
+# fail — fail fast with the real reason instead of 30s of futile retry.
+# The bus-state invariant still holds: an earlier run may have left
+# config 2, and a dead module means no live renderer — revert first.
+    if ! systemctl is-active --quiet tiny-dfr 2>/dev/null; then
+        revert_dead_bus
+    fi
+    fail="appletbdrm failed to load — $modprobe_out"
+    [ -n "$rev_note" ] && fail="${fail}; $rev_note"
+    echo "touchbar-init: $fail" >&2
+    report TOUCHBAR_FAILED
+    exit 1
 fi
 
 swatched=0
