@@ -147,8 +147,11 @@ case "$CMD" in
     for s in "$@"; do allow "$s" "$SVCS_OK"; done
 # tiny-dfr ships STATIC (postinst only starts it once, no [Install]
 # section): plain systemctl enable is a no-op and the bar dies after
-# every reboot. The shared bring-up script places the drop-in, waits
-# for the BindsTo= devices and enables it — same code path as install.
+# every reboot. The shared bring-up script places the drop-in, enables
+# and (re)starts it with re-enumeration retries — same code path as
+# install. It already fully owns tiny-dfr, so the generic enable below
+# must NOT touch it a second time (a second start races the script's
+# own retry against the BindsTo= device).
     for s in "$@"; do
       [ "$s" = tiny-dfr ] || continue
       ti=/usr/local/lib/t2center/helpers/t2center-touchbar-init.sh
@@ -158,7 +161,13 @@ case "$CMD" in
         echo "warning: $ti missing — run install.sh or reinstall the package first" >&2
       fi
     done
-    systemctl enable --now "$@"
+    rest=""
+    for s in "$@"; do
+      [ "$s" = tiny-dfr ] && continue
+      rest="$rest $s"
+    done
+# shellcheck disable=SC2086  # word-splitting rest is intended
+    [ -n "$rest" ] && systemctl enable --now $rest
     echo "ENABLED $*"
     ;;
   *)

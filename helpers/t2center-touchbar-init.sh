@@ -4,27 +4,68 @@
 # this logic into another script: the three install paths must not drift.
 #
 # What has to happen on a fresh box, in order:
-# 1. The composite USB device only exposes its DRM display on configuration
+# 1. tiny-dfr must be installed at all; without its unit there is nothing
+#    to bring up (and nothing to configure — the USB switch and the
+#    appletbdrm bind must not happen behind an absent daemon, that would
+#    take the bar's keyboard function away for no renderer).
+# 2. The composite USB device only exposes its DRM display on configuration
 #    2 (05ac:8302). In config 1 the DRM device tiny-dfr's unit BindsTo=
 #    never appears and its start dies with "A dependency job for
 #    tiny-dfr.service failed".
-# 2. Kernel 6.15+ builds the Touch Bar DRM driver as a module (appletbdrm):
+# 3. Kernel 6.15+ builds the Touch Bar DRM driver as a module (appletbdrm):
 #    until it binds, the DRM device never appears at all. The built-in on
 #    older t2 kernels simply reports "not found" here.
-# 3. tiny-dfr ships STATIC (its postinst only starts it once, no [Install]
+# 4. tiny-dfr ships STATIC (its postinst only starts it once, no [Install]
 #    section): plain systemctl enable is a no-op and the bar dies after
-#    every reboot. A drop-in supplies the boot target. WantedBy is an
-#    [Install] directive — under [Unit] systemd ignores it.
-# 4. The config switch re-enumerates the device asynchronously: verify the
-#    write by read-back with retries, and only start tiny-dfr once the
-#    BindsTo= device units are plugged — a start before that dies once
-#    and never retries.
-# Exit 0 + TOUCHBAR_READY only if the bar came up; exit 1 +
-# TOUCHBAR_FAILED with the reason on stderr otherwise.
+#    every reboot. A namespaced drop-in supplies the boot target. WantedBy
+#    is an [Install] directive — under [Unit] systemd ignores it.
+# 5. The config switch re-enumerates the device asynchronously: verify the
+#    write by read-back with retries, and retry the start itself until the
+#    BindsTo= dependency job lands. A start fired too early fails once and
+#    nothing ever retries it.
+#
+# This is bring-up, not repair: a healthy bar (device already in config 2,
+# unit already active) is left exactly as it is, so a routine package
+# upgrade never flickers the panel. Repairing a wedged panel is the
+# touchbar helper's repair verb.
+#
+# Marker contract — exactly one of these on stdout, always:
+#   TOUCHBAR_SKIPPED exit 0 — tiny-dfr not installed, nothing was touched
+#   TOUCHBAR_READY   exit 0 — the bar is up and survives reboots
+#   TOUCHBAR_FAILED  exit 1 — the reason is on stderr
+# An unexpected set -e abort must not look like a different failure, so the
+# EXIT trap reports the marker for any path that did not report one itself.
 set -eu
 PATH=/usr/sbin:/usr/bin:/sbin:/bin
 
+WANTS=/etc/systemd/system/multi-user.target.wants/tiny-dfr.service
+DROPIN_CONTENT='[Install]
+WantedBy=multi-user.target'
+
+reported=""
+report() {
+    [ -n "$reported" ] && return 0
+    reported=1
+    printf '%s\n' "$1"
+}
+trap 'if [ -z "$reported" ]; then
+        echo "touchbar-init: aborted unexpectedly" >&2
+        report TOUCHBAR_FAILED
+        exit 1
+      fi' EXIT
+
+UNIT_OK=0
+[ -e /etc/systemd/system/tiny-dfr.service ] && UNIT_OK=1
+[ -e /usr/lib/systemd/system/tiny-dfr.service ] && UNIT_OK=1
+if [ "$UNIT_OK" = 0 ]; then
+    report TOUCHBAR_SKIPPED
+    exit 0
+fi
+
 fail=""
+mp_note=""
+modprobe_out=$(modprobe appletbdrm 2>&1) || mp_note="modprobe appletbdrm: $modprobe_out"
+
 swatched=0
 for d in /sys/bus/usb/devices/*/idVendor; do
     [ "$(cat "$d" 2>/dev/null)" = "05ac" ] || continue
@@ -44,46 +85,78 @@ for d in /sys/bus/usb/devices/*/idVendor; do
     [ "$got" = "2" ] && swatched=1
 done
 [ "$swatched" = 1 ] || fail="no 05ac:8302 device reached USB config 2 — the bar stays keyboard-only"
-modprobe appletbdrm 2>/dev/null || true
 
-if [ -e /etc/systemd/system/tiny-dfr.service ] || [ -e /usr/lib/systemd/system/tiny-dfr.service ]; then
-# same fd-hardened write pattern the staged-payload helpers use: never
-# follow a planted symlink at the target name, write a temp next to it
-# and rename atomically into place.
-    d=/etc/systemd/system/tiny-dfr.service.d
-    f=$d/enable.conf
-    [ -e "$d" ] || install -d "$d"
-    t=$(mktemp "$d/.enable.XXXXXX") || { echo "touchbar-init: cannot write $d" >&2; exit 1; }
+# Boot target first and unconditionally: enabling does not depend on the
+# live device, and surviving the NEXT reboot matters even when this very
+# start attempt fails. The drop-in carries our own name, so it cannot
+# collide with a drop-in someone else owns; a namespaced file holding
+# foreign content is still never overwritten silently.
+d=/etc/systemd/system/tiny-dfr.service.d
+f=$d/99-t2center-boot.conf
+if [ -L "$d" ] || { [ -e "$f" ] && [ -L "$f" ]; }; then
+# reject, never follow: an -e test and install -d both traverse a
+# planted symlink at the directory name
+    echo "touchbar-init: reject: $d or $f is a symlink" >&2
+    report TOUCHBAR_FAILED
+    exit 1
+fi
+if [ -f "$f" ] && [ "$(cat "$f")" != "$DROPIN_CONTENT" ]; then
+    echo "touchbar-init: reject: $f holds foreign content, leaving it alone" >&2
+    fail="${fail:+$fail; }$f is not ours — boot target not guaranteed"
+else
+    [ -d "$d" ] || install -d "$d"
+    t=$(mktemp "$d/.99-t2center-boot.XXXXXX") || {
+        echo "touchbar-init: cannot write in $d" >&2
+        report TOUCHBAR_FAILED
+        exit 1
+    }
     printf '[Install]\nWantedBy=multi-user.target\n' > "$t"
     chmod 644 "$t"
     mv -f "$t" "$f"
-    systemctl daemon-reload || true
-# wait (bounded) for the device units the service BindsTo= before
-# starting: firing tiny-dfr before appletbdrm rebinds on config 2 dies
-# once with "dependency job failed" and never retries (BindsTo=). The
-# units follow the DRM connector that appears after re-enumeration.
+fi
+# an older release wrote this file under a plain name; retire only our
+# own byte-identical copy of it, never foreign content.
+old=$d/enable.conf
+if [ -f "$old" ] && ! [ -L "$old" ] && printf '[Install]\nWantedBy=multi-user.target\n' | cmp -s - "$old"; then
+    rm -f "$old"
+fi
+systemctl daemon-reload || true
+systemctl enable tiny-dfr || true
+# enable failing quietly is the boot-persistence bug this whole script
+# exists to fix: check the effect, not the exit status.
+if [ ! -e "$WANTS" ]; then
+    fail="${fail:+$fail; }tiny-dfr enable produced no boot symlink ($WANTS missing)"
+fi
+
+# Bring the service up unless it is already healthy. A healthy bar is left
+# alone: postinst runs on every apt upgrade and must not flicker the panel.
+if [ "$swatched" = 1 ] && systemctl is-active --quiet tiny-dfr; then
+    :
+else
+# The start must land AFTER appletbdrm rebound on config 2: the
+# re-enumeration is asynchronous and an early start dies on the
+# BindsTo= dependency job, unretried. Retry the start itself (bounded)
+# instead of waiting on escaped .device unit names, which systemd
+# derives from the sysfs path and which shift with kernel and topology.
     udevadm settle --timeout=10 || true
+    started=0
     i=0
-    while ! systemctl is-active --quiet dev-tiny_dfr_display.device dev-tiny_dfr_backlight.device; do
-        [ "$i" -ge 50 ] && break
-        sleep 0.2
+    while [ "$i" -lt 8 ]; do
+        if systemctl restart tiny-dfr 2>/dev/null && systemctl is-active --quiet tiny-dfr; then
+            started=1
+            break
+        fi
+        sleep 1
         i=$((i + 1))
     done
-    if [ "$i" -ge 50 ]; then
-        fail="${fail:+$fail; }tiny-dfr BindsTo= device units never plugged (appletbdrm not bound?)"
-    else
-        systemctl enable tiny-dfr || true
-# plain restart, NOT try-restart: try-restart is a no-op on a service
-# that is inactive — exactly the fresh-box state this script exists for.
-        if ! systemctl restart tiny-dfr 2>/dev/null; then
-            fail="${fail:+$fail; }tiny-dfr failed to start (service=$(systemctl is-active tiny-dfr 2>/dev/null))"
-        fi
+    if [ "$started" = 0 ]; then
+        fail="${fail:+$fail; }tiny-dfr start failed after re-enumeration (service=$(systemctl is-active tiny-dfr 2>/dev/null))${mp_note:+; $mp_note}"
     fi
 fi
 
 if [ -n "$fail" ]; then
     echo "touchbar-init: $fail" >&2
-    echo "TOUCHBAR_FAILED"
+    report TOUCHBAR_FAILED
     exit 1
 fi
-echo "TOUCHBAR_READY"
+report TOUCHBAR_READY
