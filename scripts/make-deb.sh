@@ -141,6 +141,14 @@ for lit in "99-t2center-boot.conf" "enable.conf"; do
         exit 1
     fi
 done
+# the trailing newline IS part of the byte contract: postrm's cmp
+# literals end in \n, so the helper's write must append exactly one.
+# Pin the write form (the constant VALUES are asserted above; this
+# pins the newline semantics that a printf '%s' refactor would break)
+if ! grep -qF "printf '%s\\n' \"\$DROPIN_CONTENT\"" "$HB"; then
+    echo "FATAL: $HB no longer writes DROPIN_CONTENT with a trailing newline — postrm's byte-exact cmp would orphan the drop-in" >&2
+    exit 1
+fi
 
 cat > "$STAGE/DEBIAN/postrm" <<'EOF'
 #!/bin/sh
