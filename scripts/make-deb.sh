@@ -41,6 +41,7 @@ install -m 755 helpers/t2center-touchbar-apply.sh  "$STAGE/usr/local/lib/t2cente
 install -m 644 factory/10-t2_161_speakers.conf "$STAGE/usr/local/lib/t2center/factory/"
 install -m 644 factory/11-t2_161_mic.conf      "$STAGE/usr/local/lib/t2center/factory/"
 install -m 644 factory/touchbar.toml           "$STAGE/usr/local/lib/t2center/factory/"
+install -Dm 644 helpers/t2centerd-rollout      "$STAGE/usr/local/lib/t2center/factory/daemon-rollout"
 install -Dm 644 helpers/de.t2center.App.policy "$STAGE/usr/share/polkit-1/actions/de.t2center.App.policy"
 install -Dm 644 assets/de.t2center.App.desktop "$STAGE/usr/share/applications/de.t2center.App.desktop"
 install -Dm 644 assets/hicolor/scalable/apps/de.t2center.App.svg \
@@ -100,6 +101,25 @@ chmod 0755 /etc/t2center
 systemctl enable t2centerd || true
 systemctl enable t2center-backlightd || true
 systemctl restart t2centerd || true
+# Apply verbs (fan, lighting, gpu, power, touchbar) route through the
+# daemon's unix socket when /etc/t2center/daemon-rollout exists; without
+# the marker every click falls back to pkexec and asks for a password
+# (measured: fresh deb installs prompted on the fan page, install.sh
+# arms the marker itself but the deb path never did). Arm it only over
+# a restart that stayed healthy across one RestartSec window — same
+# intent as install.sh's proof: a crash-looping daemon must not leave
+# the GUI probing a dead socket. An existing marker (user withdrew or
+# armed it) is never overwritten.
+mkdir -p /etc/t2center
+if [ ! -e /etc/t2center/daemon-rollout ]; then
+    nr0=$(systemctl show -p NRestarts --value t2centerd 2>/dev/null || echo x)
+    sleep 5
+    nr1=$(systemctl show -p NRestarts --value t2centerd 2>/dev/null || echo y)
+    if systemctl is-active --quiet t2centerd && [ "$nr0" = "$nr1" ] \
+       && command -v python3 >/dev/null 2>&1 && command -v setfacl >/dev/null 2>&1; then
+        install -m 644 /usr/local/lib/t2center/factory/daemon-rollout /etc/t2center/daemon-rollout
+    fi
+fi
 # Touch Bar: the composite USB device only exposes its DRM display on
 # configuration 2, the DRM driver is a module on kernel 6.15+, and the
 # distro's tiny-dfr unit is static. All of that is handled by exactly one
