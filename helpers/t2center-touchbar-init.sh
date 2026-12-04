@@ -69,16 +69,24 @@ revert_dead_bus() {
         [ "$(cat "$p2/bConfigurationValue" 2>/dev/null)" = "2" ] || continue
         echo 1 > "$p2/bConfigurationValue" 2>/dev/null || true
         # same async re-enumeration as the flip: one immediate read-back
-        # frequently still shows 2, so verify with the bounded retry too
+        # frequently still shows 2, so verify with the bounded retry and
+        # re-issue the write each round — if the device was mid-reset the
+        # first write was lost, and a read-only wait would give up on it
         i=0
         back=$(cat "$p2/bConfigurationValue" 2>/dev/null || echo "?")
         while [ "$back" != "1" ] && [ "$i" -lt 10 ]; do
+            echo 1 > "$p2/bConfigurationValue" 2>/dev/null || true
             sleep 1
             back=$(cat "$p2/bConfigurationValue" 2>/dev/null || echo "?")
             i=$((i + 1))
         done
         if [ "$back" = "1" ]; then
             echo "touchbar-init: reverted bus to config 1 so the bar keeps its keyboard function" >&2
+        elif [ "$back" = "?" ]; then
+# device left the bus during the revert: USB applies the default
+# configuration on re-enumeration, so it cannot stay on config 2 —
+# a transitional state, not a stranded bar
+            echo "touchbar-init: device left the bus during revert; config 1 applies on reconnect" >&2
         else
             rev_note="revert to config 1 failed (bus now $back) — the bar may stay without keyboard function"
         fi
@@ -221,8 +229,11 @@ else
     udevadm settle --timeout=10 || true
     started=0
     i=0
+    start_err=""
     while [ "$i" -lt 8 ]; do
-        if systemctl restart tiny-dfr 2>/dev/null && systemctl is-active --quiet tiny-dfr; then
+# keep the last rejection reason: "A dependency job for ... failed"
+# is the actual diagnosis and must not vanish behind 2>/dev/null
+        if start_err=$(systemctl restart tiny-dfr 2>&1) && systemctl is-active --quiet tiny-dfr; then
             started=1
             break
         fi
@@ -234,7 +245,10 @@ else
 # that status propagates through the assignment, set -e aborts here, and
 # the $fail reason never reaches the report (only the trap's revert runs)
         svc_state=$(systemctl is-active tiny-dfr 2>/dev/null || true)
-        fail="${fail:+$fail; }tiny-dfr start failed after re-enumeration (service=$svc_state)${mp_note:+; $mp_note}"
+# collapse the captured systemctl output to one line: the fail string
+# travels as a single diagnostic line into reports and logs
+        start_err=$(printf '%s' "$start_err" | tr '\n' ' ' | tr -s ' ')
+        fail="${fail:+$fail; }tiny-dfr start failed after re-enumeration (service=$svc_state${start_err:+; systemctl: $start_err})${mp_note:+; $mp_note}"
     fi
 fi
 
