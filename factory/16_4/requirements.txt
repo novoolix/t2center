@@ -1,0 +1,7 @@
+lv2 bankstown.lv2
+lv2 fast_lookahead_limiter-swh.lv2
+lv2 lsp-plugins.lv2
+ladspa amp_1181
+ladspa fast_lookahead_limiter_1913
+ladspa sc4_1882
+wav @DSPDIR@/*.wav

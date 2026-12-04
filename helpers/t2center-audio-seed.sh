@@ -69,28 +69,36 @@ for m in /usr/lib/*/pipewire-0.3/libpipewire-module-filter-chain-lv2.so; do
     if [ -e "$m" ]; then lv2found=1; break; fi
 done
 [ -n "$lv2found" ] || reason="pipewire has no LV2 filter-chain module (needs the pipewire-upstream PPA)"
-if [ -z "$reason" ]; then
-    [ -f /usr/lib/lv2/lsp-plugins.lv2/manifest.ttl ] \
-      || reason="lsp-plugins LV2 bundle missing"
-fi
-if [ -z "$reason" ] && [ "$verified" = 1 ]; then
-    [ -f /usr/lib/lv2/calf.lv2/manifest.ttl ] \
-      || reason="calf LV2 bundle missing"
-    [ -f /usr/share/pipewire/devices/apple/macbook_pro_t2_16_1_tweeters_4-44k.wav ] \
-      || reason="T2 FIR impulse files missing (t2-apple-audio-dsp-speakers161)"
-fi
-if [ -z "$reason" ] && [ "$verified" != 1 ]; then
-    [ -f /usr/lib/lv2/bankstown.lv2/manifest.ttl ] \
-      || reason="bankstown LV2 bundle missing (bankstown-lv2)"
-    [ -f /usr/lib/lv2/fast_lookahead_limiter-swh.lv2/manifest.ttl ] \
-      || reason="swh LV2 bundle missing (swh-lv2)"
-    ls "$DSPDATA/$dir/"*.wav >/dev/null 2>&1 \
-      || reason="FIR impulse files missing under $DSPDATA/$dir"
+# gate on EXACTLY what this profile's confs reference, read from the
+# per-profile requirements.txt the generator writes (and the 16_1 measured
+# conf carries by hand). The plugin set differs per profile — e.g. the swh
+# LV2 limiter only appears in 15_1/16_4 — so a fixed table would either
+# over-block (skip a profile that does not need a bundle) or under-check.
+reqf="$FACTORY/$dir/requirements.txt"
+if [ -z "$reason" ] && [ ! -f "$reqf" ]; then
+    reason="requirements.txt missing under $FACTORY/$dir"
 fi
 if [ -z "$reason" ]; then
-    for l in amp_1181 sc4_1882 fast_lookahead_limiter_1913; do
-        [ -e "/usr/lib/ladspa/$l.so" ] || { reason="LADSPA plugin $l missing (swh-plugins)"; break; }
-    done
+    while IFS= read -r line; do
+        kind=${line%% *}
+        arg=${line#* }
+        [ -n "$kind" ] || continue
+        case "$kind" in
+            lv2)
+                [ -f "/usr/lib/lv2/$arg/manifest.ttl" ] \
+                  || { reason="LV2 bundle $arg missing"; break; } ;;
+            ladspa)
+                [ -e "/usr/lib/ladspa/$arg.so" ] \
+                  || { reason="LADSPA plugin $arg missing (swh-plugins)"; break; } ;;
+            wav)
+                # @DSPDIR@ in the requirement resolves to this profile's
+                # FIR directory; the 16_1 line is already an absolute path.
+                arg=$(printf '%s' "$arg" | sed "s|@DSPDIR@|$DSPDATA/$dir|")
+                # shellcheck disable=SC2086  # glob in $arg is intended
+                ls $arg >/dev/null 2>&1 \
+                  || { reason="FIR impulse files missing ($arg)"; break; } ;;
+        esac
+    done < "$reqf"
 fi
 if [ -n "$reason" ]; then
     echo "AUDIO_SEED_SKIP: $reason" >&2
