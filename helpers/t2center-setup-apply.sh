@@ -173,7 +173,10 @@ case "$CMD" in
 # one shared script does the whole bring-up, same as the .deb postinst.
     for p in "$@"; do
       [ "$p" = tiny-dfr ] || continue
-      bring_up_tiny_dfr
+# the marker echo belongs to the init script's own stdout contract;
+# the install verb's contract is INSTALLED only — notes and errors
+# from bring-up go to stderr and survive this redirect
+      bring_up_tiny_dfr >/dev/null
     done
 # the success token comes LAST: a UI grepping stdout for INSTALLED must
 # never see it on a run that ends rc=5 over a dead bar
@@ -208,10 +211,14 @@ case "$CMD" in
     if [ "$rc_rest" != 0 ]; then
 # the ENABLED token must not cover services whose enable failed either:
 # the success line only ever lands over an all-green run
-        echo "error: failed to enable:$rest (systemctl rc=$rc_rest)" >&2
-        exit "$rc_rest"
+        echo "error: failed to enable: ${rest# } (systemctl rc=$rc_rest)" >&2
     fi
-    [ "$TB_RC" = 0 ] || exit "$TB_RC"
+# both failures are reported (bring_up already echoed the touch bar
+# reason); the exit code prefers the bring-up failure so a dead bar
+# is never hidden behind an unrelated service error
+    rc_final=$rc_rest
+    [ "$TB_RC" = 0 ] || rc_final=$TB_RC
+    [ "$rc_final" = 0 ] || exit "$rc_final"
     echo "ENABLED $*"
     ;;
   *)
