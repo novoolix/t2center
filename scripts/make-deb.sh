@@ -28,6 +28,7 @@ install -m 755 helpers/t2center-fan-apply.sh       "$STAGE/usr/local/lib/t2cente
 install -m 755 helpers/t2center-gpu-apply.sh       "$STAGE/usr/local/lib/t2center/helpers/"
 install -m 755 helpers/t2center-power-apply.sh     "$STAGE/usr/local/lib/t2center/helpers/"
 install -m 755 helpers/t2center-setup-apply.sh     "$STAGE/usr/local/lib/t2center/helpers/"
+install -m 755 helpers/t2center-touchbar-init.sh   "$STAGE/usr/local/lib/t2center/helpers/"
 install -m 755 helpers/t2center-touchbar-apply.sh  "$STAGE/usr/local/lib/t2center/helpers/"
 install -m 644 factory/10-t2_161_speakers.conf "$STAGE/usr/local/lib/t2center/factory/"
 install -m 644 factory/11-t2_161_mic.conf      "$STAGE/usr/local/lib/t2center/factory/"
@@ -83,27 +84,11 @@ systemctl enable t2centerd || true
 systemctl enable t2center-backlightd || true
 systemctl restart t2centerd || true
 # Touch Bar: the composite USB device only exposes its DRM display on
-# configuration 2. On a fresh box it sits in config 1, appletbdrm never
-# binds, tiny-dfr's BindsTo device never appears and its start dies with
-# "A dependency job for tiny-dfr.service failed". Same switch the Setup
-# helper applies after installing tiny-dfr — the install path must not
-# depend on the GUI being opened first.
-for d in /sys/bus/usb/devices/*/idProduct; do
-    [ "$(cat "$d" 2>/dev/null)" = 8302 ] || continue
-    pv=$(dirname "$d")/idVendor
-    [ "$(cat "$pv" 2>/dev/null)" = 05ac ] || continue
-    echo 0 > "$d/../bConfigurationValue" 2>/dev/null || true
-    echo 2 > "$d/../bConfigurationValue" 2>/dev/null || true
-done
-modprobe appletbdrm 2>/dev/null || true
-# tiny-dfr ships static (postinst only starts it once): give it a boot
-# target so the bar survives reboots, then pick it up right now.
-if [ -e /etc/systemd/system/tiny-dfr.service ] || [ -e /usr/lib/systemd/system/tiny-dfr.service ]; then
-    install -d /etc/systemd/system/tiny-dfr.service.d
-    printf '[Unit]\nWantedBy=multi-user.target\n' > /etc/systemd/system/tiny-dfr.service.d/enable.conf
-    systemctl daemon-reload || true
-    systemctl enable tiny-dfr || true
-    systemctl try-restart tiny-dfr || true
+# configuration 2, the DRM driver is a module on kernel 6.15+, and the
+# distro's tiny-dfr unit is static. All of that is handled by exactly one
+# script — the same one the Setup helper runs — never inlined here.
+if [ -x /usr/local/lib/t2center/helpers/t2center-touchbar-init.sh ]; then
+    /usr/local/lib/t2center/helpers/t2center-touchbar-init.sh || true
 fi
 update-desktop-database /usr/share/applications || true
 gtk-update-icon-cache -q /usr/share/icons/hicolor || true
@@ -121,6 +106,17 @@ EOF
 cat > "$STAGE/DEBIAN/postrm" <<'EOF'
 #!/bin/sh
 set -e
+if [ "$1" = purge ]; then
+# purge means "forget this program configured anything": undo our
+# [Install] drop-in for the static tiny-dfr unit so t2center leaves no
+# boot-time hold on a foreign service. Only a file that contains exactly
+# our own lines is ever removed — user-edited drop-ins stay untouched.
+    f=/etc/systemd/system/tiny-dfr.service.d/enable.conf
+    if [ -f "$f" ] && printf '[Install]\nWantedBy=multi-user.target\n' | cmp -s - "$f"; then
+        rm -f "$f"
+        rmdir /etc/systemd/system/tiny-dfr.service.d 2>/dev/null || true
+    fi
+fi
 systemctl daemon-reload || true
 gtk-update-icon-cache -q /usr/share/icons/hicolor || true
 EOF

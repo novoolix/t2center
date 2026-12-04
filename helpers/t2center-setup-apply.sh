@@ -127,22 +127,13 @@ case "$CMD" in
     for p in "$@"; do allow "$p" "$PKGS_OK"; done
     apt-get update -qq
     DEBIAN_FRONTEND=noninteractive apt-get install -y -- "$@"
-# tiny-dfr needs the Touch Bar USB device on configuration 2 before its
-# DRM driver binds; without this the bar stays keyboard-only after install.
+# tiny-dfr needs the Touch Bar USB device on configuration 2, the
+# appletbdrm module bound and a boot target before its start survives:
+# one shared script does the whole bring-up, same as the .deb postinst.
     for p in "$@"; do
       [ "$p" = tiny-dfr ] || continue
-      for d in /sys/bus/usb/devices/*/idVendor; do
-        [ "$(cat "$d" 2>/dev/null)" = "05ac" ] || continue
-        pdir=$(dirname "$d")
-        [ "$(cat "$pdir/idProduct" 2>/dev/null)" = "8302" ] || continue
-        echo 0 > "$pdir/bConfigurationValue" 2>/dev/null || true
-        echo 2 > "$pdir/bConfigurationValue" 2>/dev/null || true
-      done
-# kernel 6.15+ builds the Touch Bar DRM driver as a module
-# (appletbdrm): until it binds, the DRM device tiny-dfr's unit BindsTo=
-# never appears and its start dies with "dependency job failed". The
-# built-in on older t2 kernels simply reports 'not found' here.
-      modprobe appletbdrm 2>/dev/null || true
+      /usr/local/lib/t2center/helpers/t2center-touchbar-init.sh \
+        || echo "warning: touchbar init failed — the bar may stay keyboard-only until the next boot" >&2
     done
     echo "INSTALLED $*"
     ;;
@@ -152,14 +143,13 @@ case "$CMD" in
     for s in "$@"; do allow "$s" "$SVCS_OK"; done
 # tiny-dfr ships STATIC (postinst only starts it once, no [Install]
 # section): plain systemctl enable is a no-op and the bar dies after
-# every reboot. Give it a boot target the same way the .deb postinst
-# does, before enabling.
+# every reboot. The shared bring-up script places the drop-in, waits
+# for the BindsTo= devices and enables it — same code path as install.
     for s in "$@"; do
       [ "$s" = tiny-dfr ] || continue
-      install -d /etc/systemd/system/tiny-dfr.service.d
-      printf '[Unit]\nWantedBy=multi-user.target\n' > /etc/systemd/system/tiny-dfr.service.d/enable.conf
+      /usr/local/lib/t2center/helpers/t2center-touchbar-init.sh \
+        || echo "warning: touchbar init failed — the bar may stay keyboard-only until the next boot" >&2
     done
-    systemctl daemon-reload || true
     systemctl enable --now "$@"
     echo "ENABLED $*"
     ;;

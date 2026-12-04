@@ -1061,7 +1061,7 @@ pub fn run() {
 // separate id so screenshot runs open their own window.
     #[cfg(debug_assertions)]
     let qa = std::env::var("T2CENTER_QA_ENABLE")
-        .map(|v| !v.is_empty())
+        .map(|v| v == "1")
         .unwrap_or(false);
     #[cfg(not(debug_assertions))]
     let qa = false;
