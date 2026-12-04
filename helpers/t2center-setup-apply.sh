@@ -31,11 +31,12 @@ bring_up_tiny_dfr() {
     TB_RC=5
     return 0
   fi
-  out=$(timeout 150 "$ti" || true)
+  out=$(timeout -k 10 150 "$ti" || true)
 # 150s is generous over the script's own worst case (~60s of bounded
-# retries) and still hard-bounds a wedged systemctl under pkexec. A
-# timeout kill lands in the init script's EXIT trap: revert + report,
-# the designed abort path.
+# retries) and still hard-bounds a wedged systemctl under pkexec. The
+# child handles TERM itself (revert + report in its own trap) — an
+# unhandled-signal kill would NOT run a shell's EXIT trap; -k escalates
+# to KILL at 160s as the last resort if even that handler stalls.
 # the marker is matched as a substring: systemctl's own chatter
 # ("Created symlink ...") shares stdout with the marker line, an
 # exact-match case would read the SUCCESS path as a failure

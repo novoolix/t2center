@@ -17,7 +17,7 @@ VER=$(cat VERSION)
 # names itself after VERSION: divergent files would ship a package and
 # an About screen that disagree — assert lock-step like the postrm
 # literals above
-if ! grep -qF "version = \"$VER\"" Cargo.toml; then
+if ! awk -v v="$VER" '/^\[package\]/{inpkg=1;next} /^\[/{inpkg=0} inpkg && $0 == "version = \"" v "\"" {found=1} END{exit !found}' Cargo.toml; then
     echo "FATAL: VERSION ($VER) and Cargo.toml version disagree — bump both" >&2
     exit 1
 fi
@@ -183,7 +183,9 @@ if [ "$1" = remove ] || [ "$1" = purge ]; then
 # unit file itself — a hand-made symlink of the same name but
 # different target stays untouched
         w=/etc/systemd/system/multi-user.target.wants/tiny-dfr.service
-        case "$(readlink "$w" 2>/dev/null)" in
+        # readlink -f: a --root/chroot enable can leave a RELATIVE wants
+        # link; resolve it so the same four absolute targets are matched
+        case "$(readlink -f "$w" 2>/dev/null)" in
             /etc/systemd/system/tiny-dfr.service|/usr/lib/systemd/system/tiny-dfr.service|/lib/systemd/system/tiny-dfr.service|/run/systemd/system/tiny-dfr.service)
                 rm -f "$w" ;;
         esac
