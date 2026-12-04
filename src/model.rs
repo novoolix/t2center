@@ -83,6 +83,8 @@ impl Requirement {
                     None => false,
                 }
             }
+            // an unknown kind fails the gate: skipping it would let the
+            // app call a profile ready against a prerequisite it never checked
             _ => false,
         }
     }

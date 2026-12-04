@@ -97,6 +97,10 @@ if [ -z "$reason" ]; then
                 # shellcheck disable=SC2086  # glob in $arg is intended
                 ls $arg >/dev/null 2>&1 \
                   || { reason="FIR impulse files missing ($arg)"; break; } ;;
+            *)
+                # a kind this script does not know must fail the gate —
+                # silently skipping it would seed against unmet prerequisites
+                reason="unknown requirement kind '$kind' in $reqf"; break ;;
         esac
     done < "$reqf"
 fi
