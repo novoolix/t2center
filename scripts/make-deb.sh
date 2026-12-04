@@ -112,16 +112,25 @@ if [ "$1" = remove ] || [ "$1" = purge ]; then
 # drop-in that is byte-for-byte ours is touched — user-edited ones stay.
 # The static unit is only enable-able through that drop-in, so the
 # multi-user.target.wants symlink it produced is ours to remove too.
-    f=/etc/systemd/system/tiny-dfr.service.d/99-t2center-boot.conf
+    d=/etc/systemd/system/tiny-dfr.service.d
+    ours=0
+    f=$d/99-t2center-boot.conf
     if [ -f "$f" ] && printf '[Install]\nWantedBy=multi-user.target\n' | cmp -s - "$f"; then
-        rm -f "$f"
+        rm -f "$f"; ours=1
+    fi
+# an older release used a plain name (and both an [Unit] and an
+# [Install] header version): each is retired byte-exactly and
+# INDEPENDENTLY of the other — a machine that only ever saw the old
+# file must not keep it behind the new one's existence check
+    o=$d/enable.conf
+    if [ -f "$o" ] && {
+        printf '[Install]\nWantedBy=multi-user.target\n' | cmp -s - "$o" ||
+        printf '[Unit]\nWantedBy=multi-user.target\n' | cmp -s - "$o"; }; then
+        rm -f "$o"; ours=1
+    fi
+    if [ "$ours" = 1 ]; then
         rm -f /etc/systemd/system/multi-user.target.wants/tiny-dfr.service
-# an older release used this name; retire ours byte-exactly as well
-        o=/etc/systemd/system/tiny-dfr.service.d/enable.conf
-        if [ -f "$o" ] && printf '[Install]\nWantedBy=multi-user.target\n' | cmp -s - "$o"; then
-            rm -f "$o"
-        fi
-        rmdir /etc/systemd/system/tiny-dfr.service.d 2>/dev/null || true
+        rmdir "$d" 2>/dev/null || true
     fi
 fi
 systemctl daemon-reload || true
