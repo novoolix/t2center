@@ -195,10 +195,11 @@ fi
 
 swatched=0
 # exactly one Touch Bar per T2 Mac (firmware fact, not coincidence): the
-# loop breaks at the first 05ac:8302 device on purpose — a second one
-# would mean unexpected hardware and a per-device revert could then
-# strand an untracked bar, so single-device coverage is the explicit
-# assumption of this script.
+# loop examines the FIRST 05ac:8302 device and stops there regardless of
+# outcome — a second matching device would mean unexpected hardware, and
+# letting a later device mask a failed first one would declare a dead bar
+# healthy. Single-device coverage is the explicit assumption of this
+# script; revert_dead_bus keys on live bus state instead of on this pick.
 for d in /sys/bus/usb/devices/*/idVendor; do
     [ "$(cat "$d" 2>/dev/null)" = "05ac" ] || continue
     pdir=$(dirname "$d")
@@ -220,7 +221,12 @@ for d in /sys/bus/usb/devices/*/idVendor; do
         got=$(cat "$pdir/bConfigurationValue" 2>/dev/null || echo "")
         i=$((i + 1))
     done
-    if [ "$got" = "2" ]; then swatched=1; break; fi
+    if [ "$got" = "2" ]; then swatched=1; fi
+# stop at the first 05ac:8302 device whatever its outcome: a later
+# match must never mask a failed first one (a second such device
+# would be unexpected hardware, and the retry/revert logic assumes
+# one bar — see the comment above the loop)
+    break
 done
 [ "$swatched" = 1 ] || fail="${fail:+$fail; }no 05ac:8302 device reached USB config 2 — the bar stays keyboard-only${werr:+; last write error: $werr}${mp_note:+; $mp_note}"
 
