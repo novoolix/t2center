@@ -105,6 +105,15 @@ if [ "$1" = remove ]; then
 fi
 EOF
 
+# byte-exactness assertion for the postrm contract below: the drop-in
+# literal the init script writes must appear verbatim here, or an
+# evolving helper would silently orphan its boot hold on purge.
+HB=helpers/t2center-touchbar-init.sh
+if ! grep -qF "printf '[Install]\\nWantedBy=multi-user.target\\n' > \"\$t\"" "$HB"; then
+    echo "FATAL: $HB no longer writes the drop-in literal this packaging expects — update postrm together with the helper" >&2
+    exit 1
+fi
+
 cat > "$STAGE/DEBIAN/postrm" <<'EOF'
 #!/bin/sh
 set -e
@@ -114,6 +123,10 @@ if [ "$1" = remove ] || [ "$1" = purge ]; then
 # drop-in that is byte-for-byte ours is touched — user-edited ones stay.
 # The static unit is only enable-able through that drop-in, so the
 # multi-user.target.wants symlink it produced is ours to remove too.
+# CONTRACT: the cmp literals below must stay byte-identical to what
+# helpers/t2center-touchbar-init.sh writes; make-deb.sh asserts that
+# at build time because postrm runs after package files are gone and
+# cannot source the helper.
     d=/etc/systemd/system/tiny-dfr.service.d
     ours=0
     f=$d/99-t2center-boot.conf
