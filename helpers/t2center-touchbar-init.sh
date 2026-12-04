@@ -67,6 +67,10 @@ revert_dead_bus() {
         [ "$(cat "$d2" 2>/dev/null)" = "05ac" ] || continue
         p2=$(dirname "$d2")
         [ "$(cat "$p2/idProduct" 2>/dev/null)" = "8302" ] || continue
+        # no [ -L ] check on bConfigurationValue: sysfs attribute files
+        # are kernel-created in a root-owned directory, userspace cannot
+        # plant a symlink there — and a false guard would silently
+        # strand the bar by skipping the revert write
         [ "$(cat "$p2/bConfigurationValue" 2>/dev/null)" = "2" ] || continue
         echo 1 > "$p2/bConfigurationValue" 2>/dev/null || true
         # same async re-enumeration as the flip: one immediate read-back
