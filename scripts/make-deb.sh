@@ -129,7 +129,14 @@ if [ "$1" = remove ] || [ "$1" = purge ]; then
         rm -f "$o"; ours=1
     fi
     if [ "$ours" = 1 ]; then
-        rm -f /etc/systemd/system/multi-user.target.wants/tiny-dfr.service
+# the wants symlink is removed only when it actually points at the
+# unit file itself — a hand-made symlink of the same name but
+# different target stays untouched
+        w=/etc/systemd/system/multi-user.target.wants/tiny-dfr.service
+        case "$(readlink "$w" 2>/dev/null)" in
+            /etc/systemd/system/tiny-dfr.service|/usr/lib/systemd/system/tiny-dfr.service|/lib/systemd/system/tiny-dfr.service)
+                rm -f "$w" ;;
+        esac
         rmdir "$d" 2>/dev/null || true
     fi
 fi

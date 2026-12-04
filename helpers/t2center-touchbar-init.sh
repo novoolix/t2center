@@ -82,34 +82,15 @@ fi
 
 fail=""
 mp_note=""
-modprobe_out=$(modprobe appletbdrm 2>&1) || mp_note="modprobe appletbdrm: $modprobe_out"
 
-swatched=0
-flip_dir=""
-for d in /sys/bus/usb/devices/*/idVendor; do
-    [ "$(cat "$d" 2>/dev/null)" = "05ac" ] || continue
-    pdir=$(dirname "$d")
-    [ "$(cat "$pdir/idProduct" 2>/dev/null)" = "8302" ] || continue
-    cur=$(cat "$pdir/bConfigurationValue" 2>/dev/null || echo "")
-    if [ "$cur" = "2" ]; then swatched=1; break; fi
-    i=0
-    got="$cur"
-    while [ "$got" != "2" ] && [ "$i" -lt 10 ]; do
-        echo 0 > "$pdir/bConfigurationValue" 2>/dev/null || true
-        echo 2 > "$pdir/bConfigurationValue" 2>/dev/null || true
-        sleep 0.2
-        got=$(cat "$pdir/bConfigurationValue" 2>/dev/null || echo "")
-        i=$((i + 1))
-    done
-    if [ "$got" = "2" ]; then swatched=1; flip_dir=$pdir; break; fi
-done
-[ "$swatched" = 1 ] || fail="no 05ac:8302 device reached USB config 2 — the bar stays keyboard-only"
-
-# Boot target first and unconditionally: enabling does not depend on the
-# live device, and surviving the NEXT reboot matters even when this very
-# start attempt fails. The drop-in carries our own name, so it cannot
-# collide with a drop-in someone else owns; a namespaced file holding
-# foreign content is still never overwritten silently.
+# Boot target BEFORE any bus switch: this block's hard rejects (planted
+# symlink, unwritable dir) must never run after a flip this script made,
+# or the failed exit leaves the bus on config 2 with no renderer — the
+# exact stranded state the revert below exists to prevent. Enabling does
+# not depend on the live device, and surviving the NEXT reboot matters
+# even when this very start attempt fails. The drop-in carries our own
+# name, so it cannot collide with a drop-in someone else owns; a
+# namespaced file holding foreign content is never overwritten silently.
 d=/etc/systemd/system/tiny-dfr.service.d
 f=$d/99-t2center-boot.conf
 if [ -L "$d" ] || { [ -e "$d" ] && [ ! -d "$d" ]; } || { [ -e "$f" ] && [ -L "$f" ]; }; then
@@ -144,12 +125,37 @@ if [ -f "$old" ] && ! [ -L "$old" ] && {
     rm -f "$old"
 fi
 systemctl daemon-reload || true
-systemctl enable tiny-dfr || true
+# --quiet: "Created symlink ..." on stdout must not pollute the
+# single-marker contract (the setup helper parses our stdout)
+systemctl enable --quiet tiny-dfr || true
 # enable failing quietly is the boot-persistence bug this whole script
 # exists to fix: check the effect, not the exit status.
 if [ ! -e "$WANTS" ]; then
     fail="${fail:+$fail; }tiny-dfr enable produced no boot symlink ($WANTS missing)"
 fi
+
+modprobe_out=$(modprobe appletbdrm 2>&1) || mp_note="modprobe appletbdrm: $modprobe_out"
+
+swatched=0
+flip_dir=""
+for d in /sys/bus/usb/devices/*/idVendor; do
+    [ "$(cat "$d" 2>/dev/null)" = "05ac" ] || continue
+    pdir=$(dirname "$d")
+    [ "$(cat "$pdir/idProduct" 2>/dev/null)" = "8302" ] || continue
+    cur=$(cat "$pdir/bConfigurationValue" 2>/dev/null || echo "")
+    if [ "$cur" = "2" ]; then swatched=1; break; fi
+    i=0
+    got="$cur"
+    while [ "$got" != "2" ] && [ "$i" -lt 10 ]; do
+        echo 0 > "$pdir/bConfigurationValue" 2>/dev/null || true
+        echo 2 > "$pdir/bConfigurationValue" 2>/dev/null || true
+        sleep 0.2
+        got=$(cat "$pdir/bConfigurationValue" 2>/dev/null || echo "")
+        i=$((i + 1))
+    done
+    if [ "$got" = "2" ]; then swatched=1; flip_dir=$pdir; break; fi
+done
+[ "$swatched" = 1 ] || fail="no 05ac:8302 device reached USB config 2 — the bar stays keyboard-only${mp_note:+; $mp_note}"
 
 # Bring the service up unless it is already healthy. A healthy bar is left
 # alone: postinst runs on every apt upgrade and must not flicker the panel.
@@ -178,10 +184,13 @@ else
 fi
 
 # We own the bus switch only as long as the renderer runs: if bring-up
-# failed, undo it so the bar keeps its keyboard function. A switch this
-# run did NOT make (bar was already in config 2) is left alone — we did
-# not strand it, and ripping it back would break a working setup.
-if [ -n "$fail" ] && [ -n "$flip_dir" ]; then
+# failed AND no renderer is live, undo it so the bar keeps its keyboard
+# function. A bar that ended this run working is left on config 2 even
+# when boot persistence is broken — ripping a LIVE panel back to config
+# 1 would strand it immediately, and USB resets to config 1 on reboot
+# anyway. A switch this run did not make is left alone either: we did
+# not strand it, and reversing it would break a working setup.
+if [ -n "$fail" ] && [ -n "$flip_dir" ] && ! systemctl is-active --quiet tiny-dfr; then
     echo 1 > "$flip_dir/bConfigurationValue" 2>/dev/null || true
     back=$(cat "$flip_dir/bConfigurationValue" 2>/dev/null || echo "?")
     echo "touchbar-init: reverted bus to config $back so the bar keeps its keyboard function" >&2

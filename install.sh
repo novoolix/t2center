@@ -1074,6 +1074,12 @@ fi
 
 update-desktop-database /usr/share/applications 2>/dev/null || true
 gtk-update-icon-cache -q /usr/share/icons/hicolor 2>/dev/null || true
+# the third caller of the touch bar bring-up (postinst + setup helper +
+# here): a source install on a box that already has tiny-dfr must place
+# the boot drop-in too, or the bar dies on the next reboot. The script
+# itself no-ops (TOUCHBAR_SKIPPED) when tiny-dfr is absent or masked.
+/usr/local/lib/t2center/helpers/t2center-touchbar-init.sh >/dev/null 2>&1 \
+  || echo "note: touch bar bring-up reported a problem — see the touch bar page / journalctl" >&2
 # the counter used to lie; count what is actually on disk instead.
 # find, not ls-with-glob: with nullglob an unmatched glob leaves ls
 # with NO arguments and it lists the CWD instead of reporting 0.
