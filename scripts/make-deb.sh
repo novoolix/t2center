@@ -57,8 +57,8 @@ Version: $VER
 Section: utils
 Priority: optional
 Architecture: $ARCH
-Depends: libc6 (>= 2.35), libgtk-4-1 (>= 4.14), libadwaita-1-0 (>= 1.4), policykit-1, python3, acl, curl, tlp
-Recommends: t2fanrd, tiny-dfr, t2-touchid, apple-t2-audio-config, t2-ncm
+Depends: libc6 (>= 2.35), libgtk-4-1 (>= 4.14), libadwaita-1-0 (>= 1.4), policykit-1, python3, acl, curl
+Recommends: tlp, t2fanrd, tiny-dfr, t2-touchid, apple-t2-audio-config, t2-ncm
 Maintainer: novoolix <novoolix@users.noreply.github.com>
 Homepage: https://github.com/novoolix/t2center
 Description: control center for Apple T2 Macs on Linux
