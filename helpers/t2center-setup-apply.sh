@@ -16,6 +16,9 @@ usage() { echo "usage: $0 <add-repo|install <pkg...>|enable <service...>>" >&2; 
 # it instead of a green OK over a dead bar. A SKIPPED unit (not
 # installed, or masked by the admin) is informational only.
 TB_RC=0
+# bring_up_tiny_dfr reports through the TB_RC global and returns 0 on
+# every path (the marker case owns the verdict): callers MUST consult
+# TB_RC after each call — never test the shell return of this function.
 bring_up_tiny_dfr() {
 # each call reflects its own attempt: bring-up is idempotent and
 # self-retrying, so with a repeated tiny-dfr argument the LAST call's
@@ -197,9 +200,11 @@ case "$CMD" in
       [ "$s" = tiny-dfr ] && continue
       rest="$rest $s"
     done
-# shellcheck disable=SC2086  # word-splitting rest is intended
     rc_rest=0
-    if [ -n "$rest" ]; then systemctl enable --now $rest || rc_rest=$?; fi
+    if [ -n "$rest" ]; then
+# shellcheck disable=SC2086  # word-splitting rest is intended
+        systemctl enable --now $rest || rc_rest=$?
+    fi
     if [ "$rc_rest" != 0 ]; then
 # the ENABLED token must not cover services whose enable failed either:
 # the success line only ever lands over an all-green run

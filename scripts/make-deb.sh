@@ -125,6 +125,14 @@ WantedBy=multi-user.target'"* ]]; then
     echo "FATAL: $HB DROPIN_CONTENT_OLD no longer holds the legacy drop-in bytes postrm retires — update postrm together with the helper" >&2
     exit 1
 fi
+# names as well as bytes: a renamed drop-in with unchanged content
+# would pass the value checks yet orphan its boot hold on purge
+for lit in "99-t2center-boot.conf" "enable.conf"; do
+    if ! grep -qF "$lit" "$HB"; then
+        echo "FATAL: $HB no longer names $lit which postrm retires — update postrm together with the helper" >&2
+        exit 1
+    fi
+done
 
 cat > "$STAGE/DEBIAN/postrm" <<'EOF'
 #!/bin/sh
@@ -145,7 +153,11 @@ if [ "$1" = remove ] || [ "$1" = purge ]; then
     # never follow symlinks: [ -f ] would let cmp read a planted
     # symlink's target and rm would delete the link while claiming the
     # drop-in as ours — mirror the init script's anti-follow stance
-    if [ -f "$f" ] && ! [ -L "$f" ] && printf '[Install]\nWantedBy=multi-user.target\n' | cmp -s - "$f"; then
+    # (the directory itself included: a symlinked $d redirects every
+    # rm/cmp/rmdir below through the link)
+    if [ -L "$d" ]; then
+        echo "t2center postrm: $d is a symlink, leaving the drop-in tree alone" >&2
+    elif [ -f "$f" ] && ! [ -L "$f" ] && printf '[Install]\nWantedBy=multi-user.target\n' | cmp -s - "$f"; then
         rm -f "$f"; ours=1
     fi
 # an older release used a plain name (and both an [Unit] and an
@@ -164,7 +176,7 @@ if [ "$1" = remove ] || [ "$1" = purge ]; then
 # different target stays untouched
         w=/etc/systemd/system/multi-user.target.wants/tiny-dfr.service
         case "$(readlink "$w" 2>/dev/null)" in
-            /etc/systemd/system/tiny-dfr.service|/usr/lib/systemd/system/tiny-dfr.service|/lib/systemd/system/tiny-dfr.service)
+            /etc/systemd/system/tiny-dfr.service|/usr/lib/systemd/system/tiny-dfr.service|/lib/systemd/system/tiny-dfr.service|/run/systemd/system/tiny-dfr.service)
                 rm -f "$w" ;;
         esac
         rmdir "$d" 2>/dev/null || true

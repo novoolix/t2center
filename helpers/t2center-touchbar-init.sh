@@ -47,6 +47,7 @@ DROPIN_CONTENT_OLD='[Unit]
 WantedBy=multi-user.target'
 
 reported=""
+rev_note=""
 report() {
     [ -n "$reported" ] && return 0
     reported=1
@@ -72,7 +73,7 @@ revert_dead_bus() {
         i=0
         back=$(cat "$p2/bConfigurationValue" 2>/dev/null || echo "?")
         while [ "$back" != "1" ] && [ "$i" -lt 10 ]; do
-            sleep 0.2
+            sleep 1
             back=$(cat "$p2/bConfigurationValue" 2>/dev/null || echo "?")
             i=$((i + 1))
         done
@@ -199,7 +200,7 @@ for d in /sys/bus/usb/devices/*/idVendor; do
     while [ "$got" != "2" ] && [ "$i" -lt 10 ]; do
         echo 0 > "$pdir/bConfigurationValue" 2>/dev/null || true
         echo 2 > "$pdir/bConfigurationValue" 2>/dev/null || true
-        sleep 0.2
+        sleep 1
         got=$(cat "$pdir/bConfigurationValue" 2>/dev/null || echo "")
         i=$((i + 1))
     done
