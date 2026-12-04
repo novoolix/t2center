@@ -87,6 +87,13 @@ cat > "$STAGE/DEBIAN/postinst" <<'EOF'
 #!/bin/sh
 set -e
 systemctl daemon-reload || true
+# /etc/t2center must exist BEFORE any unit starts: both daemons list it
+# in ReadWritePaths, and ReadWritePaths= on a missing directory aborts
+# the exec with status 226/NAMESPACE (measured on a fresh deb install:
+# t2center-backlightd flap-looped on restart). install.sh creates it on
+# the manual path; the deb path needs the same guarantee here.
+mkdir -p /etc/t2center
+chmod 0755 /etc/t2center
 # enable but do not force-start on a fresh box: t2centerd idles on a
 # socket (safe), the backlight daemon only earns its keep with a profile
 # applied in the Lighting page (the GUI starts it there).
