@@ -228,7 +228,12 @@ pub fn gather() -> Vec<(&'static str, String, &'static str)> {
         })
         .unwrap_or_default();
     let dstate = if dgpu_off { tr("sp-dgpu-off") } else { String::new() };
-    out.push(("sp-dgpu", format!("{}{}{}", if dgpu_present { dgpu_name } else { tr("sp-dgpu-none") }, bar2, dstate), "sp-dgpu-body"));
+// no discrete GPU on this model: the row would read "not installed ·
+// disabled" and suggest the app switched something off. The tile only
+// exists where there is a dGPU to report on.
+    if dgpu_present {
+        out.push(("sp-dgpu", format!("{}{}{}", dgpu_name, bar2, dstate), "sp-dgpu-body"));
+    }
 
 // SSD
     let model = read("/sys/class/nvme/nvme0/model").unwrap_or_else(|| "?".into());
@@ -390,8 +395,14 @@ mod tests {
         let g = gather();
         assert!(g.len() >= 7);
 // count is battery-conditional — assert the rows that MUST exist
-        for key in ["sp-cpu", "sp-ram", "sp-igpu", "sp-dgpu", "sp-ssd", "sp-wifi", "sp-machine"] {
+// (the dGPU row only exists on models that HAVE a discrete GPU).
+        for key in ["sp-cpu", "sp-ram", "sp-igpu", "sp-ssd", "sp-wifi", "sp-machine"] {
             assert!(g.iter().any(|(k, _, _)| *k == key), "missing row {key}");
+        }
+        if crate::sensors::dgpu_state().0 {
+            assert!(g.iter().any(|(k, _, _)| *k == "sp-dgpu"), "dGPU model must show the row");
+        } else {
+            assert!(!g.iter().any(|(k, _, _)| *k == "sp-dgpu"), "no-dGPU model must hide the row");
         }
         assert!(!ram_total().is_empty());
     }
