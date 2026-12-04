@@ -132,8 +132,12 @@ case "$CMD" in
 # one shared script does the whole bring-up, same as the .deb postinst.
     for p in "$@"; do
       [ "$p" = tiny-dfr ] || continue
-      /usr/local/lib/t2center/helpers/t2center-touchbar-init.sh \
-        || echo "warning: touchbar init failed — the bar may stay keyboard-only until the next boot" >&2
+      ti=/usr/local/lib/t2center/helpers/t2center-touchbar-init.sh
+      if [ -x "$ti" ]; then
+        "$ti" || echo "warning: touchbar init failed — the bar may stay keyboard-only until the next boot" >&2
+      else
+        echo "warning: $ti missing — run install.sh or reinstall the package first" >&2
+      fi
     done
     echo "INSTALLED $*"
     ;;
@@ -147,8 +151,12 @@ case "$CMD" in
 # for the BindsTo= devices and enables it — same code path as install.
     for s in "$@"; do
       [ "$s" = tiny-dfr ] || continue
-      /usr/local/lib/t2center/helpers/t2center-touchbar-init.sh \
-        || echo "warning: touchbar init failed — the bar may stay keyboard-only until the next boot" >&2
+      ti=/usr/local/lib/t2center/helpers/t2center-touchbar-init.sh
+      if [ -x "$ti" ]; then
+        "$ti" || echo "warning: touchbar init failed — the bar may stay keyboard-only until the next boot" >&2
+      else
+        echo "warning: $ti missing — run install.sh or reinstall the package first" >&2
+      fi
     done
     systemctl enable --now "$@"
     echo "ENABLED $*"
