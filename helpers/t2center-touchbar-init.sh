@@ -74,7 +74,7 @@ revert_dead_bus() {
         # first write was lost, and a read-only wait would give up on it
         i=0
         back=$(cat "$p2/bConfigurationValue" 2>/dev/null || echo "?")
-        while [ "$back" != "1" ] && [ "$i" -lt 10 ]; do
+        while [ "$back" != "1" ] && [ "$back" != "?" ] && [ "$i" -lt 10 ]; do
             echo 1 > "$p2/bConfigurationValue" 2>/dev/null || true
             sleep 1
             back=$(cat "$p2/bConfigurationValue" 2>/dev/null || echo "?")
@@ -96,12 +96,29 @@ revert_dead_bus() {
 # repaired the bus
     return 0
 }
-trap 'if [ -z "$reported" ]; then
+abort_handler() {
+    if [ -z "$reported" ]; then
         if ! systemctl is-active --quiet tiny-dfr 2>/dev/null; then
             revert_dead_bus
         fi
 # a revert that itself failed must say so here too: this is the only
 # report on an unexpected abort, rev_note would otherwise be lost
+        [ -n "$rev_note" ] && echo "touchbar-init: $rev_note" >&2
+        echo "touchbar-init: aborted unexpectedly" >&2
+        report TOUCHBAR_FAILED
+    fi
+    exit 1
+}
+# EXIT covers a normal exit or a set -e abort. A shell killed by an
+# UNHANDLED signal does NOT run its EXIT trap (documented the same way
+# for the mux helper in DECISIONS.md), so the signals that can end this
+# run from outside — the setup helper's `timeout`, an operator Ctrl-C —
+# get their own handler running the identical revert+report path.
+trap 'abort_handler' INT TERM HUP
+trap 'if [ -z "$reported" ]; then
+        if ! systemctl is-active --quiet tiny-dfr 2>/dev/null; then
+            revert_dead_bus
+        fi
         [ -n "$rev_note" ] && echo "touchbar-init: $rev_note" >&2
         echo "touchbar-init: aborted unexpectedly" >&2
         report TOUCHBAR_FAILED
