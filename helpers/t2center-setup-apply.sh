@@ -58,7 +58,7 @@ bring_up_tiny_dfr() {
 CMD="${1:-}"
 [ -n "$CMD" ] || usage
 
-PKGS_OK="linux-t2 linux-t2-lts t2fanrd tlp tiny-dfr t2-touchid apple-t2-audio-config apfs-dkms calf-plugins lsp-plugins-lv2 swh-plugins t2-apple-audio-dsp-speakers161"
+PKGS_OK="linux-t2 linux-t2-lts t2fanrd tlp tiny-dfr t2-touchid apple-t2-audio-config apfs-dkms calf-plugins lsp-plugins-lv2 swh-plugins swh-lv2 bankstown-lv2 t2-apple-audio-dsp-speakers161"
 SVCS_OK="t2fanrd tlp tiny-dfr kait2en-t2-touchid"
 
 allow() {
@@ -257,10 +257,28 @@ case "$CMD" in
     esac
     product=$(cat /sys/devices/virtual/dmi/id/product_name 2>/dev/null \
       || cat /sys/class/dmi/id/product_name 2>/dev/null || true)
-    if [ "$product" != "MacBookPro16,1" ]; then
-        echo "no DSP profile for ${product:-unknown model}: the filter-chain confs and FIR wavs are measured on MacBookPro16,1 only — refusing to install them elsewhere" >&2
-        exit 2
-    fi
+# DSP profile per model — the table the seed script and src/model.rs use.
+# MacBookPro16,1 runs the measured confs and the speakers161 wav package;
+# every other profile model runs the generated confs against the FIR wavs
+# this deb ships under /usr/local/share/t2center/dsp. No row = no DSP:
+# the Setup UI hides the row there, this is the second gate.
+    dsp_dir=""
+    dsp_verified=0
+    case "$product" in
+      MacBookPro16,1) dsp_dir=16_1; dsp_verified=1 ;;
+      MacBookPro16,2) dsp_dir=16_2 ;;
+      MacBookPro16,3) dsp_dir=16_3 ;;
+      MacBookPro16,4) dsp_dir=16_4 ;;
+      MacBookPro15,1) dsp_dir=15_1 ;;
+      MacBookPro15,2) dsp_dir=15_2 ;;
+      MacBookPro15,4) dsp_dir=15_4 ;;
+      MacBookAir8,1)  dsp_dir=8_1 ;;
+      MacBookAir8,2)  dsp_dir=8_2 ;;
+      MacBookAir9,1)  dsp_dir=9_1 ;;
+      *)
+        echo "no DSP profile for ${product:-unknown model}: refusing to install a DSP chain that does not match this machine" >&2
+        exit 2 ;;
+    esac
     PPA=ppa:pipewire-debian/pipewire-upstream
     if [ ! -e "/etc/apt/sources.list.d/pipewire-debian-ubuntu-pipewire-upstream-$codename.sources" ] \
        && [ ! -e /etc/apt/sources.list.d/pipewire-upstream.list ]; then
@@ -331,8 +349,16 @@ case "$CMD" in
       pipewire pipewire-bin pipewire-pulse pipewire-alsa pipewire-audio \
       libpipewire-0.3-modules libspa-0.2-modules || {
         echo "error: pipewire PPA upgrade failed" >&2; exit 4; }
-    DEBIAN_FRONTEND=noninteractive apt-get install -y -- \
-      calf-plugins lsp-plugins-lv2 swh-plugins t2-apple-audio-dsp-speakers161 || {
+# plugin sets per profile: 16_1's measured conf names calf BassEnhancer and
+# the speakers161 wav package; every generated conf names bankstown + lsp
+# LV2 bundles and the swh LV2 lookahead limiter (the FIR wavs are in this
+# deb under /usr/local/share/t2center/dsp, no package needed for them).
+    if [ "$dsp_verified" = 1 ]; then
+        DSPPKGS="calf-plugins lsp-plugins-lv2 swh-plugins t2-apple-audio-dsp-speakers161"
+    else
+        DSPPKGS="lsp-plugins-lv2 swh-plugins swh-lv2 bankstown-lv2"
+    fi
+    DEBIAN_FRONTEND=noninteractive apt-get install -y -- $DSPPKGS || {
         echo "error: audio DSP package install failed" >&2; exit 4; }
 # seed only now, through the SAME script the postinst uses: its plugin
 # gate passes because every prerequisite was just proven by apt.

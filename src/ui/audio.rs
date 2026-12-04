@@ -1,5 +1,6 @@
-//! Audio-DSP module. GUI over ~/.config/pipewire/pipewire.conf.d/
-//! 10-t2_161_speakers.conf (LV2 multiband compressor controls). Changes are
+//! Audio-DSP module. GUI over the model's seeded speaker conf in
+//! ~/.config/pipewire/pipewire.conf.d/ (LV2 multiband compressor controls).
+//! Changes are
 //! applied in two steps: rewrite the conf (+ backup) for persistence, then
 //! push the values live with `pw-cli set-param <dsp-node> Props` verified
 //! filter-chain accepts `params` and applies them immediately, no PipeWire
@@ -15,20 +16,51 @@ use adw::prelude::*;
 use gtk::glib;
 use std::cell::RefCell;
 use std::collections::HashMap;
-use std::path::PathBuf;
+use std::path::{Path, PathBuf};
 use std::rc::Rc;
 
 pub const DSP_SINK_NAME: &str = "effect_input.filter-chain-speakers";
-pub const RAW_SINK_NAME: &str = "alsa_output.pci-0000_04_00.3.Speakers";
-const CONF_RELPATH: &str = ".config/pipewire/pipewire.conf.d/10-t2_161_speakers.conf";
+
+/// Seeded speaker conf of this machine's profile: 10-t2_161_speakers.conf
+/// on the 16,1, 10-t2_16_2_speakers.conf on the 16,2. The name comes from
+/// the model table — the same source the seed script writes its files from
+/// — so a machine looks for the conf it actually received.
+fn conf_name() -> Option<String> {
+    crate::model::dsp_conf_names(&crate::hwprobe::probe().product).map(|(s, _)| s)
+}
+
+const CONF_DIR: &str = ".config/pipewire/pipewire.conf.d";
 
 /// band index, has split frequency
 const BANDS: [(u32, bool); 4] = [(0, false), (1, true), (2, true), (7, true)];
 
 pub fn conf_path() -> Option<PathBuf> {
     let home = dirs::home_dir()?;
-    let p = home.join(CONF_RELPATH);
+    let p = home.join(CONF_DIR).join(conf_name()?);
     p.exists().then_some(p)
+}
+
+/// Profile dir of this machine, e.g. "16_1" (factory snapshot subdirectory).
+fn dsp_dir() -> Option<&'static str> {
+    crate::model::dsp_dir(&crate::hwprobe::probe().product)
+}
+
+/// Read a factory snapshot and fill its placeholders exactly like the
+/// seeding script does: @T2PCI@ -> this machine's ALSA PCI tag, @DSPDIR@ ->
+/// the installed FIR wav directory. A placeholder that cannot be resolved
+/// (no T2 audio function) is a hard error — writing the file with the
+/// placeholder left in it would load a filter-chain bound to a node name
+/// that can never exist.
+fn render_factory_src(path: &Path) -> Result<String, String> {
+    let text = std::fs::read_to_string(path).map_err(|e| e.to_string())?;
+    if !text.contains("@T2PCI@") && !text.contains("@DSPDIR@") {
+        return Ok(text);
+    }
+    let tag = crate::model::alsa_pci_tag().ok_or("no T2 audio PCI function")?;
+    let dir = dsp_dir().ok_or("no DSP profile")?;
+    Ok(text
+        .replace("@T2PCI@", &tag)
+        .replace("@DSPDIR@", &crate::model::dsp_wav_dir(dir)))
 }
 
 /// Parse `key = value` from the conf text (first match, comment after # ignored).
@@ -649,6 +681,13 @@ pub fn build(state: &Rc<AppState>) -> gtk::Widget {
     outer.append(&g_sw);
 
 // editor state
+// the band editor edits the lsp mb_compressor node NAMED "compressor"
+// with g_in/g_out/g_dry/g_wet mix stages — that is the structure of the
+// measured 16_1 chain. Generated upstream profiles name their compressor
+// nodes differently (fwoofer_bp/rwoofer_bp...) and have no mix stages:
+// pushing editor keys there would fail and fall back to a full PipeWire
+// restart, so the editor is only built for confs that carry its node.
+    let tunable = content.contains("name = compressor");
     let get = |k: &str, d: f64| parse_control(&content, k).unwrap_or(d);
     let store: Rc<RefCell<HashMap<String, f64>>> = Rc::new(RefCell::new(collect_store(&content)));
     let content_cell: Rc<RefCell<String>> = Rc::new(RefCell::new(content.clone()));
@@ -678,11 +717,11 @@ pub fn build(state: &Rc<AppState>) -> gtk::Widget {
     g_pre.add(&gain_row("ad-gout", "ad-gout-body", get("g_out", 1.0), -20.0, 12.0, &store, "g_out", &regs, &dirty));
     g_pre.add(&pct_row("ad-gdry", "ad-gdry-body", get("g_dry", 0.0), &store, "g_dry", &regs, &dirty));
     g_pre.add(&pct_row("ad-gwet", "ad-gwet-body", get("g_wet", 1.0), &store, "g_wet", &regs, &dirty));
-    outer.append(&g_pre);
+    if tunable { outer.append(&g_pre); }
 
 // bands
     let bands_snapshot = content.clone();
-    for (b, has_f) in BANDS {
+    for (b, has_f) in BANDS.iter().filter(|_| tunable).copied() {
         let g = adw::PreferencesGroup::builder()
             .title(format!("{} {}", tr("ad-band-title"), b))
             .build();
@@ -770,17 +809,25 @@ pub fn build(state: &Rc<AppState>) -> gtk::Widget {
 // factory snapshot locations, in order: installed
 // usr/local/lib/t2center/factory, next to helpers/, dev CWD
 // repo run from its root, dev relative to the binary
-// target/debug ->../../factory.
+// target/debug ->../../factory. Uniform layout: factory/<dir>/<conf>.
+            let Some(name) = conf_name() else {
+                st2.toast(&format!("{}: profile", tr("pw-apply-failed")));
+                return;
+            };
+            let Some(rel) = dsp_dir().map(|d| format!("factory/{d}/{name}")) else {
+                st2.toast(&format!("{}: profile", tr("pw-apply-failed")));
+                return;
+            };
             let mut candidates: Vec<PathBuf> = Vec::new();
             if let Some(dir) = crate::privexec::helper_path("t2center-power-apply.sh")
                 .and_then(|h| std::path::Path::new(&h).parent().map(|p| p.to_path_buf()))
             {
-                candidates.push(dir.join("../factory/10-t2_161_speakers.conf"));
+                candidates.push(dir.join("../").join(&rel));
             }
-            candidates.push(PathBuf::from("factory/10-t2_161_speakers.conf"));
+            candidates.push(PathBuf::from(&rel));
             if let Ok(exe) = std::env::current_exe() {
                 if let Some(dir) = exe.parent().and_then(|p| p.parent()).and_then(|p| p.parent()) {
-                    candidates.push(dir.join("factory/10-t2_161_speakers.conf"));
+                    candidates.push(dir.join(&rel));
                 }
             }
             let Some(src) = candidates.iter().find(|p| p.exists()).cloned() else {
@@ -788,13 +835,21 @@ pub fn build(state: &Rc<AppState>) -> gtk::Widget {
                 return;
             };
             let dst = match conf_path() { Some(p) => p, None => { st2.toast(&format!("{}: conf", tr("pw-apply-failed"))); return; } };
-            if let Err(e) = std::fs::copy(&src, &dst) {
+// the factory snapshot of a generated profile carries @T2PCI@ and
+// @DSPDIR@ — the seeding script fills them at install time, and the
+// reset must fill them the same way or the restored chain targets a
+// nonexistent node. The verified 16_1 conf has no placeholders.
+            let rendered = match render_factory_src(&src) {
+                Ok(t) => t,
+                Err(e) => { st2.toast(&format!("{}: {e}", tr("pw-apply-failed"))); return; }
+            };
+            if let Err(e) = std::fs::write(&dst, &rendered) {
                 st2.toast(&format!("{}: {e}", tr("pw-apply-failed")));
                 return;
             }
 // snap all sliders/switches to the restored factory values so the
 // visible controls match the file (user-reported: they stayed put)
-            if let Ok(txt) = std::fs::read_to_string(&src) {
+            if let Ok(txt) = std::fs::read_to_string(&dst) {
                 let updaters = regs2.borrow().clone();
                 for (key, upd) in updaters {
                     match parse_control(&txt, &key) {
