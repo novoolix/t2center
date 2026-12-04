@@ -88,6 +88,7 @@ install -m 755 helpers/t2center-power-apply.sh /usr/local/lib/t2center/helpers/
 install -m 755 helpers/t2center-touchbar-apply.sh /usr/local/lib/t2center/helpers/
 install -m 755 helpers/t2center-gpu-apply.sh /usr/local/lib/t2center/helpers/
 install -m 755 helpers/t2center-setup-apply.sh /usr/local/lib/t2center/helpers/
+install -m 755 helpers/t2center-audio-seed.sh /usr/local/lib/t2center/helpers/
 install -m 755 helpers/t2center-touchbar-init.sh /usr/local/lib/t2center/helpers/
 install -m 755 helpers/t2center-backlight-apply.sh /usr/local/lib/t2center/helpers/
 # the enable decision below queried is-enabled
@@ -1088,6 +1089,17 @@ if [ -x "$tb_helper" ] && ! [ -L "$tb_helper" ]; then
 tb_reason=$("$tb_helper" 2>&1 >/dev/null) \
   || { tb_reason=$(printf '%s' "$tb_reason" | tr '\n' ' ' | tr -s ' ')
        echo "note: touch bar bring-up failed — ${tb_reason:-see journalctl}" >&2; }
+fi
+# audio DSP seeding: the third shared call site (postinst + setup helper +
+# here) of the ONE seeding script. Same contract: it refuses
+# (rc=4/5) unless every filter-chain plugin prerequisite is present — on a
+# source install the packages usually come from the manual t2linux steps,
+# and where they don't the Setup page's audio DSP row repairs and re-seeds.
+as_helper=/usr/local/lib/t2center/helpers/t2center-audio-seed.sh
+if [ -x "$as_helper" ] && ! [ -L "$as_helper" ]; then
+as_reason=$(timeout -k 10 60 "$as_helper" 2>&1 >/dev/null) \
+  || { as_reason=$(printf '%s' "$as_reason" | tr '\n' ' ' | tr -s ' ')
+       echo "note: audio DSP confs NOT seeded — ${as_reason:-run the Setup page}" >&2; }
 fi
 # the counter used to lie; count what is actually on disk instead.
 # find, not ls-with-glob: with nullglob an unmatched glob leaves ls

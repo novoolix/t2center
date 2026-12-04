@@ -26,7 +26,23 @@ pub struct Component {
     pub fix: Option<&'static str>,
 }
 
+/// True when this machine has a measured DSP profile. The confs and FIR
+/// wavs (10-t2_161_*, macbook_pro_t2_16_1_*) exist for the 16-inch 2019
+/// only; a 13-inch MacBookPro16,2 has a different speaker topology and
+/// its T2 card sits on another PCI slot than the conf's node.target.
+pub fn dsp_supported() -> bool {
+    crate::hwprobe::probe().product == "MacBookPro16,1"
+}
+
+/// The rows for this machine. A row the hardware cannot use is NOT shown
+/// with a green Ok — an unusable row is not an information, it is noise:
+/// it cannot be fixed, cannot be verified and reads as a lie on models
+/// without a profile.
 pub fn components() -> Vec<Component> {
+    components_for(dsp_supported())
+}
+
+fn components_for(dsp: bool) -> Vec<Component> {
     vec![
         Component { pkg: None, svc: None, svc_static_ok: false, title_key: "setup-repo", fix: None },
         Component { pkg: Some("KERNEL"), svc: None, svc_static_ok: false, title_key: "setup-kernel", fix: None },
@@ -35,10 +51,14 @@ pub fn components() -> Vec<Component> {
         Component { pkg: Some("tiny-dfr"), svc: Some("tiny-dfr"), svc_static_ok: true, title_key: "setup-touchbar", fix: None },
         Component { pkg: Some("t2-touchid"), svc: Some("kait2en-t2-touchid"), svc_static_ok: false, title_key: "setup-touchid", fix: None },
         Component { pkg: Some("apple-t2-audio-config"), svc: None, svc_static_ok: false, title_key: "setup-audio", fix: None },
+        Component { pkg: None, svc: None, svc_static_ok: false, title_key: "setup-dsp", fix: Some("audio-dsp") },
         Component { pkg: None, svc: None, svc_static_ok: false, title_key: "setup-mmap", fix: Some("mmap") },
         Component { pkg: None, svc: None, svc_static_ok: false, title_key: "setup-atkey", fix: Some("atkey") },
         Component { pkg: Some("apfs-dkms"), svc: None, svc_static_ok: false, title_key: "setup-apfs", fix: None },
     ]
+    .into_iter()
+    .filter(|c| dsp || c.fix != Some("audio-dsp"))
+    .collect()
 }
 
 /// WirePlumber rule that fixes the t2bce_audio driver's MMAP silence bug
@@ -65,6 +85,52 @@ pub fn t2_sound_card() -> bool {
     std::fs::read_to_string("/proc/asound/cards")
         .map(|s| s.contains("AppleT2"))
         .unwrap_or(false)
+}
+
+/// True when the whole audio DSP chain is in place. This mirrors the seed
+/// script's plugin gate EXACTLY (drift here means the row shows Ok while
+/// the filter-chain would abort at load): an LV2-capable PipeWire (stock
+/// Ubuntu 24.04 pipewire 1.0.5 ships NO filter-chain-lv2 module at all —
+/// verified against the 1.0.5 .deb contents — the conf's lv2 nodes then
+/// abort the chain), both LV2 bundles the conf names, the FIR impulse set
+/// the confs convolve through, all three swh LADSPA plugins, and the
+/// seeded user conf itself. Every half was measured missing on a fresh
+/// second machine; each one alone means silent speakers.
+pub fn audio_dsp_ready() -> bool {
+    let lv2_mod = std::fs::read_dir("/usr/lib").ok().map_or(false, |rd| {
+        rd.flatten().any(|e| {
+            e.path()
+                .join("pipewire-0.3/libpipewire-module-filter-chain-lv2.so")
+                .is_file()
+        })
+    });
+    lv2_mod
+        && std::path::Path::new("/usr/lib/lv2/calf.lv2/manifest.ttl").is_file()
+        && std::path::Path::new("/usr/lib/lv2/lsp-plugins.lv2/manifest.ttl").is_file()
+        && std::path::Path::new("/usr/share/pipewire/devices/apple/macbook_pro_t2_16_1_tweeters_4-44k.wav").is_file()
+        && ["/usr/lib/ladspa/amp_1181.so", "/usr/lib/ladspa/sc4_1882.so", "/usr/lib/ladspa/fast_lookahead_limiter_1913.so"]
+            .iter()
+            .all(|p| std::path::Path::new(p).is_file())
+        && crate::ui::audio::conf_path().map_or(false, |p| {
+            // both seeded confs as REGULAR files: a directory or dangling
+            // entry at the speakers path must not read as ready
+            p.is_file()
+                && p.parent()
+                    .map_or(false, |d| d.join("11-t2_161_mic.conf").is_file())
+        })
+}
+
+/// Restart the user's PipeWire stack after an audio-dsp apply, IN THE
+/// USER'S OWN SESSION (this process is the user): from the root helper a
+/// `systemctl --user` against a foreign runtime dir is rejected outright.
+/// Best effort — the services also come up at the next login.
+fn restart_user_pipewire() {
+    let _ = std::process::Command::new("systemctl")
+        .args(["--user", "reset-failed", "pipewire.socket", "pipewire.service", "pipewire-pulse.service", "wireplumber.service"])
+        .output();
+    let _ = std::process::Command::new("systemctl")
+        .args(["--user", "restart", "pipewire.socket", "pipewire.service", "pipewire-pulse.service", "wireplumber.service"])
+        .output();
 }
 
 /// True when some WirePlumber main.lua.d rule already disables MMAP for the
@@ -239,6 +305,16 @@ enum Verdict {
 fn check(c: &Component) -> Verdict {
     if let Some(f) = c.fix {
         return match f {
+            "audio-dsp" => {
+// unreachable on models without a profile — the row itself is not
+// shown there (components filters it). Kept as the second gate behind
+// the helper's own product refusal.
+                if !t2_sound_card() || !dsp_supported() || audio_dsp_ready() {
+                    Verdict::Ok
+                } else {
+                    Verdict::Missing
+                }
+            }
             "mmap" => {
                 if !t2_sound_card() || mmap_fix_present() {
                     Verdict::Ok
@@ -432,7 +508,7 @@ pub fn build(state: &Rc<AppState>) -> gtk::Widget {
             fix: c.fix,
         };
         btn.connect_clicked(move |_| {
-            if comp.fix.is_some() {
+            if comp.fix.is_some() && comp.fix != Some("audio-dsp") {
 // User-level fix: no pkexec, no root — apply directly.
                 apply_component(&st, &comp);
                 crate::app::spawn_setup_check_retry(st.clone());
@@ -442,6 +518,8 @@ pub fn build(state: &Rc<AppState>) -> gtk::Widget {
             let st2 = st.clone();
             let rf2 = rf.clone();
             let c2 = comp;
+// audio-dsp sits under fix too (it is not an apt pkg/service row) but
+// runs PPA + apt work as root: it goes through the same confirm.
             show_confirm(&st, "setup-confirm-title", "setup-confirm-body", move || {
                 apply_component(&st2, &c2);
                 crate::app::spawn_setup_check_retry(st2.clone());
@@ -520,7 +598,73 @@ fn apply_component(st: &Rc<AppState>, c: &Component) -> bool {
     done
 }
 
-fn run_apply_component(st: &AppState, c: &Component) -> bool {
+fn run_apply_component(st: &Rc<AppState>, c: &Component) -> bool {
+    if let Some("audio-dsp") = c.fix {
+// NOT a user-level fix: PPA add + apt installs need the root helper.
+// The helper's own gate re-proves every plugin file before seeding.
+// The DSP package comes from the t2 repo, so make sure that repo is in
+// place first — the pkg rows below do the same; without it the verb's
+// second apt call fails AFTER it already upgraded pipewire.
+        let mut ok = true;
+        if !repo_present() {
+            ok &= run_and_report(st, &["add-repo"]);
+        }
+        if ok {
+            ok &= run_and_report(st, &["audio-dsp"]);
+        }
+        if ok {
+// the upgrade lands in the LIVE session only after the user's own
+// services restart: the root helper cannot do this (measured
+// "Operation not permitted"), this process can. The restart plus the
+// live-sink probe take seconds on the first start (LV2 bundles + FIR
+// convolvers), so they run on a worker — the GTK thread must never
+// block on systemctl or wpctl.
+            st.toast(&tr("setup-restarting-pw"));
+// Rc<AppState> must not cross threads: the worker only does the
+// blocking systemctl/wpctl work and sends the verdict through a
+// one-shot channel; the main loop polls it non-blockingly (same
+// pattern as spawn_setup_check) so a wedged worker never wedges the UI.
+            let (tx, rx) = std::sync::mpsc::channel::<bool>();
+            match std::thread::Builder::new().spawn(move || {
+                restart_user_pipewire();
+                let _ = tx.send(crate::ui::audio::ensure_dsp_default().unwrap_or(false));
+            }) {
+                Ok(_) => {
+                    let started = std::time::Instant::now();
+                    let mut rx_opt = Some(rx);
+                    let _ = glib::timeout_add_local(std::time::Duration::from_millis(300), {
+                        let st = st.clone();
+                        move || {
+                            let verdict = match rx_opt.as_ref().map(|rx| rx.try_recv()) {
+                                Some(Ok(live)) => Some(live),
+                                Some(Err(std::sync::mpsc::TryRecvError::Disconnected)) => Some(false),
+                                Some(Err(std::sync::mpsc::TryRecvError::Empty)) => {
+                                    if started.elapsed().as_secs() >= 60 {
+                                        Some(false) // wedged worker: report, stop polling
+                                    } else {
+                                        return glib::ControlFlow::Continue;
+                                    }
+                                }
+                                None => Some(false),
+                            };
+                            if verdict.unwrap_or(false) {
+                                st.toast(&tr("setup-applied"));
+                            } else {
+                                st.toast(&format!("{}: DSP chain not live yet — log out and in", tr("setup-failed")));
+                            }
+                            crate::app::spawn_setup_check_retry(st.clone());
+                            glib::ControlFlow::Break
+                        }
+                    });
+                }
+                Err(e) => {
+                    eprintln!("t2center: dsp restart worker spawn failed: {e}");
+                    st.toast(&format!("{}: DSP chain not live yet — log out and in", tr("setup-failed")));
+                }
+            }
+        }
+        return ok;
+    }
     if let Some("mmap") = c.fix {
         return match apply_mmap_fix() {
             Ok(()) => {
@@ -645,6 +789,17 @@ mod tests {
         let all = components();
         let mmap = all.iter().find(|c| c.fix == Some("mmap")).expect("mmap row");
         assert!(mmap.pkg.is_none() && mmap.svc.is_none());
+    }
+
+    #[test]
+    fn dsp_row_only_shows_on_profiled_models() {
+// models without a measured profile must not see the row at all —
+// a green Ok on an unusable row reads as a lie.
+        let with = components_for(true);
+        let without = components_for(false);
+        assert!(with.iter().any(|c| c.fix == Some("audio-dsp")));
+        assert!(!without.iter().any(|c| c.fix == Some("audio-dsp")));
+        assert_eq!(with.len(), without.len() + 1);
     }
 
     #[test]

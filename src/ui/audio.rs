@@ -530,7 +530,9 @@ impl Dirty {
 /// Returns Some(true) if the DSP sink became/kept the default, Some(false)
 /// if no DSP sink appeared within the timeout, None if nothing changed.
 pub fn ensure_dsp_default() -> Option<bool> {
-    let deadline = std::time::Instant::now() + std::time::Duration::from_secs(5);
+    // first start loads LV2 bundles and FIR convolvers; a few seconds is
+    // normal, so give the chain real time before calling it dead.
+    let deadline = std::time::Instant::now() + std::time::Duration::from_secs(30);
     loop {
         if let Some(status) = wpctl_status() {
             let (_id, name, sinks) = parse_wpctl_sinks(&status);
