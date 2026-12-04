@@ -129,34 +129,19 @@ pub fn audio_dsp_ready() -> bool {
                 .is_file()
         })
     });
-    let bundle = |b: &str| std::path::Path::new(&format!("/usr/lib/lv2/{b}/manifest.ttl")).is_file();
-    let probe = crate::hwprobe::probe();
-    let profile_ok = match crate::model::dsp_profile(&probe.product) {
-        Some((_, true)) => {
-            bundle("calf.lv2")
-                && bundle("lsp-plugins.lv2")
-                && std::path::Path::new("/usr/share/pipewire/devices/apple/macbook_pro_t2_16_1_tweeters_4-44k.wav").is_file()
-        }
-        Some((dir, false)) => {
-            bundle("lsp-plugins.lv2")
-                && bundle("bankstown.lv2")
-                && bundle("fast_lookahead_limiter-swh.lv2")
-                && std::fs::read_dir(crate::model::dsp_wav_dir(dir))
-                    .map_or(false, |rd| rd.flatten().any(|e| e.path().extension().map_or(false, |x| x == "wav")))
-        }
-        None => false,
-    };
-    lv2_mod
-        && profile_ok
-        && ["/usr/lib/ladspa/amp_1181.so", "/usr/lib/ladspa/sc4_1882.so", "/usr/lib/ladspa/fast_lookahead_limiter_1913.so"]
-            .iter()
-            .all(|p| std::path::Path::new(p).is_file())
+// the gate reads the SAME requirements.txt the seeder consumes: one
+// definition of what each profile's confs need, so the Setup row can
+// never disagree with what actually got seeded.
+    let profile_ok = crate::model::dsp_dir(&crate::hwprobe::probe().product).map_or(false, |dir| {
+        crate::model::profile_requirements(dir).map_or(false, |reqs| reqs.iter().all(|r| r.satisfied(dir)))
+    });
+    lv2_mod && profile_ok
         && crate::ui::audio::conf_path().map_or(false, |p| {
             // both seeded confs as REGULAR files: a directory or dangling
             // entry at the speakers path must not read as ready
             p.is_file()
                 && p.parent().map_or(false, |d| {
-                    crate::model::dsp_conf_names(&probe.product)
+                    crate::model::dsp_conf_names(&crate::hwprobe::probe().product)
                         .map_or(false, |(_, mic)| d.join(mic).is_file())
                 })
         })

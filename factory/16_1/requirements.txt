@@ -1,0 +1,6 @@
+lv2 calf.lv2
+lv2 lsp-plugins.lv2
+ladspa amp_1181
+ladspa sc4_1882
+ladspa fast_lookahead_limiter_1913
+wav /usr/share/pipewire/devices/apple/macbook_pro_t2_16_1_tweeters_4-44k.wav

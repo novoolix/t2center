@@ -65,5 +65,7 @@ if [ ! -f "$DEST/LICENSE.asahi-audio" ]; then
         fi
     done
 fi
-[ -f "$TMP/$UPSTREAM-$REVISION/LICENSE" ] && install -m 644 "$TMP/$UPSTREAM-$REVISION/LICENSE" "$DEST/LICENSE"
+if [ -f "$TMP/$UPSTREAM-$REVISION/LICENSE" ]; then
+    install -m 644 "$TMP/$UPSTREAM-$REVISION/LICENSE" "$DEST/LICENSE"
+fi
 echo "DSP-FETCHED: $REVISION"

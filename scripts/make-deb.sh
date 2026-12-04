@@ -67,6 +67,7 @@ install -m 644 factory/touchbar.toml           "$STAGE/usr/local/lib/t2center/fa
 for d in 16_1 16_2 16_3 16_4 15_1 15_2 15_4 8_1 8_2 9_1; do
     install -d "$STAGE/usr/local/lib/t2center/factory/$d"
     install -m 644 factory/$d/*.conf "$STAGE/usr/local/lib/t2center/factory/$d/"
+    install -m 644 factory/$d/requirements.txt "$STAGE/usr/local/lib/t2center/factory/$d/"
 done
 for d in 16_2 16_3 16_4 15_1 15_2 15_4 8_1 8_2 9_1; do
     install -d "$STAGE/usr/local/share/t2center/dsp/$d"

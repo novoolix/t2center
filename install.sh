@@ -479,6 +479,7 @@ bash scripts/fetch-dsp.sh
 for d in 16_1 16_2 16_3 16_4 15_1 15_2 15_4 8_1 8_2 9_1; do
     install -d /usr/local/lib/t2center/factory/$d
     install -m 644 factory/$d/*.conf /usr/local/lib/t2center/factory/$d/
+    install -m 644 factory/$d/requirements.txt /usr/local/lib/t2center/factory/$d/
 done
 for d in 16_2 16_3 16_4 15_1 15_2 15_4 8_1 8_2 9_1; do
     install -d /usr/local/share/t2center/dsp/$d

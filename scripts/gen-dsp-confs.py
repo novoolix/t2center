@@ -19,7 +19,7 @@ confs render from the verified LADSPA preamp/compressor/limiter chain
 The mic input position per model is read from mic.json (the same 3-channel
 array the upstream graph declares), middle channel, dont-remix.
 """
-import json, sys, os
+import json, sys, os, re
 
 ROOT = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
 DSP = os.path.join(ROOT, "dsp")
@@ -203,6 +203,36 @@ def render_mic(d, mic):
     return "\n".join(L) + "\n"
 
 
+# LV2 bundle dir on disk for each plugin URI the graphs name — every
+# entry verified against the shipped package contents in noble.
+URI2BUNDLE = {
+    "http://lsp-plug.in/plugins/lv2/compressor_stereo": "lsp-plugins.lv2",
+    "http://lsp-plug.in/plugins/lv2/loud_comp_mono": "lsp-plugins.lv2",
+    "http://lsp-plug.in/plugins/lv2/mb_compressor_stereo": "lsp-plugins.lv2",
+    "https://chadmed.au/bankstown": "bankstown.lv2",
+    "http://plugin.org.uk/swh-plugins/fastLookaheadLimiter": "fast_lookahead_limiter-swh.lv2",
+    "http://calf.sourceforge.net/plugins/BassEnhancer": "calf.lv2",
+}
+
+
+def requirements(txts):
+    """One line per runtime prerequisite the rendered confs actually
+    reference: LV2 bundles (manifest dir), LADSPA plugins (.so basename)
+    and the FIR marker. The seed script and the app's readiness check
+    read factory/<profile>/requirements.txt instead of keeping their own
+    plugin tables, so gate and confs can never drift apart."""
+    lv2, ladspa = set(), set()
+    for txt in txts:
+        for m in re.finditer(r'type = lv2\b[^}]*?plugin = "([^"]+)"', txt, re.S):
+            lv2.add(URI2BUNDLE[m.group(1)])
+        for m in re.finditer(r'type = ladspa\b[^}]*?plugin = (\S+)', txt, re.S):
+            ladspa.add(m.group(1))
+    lines = [f"lv2 {b}" for b in sorted(lv2)]
+    lines += [f"ladspa {s}" for s in sorted(ladspa)]
+    lines.append("wav @DSPDIR@/*.wav")
+    return "\n".join(lines) + "\n"
+
+
 def main():
     bad = 0
     for d in MODEL_DIRS:
@@ -211,9 +241,13 @@ def main():
         WAVSET = sorted(f for f in os.listdir(os.path.join(DSP, d)) if f.endswith(".wav"))
         data = json.load(open(gd))
         mic = json.load(open(os.path.join(DSP, d, "mic.json")))
+        spk_txt = render(data)
+        mic_txt = render_mic(data, mic)
+        req_txt = requirements([spk_txt, mic_txt])
         for txt, out in (
-            (render(data), os.path.join(FACT, d, f"10-t2_{d}_speakers.conf")),
-            (render_mic(data, mic), os.path.join(FACT, d, f"11-t2_{d}_mic.conf")),
+            (spk_txt, os.path.join(FACT, d, f"10-t2_{d}_speakers.conf")),
+            (mic_txt, os.path.join(FACT, d, f"11-t2_{d}_mic.conf")),
+            (req_txt, os.path.join(FACT, d, "requirements.txt")),
         ):
             os.makedirs(os.path.dirname(out), exist_ok=True)
             if "--check" in sys.argv:

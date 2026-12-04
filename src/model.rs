@@ -60,6 +60,96 @@ pub fn dsp_wav_dir(dir: &str) -> String {
     format!("/usr/local/share/t2center/dsp/{dir}")
 }
 
+/// One prerequisite line from factory/<dir>/requirements.txt, the same
+/// file the seeder gates on. `kind` is lv2 | ladspa | wav, `arg` the
+/// bundle dir, LADSPA .so basename or a wav path/glob (@DSPDIR@ left as
+/// written in the file, resolved against this profile).
+#[derive(Debug, PartialEq)]
+pub struct Requirement {
+    pub kind: String,
+    pub arg: String,
+}
+
+impl Requirement {
+    pub fn satisfied(&self, dir: &str) -> bool {
+        use std::path::Path;
+        match self.kind.as_str() {
+            "lv2" => Path::new(&format!("/usr/lib/lv2/{}/manifest.ttl", self.arg)).is_file(),
+            "ladspa" => Path::new(&format!("/usr/lib/ladspa/{}.so", self.arg)).is_file(),
+            "wav" => {
+                let arg = self.arg.replace("@DSPDIR@", &dsp_wav_dir(dir));
+                match glob_one(&arg) {
+                    Some(p) => Path::new(&p).is_file(),
+                    None => false,
+                }
+            }
+            _ => false,
+        }
+    }
+}
+
+/// Expand a path that may end in a `*.wav`-style glob to the first real
+/// file in its directory (matching the seeder's `ls $arg`).
+fn glob_one(pattern: &str) -> Option<String> {
+    let (dname, suffix) = match pattern.rsplit_once('/') {
+        Some((d, s)) => (d, s),
+        None => (".", pattern),
+    };
+    if suffix.contains('*') {
+        let ext = suffix.rsplit('.').next().unwrap_or("").to_string();
+        let rd = fs::read_dir(dname).ok()?;
+        for e in rd.flatten() {
+            if e.path().extension().map_or(false, |x| x == std::ffi::OsStr::new(&ext)) {
+                return Some(e.path().to_string_lossy().into_owned());
+            }
+        }
+        None
+    } else if std::path::Path::new(pattern).exists() {
+        Some(pattern.to_string())
+    } else {
+        None
+    }
+}
+
+/// Parse factory/<dir>/requirements.txt from the same candidate roots the
+/// audio page uses for factory confs: installed tree first, then the dev
+/// repo layout. None when the file is nowhere to be found — the caller
+/// then reports the profile as not ready rather than guessing a plugin set.
+pub fn profile_requirements(dir: &str) -> Option<Vec<Requirement>> {
+    let rel = format!("requirements.txt");
+    let mut roots: Vec<std::path::PathBuf> = vec![std::path::PathBuf::from("/usr/local/lib/t2center/factory")];
+    if let Some(h) = crate::privexec::helper_path("t2center-power-apply.sh") {
+        if let Some(p) = std::path::Path::new(&h).parent().map(|p| p.join("../factory")) {
+            roots.push(p);
+        }
+    }
+    roots.push(std::path::PathBuf::from("factory"));
+    if let Ok(exe) = std::env::current_exe() {
+        if let Some(p) = exe.parent().and_then(|p| p.parent()).and_then(|p| p.parent()).map(|p| p.join("factory")) {
+            roots.push(p);
+        }
+    }
+    for r in roots {
+        let f = r.join(dir).join(&rel);
+        if let Ok(txt) = fs::read_to_string(&f) {
+            let mut out = Vec::new();
+            for line in txt.lines() {
+                let line = line.trim();
+                if line.is_empty() {
+                    continue;
+                }
+                let (kind, arg) = match line.split_once(' ') {
+                    Some((k, a)) => (k.trim().to_string(), a.trim().to_string()),
+                    None => (line.to_string(), String::new()),
+                };
+                out.push(Requirement { kind, arg });
+            }
+            return Some(out);
+        }
+    }
+    None
+}
+
 /// Profile dir of this machine's ALSA PCI tag, e.g. "pci-0000_04_00.3".
 /// PipeWire's ALSA monitor names every node of the T2 sound card after
 /// the PCI function hosting it (16,1: 04:00.3, 16,2: e6:00.3). Anything
@@ -73,12 +163,27 @@ pub fn alsa_pci_tag() -> Option<String> {
 /// PCI function of the Apple T2 audio device: vendor 0x106b, class 0x04
 /// (multimedia controller). Other Apple PCI functions are NVMe/USB/TB.
 fn pci_audio_function() -> Option<String> {
-    for e in fs::read_dir("/sys/bus/pci/devices").ok()?.flatten() {
-        let dir = e.path();
-        let vendor = fs::read_to_string(dir.join("vendor")).ok()?;
-        let class = fs::read_to_string(dir.join("class")).ok()?;
+// sorted like the seeder's python scan: if a machine ever shows more
+// than one Apple multimedia function, both routes must settle on the
+// same one. An unreadable vendor/class belongs to some other device —
+// skip it, never abort the whole scan over it.
+    let mut names: Vec<String> = match fs::read_dir("/sys/bus/pci/devices") {
+        Ok(rd) => rd.flatten().map(|e| e.file_name().to_string_lossy().into_owned()).collect(),
+        Err(_) => return None,
+    };
+    names.sort();
+    for name in names {
+        let dir = std::path::Path::new("/sys/bus/pci/devices").join(&name);
+        let vendor = match fs::read_to_string(dir.join("vendor")) {
+            Ok(v) => v,
+            Err(_) => continue,
+        };
+        let class = match fs::read_to_string(dir.join("class")) {
+            Ok(c) => c,
+            Err(_) => continue,
+        };
         if vendor.trim().eq_ignore_ascii_case("0x106b") && class.trim().starts_with("0x04") {
-            return Some(e.file_name().to_string_lossy().into_owned());
+            return Some(name);
         }
     }
     None
@@ -100,6 +205,51 @@ mod tests {
         // both machines measured: node names carry exactly this form
         assert_eq!(pci_tag("0000:04:00.3"), "pci-0000_04_00.3");
         assert_eq!(pci_tag("0000:e6:00.3"), "pci-0000_e6_00.3");
+    }
+
+    const ALL_PRODUCTS: [&str; 10] = [
+        "MacBookPro16,1", "MacBookPro16,2", "MacBookPro16,3", "MacBookPro16,4",
+        "MacBookPro15,1", "MacBookPro15,2", "MacBookPro15,4",
+        "MacBookAir8,1", "MacBookAir8,2", "MacBookAir9,1",
+    ];
+
+    #[test]
+    fn every_profile_ships_a_requirements_file() {
+        // the seeder and the readiness gate both read these files; a
+        // profile without one silently loses its plugin gate
+        for p in ALL_PRODUCTS {
+            let dir = dsp_profile(p).unwrap().0;
+            let f = format!("factory/{dir}/requirements.txt");
+            assert!(std::path::Path::new(&f).exists(), "missing {f}");
+        }
+    }
+
+    #[test]
+    fn generated_requirements_name_no_bundle_the_confs_avoid() {
+        // the swh LV2 limiter appears in exactly the two graphs that
+        // reference it — over-blocking the rest silently kills their DSP
+        let read = |d: &str| std::fs::read_to_string(format!("factory/{d}/requirements.txt")).unwrap();
+        for d in ["16_2", "16_3", "15_2", "15_4", "8_1", "8_2", "9_1"] {
+            assert!(!read(d).contains("fast_lookahead_limiter-swh"), "{d} must not gate on the swh LV2 limiter");
+            assert!(read(d).contains("bankstown.lv2"), "{d} gates on bankstown");
+        }
+        for d in ["15_1", "16_4"] {
+            assert!(read(d).contains("fast_lookahead_limiter-swh"), "{d} uses the swh LV2 limiter");
+        }
+    }
+
+    #[test]
+    fn requirement_lines_parse_into_known_kinds() {
+        for p in ALL_PRODUCTS {
+            let dir = dsp_profile(p).unwrap().0;
+            let f = format!("factory/{dir}/requirements.txt");
+            let txt = std::fs::read_to_string(&f).unwrap();
+            for line in txt.lines().filter(|l| !l.trim().is_empty()) {
+                let (kind, arg) = line.split_once(' ').unwrap_or((line, ""));
+                assert!(matches!(kind, "lv2" | "ladspa" | "wav"), "{f}: unknown kind {kind}");
+                assert!(!arg.is_empty(), "{f}: empty arg in {line}");
+            }
+        }
     }
 
     #[test]
