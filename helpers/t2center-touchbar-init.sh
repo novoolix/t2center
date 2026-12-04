@@ -4,10 +4,10 @@
 # this logic into another script: the three install paths must not drift.
 #
 # What has to happen on a fresh box, in order:
-# 1. tiny-dfr must be installed at all; without its unit there is nothing
-#    to bring up (and nothing to configure — the USB switch and the
-#    appletbdrm bind must not happen behind an absent daemon, that would
-#    take the bar's keyboard function away for no renderer).
+# 1. tiny-dfr must be installed and not masked; without a live daemon the
+#    USB switch and the appletbdrm bind must NOT happen — config 2 behind
+#    an absent daemon takes the bar's keyboard function away for no
+#    renderer, and a masked unit is an administrator's deliberate "no".
 # 2. The composite USB device only exposes its DRM display on configuration
 #    2 (05ac:8302). In config 1 the DRM device tiny-dfr's unit BindsTo=
 #    never appears and its start dies with "A dependency job for
@@ -27,10 +27,12 @@
 # This is bring-up, not repair: a healthy bar (device already in config 2,
 # unit already active) is left exactly as it is, so a routine package
 # upgrade never flickers the panel. Repairing a wedged panel is the
-# touchbar helper's repair verb.
+# touchbar helper's repair verb. If the bring-up fails after we switched
+# the bus, we switch BACK to config 1: a dead renderer must not strand the
+# bar without its keyboard function.
 #
 # Marker contract — exactly one of these on stdout, always:
-#   TOUCHBAR_SKIPPED exit 0 — tiny-dfr not installed, nothing was touched
+#   TOUCHBAR_SKIPPED exit 0 — nothing touched (no unit, or admin masked it)
 #   TOUCHBAR_READY   exit 0 — the bar is up and survives reboots
 #   TOUCHBAR_FAILED  exit 1 — the reason is on stderr
 # An unexpected set -e abort must not look like a different failure, so the
@@ -40,6 +42,8 @@ PATH=/usr/sbin:/usr/bin:/sbin:/bin
 
 WANTS=/etc/systemd/system/multi-user.target.wants/tiny-dfr.service
 DROPIN_CONTENT='[Install]
+WantedBy=multi-user.target'
+DROPIN_CONTENT_OLD='[Unit]
 WantedBy=multi-user.target'
 
 reported=""
@@ -58,6 +62,20 @@ UNIT_OK=0
 [ -e /etc/systemd/system/tiny-dfr.service ] && UNIT_OK=1
 [ -e /usr/lib/systemd/system/tiny-dfr.service ] && UNIT_OK=1
 if [ "$UNIT_OK" = 0 ]; then
+    echo "touchbar-init: tiny-dfr not installed — nothing brought up" >&2
+    report TOUCHBAR_SKIPPED
+    exit 0
+fi
+# systemd quirk: is-enabled prints the state to STDERR (not stdout)
+# whenever it is anything but "enabled", and exits non-zero — capture
+# both streams, and keep the rc out of set -e via the if.
+unit_state=""
+if unit_state=$(systemctl is-enabled tiny-dfr 2>&1); then
+    :
+fi
+[ -n "$unit_state" ] || unit_state=unknown
+if [ "$unit_state" = masked ]; then
+    echo "touchbar-init: tiny-dfr is masked (admin decision) — not touching the USB bus" >&2
     report TOUCHBAR_SKIPPED
     exit 0
 fi
@@ -67,6 +85,7 @@ mp_note=""
 modprobe_out=$(modprobe appletbdrm 2>&1) || mp_note="modprobe appletbdrm: $modprobe_out"
 
 swatched=0
+flip_dir=""
 for d in /sys/bus/usb/devices/*/idVendor; do
     [ "$(cat "$d" 2>/dev/null)" = "05ac" ] || continue
     pdir=$(dirname "$d")
@@ -82,7 +101,7 @@ for d in /sys/bus/usb/devices/*/idVendor; do
         got=$(cat "$pdir/bConfigurationValue" 2>/dev/null || echo "")
         i=$((i + 1))
     done
-    [ "$got" = "2" ] && swatched=1
+    if [ "$got" = "2" ]; then swatched=1; flip_dir=$pdir; break; fi
 done
 [ "$swatched" = 1 ] || fail="no 05ac:8302 device reached USB config 2 — the bar stays keyboard-only"
 
@@ -93,10 +112,11 @@ done
 # foreign content is still never overwritten silently.
 d=/etc/systemd/system/tiny-dfr.service.d
 f=$d/99-t2center-boot.conf
-if [ -L "$d" ] || { [ -e "$f" ] && [ -L "$f" ]; }; then
+if [ -L "$d" ] || { [ -e "$d" ] && [ ! -d "$d" ]; } || { [ -e "$f" ] && [ -L "$f" ]; }; then
 # reject, never follow: an -e test and install -d both traverse a
-# planted symlink at the directory name
-    echo "touchbar-init: reject: $d or $f is a symlink" >&2
+# planted symlink at the directory name, and a planted FILE at $d
+# would otherwise surface as a cryptic mktemp error
+    echo "touchbar-init: reject: $d is a symlink or not a directory (or $f is a symlink)" >&2
     report TOUCHBAR_FAILED
     exit 1
 fi
@@ -115,9 +135,12 @@ else
     mv -f "$t" "$f"
 fi
 # an older release wrote this file under a plain name; retire only our
-# own byte-identical copy of it, never foreign content.
+# own byte-identical copies of it (both historical contents it ever
+# shipped with), never foreign content.
 old=$d/enable.conf
-if [ -f "$old" ] && ! [ -L "$old" ] && printf '[Install]\nWantedBy=multi-user.target\n' | cmp -s - "$old"; then
+if [ -f "$old" ] && ! [ -L "$old" ] && {
+    printf '%s\n' "$DROPIN_CONTENT" | cmp -s - "$old" ||
+    printf '%s\n' "$DROPIN_CONTENT_OLD" | cmp -s - "$old"; }; then
     rm -f "$old"
 fi
 systemctl daemon-reload || true
@@ -152,6 +175,16 @@ else
     if [ "$started" = 0 ]; then
         fail="${fail:+$fail; }tiny-dfr start failed after re-enumeration (service=$(systemctl is-active tiny-dfr 2>/dev/null))${mp_note:+; $mp_note}"
     fi
+fi
+
+# We own the bus switch only as long as the renderer runs: if bring-up
+# failed, undo it so the bar keeps its keyboard function. A switch this
+# run did NOT make (bar was already in config 2) is left alone — we did
+# not strand it, and ripping it back would break a working setup.
+if [ -n "$fail" ] && [ -n "$flip_dir" ]; then
+    echo 1 > "$flip_dir/bConfigurationValue" 2>/dev/null || true
+    back=$(cat "$flip_dir/bConfigurationValue" 2>/dev/null || echo "?")
+    echo "touchbar-init: reverted bus to config $back so the bar keeps its keyboard function" >&2
 fi
 
 if [ -n "$fail" ]; then

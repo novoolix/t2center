@@ -9,6 +9,29 @@ PATH=/usr/sbin:/usr/bin:/sbin:/bin
 
 usage() { echo "usage: $0 <add-repo|install <pkg...>|enable <service...>>" >&2; exit 2; }
 
+# run the shared touch bar bring-up (single implementation:
+# helpers/t2center-touchbar-init.sh, never inlined here). A hard
+# bring-up failure is not swallowed: it is echoed as an error and
+# raised in the verb's exit status (rc=5) so the Setup UI must show
+# it instead of a green OK over a dead bar. A SKIPPED unit (not
+# installed, or masked by the admin) is informational only.
+TB_RC=0
+bring_up_tiny_dfr() {
+  ti=/usr/local/lib/t2center/helpers/t2center-touchbar-init.sh
+  if [ ! -x "$ti" ]; then
+    echo "warning: $ti missing — run install.sh or reinstall the package first" >&2
+    TB_RC=5
+    return 0
+  fi
+  out=$("$ti" || true)
+  case "$out" in
+    TOUCHBAR_READY)  echo "$out" ;;
+    TOUCHBAR_SKIPPED) echo "note: touchbar bring-up skipped (tiny-dfr absent or masked)" >&2 ;;
+    *)               echo "error: touchbar bring-up failed — the bar stays keyboard-only" >&2
+                     TB_RC=5 ;;
+  esac
+}
+
 CMD="${1:-}"
 [ -n "$CMD" ] || usage
 
@@ -132,14 +155,10 @@ case "$CMD" in
 # one shared script does the whole bring-up, same as the .deb postinst.
     for p in "$@"; do
       [ "$p" = tiny-dfr ] || continue
-      ti=/usr/local/lib/t2center/helpers/t2center-touchbar-init.sh
-      if [ -x "$ti" ]; then
-        "$ti" || echo "warning: touchbar init failed — the bar may stay keyboard-only until the next boot" >&2
-      else
-        echo "warning: $ti missing — run install.sh or reinstall the package first" >&2
-      fi
+      bring_up_tiny_dfr
     done
     echo "INSTALLED $*"
+    [ "$TB_RC" = 0 ] || exit "$TB_RC"
     ;;
   enable)
     shift
@@ -154,12 +173,7 @@ case "$CMD" in
 # own retry against the BindsTo= device).
     for s in "$@"; do
       [ "$s" = tiny-dfr ] || continue
-      ti=/usr/local/lib/t2center/helpers/t2center-touchbar-init.sh
-      if [ -x "$ti" ]; then
-        "$ti" || echo "warning: touchbar init failed — the bar may stay keyboard-only until the next boot" >&2
-      else
-        echo "warning: $ti missing — run install.sh or reinstall the package first" >&2
-      fi
+      bring_up_tiny_dfr
     done
     rest=""
     for s in "$@"; do
@@ -169,6 +183,7 @@ case "$CMD" in
 # shellcheck disable=SC2086  # word-splitting rest is intended
     [ -n "$rest" ] && systemctl enable --now $rest
     echo "ENABLED $*"
+    [ "$TB_RC" = 0 ] || exit "$TB_RC"
     ;;
   *)
     usage
