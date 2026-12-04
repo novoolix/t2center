@@ -67,7 +67,15 @@ revert_dead_bus() {
         [ "$(cat "$p2/idProduct" 2>/dev/null)" = "8302" ] || continue
         [ "$(cat "$p2/bConfigurationValue" 2>/dev/null)" = "2" ] || continue
         echo 1 > "$p2/bConfigurationValue" 2>/dev/null || true
+        # same async re-enumeration as the flip: one immediate read-back
+        # frequently still shows 2, so verify with the bounded retry too
+        i=0
         back=$(cat "$p2/bConfigurationValue" 2>/dev/null || echo "?")
+        while [ "$back" != "1" ] && [ "$i" -lt 10 ]; do
+            sleep 0.2
+            back=$(cat "$p2/bConfigurationValue" 2>/dev/null || echo "?")
+            i=$((i + 1))
+        done
         if [ "$back" = "1" ]; then
             echo "touchbar-init: reverted bus to config 1 so the bar keeps its keyboard function" >&2
         else
@@ -165,6 +173,11 @@ if [ ! -e "$WANTS" ]; then
 fi
 
 modprobe_out=$(modprobe appletbdrm 2>&1) || mp_note="modprobe appletbdrm: $modprobe_out"
+if [ -n "$mp_note" ]; then
+# a modprobe failure that the retried start papers over must still be
+# visible: without this the root cause vanishes on a coincidental success
+    echo "touchbar-init: warning: $mp_note" >&2
+fi
 
 swatched=0
 flip_dir=""
