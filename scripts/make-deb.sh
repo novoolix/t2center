@@ -113,6 +113,10 @@ if ! grep -qF "printf '[Install]\\nWantedBy=multi-user.target\\n' > \"\$t\"" "$H
     echo "FATAL: $HB no longer writes the drop-in literal this packaging expects — update postrm together with the helper" >&2
     exit 1
 fi
+if ! grep -qF "DROPIN_CONTENT_OLD='[Unit]" "$HB"; then
+    echo "FATAL: $HB no longer defines the legacy [Unit] drop-in literal postrm retires — update postrm together with the helper" >&2
+    exit 1
+fi
 
 cat > "$STAGE/DEBIAN/postrm" <<'EOF'
 #!/bin/sh
@@ -130,7 +134,10 @@ if [ "$1" = remove ] || [ "$1" = purge ]; then
     d=/etc/systemd/system/tiny-dfr.service.d
     ours=0
     f=$d/99-t2center-boot.conf
-    if [ -f "$f" ] && printf '[Install]\nWantedBy=multi-user.target\n' | cmp -s - "$f"; then
+    # never follow symlinks: [ -f ] would let cmp read a planted
+    # symlink's target and rm would delete the link while claiming the
+    # drop-in as ours — mirror the init script's anti-follow stance
+    if [ -f "$f" ] && ! [ -L "$f" ] && printf '[Install]\nWantedBy=multi-user.target\n' | cmp -s - "$f"; then
         rm -f "$f"; ours=1
     fi
 # an older release used a plain name (and both an [Unit] and an
@@ -138,7 +145,7 @@ if [ "$1" = remove ] || [ "$1" = purge ]; then
 # INDEPENDENTLY of the other — a machine that only ever saw the old
 # file must not keep it behind the new one's existence check
     o=$d/enable.conf
-    if [ -f "$o" ] && {
+    if [ -f "$o" ] && ! [ -L "$o" ] && {
         printf '[Install]\nWantedBy=multi-user.target\n' | cmp -s - "$o" ||
         printf '[Unit]\nWantedBy=multi-user.target\n' | cmp -s - "$o"; }; then
         rm -f "$o"; ours=1
