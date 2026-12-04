@@ -185,9 +185,11 @@ if [ ! -e "$WANTS" ]; then
 fi
 
 modprobe_out=$(modprobe appletbdrm 2>&1) || mp_note="modprobe appletbdrm: $modprobe_out"
-if [ -n "$mp_note" ]; then
-# a modprobe failure that the retried start papers over must still be
-# visible: without this the root cause vanishes on a coincidental success
+# older t2 kernels build the driver in: "not found" there is the
+# documented normal case (header comment 3), not a warning — every
+# postinst run on those boxes would emit misleading noise. Keep the
+# note for the failure line; only warn on genuine load failures.
+if [ -n "$mp_note" ] && ! printf '%s' "$modprobe_out" | grep -qi "not found"; then
     echo "touchbar-init: warning: $mp_note" >&2
 fi
 
@@ -205,16 +207,22 @@ for d in /sys/bus/usb/devices/*/idVendor; do
     if [ "$cur" = "2" ]; then swatched=1; break; fi
     i=0
     got="$cur"
+    werr=""
     while [ "$got" != "2" ] && [ "$i" -lt 10 ]; do
-        echo 0 > "$pdir/bConfigurationValue" 2>/dev/null || true
-        echo 2 > "$pdir/bConfigurationValue" 2>/dev/null || true
+# match the repair verb's proven timing (0, settle, 2): a write hard
+# on the heels of the reset is prone to being dropped mid-window
+# capture the last write error — a swallowed EINVAL/EPERM must not
+# degrade into the generic "no device reached config 2"
+        werr=$( { echo 0 > "$pdir/bConfigurationValue"; } 2>&1) || true
+        sleep 1
+        werr=$( { echo 2 > "$pdir/bConfigurationValue"; } 2>&1) || true
         sleep 1
         got=$(cat "$pdir/bConfigurationValue" 2>/dev/null || echo "")
         i=$((i + 1))
     done
     if [ "$got" = "2" ]; then swatched=1; break; fi
 done
-[ "$swatched" = 1 ] || fail="${fail:+$fail; }no 05ac:8302 device reached USB config 2 — the bar stays keyboard-only${mp_note:+; $mp_note}"
+[ "$swatched" = 1 ] || fail="${fail:+$fail; }no 05ac:8302 device reached USB config 2 — the bar stays keyboard-only${werr:+; last write error: $werr}${mp_note:+; $mp_note}"
 
 # Bring the service up unless it is already healthy. A healthy bar is left
 # alone: postinst runs on every apt upgrade and must not flicker the panel.

@@ -196,7 +196,9 @@ case "$CMD" in
 # own retry against the BindsTo= device).
     for s in "$@"; do
       [ "$s" = tiny-dfr ] || continue
-      bring_up_tiny_dfr
+# same stdout contract as the install verb: this verb's stdout carries
+# ENABLED only — bring-up notes and errors live on stderr
+      bring_up_tiny_dfr >/dev/null
     done
     rest=""
     for s in "$@"; do
