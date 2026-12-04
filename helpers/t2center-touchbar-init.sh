@@ -91,6 +91,9 @@ trap 'if [ -z "$reported" ]; then
         if ! systemctl is-active --quiet tiny-dfr 2>/dev/null; then
             revert_dead_bus
         fi
+# a revert that itself failed must say so here too: this is the only
+# report on an unexpected abort, rev_note would otherwise be lost
+        [ -n "$rev_note" ] && echo "touchbar-init: $rev_note" >&2
         echo "touchbar-init: aborted unexpectedly" >&2
         report TOUCHBAR_FAILED
         exit 1
@@ -149,7 +152,7 @@ else
         report TOUCHBAR_FAILED
         exit 1
     }
-    printf '[Install]\nWantedBy=multi-user.target\n' > "$t"
+    printf '%s\n' "$DROPIN_CONTENT" > "$t"
     chmod 644 "$t"
     mv -f "$t" "$f"
 fi
@@ -180,10 +183,9 @@ if [ -n "$mp_note" ]; then
 fi
 
 swatched=0
-flip_dir=""
 # exactly one Touch Bar per T2 Mac (firmware fact, not coincidence): the
 # loop breaks at the first 05ac:8302 device on purpose — a second one
-# would mean unexpected hardware and reverting only flip_dir could then
+# would mean unexpected hardware and a per-device revert could then
 # strand an untracked bar, so single-device coverage is the explicit
 # assumption of this script.
 for d in /sys/bus/usb/devices/*/idVendor; do
@@ -201,7 +203,7 @@ for d in /sys/bus/usb/devices/*/idVendor; do
         got=$(cat "$pdir/bConfigurationValue" 2>/dev/null || echo "")
         i=$((i + 1))
     done
-    if [ "$got" = "2" ]; then swatched=1; flip_dir=$pdir; break; fi
+    if [ "$got" = "2" ]; then swatched=1; break; fi
 done
 [ "$swatched" = 1 ] || fail="${fail:+$fail; }no 05ac:8302 device reached USB config 2 — the bar stays keyboard-only${mp_note:+; $mp_note}"
 

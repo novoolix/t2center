@@ -90,7 +90,8 @@ systemctl restart t2centerd || true
 # distro's tiny-dfr unit is static. All of that is handled by exactly one
 # script — the same one the Setup helper runs — never inlined here.
 if [ -x /usr/local/lib/t2center/helpers/t2center-touchbar-init.sh ]; then
-    /usr/local/lib/t2center/helpers/t2center-touchbar-init.sh || true
+    /usr/local/lib/t2center/helpers/t2center-touchbar-init.sh \
+      || echo "note: touch bar bring-up reported a problem — the bar may stay keyboard-only (reason above, also in journalctl)" >&2
 fi
 update-desktop-database /usr/share/applications || true
 gtk-update-icon-cache -q /usr/share/icons/hicolor || true
@@ -109,12 +110,19 @@ EOF
 # literal the init script writes must appear verbatim here, or an
 # evolving helper would silently orphan its boot hold on purge.
 HB=helpers/t2center-touchbar-init.sh
-if ! grep -qF "printf '[Install]\\nWantedBy=multi-user.target\\n' > \"\$t\"" "$HB"; then
-    echo "FATAL: $HB no longer writes the drop-in literal this packaging expects — update postrm together with the helper" >&2
+# postrm retires drop-ins only when they byte-for-byte equal the
+# literals below. Assert the helper carries the same VALUES: compare
+# whole multi-line constants, not the printf spelling, which is freely
+# refactorable while the written bytes are the real contract.
+helper_src=$(cat "$HB")
+if [[ "$helper_src" != *"DROPIN_CONTENT='[Install]
+WantedBy=multi-user.target'"* ]]; then
+    echo "FATAL: $HB DROPIN_CONTENT no longer holds the drop-in bytes postrm retires — update postrm together with the helper" >&2
     exit 1
 fi
-if ! grep -qF "DROPIN_CONTENT_OLD='[Unit]" "$HB"; then
-    echo "FATAL: $HB no longer defines the legacy [Unit] drop-in literal postrm retires — update postrm together with the helper" >&2
+if [[ "$helper_src" != *"DROPIN_CONTENT_OLD='[Unit]
+WantedBy=multi-user.target'"* ]]; then
+    echo "FATAL: $HB DROPIN_CONTENT_OLD no longer holds the legacy drop-in bytes postrm retires — update postrm together with the helper" >&2
     exit 1
 fi
 
