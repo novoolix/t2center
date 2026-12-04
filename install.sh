@@ -471,9 +471,23 @@ else
     fi
     fi
 fi
-install -Dm 644 factory/10-t2_161_speakers.conf /usr/local/lib/t2center/factory/10-t2_161_speakers.conf
-install -Dm 644 factory/11-t2_161_mic.conf /usr/local/lib/t2center/factory/11-t2_161_mic.conf
 install -Dm 644 factory/touchbar.toml /usr/local/lib/t2center/factory/touchbar.toml
+# DSP profiles: factory confs per profile dir + FIR wavs for generated
+# profiles — same layout the deb ships and the seed script reads. The FIR
+# data is not in the repo, so pull the pinned upstream revision first.
+bash scripts/fetch-dsp.sh
+for d in 16_1 16_2 16_3 16_4 15_1 15_2 15_4 8_1 8_2 9_1; do
+    install -d /usr/local/lib/t2center/factory/$d
+    install -m 644 factory/$d/*.conf /usr/local/lib/t2center/factory/$d/
+done
+for d in 16_2 16_3 16_4 15_1 15_2 15_4 8_1 8_2 9_1; do
+    install -d /usr/local/share/t2center/dsp/$d
+    install -m 644 dsp/$d/*.wav /usr/local/share/t2center/dsp/$d/
+    install -m 644 dsp/$d/*.json /usr/local/share/t2center/dsp/$d/
+    [ -f dsp/$d/LICENSE.asahi-audio ] && install -m 644 dsp/$d/LICENSE.asahi-audio /usr/local/share/t2center/dsp/$d/ || true
+done
+install -m 644 dsp/LICENSE.asahi-audio /usr/local/share/t2center/dsp/
+install -m 644 dsp/LICENSE /usr/local/share/t2center/dsp/LICENSE.upstream
 install -Dm 644 helpers/de.t2center.App.policy /usr/share/polkit-1/actions/de.t2center.App.policy
 install -Dm 644 assets/de.t2center.App.desktop /usr/share/applications/de.t2center.App.desktop
 install -Dm 644 assets/hicolor/scalable/apps/de.t2center.App.svg /usr/share/icons/hicolor/scalable/apps/de.t2center.App.svg

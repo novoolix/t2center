@@ -5,34 +5,63 @@
 # snapshot for each user that does not have the files yet. Never overwrite a
 # user's own conf, never follow a planted symlink anywhere in the path.
 #
-# Hard precondition — the FULL filter-chain plugin set the confs instantiate
-# must be present. Each half was measured on a fresh install and each one
-# alone is fatal:
+# Model gate: the DSP profile per model comes from the table in this script,
+# which mirrors the conf directories under /usr/local/lib/t2center/factory
+# (and upstream t2-apple-audio-dsp). A model with no row has no profile
+# anywhere: nothing to do, not a failure. The 16_1 confs are measured by this
+# project (the speakers161 package wavs, /usr/share paths baked in); every
+# other profile renders from upstream FIRs under
+# /usr/local/share/t2center/dsp/<dir> and is labelled unmeasured in the UI.
+#
+# Hard precondition — the FULL filter-chain plugin set the profile's confs
+# instantiate must be present. Each half was measured on a fresh install and
+# each one alone is fatal:
 #  - pipewire built without LV2 support (stock Ubuntu 24.04 1.0.5, built with
 #    -Dlv2=disabled) aborts with "can't load plugin type 'lv2'" and
 #    "could not load mandatory module libpipewire-module-filter-chain" ->
 #    pipewire.service crash-loops, no audio at all.
-#  - the FIR convolvers reference /usr/share/pipewire/devices/apple/*.wav
-#    (shipped by t2-apple-audio-dsp-speakers161); without them the DSP node
-#    loads but fails at start with "start node error -2".
-#  - the mic conf instantiates LADSPA amp_1181/sc4_1882 and the speaker
-#    conf fast_lookahead_limiter_1913 (all from swh-plugins).
+#  - the FIR convolvers reference wav files; without them the DSP node loads
+#    but fails at start ("start node error -2").
+#  - the mic conf instantiates LADSPA amp_1181/sc4_1882 and a lookahead
+#    limiter (all from swh-plugins); the upstream-profile speaker confs
+#    additionally name the bankstown.lv2, lsp-plugins.lv2 and
+#    fast_lookahead_limiter-swh.lv2 bundles.
 # A half-proven plugin install must NOT be seeded: the Setup UI repairs the
 # prerequisites (audio-dsp verb) and then calls this script again.
 set -eu
 PATH=/usr/sbin:/usr/bin:/sbin:/bin
 
 FACTORY=/usr/local/lib/t2center/factory
-# The bundled confs and the FIR wavs (macbook_pro_t2_16_1_*) are measured
-# for the 16-inch 2019 only. A 13-inch (MacBookPro16,2) has a different
-# speaker topology and its T2 card sits on a different PCI slot — seeding
-# the 16-inch chain there maps channels onto hardware that does not exist.
-# No DSP profile for that model = nothing to do, not a failure.
+DSPDATA=/usr/local/share/t2center/dsp
 product=$(cat /sys/devices/virtual/dmi/id/product_name 2>/dev/null \
   || cat /sys/class/dmi/id/product_name 2>/dev/null || true)
-if [ "$product" != "MacBookPro16,1" ]; then
-    echo "AUDIO_SEED_SKIP: ${product:-unknown model} has no DSP profile (confs are measured for MacBookPro16,1 only)" >&2
-    exit 0
+dir=""
+verified=0
+case "$product" in
+  MacBookPro16,1) dir=16_1; verified=1 ;;
+  MacBookPro16,2) dir=16_2 ;;
+  MacBookPro16,3) dir=16_3 ;;
+  MacBookPro16,4) dir=16_4 ;;
+  MacBookPro15,1) dir=15_1 ;;
+  MacBookPro15,2) dir=15_2 ;;
+  MacBookPro15,4) dir=15_4 ;;
+  MacBookAir8,1)  dir=8_1 ;;
+  MacBookAir8,2)  dir=8_2 ;;
+  MacBookAir9,1)  dir=9_1 ;;
+  *)
+    echo "AUDIO_SEED_SKIP: ${product:-unknown model} has no DSP profile" >&2
+    exit 0 ;;
+esac
+
+# conf names: 16_1 keeps the upstream package names (161, no underscore);
+# the generated profiles use the profile dir verbatim. Every profile's
+# factory confs live under $FACTORY/<dir>/.
+if [ "$verified" = 1 ]; then
+    spk=10-t2_161_speakers.conf
+    micc=11-t2_161_mic.conf
+else
+    spk=10-t2_${dir}_speakers.conf
+    micc=11-t2_${dir}_mic.conf
 fi
 reason=""
 lv2found=""
@@ -41,16 +70,22 @@ for m in /usr/lib/*/pipewire-0.3/libpipewire-module-filter-chain-lv2.so; do
 done
 [ -n "$lv2found" ] || reason="pipewire has no LV2 filter-chain module (needs the pipewire-upstream PPA)"
 if [ -z "$reason" ]; then
-    [ -f /usr/lib/lv2/calf.lv2/manifest.ttl ] \
-      || reason="calf LV2 bundle missing"
-fi
-if [ -z "$reason" ]; then
     [ -f /usr/lib/lv2/lsp-plugins.lv2/manifest.ttl ] \
       || reason="lsp-plugins LV2 bundle missing"
 fi
-if [ -z "$reason" ]; then
+if [ -z "$reason" ] && [ "$verified" = 1 ]; then
+    [ -f /usr/lib/lv2/calf.lv2/manifest.ttl ] \
+      || reason="calf LV2 bundle missing"
     [ -f /usr/share/pipewire/devices/apple/macbook_pro_t2_16_1_tweeters_4-44k.wav ] \
       || reason="T2 FIR impulse files missing (t2-apple-audio-dsp-speakers161)"
+fi
+if [ -z "$reason" ] && [ "$verified" != 1 ]; then
+    [ -f /usr/lib/lv2/bankstown.lv2/manifest.ttl ] \
+      || reason="bankstown LV2 bundle missing (bankstown-lv2)"
+    [ -f /usr/lib/lv2/fast_lookahead_limiter-swh.lv2/manifest.ttl ] \
+      || reason="swh LV2 bundle missing (swh-lv2)"
+    ls "$DSPDATA/$dir/"*.wav >/dev/null 2>&1 \
+      || reason="FIR impulse files missing under $DSPDATA/$dir"
 fi
 if [ -z "$reason" ]; then
     for l in amp_1181 sc4_1882 fast_lookahead_limiter_1913; do
@@ -61,10 +96,35 @@ if [ -n "$reason" ]; then
     echo "AUDIO_SEED_SKIP: $reason" >&2
     exit 4
 fi
-if [ ! -d "$FACTORY" ] || [ ! -f "$FACTORY/10-t2_161_speakers.conf" ] \
-   || [ ! -f "$FACTORY/11-t2_161_mic.conf" ]; then
-    echo "AUDIO_SEED_SKIP: factory confs missing under $FACTORY" >&2
+if [ ! -d "$FACTORY" ] || [ ! -f "$FACTORY/$dir/$spk" ] || [ ! -f "$FACTORY/$dir/$micc" ]; then
+    echo "AUDIO_SEED_SKIP: factory confs missing under $FACTORY/$dir" >&2
     exit 5
+fi
+spk=$dir/$spk; micc=$dir/$micc
+
+# The generated confs carry @T2PCI@ (ALSA node name tag) and @DSPDIR@ (FIR
+# wav directory) — the same facts the app probes: the 16,1 card sits on PCI
+# 04:00.3, the 16,2 on e6:00.3, and PipeWire names every ALSA node after the
+# function hosting it. A hardcoded tag matches nothing on the other model.
+tag=""
+if [ "$verified" != 1 ]; then
+    tag=$(python3 - <<'PY'
+import glob
+for d in sorted(glob.glob('/sys/bus/pci/devices/*')):
+    try:
+        v = open(d + '/vendor').read().strip()
+        c = open(d + '/class').read().strip()
+    except OSError:
+        continue
+    if v == '0x106b' and c.startswith('0x04'):
+        print('pci-' + d.rsplit('/', 1)[1].replace(':', '_'))
+        break
+PY
+) || tag=""
+    if [ -z "$tag" ]; then
+        echo "AUDIO_SEED_SKIP: no Apple T2 audio PCI function found (needed for ALSA node names)" >&2
+        exit 4
+    fi
 fi
 
 # getent through a temp file, not a pipe: a piped while-loop runs in a
@@ -100,8 +160,8 @@ while IFS=: read -r sname _ suid sgid _ shome _; do
     done
     d=$c/pipewire/pipewire.conf.d
     [ -d "$d" ] || continue
-    for f in 10-t2_161_speakers.conf 11-t2_161_mic.conf; do
-        t=$d/$f
+    for f in "$spk" "$micc"; do
+        t=$d/$(basename "$f")
         # a symlink pointing at a real file = the user's own conf, present.
         # only a DANGLING link is broken: nothing can be seeded under it
         # without replacing what the user set up deliberately.
@@ -115,7 +175,8 @@ while IFS=: read -r sname _ suid sgid _ shome _; do
 # into place — rename replaces a planted link instead of writing through
 # it. Same hardening the add-repo verb applies to /etc/apt.
         tmpf=$(mktemp "$d/.t2c-seed.XXXXXX") || { fail=1; continue; }
-        if install -m 644 "$FACTORY/$f" "$tmpf" 2>/dev/null; then
+        if sed -e "s|@T2PCI@|$tag|g" -e "s|@DSPDIR@|$DSPDATA/$dir|g" "$FACTORY/$f" > "$tmpf" 2>/dev/null; then
+            chmod 644 "$tmpf"
             chown "$suid:$sgid" "$tmpf" 2>/dev/null || true
             if [ ! -L "$t" ]; then mv -n "$tmpf" "$t" 2>/dev/null || true; fi
         fi

@@ -31,6 +31,17 @@ if ! strings "$BIN" | grep -cE "(^|[^0-9.])${VER}([^0-9.]|$)" > /dev/null; then
     echo "FATAL: $BIN does not embed version $VER — run cargo build --release after the bump" >&2
     exit 1
 fi
+# The FIR data is not in the repo, so staging needs it on disk: fetch the
+# pinned upstream revision if it is absent and refuse to build a deb whose
+# profiles would ship an empty convolver.
+bash scripts/fetch-dsp.sh
+for d in 16_2 16_3 16_4 15_1 15_2 15_4 8_1 8_2 9_1; do
+    ls dsp/$d/*.wav > /dev/null 2>&1 || {
+        echo "FATAL: dsp/$d has no FIR wav — cannot package that profile" >&2; exit 1; }
+done
+[ -f dsp/LICENSE.asahi-audio ] || {
+    echo "FATAL: dsp/LICENSE.asahi-audio missing — the FIR data needs its license" >&2; exit 1; }
+
 ARCH=$(dpkg --print-architecture)
 STAGE=$(mktemp -d /tmp/t2center-deb.XXXXXX)
 trap 'rm -rf "$STAGE"' EXIT
@@ -49,9 +60,22 @@ install -m 755 helpers/t2center-setup-apply.sh     "$STAGE/usr/local/lib/t2cente
 install -m 755 helpers/t2center-audio-seed.sh      "$STAGE/usr/local/lib/t2center/helpers/"
 install -m 755 helpers/t2center-touchbar-init.sh   "$STAGE/usr/local/lib/t2center/helpers/"
 install -m 755 helpers/t2center-touchbar-apply.sh  "$STAGE/usr/local/lib/t2center/helpers/"
-install -m 644 factory/10-t2_161_speakers.conf "$STAGE/usr/local/lib/t2center/factory/"
-install -m 644 factory/11-t2_161_mic.conf      "$STAGE/usr/local/lib/t2center/factory/"
 install -m 644 factory/touchbar.toml           "$STAGE/usr/local/lib/t2center/factory/"
+# DSP profiles: the measured 16_1 pair plus one generated pair per
+# upstream profile dir; each dir must ship exactly the speakers+mic conf
+# the seed table names. FIR wavs travel under /usr/local/share/t2center/dsp.
+for d in 16_1 16_2 16_3 16_4 15_1 15_2 15_4 8_1 8_2 9_1; do
+    install -d "$STAGE/usr/local/lib/t2center/factory/$d"
+    install -m 644 factory/$d/*.conf "$STAGE/usr/local/lib/t2center/factory/$d/"
+done
+for d in 16_2 16_3 16_4 15_1 15_2 15_4 8_1 8_2 9_1; do
+    install -d "$STAGE/usr/local/share/t2center/dsp/$d"
+    install -m 644 dsp/$d/*.wav "$STAGE/usr/local/share/t2center/dsp/$d/"
+    install -m 644 dsp/$d/*.json "$STAGE/usr/local/share/t2center/dsp/$d/"
+    [ -f dsp/$d/LICENSE.asahi-audio ] && install -m 644 dsp/$d/LICENSE.asahi-audio "$STAGE/usr/local/share/t2center/dsp/$d/" || true
+done
+install -m 644 dsp/LICENSE.asahi-audio "$STAGE/usr/local/share/t2center/dsp/"
+install -m 644 dsp/LICENSE "$STAGE/usr/local/share/t2center/dsp/LICENSE.upstream"
 install -Dm 644 helpers/t2centerd-rollout      "$STAGE/usr/local/lib/t2center/factory/daemon-rollout"
 install -Dm 644 helpers/de.t2center.App.policy "$STAGE/usr/share/polkit-1/actions/de.t2center.App.policy"
 install -Dm 644 assets/de.t2center.App.desktop "$STAGE/usr/share/applications/de.t2center.App.desktop"

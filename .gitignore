@@ -2,3 +2,4 @@
 *.bkp
 *.orig
 *.deb
+/dsp

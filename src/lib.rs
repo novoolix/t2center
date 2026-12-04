@@ -66,6 +66,7 @@ pub mod ctld;
 pub mod diag;
 pub mod hwprobe;
 pub mod i18n;
+pub mod model;
 pub mod privexec;
 pub mod sensors;
 pub mod theme;

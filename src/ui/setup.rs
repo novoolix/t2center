@@ -26,12 +26,25 @@ pub struct Component {
     pub fix: Option<&'static str>,
 }
 
-/// True when this machine has a measured DSP profile. The confs and FIR
-/// wavs (10-t2_161_*, macbook_pro_t2_16_1_*) exist for the 16-inch 2019
-/// only; a 13-inch MacBookPro16,2 has a different speaker topology and
-/// its T2 card sits on another PCI slot than the conf's node.target.
+/// True when this machine has a DSP profile at all (measured or upstream).
+/// The confs and FIR wavs only exist for models in the dsp table; any
+/// other model gets no row, no audio page, and the seed refuses to
+/// install what it cannot verify.
 pub fn dsp_supported() -> bool {
-    crate::hwprobe::probe().product == "MacBookPro16,1"
+    crate::model::dsp_profile(&crate::hwprobe::probe().product).is_some()
+}
+
+/// True when the profile for this machine was measured by this project
+/// end-to-end (only the 16_1 chain). Upstream-sourced profiles are
+/// offered but labeled unmeasured in the UI.
+pub fn dsp_verified() -> bool {
+    crate::model::dsp_profile(&crate::hwprobe::probe().product).is_some_and(|(_, v)| v)
+}
+
+/// Profile dir of this machine, e.g. "16_1" — one source so conf names
+/// cannot drift per module.
+pub fn dsp_dir() -> Option<&'static str> {
+    crate::model::dsp_dir(&crate::hwprobe::probe().product)
 }
 
 /// The rows for this machine. A row the hardware cannot use is NOT shown
@@ -64,14 +77,22 @@ fn components_for(dsp: bool) -> Vec<Component> {
 /// WirePlumber rule that fixes the t2bce_audio driver's MMAP silence bug
 /// the staging T2 audio driver returns zeroes under MMAP_INTERLEAVED access
 /// so PipeWire routes all playback into silence while ALSA reports RUNNING.
-/// RW_INTERLEAVED (what aplay uses) works; disable-mmap forces it.
-pub const MMAP_FIX_LUA: &str = r#"-- T2 Center: the t2bce_audio driver returns silence under MMAP access;
+/// RW_INTERLEAVED (what aplay uses) works; disable-mmap forces RW_INTERLEAVED.
+/// The PCI tag comes from the probe: the 16,1 card sits on 04:00.3, the 16,2
+/// on e6:00.3 — a hardcoded tag matches nothing on the other model, which is
+/// exactly how a 13" machine ended up with the row green and the rule dead.
+pub fn mmap_fix_lua() -> Option<String> {
+    let tag = crate::model::alsa_pci_tag()?;
+    Some(MMAP_FIX_LUA.replace("@T2PCI@", &tag))
+}
+
+const MMAP_FIX_LUA: &str = r#"-- T2 Center: the t2bce_audio driver returns silence under MMAP access;
 -- force RW_INTERLEAVED on all Apple T2 sound cards (WirePlumber 0.4 syntax).
 alsa_monitor.rules = {
   {
     matches = {
-      { { "node.name", "matches", "alsa_output.pci-0000_04_00.3.*" } },
-      { { "node.name", "matches", "alsa_input.pci-0000_04_00.3.*" } },
+      { { "node.name", "matches", "alsa_output.@T2PCI@.*" } },
+      { { "node.name", "matches", "alsa_input.@T2PCI@.*" } },
     },
     apply_properties = {
       ["api.alsa.disable-mmap"] = true,
@@ -92,10 +113,14 @@ pub fn t2_sound_card() -> bool {
 /// the filter-chain would abort at load): an LV2-capable PipeWire (stock
 /// Ubuntu 24.04 pipewire 1.0.5 ships NO filter-chain-lv2 module at all —
 /// verified against the 1.0.5 .deb contents — the conf's lv2 nodes then
-/// abort the chain), both LV2 bundles the conf names, the FIR impulse set
-/// the confs convolve through, all three swh LADSPA plugins, and the
-/// seeded user conf itself. Every half was measured missing on a fresh
-/// second machine; each one alone means silent speakers.
+/// abort the chain), the LV2 bundles the profile's conf names, the FIR
+/// impulse set the confs convolve through, the swh LADSPA plugins the mic
+/// conf instantiates, and the seeded user confs themselves. Every half was
+/// measured missing on a fresh second machine; each one alone means silent
+/// speakers. Bundle/wav sets differ per profile: the measured 16_1 conf
+/// names calf + the speakers161 package; generated upstream profiles name
+/// bankstown + the swh LV2 limiter bundle and read their wavs from the
+/// directory this deb ships.
 pub fn audio_dsp_ready() -> bool {
     let lv2_mod = std::fs::read_dir("/usr/lib").ok().map_or(false, |rd| {
         rd.flatten().any(|e| {
@@ -104,10 +129,25 @@ pub fn audio_dsp_ready() -> bool {
                 .is_file()
         })
     });
+    let bundle = |b: &str| std::path::Path::new(&format!("/usr/lib/lv2/{b}/manifest.ttl")).is_file();
+    let probe = crate::hwprobe::probe();
+    let profile_ok = match crate::model::dsp_profile(&probe.product) {
+        Some((_, true)) => {
+            bundle("calf.lv2")
+                && bundle("lsp-plugins.lv2")
+                && std::path::Path::new("/usr/share/pipewire/devices/apple/macbook_pro_t2_16_1_tweeters_4-44k.wav").is_file()
+        }
+        Some((dir, false)) => {
+            bundle("lsp-plugins.lv2")
+                && bundle("bankstown.lv2")
+                && bundle("fast_lookahead_limiter-swh.lv2")
+                && std::fs::read_dir(crate::model::dsp_wav_dir(dir))
+                    .map_or(false, |rd| rd.flatten().any(|e| e.path().extension().map_or(false, |x| x == "wav")))
+        }
+        None => false,
+    };
     lv2_mod
-        && std::path::Path::new("/usr/lib/lv2/calf.lv2/manifest.ttl").is_file()
-        && std::path::Path::new("/usr/lib/lv2/lsp-plugins.lv2/manifest.ttl").is_file()
-        && std::path::Path::new("/usr/share/pipewire/devices/apple/macbook_pro_t2_16_1_tweeters_4-44k.wav").is_file()
+        && profile_ok
         && ["/usr/lib/ladspa/amp_1181.so", "/usr/lib/ladspa/sc4_1882.so", "/usr/lib/ladspa/fast_lookahead_limiter_1913.so"]
             .iter()
             .all(|p| std::path::Path::new(p).is_file())
@@ -115,8 +155,10 @@ pub fn audio_dsp_ready() -> bool {
             // both seeded confs as REGULAR files: a directory or dangling
             // entry at the speakers path must not read as ready
             p.is_file()
-                && p.parent()
-                    .map_or(false, |d| d.join("11-t2_161_mic.conf").is_file())
+                && p.parent().map_or(false, |d| {
+                    crate::model::dsp_conf_names(&probe.product)
+                        .map_or(false, |(_, mic)| d.join(mic).is_file())
+                })
         })
 }
 
@@ -144,13 +186,19 @@ pub fn mmap_fix_present() -> bool {
         Ok(r) => r,
         Err(_) => return false,
     };
+// the rule is only real if it names THIS machine's PCI tag: a leftover
+// rule written for a different card placement matches no node
+    let tag = match crate::model::alsa_pci_tag() {
+        Some(t) => t,
+        None => return false,
+    };
     for e in rd.flatten() {
         let p = e.path();
         if p.extension().and_then(|x| x.to_str()) != Some("lua") {
             continue;
         }
         if let Ok(s) = std::fs::read_to_string(&p) {
-            if s.contains("api.alsa.disable-mmap") && s.contains("pci-0000_04_00.3") {
+            if s.contains("api.alsa.disable-mmap") && s.contains(&tag) {
                 return true;
             }
         }
@@ -167,7 +215,8 @@ pub fn apply_mmap_fix() -> Result<(), String> {
         None => return Err("no XDG config dir".to_string()),
     };
     std::fs::create_dir_all(&dir).map_err(|e| e.to_string())?;
-    std::fs::write(dir.join("51-t2center-alsa.lua"), MMAP_FIX_LUA).map_err(|e| e.to_string())?;
+    let lua = mmap_fix_lua().ok_or_else(|| "no T2 audio PCI function visible".to_string())?;
+    std::fs::write(dir.join("51-t2center-alsa.lua"), lua).map_err(|e| e.to_string())?;
 // WirePlumber owns the ALSA nodes; a restart recreates them with
 // RW_INTERLEAVED. PipeWire itself keeps running, streams relink.
     let r = std::process::Command::new("systemctl")
@@ -435,6 +484,13 @@ pub fn build(state: &Rc<AppState>) -> gtk::Widget {
 
     for (i, c) in comps.iter().enumerate() {
         let row = adw::ActionRow::builder().title(tr(c.title_key)).build();
+// unmeasured upstream profile: the row is real (the chain WILL run) but
+// its tuning comes from the T2 audio project, not from a measurement of
+// this app — say so where the user triggers the install.
+        if c.fix == Some("audio-dsp") && !dsp_verified() {
+            row.set_subtitle(&tr("setup-dsp-upstream"));
+            row.set_subtitle_lines(2);
+        }
         let r = &rows[i];
         r.pill.add_css_class("t2-pill");
         row.add_suffix(&r.pill);
