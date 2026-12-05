@@ -365,10 +365,20 @@ pub fn verb_is_read(cmd: &str, a: &[String]) -> bool {
     };
     if cmd == "power" && first == "energy" {
         // live RAPL counter read served inline by the daemon itself:
-        // it mutates nothing, so every live session may sample it.
+        // it mutates nothing (no lock, no fork), but see
+        // verb_requires_admin: the counter itself is root-only.
         return true;
     }
     matches!(cmd, "power" | "fan" | "gpu" | "lighting" | "touchbar") && first == "status"
+}
+
+/// Reads whose payload the kernel deliberately restricted: the RAPL
+/// energy counter is 0400, so serving it inline from the root daemon
+/// would otherwise lift that restriction for every live session. It
+/// mutates nothing (hence a read verb for locking/fork purposes) but
+/// still requires the admin gate before the inline answer.
+pub fn verb_requires_admin(cmd: &str, a: &[String]) -> bool {
+    cmd == "power" && a.first().map(String::as_str) == Some("energy")
 }
 
 /// The RAPL energy counter is root-only (0400) but the daemon runs as
@@ -634,6 +644,11 @@ pub fn exec_command(req: &CtlReq, uid: u32, peer_pid: u32) -> CtlReply {
     // front of lock/spawn machinery: one fork per second on the
     // dashboard tick is exactly what this daemon route exists to avoid.
     if req.cmd == "power" && req.args.first().map(String::as_str) == Some("energy") {
+        // the payload is the kernel's 0400 counter: a read verb is not
+        // an access grant, so the admin gate applies here explicitly.
+        if verb_requires_admin(&req.cmd, &req.args) && !peer_is_admin(uid) {
+            return reject("peer uid is not in a system admin group; the root-only energy counter stays admin-only");
+        }
         return energy_reply();
     }
     // same trust chain the pkexec route enforced: the installed helper
@@ -1581,6 +1596,16 @@ mod tests {
         assert!(!verb_is_read("gpu", &v(&["off"])));
         assert!(!verb_is_read("lighting", &v(&["set", "/tmp/t2center-backlight-1.json"])));
         assert!(!verb_is_read("touchbar", &v(&["restart"])));
+    }
+
+    #[test]
+    fn root_only_energy_read_still_needs_admin() {
+        // read verb (no lock/fork) but the payload is the kernel 0400
+        // counter: the admin gate must apply before the inline answer
+        assert!(verb_requires_admin("power", &v(&["energy"])));
+        assert!(!verb_requires_admin("power", &v(&["status"])));
+        assert!(!verb_requires_admin("fan", &v(&["status"])));
+        assert!(verb_is_read("power", &v(&["energy"])));
     }
 
     #[test]

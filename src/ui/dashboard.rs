@@ -672,6 +672,9 @@ fn refresh_tick(t: &Tiles, first: bool) {
             let pl1 = sensors::pl1_limit_w();
             if pl1 < f64::MAX {
                 tile.chart.set_hline(pl1);
+            } else {
+                // no (or removed) PL1 cap: drop any stale reference line
+                tile.chart.set_hline(f64::NAN);
             }
             match sensors::package_energy_uj() {
                 Some(e) => {
@@ -782,9 +785,12 @@ fn refresh_tick(t: &Tiles, first: bool) {
                                 tile.chart.set_band(top, 100.0, &format!("-{:.0} %", 100.0 - soh));
                             }
                             _ => {
-                            tile.chart.clear_band();
-                            tile.chart.set_gauge(f64::NAN);
-                        }
+                                // no measurable capacity loss (or SoH
+                                // unknown): only the red band goes, the
+                                // green charge gauge stays at the valid
+                                // percent painted above
+                                tile.chart.clear_band();
+                            }
                         }
                         tile.set(&format!("{p:.0}"), "%", pk, cls);
                     }
