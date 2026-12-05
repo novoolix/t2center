@@ -57,6 +57,7 @@ jobs:
             const { owner, repo } = context.repo;
             if (pass) {
               await github.rest.issues.removeLabel({ owner, repo, issue_number: number, name: "needs-info" }).catch(() => {});
+              await github.rest.issues.removeLabel({ owner, repo, issue_number: number, name: "not_planned" }).catch(() => {});
               if (issue.state === "closed") {
                 await github.rest.issues.update({ owner, repo, issue_number: number, state: "open" });
                 await github.rest.issues.createComment({ owner, repo, issue_number: number,
