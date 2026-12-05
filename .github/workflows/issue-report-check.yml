@@ -20,7 +20,7 @@ jobs:
         with:
           script: |
             const marker = "<!-- t2c-report-check -->";
-            const issue = github.context.payload.issue;
+            const issue = context.payload.issue;
             const body = (issue.body || "");
             const sect = (t) => {
               const re = new RegExp("###\\s*" + t.replace(/[.*+?^${}()|[\]\\]/g, "\\$&") + "\\s*\\n([\\s\\S]*?)(?=\\n###\\s|$)");
@@ -54,7 +54,7 @@ jobs:
 
             const pass = verdict.length === 0;
             const number = issue.number;
-            const { owner, repo } = github.context.repo;
+            const { owner, repo } = context.repo;
             if (pass) {
               await github.rest.issues.removeLabel({ owner, repo, issue_number: number, name: "needs-info" }).catch(() => {});
               if (issue.state === "closed") {
@@ -87,7 +87,7 @@ jobs:
         uses: actions/github-script@v7
         with:
           script: |
-            const { owner, repo } = github.context.repo;
+            const { owner, repo } = context.repo;
             const cutoff = Date.now() - 14 * 864e5;
             const closed = await github.rest.issues.listForRepo({ owner, repo, state: "closed", labels: "needs-info", per_page: 100 });
             for (const issue of closed.data) {
