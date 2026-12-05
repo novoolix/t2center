@@ -229,10 +229,11 @@ fn node_ctls(content: &str) -> Vec<(String, Option<String>, usize, usize)> {
                     // convert to a content-absolute offset ONCE, then scan
                     // the matching closing brace in the full byte slice
                     let abs_cs = anchor + start + k;
+                    let cb = content.as_bytes();
                     let mut d = 1usize;
                     let mut p = abs_cs;
-                    while p < b.len() && d > 0 {
-                        match b[p] {
+                    while p < cb.len() && d > 0 {
+                        match cb[p] {
                             b'{' => d += 1,
                             b'}' => d -= 1,
                             _ => {}
@@ -935,7 +936,10 @@ pub fn live_payload(store: &HashMap<String, f64>) -> String {
         .iter()
         .map(|k| {
             let full = if k.contains(':') { k.to_string() } else { format!("compressor:{k}") };
-            format!("\"{full}\", {:.6}", store[*k])
+            // quoted LADSPA names may contain characters that must be
+            // escaped before they go into the JSON payload
+            let esc = full.replace('\\', "\\\\").replace('"', "\\\"");
+            format!("\"{esc}\", {:.6}", store[*k])
         })
         .collect();
     format!("{{ \"params\": [ {} ] }}", pairs.join(", "))
