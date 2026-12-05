@@ -765,21 +765,28 @@ fn log_hz_row(
     title_key: &str,
     body_key: &str,
     initial_hz: f64,
+    lo_hz: f64,
+    hi_hz: f64,
     store: &Rc<RefCell<HashMap<String, f64>>>,
     key: String,
     regs: &RegMap,
     dirty: &Dirty,
 ) -> adw::ActionRow {
-// linear slider 0..300 maps to 10 Hz.. 10^(0+3)*10 = 100 kHz; clamp 20k
+// logarithmic slider spanning THIS control's spec range (a
+// 10..250 Hz ceiling knob must not drag to 20 kHz: out-of-spec
+// values reach the plugin and the conf).
     let row = adw::ActionRow::builder()
         .title(tr(title_key))
         .subtitle(tr(body_key))
         .build();
-    let hz = initial_hz.max(10.0);
-    let pos = 100.0 * ((hz / 10.0).log10()).clamp(0.0, 3.0);
+    let lo = lo_hz.max(1.0);
+    let hi = hi_hz.max(lo * 10.0);
+    let decades = (hi / lo).log10();
+    let hz = initial_hz.clamp(lo, hi);
+    let pos = 100.0 * ((hz / lo).log10()).clamp(0.0, decades);
     let val = value_label(&format!("{:.0} Hz", hz));
     let scale = gtk::Scale::builder().draw_value(false).hexpand(true).build();
-    scale.set_range(0.0, 300.0);
+    scale.set_range(0.0, 100.0 * decades);
     scale.set_value(pos);
     scale.add_css_class("t2-card");
     let st = store.clone();
@@ -788,7 +795,7 @@ fn log_hz_row(
         let v2 = val.clone();
         let dirty = dirty.clone();
         scale.connect_value_changed(move |s| {
-            let hz = (10f64.powf(s.value() / 100.0) * 10.0).min(20000.0);
+            let hz = (10f64.powf(s.value() / 100.0) * lo).clamp(lo, hi);
             st.borrow_mut().insert(key.clone(), hz);
             v2.set_text(&format!("{:.0} Hz", hz));
             dirty.touch();
@@ -799,8 +806,8 @@ fn log_hz_row(
         let st2 = store.clone();
         let v2 = val.clone();
         regs.borrow_mut().insert(key.clone(), Rc::new(move |x: f64| {
-            let hz = x.max(10.0);
-            s2.set_value((100.0 * ((hz / 10.0).log10())).clamp(0.0, 300.0));
+            let hz = x.clamp(lo, hi);
+            s2.set_value((100.0 * ((hz / lo).log10())).clamp(0.0, 100.0 * decades));
             v2.set_text(&format!("{:.0} Hz", hz));
             st2.borrow_mut().insert(key.clone(), x);
         }));
@@ -1264,7 +1271,7 @@ pub fn build(state: &Rc<AppState>) -> gtk::Widget {
             .title(format!("{} {}", tr("ad-band-title"), b))
             .build();
         if has_f {
-            g.add(&log_hz_row("ad-band-f", "ad-band-f-body", parse_control(&bands_snapshot, &format!("sf_{b}")).unwrap_or(100.0), &store, format!("sf_{b}"), &regs, &dirty));
+            g.add(&log_hz_row("ad-band-f", "ad-band-f-body", parse_control(&bands_snapshot, &format!("sf_{b}")).unwrap_or(100.0), 10.0, 20000.0, &store, format!("sf_{b}"), &regs, &dirty));
         }
         g.add(&band_row("ad-band-th", "ad-band-th-body", parse_control(&bands_snapshot, &format!("al_{b}")).unwrap_or(0.25), Spec { lo: 0.001, hi: 1.0, unit: "dB" }, &store, format!("al_{b}"), &regs, &dirty));
         g.add(&band_row("ad-band-ratio", "ad-band-ratio-body", parse_control(&bands_snapshot, &format!("cr_{b}")).unwrap_or(2.0), Spec { lo: 1.0, hi: 20.0, unit: "1:n" }, &store, format!("cr_{b}"), &regs, &dirty));
@@ -1358,7 +1365,7 @@ pub fn build(state: &Rc<AppState>) -> gtk::Widget {
                     r
                 }
                 CtlKind::GainDb => gain_row(spec.label, body, val, gain_to_db(spec.lo).max(-60.0), gain_to_db(spec.hi).min(36.0), &store, full, &regs, &dirty),
-                CtlKind::Hz => log_hz_row(spec.label, body, val, &store, full, &regs, &dirty),
+                CtlKind::Hz => log_hz_row(spec.label, body, val, spec.lo, spec.hi, &store, full, &regs, &dirty),
                 CtlKind::Ms => band_row(spec.label, body, val, Spec { lo: spec.lo, hi: spec.hi, unit: " ms" }, &store, full, &regs, &dirty),
                 CtlKind::Ratio => band_row(spec.label, body, val, Spec { lo: spec.lo, hi: spec.hi, unit: " 1:n" }, &store, full, &regs, &dirty),
                 CtlKind::Lin => band_row(spec.label, body, val, Spec { lo: spec.lo, hi: spec.hi, unit: "" }, &store, full, &regs, &dirty),
