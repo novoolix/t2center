@@ -466,7 +466,7 @@ fn gpu_helper_mux_restore_behaviour_fixtures() {
 
     // efivarfs refuses the write (read-only file): the variable must be
     // pinned immutable again on this path too, and the full-byte
-    // comparison against the backup must CONFIRM the value unchanged : 
+    // comparison against the backup must CONFIRM the value unchanged:
     // no boot-check note for a provably clean refusal.
     fresh(Some(&amd));
     std::fs::set_permissions(&efivar, std::fs::Permissions::from_mode(0o444)).unwrap();

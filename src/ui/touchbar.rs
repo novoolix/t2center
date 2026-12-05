@@ -987,7 +987,7 @@ pub fn build(state: &Rc<AppState>) -> gtk::Widget {
 mod tests {
     use super::*;
 
-    const SAMPLE: &str = "MediaLayerDefault = false\nDoublePressSwitchLayers = 200\n\nPrimaryLayerKeys = [\n    { Text = \"F1\",  Action = \"F1\"  },\n    { Text = \"SCEEN\", Action = \"Print\" },\n    { Text = \"TTY1\", Action = [ \"LeftCtrl\", \"LeftAlt\", \"F1\" ] },\n    { Stretch = 3 },\n    { Time = \"%H:%M\", Action = \"Time\", Stretch = 3 },\n]\n\nMediaLayerKeys = [\n    { Icon = \"play_pause\",      Action = \"PlayPause\"   },\n]\n";
+    const SAMPLE: &str = "MediaLayerDefault = false\nDoublePressSwitchLayers = 200\n\nPrimaryLayerKeys = [\n    { Text = \"F1\", Action = \"F1\"  },\n    { Text = \"SCEEN\", Action = \"Print\" },\n    { Text = \"TTY1\", Action = [ \"LeftCtrl\", \"LeftAlt\", \"F1\" ] },\n    { Stretch = 3 },\n    { Time = \"%H:%M\", Action = \"Time\", Stretch = 3 },\n]\n\nMediaLayerKeys = [\n    { Icon = \"play_pause\", Action = \"PlayPause\"   },\n]\n";
 
     #[test]
     fn parse_layers_and_flags() {

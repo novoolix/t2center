@@ -444,7 +444,7 @@ fn band_editor_bare_keys() -> Vec<String> {
 }
 
 /// nodes the generic editor renders: every node with a control block.
-/// The lsp mb_compressor node named "compressor" is included as well : 
+/// The lsp mb_compressor node named "compressor" is included as well:
 /// only the exact bare keys the band editor already sliders
 /// (band_editor_bare_keys) are skipped by the caller, so its remaining
 /// knobs (attack, knee, lookahead, band-enable switches) stay editable.

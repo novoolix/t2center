@@ -68,7 +68,7 @@ dirs_root_owned() {
 # EFI gpu-power-prefs: 4-byte attribute header + value; 1 = Intel-first.
 # rc: 0 = confirmed Intel, 1 = confirmed a value that is NOT Intel,
 # 2 = nothing readable (no efivar, or a corrupt one). An existing file
-# whose bytes cannot be read must NOT count as "confirmed not Intel" : 
+# whose bytes cannot be read must NOT count as "confirmed not Intel":
 # it proves nothing, and acting on it could silently undo a chosen
 # dGPU-off state.
 # the canonical Intel-first routing value as the od decimal token
@@ -193,7 +193,7 @@ mux_repin_guard() {
     return 0
   fi
   # a failed re-pin leaves the flag set on purpose: the variable IS
-  # still physically unpinned, so any later exit path may try again : 
+  # still physically unpinned, so any later exit path may try again:
   # the flag tracks the physical state, not whether a pin was attempted.
   # One warning per run: a signal handler that already reported the
   # failure stays reported once, the guard still retries the pin.
@@ -945,7 +945,7 @@ case "$ACT" in
       # one extra fixed sleep is not a bound: update-grub's
       # truncate-then-write window has no upper bound on a loaded box,
       # and both samples could land inside it. Sample until the file
-      # QUIESCES instead: mtime unchanged across a settle interval : 
+      # QUIESCES instead: mtime unchanged across a settle interval:
       # then judge the settled state. A write in progress keeps
       # touching the file, so the loop waits it out (bounded), while a
       # genuinely damaged file has a stable mtime and is judged

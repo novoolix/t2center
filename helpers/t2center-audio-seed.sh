@@ -98,7 +98,7 @@ if [ -z "$reason" ]; then
                 ls $arg >/dev/null 2>&1 \
                   || { reason="FIR impulse files missing ($arg)"; break; } ;;
             *)
-                # a kind this script does not know must fail the gate : 
+                # a kind this script does not know must fail the gate:
                 # silently skipping it would seed against unmet prerequisites
                 reason="unknown requirement kind '$kind' in $reqf"; break ;;
         esac

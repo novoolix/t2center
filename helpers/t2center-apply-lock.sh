@@ -77,8 +77,8 @@ helper_apply_lock() {
       # writable inside the daemon's ProtectSystem=strict sandbox
       # (/run would be read-only there, only its own dedicated dirs
       # are not). mkdir failing just means the dir already exists
-      # (created earlier this boot or by a concurrent root helper)
-      #. WHICH IS THEN VERIFIED below: only a root-owned 0700 dir
+      # (created earlier this boot or by a concurrent root helper).
+      # Which IS THEN VERIFIED below: only a root-owned 0700 dir
       # gets opened; a foreign pre-seed is never touched and the
       # reclaim falls through to the re-checked best-effort path.
       # The old /run/lock/.t2c-bootstrap is abandoned: never opened
@@ -123,7 +123,7 @@ helper_apply_lock() {
     fi
     fi
     mkdir -m 700 /run/lock/t2center 2>/dev/null || true
-    # the bootstrap lock only guards the inspect/reclaim steps above : 
+    # the bootstrap lock only guards the inspect/reclaim steps above:
     # release it before the verb's own fd 9 acquire so it is never
     # inherited by children or held across the whole apply.
     [ -e /proc/self/fd/8 ] && exec 8>&- 2>/dev/null || true
@@ -185,7 +185,7 @@ helper_apply_lock() {
 # writable DEFAULT entry means the strip failed and every future lock
 # file would inherit it.
   # the assignment IS the simple command: under the sourcing helper's
-  # `set -e` a failing $(...) exits the script before any $? capture : 
+  # `set -e` a failing $(...) exits the script before any $? capture:
   # the if form keeps the refusal's classification (rc 1, reject) alive.
   if ! _bal_gout=$(getfacl -p /run/lock/t2center 2>/dev/null); then
     echo "reject: getfacl cannot audit /run/lock/t2center: refusing to change anything" >&2
@@ -272,7 +272,7 @@ helper_apply_lock() {
   # descriptor there, exec silently re-points it, flock lands on the
   # foreign inode and _BAL_HELD credits a lock that guards nothing.
   # This library owns fd 9 exclusively (every apply lock in every
-  # helper routes through here; the helpers open no fds themselves : 
+  # helper routes through here; the helpers open no fds themselves:
   # staged-payload opens happen inside subprocesses), so a live fd 9
   # here can only be inherited garbage. The probe is a /proc lookup,
   # NOT a `: 9<&9` dup test: dupping a CLOSED fd reports success in
