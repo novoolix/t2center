@@ -553,6 +553,7 @@ pub fn build(nav: Box<dyn Fn(&str)>) -> gtk::Widget {
     let tick = Tiles { tiles: tiles.clone(), active: active.clone(), last_energy: Cell::new(None), prev_throttle: Cell::new(None), fan_conf: sensors::fan_conf(), fan_bounds: sensors::fan_bounds() };
     refresh_tick(&tick, true);
     let weak = outer.downgrade();
+    let was_hidden = Cell::new(false);
     glib::timeout_add_local(std::time::Duration::from_millis(1000), move || {
         // After a UI rebuild the old page's widgets are gone -> stop ticking.
         let Some(outer) = weak.upgrade() else {
@@ -561,7 +562,16 @@ pub fn build(nav: Box<dyn Fn(&str)>) -> gtk::Widget {
         // charts pause while the page is not visible: no
         // sensor reads, no history growth, no redraws on a hidden page.
         if !outer.is_visible() {
+            was_hidden.set(true);
             return glib::ControlFlow::Continue;
+        }
+        // returning from a hidden gap: re-seed every cumulative baseline
+        // so the first visible tick never averages or accumulates over
+        // the paused interval (watts, cpu load, throttle ms).
+        if was_hidden.replace(false) {
+            tick.last_energy.set(None);
+            tick.prev_throttle.set(None);
+            sensors::cpu_load_rebaseline();
         }
         refresh_tick(&tick, false);
         adv_box.update(&crate::ui::advisory::live());
@@ -598,7 +608,8 @@ fn refresh_tick(t: &Tiles, first: bool) {
     let temp = sensors::cpu_package_temp();
 
     // fan target curve needs the daemon's config + the rpm bounds
-    let (f1cfg, _f2cfg) = t.fan_conf.clone().unwrap_or_default();
+    let no_fan_cfg = sensors::FanCfg::default();
+    let f1cfg = t.fan_conf.as_ref().map(|(a, _)| a).unwrap_or(&no_fan_cfg);
 
     if let Some(tile) = t.tile("temp").filter(|_| t.on("temp")) {
         match temp {
@@ -630,7 +641,7 @@ fn refresh_tick(t: &Tiles, first: bool) {
                     tile.push(1 + i, *r as f64);
                 }
                 if let (Some(b), Some(tv2)) = (t.fan_bounds.first(), temp) {
-                    tile.push(1 + rpms.len().max(1), fan_target_rpm(&f1cfg, *b, tv2));
+                    tile.push(1 + rpms.len().max(1), fan_target_rpm(f1cfg, *b, tv2));
                 }
                 tile.set(&format!("{tv:.0}"), "°C", pk, pc);
             }
@@ -646,7 +657,7 @@ fn refresh_tick(t: &Tiles, first: bool) {
                     tile.push(i, *rv as f64);
                 }
                 if let (Some(b), Some(tv)) = (t.fan_bounds.first(), temp) {
-                    tile.push(rpms.len().max(1), fan_target_rpm(&f1cfg, *b, tv));
+                    tile.push(rpms.len().max(1), fan_target_rpm(f1cfg, *b, tv));
                 }
                 tile.set(&format!("{r}"), "rpm", pk, pc);
             }
