@@ -261,14 +261,26 @@ read_state() { # -> PS_AC PS_BAT TB
   PS_AC="$1"; PS_BAT="$2"; TB="$3"
 }
 
+# Battery turbo switch of the saved assignment, nothing else: a
+# one-shot preset apply must keep its own per-branch assignment and
+# only inherit this flag.
+read_tb() { # -> TB
+  state_guard || return 1
+  [ -r "$STATE" ] || return 1
+  set -- $(cat "$STATE" 2>/dev/null) || return 1
+  [ "$#" -ge 3 ] || return 1
+  case "$3" in 0|1) TB="$3"; return 0;; *) return 1;; esac
+}
+
 # Kernel writes for one branch: pstate ceiling/turbo, RAPL budget,
 # per-cpu EPP and governor. Used by the udev branch verb; the preset
 # tail below inlines the same writes from its already-resolved values.
 live_apply() { # live_apply <preset|neutral> <ac|bat>
+  la_branch=$2
   set -- $(resolve "$1" "$2")
-  [ "$#" -ge 5 ] || { echo "error: no profile for $1/$2" >&2; return 1; }
+  [ "$#" -ge 5 ] || { echo "error: no profile for branch $la_branch" >&2; return 1; }
   la_boost=$1; la_gov=$2; la_epp=$3; la_max=$4; la_w=$5
-  if [ "$2" = bat ] && [ "${TB:-1}" = 0 ]; then la_boost=0; fi
+  if [ "$la_branch" = bat ] && [ "${TB:-1}" = 0 ]; then la_boost=0; fi
   write_sysfs "$PSTATE/no_turbo" $((1 - la_boost)) || true
   write_sysfs "$PSTATE/max_perf_pct" "$la_max" || true
 # the watt budget goes through the grid helper: off-grid values would
@@ -297,7 +309,7 @@ case "$PRESET" in
 # the battery turbo switch keeps its saved value.
     if on_battery; then BR=bat; else BR=ac; fi
     PS_AC="$PRESET"; PS_BAT="$PRESET"
-    TB=1; read_state && TB="$TB"
+    TB=1; read_tb || true
     ;;
   standard)
 # standard <ac-preset|-> <bat-preset|-> <turbo-on-battery 0|1>: assign
