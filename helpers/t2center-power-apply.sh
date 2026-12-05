@@ -52,6 +52,23 @@ bak_guard() {
 RAPL="/sys/class/powercap/intel-rapl:0"
 PSTATE="/sys/devices/system/cpu/intel_pstate"
 
+# RAPL watt budgets are NOT universal: the same numbers mean different
+# things on a 7 W Y-chip (MacBook Air), a 28 W U-chip (13" Pros) and a
+# 45 W H-chip (15"/16"). The chip itself reports its package maximum in
+# constraint_0_max_power_uw, so presets derive their PL1/PL2 as a share
+# of THAT number (measured shares on the 16,1: cool 20/45, balanced 35/45).
+# max == 0 or unreadable means the firmware declares no package limit:
+# skip RAPL writes entirely, pstate/EPP still shape the preset.
+rapl_max_uw() {
+  m=$(cat "$RAPL/constraint_0_max_power_uw" 2>/dev/null || true)
+  case "$m" in ''|*[!0-9]*) echo 0 ;; *) echo "$m" ;; esac
+}
+rapl_max_uw_val=$(rapl_max_uw)
+share_pct() { # share_pct <pct> -> watt value of that share of max, 0 = skip
+  [ "$rapl_max_uw_val" -gt 0 ] || { echo 0; return; }
+  echo $(( rapl_max_uw_val * $1 / 100 ))
+}
+
 # the
 # form `[ -w X ] && echo v >X || true` swallowed EVERYTHING — as root
 # w is almost always true, the kernel write then fails EINVAL/EROFS/
@@ -124,12 +141,12 @@ PSTAT
   cool)
     BOOST=0; BOOST_BAT=0; GOV=powersave; GOV_BAT=powersave
     EPP_AC=balance_power; EPP_BAT=power
-    NO_TURBO=1; MAXPCT=70; PL1=20000000; PL2=25000000
+    NO_TURBO=1; MAXPCT=70; PL1=$(share_pct 44); PL2=$(share_pct 55)
     ;;
   balanced)
     BOOST=0; BOOST_BAT=0; GOV=powersave; GOV_BAT=powersave
     EPP_AC=balance_power; EPP_BAT=power
-    NO_TURBO=1; MAXPCT=90; PL1=35000000; PL2=45000000
+    NO_TURBO=1; MAXPCT=90; PL1=$(share_pct 78); PL2=$(share_pct 100)
     ;;
   performance)
     BOOST=1; BOOST_BAT=0; GOV=powersave; GOV_BAT=powersave

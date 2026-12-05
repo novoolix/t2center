@@ -36,7 +36,10 @@ pub fn compute(ps: &PowerState, f1: &FanCfg, f2: &FanCfg) -> Vec<Advice> {
     }
 
 // Aggressive fan curve while the CPU is hard-capped: wasted battery/noise.
-    let capped = ps.pl1_w > 0.0 && ps.pl1_w <= 20.0;
+// "hard-capped" is relative to what the chip can draw: 20 W means nothing
+// on a 7 W Y-chip; use the share of the package ceiling when known.
+    let hard_cap_w = if ps.pl_max_w > 0.0 { ps.pl_max_w * 0.45 } else { 20.0 };
+    let capped = ps.pl1_w > 0.0 && ps.pl1_w <= hard_cap_w;
     if capped && (full1 || full2 || (f1.low_temp < 60 && f2.low_temp < 60)) {
         out.push(Advice { key: "adv-cap-fullfan", severe: false });
     }
@@ -111,6 +114,7 @@ mod tests {
             epp_ac: String::new(),
             pl1_w: pl1,
             pl2_w: 0.0,
+            pl_max_w: 45.0,
             tlp_active: true,
         }
     }
