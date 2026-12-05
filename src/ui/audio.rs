@@ -83,7 +83,7 @@ fn find_assign(block: &str, tok: &str, next: char) -> Option<usize> {
         };
         // trim_start may span the gap; the token itself must be followed
         // by whitespace or the delimiter, never more identifier chars
-        let tail = b.get(p + tok.len()).copied().map(|c| (c as char)).unwrap_or(' ');
+        let tail = b.get(p + tok.len()).copied().map(|c| c as char).unwrap_or(' ');
         let tok_end_ok = tail.is_whitespace() || tail == next;
         if before_ok && after_ok && tok_end_ok {
             return Some(p);
@@ -300,36 +300,63 @@ fn sp(label: &'static str, kind: CtlKind, lo: f64, hi: f64) -> CtlSpec {
     CtlSpec { label, kind, lo, hi }
 }
 
+/// lsp per-band knobs are indexed (`al_0`..`al_7`); specs are written
+/// once per knob family and matched on the base name, so every band a
+/// conf actually carries gets a slider.
+fn base_key(key: &str) -> &str {
+    match key.rsplit_once('_') {
+        Some((b, tail)) if !tail.is_empty() && tail.bytes().all(|c| c.is_ascii_digit()) => b,
+        _ => key,
+    }
+}
+
 /// Control metadata per plugin URI (and LADSPA label). A control with no
 /// spec stays unexposed: guessing ranges for a foreign or builtin knob
-/// risks writing nonsense values into the conf. Every range below is
-/// taken from the installed LV2/LADSPA port metadata (lsp-plugins.lv2,
-/// bankstown.lv2, calf.lv2, *-swh.lv2 TTLs on the target systems).
+/// risks writing nonsense values into the conf, and enum-style ports
+/// (mode, band selection, metering toggles) get no meaningful slider.
+/// Every range below is taken from the installed LV2/LADSPA port
+/// metadata (lsp-plugins.lv2, bankstown.lv2, calf.lv2, *-swh TTLs).
 pub fn ctl_spec(plugin: Option<&str>, key: &str) -> Option<CtlSpec> {
     let p = plugin.unwrap_or("");
-    // lsp plugins share the multi-band and single compressor knob names
+    // lsp multi-band compressor: knobs repeat per band index (ce_1, sf_2,
+    // al_7...). Ranges are identical per family across all 8 bands.
     if p.ends_with("mb_compressor_stereo") {
-        return Some(match key {
-            "ce_0" => sp("ad-ctl-band-enable", CtlKind::Bool, 0.0, 1.0),
-            "cbe_1" => sp("ad-ctl-xover-enable", CtlKind::Bool, 0.0, 1.0),
-            "sf_1" => sp("ad-ctl-crossover", CtlKind::Hz, 10.0, 20000.0),
-            "al_0" => sp("ad-ctl-threshold", CtlKind::GainDb, 0.001, 1.0),
-            "cr_0" => sp("ad-ctl-ratio", CtlKind::Ratio, 1.0, 100.0),
-            "at_0" => sp("ad-ctl-attack", CtlKind::Ms, 0.0, 2000.0),
-            "rt_0" => sp("ad-ctl-release", CtlKind::Ms, 0.0, 5000.0),
-            "kn_0" => sp("ad-ctl-knee", CtlKind::Lin, 0.0631, 1.0),
-            "sla_0" => sp("ad-ctl-sc-lowcut", CtlKind::Hz, 0.0, 20.0),
-            _ => return None,
-        });
-    }
-    if p.ends_with("compressor_stereo") {
-        return Some(match key {
+        return Some(match base_key(key) {
+            "enabled" => sp("ad-ctl-enabled", CtlKind::Bool, 0.0, 1.0),
+            "ce" => sp("ad-ctl-band-enable", CtlKind::Bool, 0.0, 1.0),
+            "cbe" => sp("ad-ctl-xover-enable", CtlKind::Bool, 0.0, 1.0),
+            "sf" => sp("ad-ctl-crossover", CtlKind::Hz, 10.0, 20000.0),
             "al" => sp("ad-ctl-threshold", CtlKind::GainDb, 0.001, 1.0),
             "cr" => sp("ad-ctl-ratio", CtlKind::Ratio, 1.0, 100.0),
             "at" => sp("ad-ctl-attack", CtlKind::Ms, 0.0, 2000.0),
             "rt" => sp("ad-ctl-release", CtlKind::Ms, 0.0, 5000.0),
             "kn" => sp("ad-ctl-knee", CtlKind::Lin, 0.0631, 1.0),
-            "sla" => sp("ad-ctl-sc-lowcut", CtlKind::Hz, 0.0, 20.0),
+            "sla" => sp("ad-ctl-sc-lookahead", CtlKind::Ms, 0.0, 20.0),
+            "rrl" => sp("ad-ctl-release-threshold", CtlKind::GainDb, 0.001, 63.095749),
+            "mk" => sp("ad-ctl-makeup", CtlKind::GainDb, 0.001, 1000.0),
+            "bm" => sp("ad-ctl-mute-band", CtlKind::Bool, 0.0, 1.0),
+            "scr" => sp("ad-ctl-sc-reactivity", CtlKind::Ms, 0.0, 250.0),
+            "scp" => sp("ad-ctl-sc-preamp", CtlKind::GainDb, 0.001, 100.0),
+            "sclc" => sp("ad-ctl-sc-lo-cut-enable", CtlKind::Bool, 0.0, 1.0),
+            "schc" => sp("ad-ctl-sc-hi-cut-enable", CtlKind::Bool, 0.0, 1.0),
+            "sclf" => sp("ad-ctl-sc-lo-cut-freq", CtlKind::Hz, 10.0, 20000.0),
+            "schf" => sp("ad-ctl-sc-hi-cut-freq", CtlKind::Hz, 10.0, 20000.0),
+            "react" => sp("ad-ctl-reactivity", CtlKind::Lin, 0.0, 1.0),
+            _ => return None,
+        });
+    }
+    // lsp plain compressor (woofer limiter nodes)
+    if p.ends_with("compressor_stereo") {
+        return Some(match key {
+            "enabled" => sp("ad-ctl-enabled", CtlKind::Bool, 0.0, 1.0),
+            "al" => sp("ad-ctl-threshold", CtlKind::GainDb, 0.001, 1.0),
+            "cr" => sp("ad-ctl-ratio", CtlKind::Ratio, 1.0, 100.0),
+            "at" => sp("ad-ctl-attack", CtlKind::Ms, 0.0, 2000.0),
+            "rt" => sp("ad-ctl-release", CtlKind::Ms, 0.0, 5000.0),
+            "kn" => sp("ad-ctl-knee", CtlKind::Lin, 0.0631, 1.0),
+            "sla" => sp("ad-ctl-sc-lookahead", CtlKind::Ms, 0.0, 20.0),
+            "rrl" => sp("ad-ctl-release-threshold", CtlKind::GainDb, 0.001, 1.0),
+            "mk" => sp("ad-ctl-makeup", CtlKind::GainDb, 0.001, 1000.0),
             _ => return None,
         });
     }
@@ -402,14 +429,14 @@ pub fn ctl_spec(plugin: Option<&str>, key: &str) -> Option<CtlSpec> {
 /// duplicated param in the live payload and a double write in the conf.
 /// Everything else on that node (at_0, rt_0, kn_0, sla_0, ce_0, cbe_1)
 /// stays available through the generic editor.
-fn band_editor_bare_keys() -> Vec<&'static str> {
-    let mut v = vec!["g_in", "g_out", "g_dry", "g_wet"];
+fn band_editor_bare_keys() -> Vec<String> {
+    let mut v: Vec<String> = vec!["g_in".into(), "g_out".into(), "g_dry".into(), "g_wet".into()];
     for (b, has_f) in BANDS {
-        v.push(Box::leak(format!("al_{b}").into_boxed_str()) as &'static str);
-        v.push(Box::leak(format!("cr_{b}").into_boxed_str()) as &'static str);
-        v.push(Box::leak(format!("bm_{b}").into_boxed_str()) as &'static str);
+        v.push(format!("al_{b}"));
+        v.push(format!("cr_{b}"));
+        v.push(format!("bm_{b}"));
         if has_f {
-            v.push(Box::leak(format!("sf_{b}").into_boxed_str()) as &'static str);
+            v.push(format!("sf_{b}"));
         }
     }
     v
@@ -1284,7 +1311,7 @@ pub fn build(state: &Rc<AppState>) -> gtk::Widget {
         let rows: Vec<(String, CtlSpec, f64)> = n
             .ctls
             .iter()
-            .filter(|c| !(is_band && owned.contains(&c.key.as_str())))
+            .filter(|c| !(is_band && owned.contains(&c.key)))
             .filter_map(|c| ctl_spec(n.plugin.as_deref(), &c.key).map(|s| (c.key.clone(), s, c.val)))
             .collect();
         if rows.is_empty() {
@@ -1601,7 +1628,7 @@ mod tests {
             for ctl in &n.ctls {
                 if ctl_spec(n.plugin.as_deref(), &ctl.key).is_some() {
                     assert!(
-                        !(n.name == "compressor" && owned.contains(&ctl.key.as_str())),
+                        !(n.name == "compressor" && owned.contains(&ctl.key)),
                         "duplicate slider on band node: {}:{}",
                         n.name,
                         ctl.key
@@ -1612,7 +1639,7 @@ mod tests {
 // non-band controls on that node stay editable (attack, knee, ...)
         let comp = graph_nodes(&c).into_iter().find(|n| n.name == "compressor").unwrap();
         assert!(comp.ctls.iter().any(|x| ctl_spec(comp.plugin.as_deref(), &x.key).is_some()
-            && !owned.contains(&x.key.as_str())));
+            && !owned.contains(&x.key)));
 // the mic-chain sc4 node named compressor stays fully generic
         let m = repo_file("factory/16_1/11-t2_161_mic.conf");
         let sc = generic_nodes(&m).into_iter().find(|n| n.name == "compressor").unwrap();
