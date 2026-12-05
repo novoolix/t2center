@@ -50,10 +50,9 @@ body:
         Paste it here as-is.
       render: text
       placeholder: |
-        T2 Center v0.14.1
-        product: MacBookPro16,1
-        ...
-        --- app log (tail) ---
+        paste here: first line "T2 Center v<version>", then the spec
+        lines, then the "--- app log (tail) ---" section. (this stub
+        is not a report: it gets rejected)
     validations:
       required: true
   - type: checkboxes
