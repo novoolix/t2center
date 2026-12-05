@@ -513,6 +513,121 @@ pub fn fan_bounds() -> Vec<(u32, u32)> {
         .collect()
 }
 
+/// Whole-CPU busy percent from /proc/stat, delta between calls (the
+/// kernel counters are cumulative). thread_local state: the dashboard
+/// calls this once per tick from the UI thread; a fresh process simply
+/// returns None on its first call.
+pub fn cpu_load_pct() -> Option<f64> {
+    std::thread_local! {
+        static LAST: std::cell::RefCell<Option<(u64, u64)>> = const { std::cell::RefCell::new(None) };
+    }
+    let cur = proc_stat_totals()?;
+    let prev = LAST.with(|c| c.replace(Some(cur)));
+    match prev {
+        Some((pi, pt)) if cur.1 > pt => {
+            let dt = cur.1 - pt;
+            let di = cur.0.saturating_sub(pi);
+            Some(((dt - di) as f64 / dt as f64 * 100.0).clamp(0.0, 100.0))
+        }
+        _ => None,
+    }
+}
+
+/// (idle+jiffies, total jiffies) from the aggregate cpu line.
+fn proc_stat_totals() -> Option<(u64, u64)> {
+    let first = std::fs::read_to_string("/proc/stat").ok()?.lines().next()?.to_string();
+    let mut it = first.split_whitespace();
+    if it.next() != Some("cpu") {
+        return None;
+    }
+    let mut vals: Vec<u64> = Vec::with_capacity(10);
+    for v in it {
+        vals.push(v.parse().ok()?);
+    }
+    if vals.len() < 4 {
+        return None;
+    }
+    let idle = vals[3] + vals.get(4).copied().unwrap_or(0);
+    let total: u64 = vals.iter().sum();
+    Some((idle, total))
+}
+
+/// Throttle state of the CPU package: (event count, total throttled ms).
+/// world-readable; cumulative counters -> the dashboard tracks deltas.
+pub fn package_throttle() -> Option<(u64, u64)> {
+    let c = read_i64("/sys/devices/system/cpu/cpu0/thermal_throttle/package_throttle_count")?;
+    let ms = read_i64("/sys/devices/system/cpu/cpu0/thermal_throttle/package_throttle_total_time_ms").unwrap_or(0);
+    Some((c.max(0) as u64, ms.max(0) as u64))
+}
+
+/// dGPU busy percent (amdgpu sysfs). None on machines without the
+/// attribute (no discrete GPU at all).
+pub fn gpu_busy_percent() -> Option<u32> {
+    let rd = std::fs::read_dir("/sys/class/drm").ok()?;
+    for e in rd.flatten() {
+        let p = format!("{}/device/gpu_busy_percent", e.path().display());
+        if let Some(v) = read_i64(&p) {
+            return Some(v.clamp(0, 100) as u32);
+        }
+    }
+    None
+}
+
+/// Live package energy counter (microjoules). The sysfs file is
+/// root-only (0400), so this goes through the control daemon (a plain
+/// read verb, no helper spawn, no prompt); None when the daemon is
+/// unavailable. Delta between calls is computed by the caller.
+pub fn package_energy_uj() -> Option<u64> {
+// dev builds (cargo run/test in the repo) must not talk to the
+// INSTALLED daemon: it may predate this verb (same rule as try_daemon).
+    if crate::privexec::exe_is_dev_build() && crate::qa_hook("T2CENTER_TEST_SOCKET").is_err() {
+        return None;
+    }
+    let reply = crate::ctl::request(
+        &crate::ctl::CtlReq {
+            cmd: "power".to_string(),
+            args: vec!["energy".to_string()],
+        },
+        std::time::Duration::from_millis(400),
+    )
+    .ok()?;
+    if !reply.ok {
+        return None;
+    }
+    parse_energy_uj(&reply.stdout)
+}
+
+/// Watts between two energy counter samples. The counter wraps at
+/// max_energy_range_uj (world-readable), roughly every 2.5 h at full
+/// load: a decreasing pair is one wrap, not a broken sample.
+pub fn watts_between(prev_uj: u64, now_uj: u64, dt_s: f64) -> Option<f64> {
+    if dt_s <= 0.0 {
+        return None;
+    }
+    let range = read_i64("/sys/class/powercap/intel-rapl:0/max_energy_range_uj")
+        .filter(|v| *v > 0)
+        .unwrap_or(0) as u64;
+    let de = if now_uj >= prev_uj {
+        now_uj - prev_uj
+    } else if range > 0 {
+        (range - prev_uj) + now_uj + 1
+    } else {
+        return None;
+    };
+    Some((de as f64 / 1e6) / dt_s)
+}
+
+/// Extract energy_uj=<digits> from the power helper's energy reply.
+fn parse_energy_uj(out: &str) -> Option<u64> {
+    out.lines().find_map(|l| {
+        l.trim()
+            .strip_prefix("energy_uj=")
+            .map(str::trim)
+            .filter(|v| !v.is_empty() && v.bytes().all(|b| b.is_ascii_digit()))
+            .and_then(|v| v.parse().ok())
+    })
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -541,6 +656,47 @@ mod tests {
                 "linear" | "exponential" | "logarithmic"
             ));
         }
+    }
+
+    #[test]
+    fn load_delta_math() {
+// idle rose more than total -> negative load would leak out of the
+// formula; clamp must hold. equal totals -> no sample.
+        let busy = (100u64, 1000u64);
+        let more_idle = (200u64, 1100u64);
+        let load = |a: (u64, u64), b: (u64, u64)| -> Option<f64> {
+            if b.1 <= a.1 { return None; }
+            let dt = b.1 - a.1;
+            let di = b.0.saturating_sub(a.0);
+            Some(((dt - di) as f64 / dt as f64 * 100.0).clamp(0.0, 100.0))
+        };
+        assert_eq!(load(busy, more_idle), Some(0.0));
+        assert_eq!(load((0, 1000), (100, 1100)), Some(0.0));
+        assert!(load(busy, (100, 1000)).is_none());
+    }
+
+    #[test]
+    fn energy_watts_handles_wrap() {
+        // same reading -> exactly 0 W (an idle tick barely moves the
+        // counter; zero is the true answer, not a missing sample)
+        assert_eq!(watts_between(1000, 1000, 1.0), Some(0.0));
+        // no time base -> no answer at all
+        assert!(watts_between(1000, 2000, 0.0).is_none());
+        // on this machine the range file is readable; wrap math:
+        let range = read_i64("/sys/class/powercap/intel-rapl:0/max_energy_range_uj");
+        if let Some(r) = range.filter(|v| *v > 0) {
+            let r = r as u64;
+            let w = watts_between(r - 1_000_000, 999_999, 2.0).expect("wrap delta");
+            assert!((w - 1.0).abs() < 0.001, "wrap gave {w}");
+        }
+    }
+
+    #[test]
+    fn energy_reply_parses_only_digits() {
+        assert_eq!(parse_energy_uj("energy_uj=123456\n"), Some(123456));
+        assert_eq!(parse_energy_uj("energy_uj=123x\n"), None);
+        assert_eq!(parse_energy_uj("energy_uj=\n"), None);
+        assert_eq!(parse_energy_uj("other=5\n"), None);
     }
 
     #[test]

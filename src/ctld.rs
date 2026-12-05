@@ -360,8 +360,35 @@ pub fn verb_is_read(cmd: &str, a: &[String]) -> bool {
     if cmd == "ping" {
         return true; // liveness probe, no state touched
     }
-    matches!(cmd, "power" | "fan" | "gpu" | "lighting" | "touchbar")
-        && a.first().map(String::as_str) == Some("status")
+    let Some(first) = a.first().map(String::as_str) else {
+        return false;
+    };
+    if cmd == "power" && first == "energy" {
+        // live RAPL counter read served inline by the daemon itself:
+        // it mutates nothing, so every live session may sample it.
+        return true;
+    }
+    matches!(cmd, "power" | "fan" | "gpu" | "lighting" | "touchbar") && first == "status"
+}
+
+/// The RAPL energy counter is root-only (0400) but the daemon runs as
+/// root, so this read is served inline: no helper spawn (the dashboard
+/// samples it once per second and a fork per tick would be absurd), no
+/// apply lock (reads mutate nothing). Key=value shape mirrors the other
+/// power status fields so the client parser stays uniform.
+pub fn energy_reply() -> CtlReply {
+    match std::fs::read_to_string("/sys/class/powercap/intel-rapl:0/energy_uj") {
+        Ok(v) => CtlReply {
+            ok: true,
+            stdout: format!("energy_uj={}", v.trim()),
+            stderr: String::new(),
+        },
+        Err(e) => CtlReply {
+            ok: false,
+            stdout: String::new(),
+            stderr: format!("reject[15]: energy counter unreadable: {e}"),
+        },
+    }
 }
 
 fn is_word(s: &str, set: &[&str]) -> bool {
@@ -450,7 +477,7 @@ fn staged_payload_ok(path: &str, peer_uid: u32) -> Result<(), String> {
 pub fn args_allowed(cmd: &str, a: &[String]) -> bool {
     let s: Vec<&str> = a.iter().map(String::as_str).collect();
     match cmd {
-        "power" => s.len() == 1 && is_word(s[0], &["status", "reset", "cool", "balanced", "performance"]),
+        "power" => s.len() == 1 && is_word(s[0], &["status", "energy", "reset", "cool", "balanced", "performance"]),
         "gpu" => s.len() == 1 && is_word(s[0], &["status", "repair"]),
         "fan" => match s.as_slice() {
             ["status"] | ["reset"] => true,
@@ -601,6 +628,13 @@ pub fn exec_command(req: &CtlReq, uid: u32, peer_pid: u32) -> CtlReply {
     // root by design, that is the CLI path.)
     if !session_live(uid) {
         return reject("reject[14]: login session ended before the command ran: nothing was executed");
+    }
+    // power energy: served inline (the daemon itself is root, the file
+    // is a plain read). Behind the rollout + live-session gates, in
+    // front of lock/spawn machinery: one fork per second on the
+    // dashboard tick is exactly what this daemon route exists to avoid.
+    if req.cmd == "power" && req.args.first().map(String::as_str) == Some("energy") {
+        return energy_reply();
     }
     // same trust chain the pkexec route enforced: the installed helper
     // must be root-owned, not group/world-writable, not a link, a real
@@ -1523,9 +1557,25 @@ mod tests {
     }
 
     #[test]
+    fn energy_reply_shape() {
+// the file is root-only on real machines: CI (non-root) must still get
+// a well-formed negative, never a panic or empty answer.
+        let r = energy_reply();
+        if r.ok {
+            assert!(r.stdout.starts_with("energy_uj="), "{:?}", r.stdout);
+            assert!(r.stderr.is_empty());
+        } else {
+            assert!(r.stderr.starts_with("reject[15]:"), "{:?}", r.stderr);
+        }
+    }
+
+    #[test]
     fn only_status_verbs_are_read_only() {
         assert!(verb_is_read("ping", &v(&[])));
         assert!(verb_is_read("power", &v(&["status"])));
+        assert!(verb_is_read("power", &v(&["energy"])));
+        // ["energy","x"] fails args_allowed (len==1); the read gate
+        // itself only classifies the leading word.
         assert!(verb_is_read("fan", &v(&["status"])));
         assert!(!verb_is_read("power", &v(&["cool"])));
         assert!(!verb_is_read("gpu", &v(&["off"])));
@@ -1675,6 +1725,8 @@ mod tests {
     fn power_gpu_verb_lists() {
         assert!(args_allowed("power", &v(&["cool"])));
         assert!(args_allowed("power", &v(&["status"])));
+        assert!(args_allowed("power", &v(&["energy"])));
+        assert!(!args_allowed("power", &v(&["energ"])));
         assert!(!args_allowed("power", &v(&["cool", "extra"])));
         assert!(!args_allowed("power", &v(&["; rm -rf /"])));
         assert!(args_allowed("gpu", &v(&["repair"])));
