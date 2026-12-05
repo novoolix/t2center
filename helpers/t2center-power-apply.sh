@@ -59,6 +59,17 @@ PSTATE="/sys/devices/system/cpu/intel_pstate"
 # of THAT number (measured shares on the 16,1: cool 20/45, balanced 35/45).
 # max == 0 or unreadable means the firmware declares no package limit:
 # skip RAPL writes entirely, pstate/EPP still shape the preset.
+#
+# RAPL nodes store power limits in 1/8 W steps (measured on both T2
+# kernels: a write of 19800000 reads back 19750000). Only on-grid
+# values survive the strict readback in write_sysfs; an off-grid value
+# makes an applied preset report as failed. One grid helper keeps all
+# presets honest about the same step.
+GRID_UW=125000
+grid_floor() { # grid_floor <uw> -> largest on-grid value <= input, "" if under one step
+  [ "$1" -ge "$GRID_UW" ] || { echo ""; return; }
+  echo $(( $1 / GRID_UW * GRID_UW ))
+}
 rapl_max_uw() {
   m=$(cat "$RAPL/constraint_0_max_power_uw" 2>/dev/null || true)
   case "$m" in ''|*[!0-9]*) echo 0; return ;; esac
@@ -74,19 +85,17 @@ rapl_max_uw_val=$(rapl_max_uw)
 # opposite of a limiting preset.
 share_pct() { # share_pct <pct> -> that share of max, "" = skip RAPL
   [ "$rapl_max_uw_val" -gt 0 ] || { echo ""; return; }
-  # a chip declaring less than one grid step cannot represent any cap:
-  # anything we could write would be >= its max — skip instead.
-  [ "$rapl_max_uw_val" -ge 125000 ] || { echo ""; return; }
+  # a chip declaring less than one grid step cannot represent any cap
+  # at all: any value we could write would be >= its max — skip.
+  [ "$rapl_max_uw_val" -ge "$GRID_UW" ] || { echo ""; return; }
   v=$(( rapl_max_uw_val * $1 / 100 ))
-  # RAPL nodes store the limit in 1/8 W steps: a value off that grid is
-  # silently rounded DOWN by the kernel (measured on both T2 kernels:
-  # 19800000 -> 19750000, 12320000 -> 12250000), which would fail the
-  # strict readback below and report an applied preset as broken.
-  # Program the grid value directly so write and readback agree — the
-  # floor never exceeds max (it is <= v <= max), and a nonzero budget
-  # never collapses to 0 (= uncapped) because one grid step fits.
-  a=$(( v / 125000 * 125000 ))
-  [ "$a" -gt 0 ] || a=125000
+  # a share above 100 % can only come from a bug at the call site;
+  # never program a budget above what the chip declares
+  [ "$v" -le "$rapl_max_uw_val" ] || v=$rapl_max_uw_val
+  a=$(grid_floor "$v")
+  # a share under one step still programs one step (0 would uncap);
+  # legal here because max >= one step, so it stays within max.
+  [ -n "$a" ] || a=$GRID_UW
   echo "$a"
 }
 
@@ -173,35 +182,19 @@ PSTAT
     BOOST=1; BOOST_BAT=0; GOV=powersave; GOV_BAT=powersave
     EPP_AC=performance; EPP_BAT=balance_power
     NO_TURBO=0
-# an empty/failed cat produced PL1='' which the write
-# then pushed as an empty line into the RAPL node silently
-# the old || true. Only a numeric HW max is accepted, else uncap 0.
-    if [ -f "$RAPL/constraint_0_max_power_uw" ]; then
-      PL1=$(cat "$RAPL/constraint_0_max_power_uw" 2>/dev/null || true)
-      case "$PL1" in ''|*[!0-9]*) echo "note: unreadable RAPL max_power_uw — performance preset leaves PL uncapped" >&2; PL1=0 ;; esac
-      # same leading-zero strip as rapl_max_uw: $(( )) reads 0-padded
-      # values as octal, which would disagree with share_pct's base
-      while [ "${PL1#0}" != "$PL1" ] && [ -n "$PL1" ]; do PL1=${PL1#0}; done
-      [ -n "$PL1" ] || PL1=0
-      # same 1/8 W grid rule as share_pct: an off-grid max would be
-      # rounded down by the kernel and fail the strict readback.
-      # 125000 uW is the smallest representable cap, so a tiny nonzero
-      # max clamps up to it rather than collapsing to 0 (= uncapped).
-      case "$PL1" in
-        0|"") ;;
-        *)
-          # below one grid step no representable cap exists; for the
-          # performance preset the honest choice is the explicit uncap
-          # (0), not a value above the chip's declared maximum.
-          if [ "$PL1" -lt 125000 ]; then
-            PL1=0
-          else
-            PL1=$(( PL1 / 125000 * 125000 ))
-          fi
-          ;;
-      esac
-    else
+# performance deliberately programs the chip's whole declared ceiling.
+# Reuse the cached, normalized rapl_max_uw_val (same source and base as
+# share_pct) and the shared grid helper, so all three presets agree.
+# A 0 there means no readable max: leave the PL uncapped explicitly,
+# which is performance's intent and matches the readback.
+    if [ "$rapl_max_uw_val" -eq 0 ]; then
+      echo "note: no readable RAPL max_power_uw — performance preset leaves PL uncapped" >&2
       PL1=0
+    else
+      PL1=$(grid_floor "$rapl_max_uw_val")
+      # max under one grid step: no representable cap, uncap (0) is the
+      # honest choice, not a value above the declared maximum.
+      [ -n "$PL1" ] || PL1=0
     fi
     PL2=$PL1
     MAXPCT=100
