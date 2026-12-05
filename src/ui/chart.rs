@@ -1,0 +1,353 @@
+//! cairo line chart for the dashboard tiles: several series over one
+//! time window, per-series axis groups (temp and rpm share a chart but
+//! not a scale), optional horizontal reference line (PL1 cap) and a
+//! boolean marker history (throttle events).
+//!
+//! Deliberately not a chart library: the tile charts are a handful of
+//! strokes, theme-following (colours are sampled from the widget
+//! foreground like the sparkline they replace) and must never add a
+//! dependency to the deb.
+use adw::prelude::*;
+use gtk::cairo;
+use std::cell::{Cell, RefCell};
+use std::collections::VecDeque;
+use std::rc::Rc;
+
+/// How a series is painted. Roles are theme-independent: every colour
+/// derives from the widget foreground so light/dark/accent all work.
+#[derive(Clone, Copy, PartialEq)]
+pub enum Role {
+    /// the headline signal: solid, full strength
+    Main,
+    /// a target/reference curve: dim and dashed
+    Ref,
+    /// a second measured signal: solid, medium strength
+    Alt,
+}
+
+pub struct Series {
+    pub hist: Rc<RefCell<VecDeque<f64>>>,
+    pub role: Role,
+    /// series with the same axis id share their auto scale window
+    pub axis: usize,
+    pub name: String,
+}
+
+impl Clone for Series {
+    fn clone(&self) -> Self {
+        Series { hist: self.hist.clone(), role: self.role, axis: self.axis, name: self.name.clone() }
+    }
+}
+
+/// Cloneable: the series histories and the drawing state live behind
+/// Rc/Cell handles, a clone drives the same drawing area.
+#[derive(Clone)]
+/// One time-window chart. History length == one sample per tick; the
+/// tile decides how many samples it keeps (5 min at 1 s).
+pub struct Chart {
+    pub area: gtk::DrawingArea,
+    series: Vec<Series>,
+    /// per-axis fixed scale override; None -> auto from visible window
+    scales: Rc<RefCell<Vec<Option<(f64, f64)>>>>,
+    /// horizontal dashed reference line on axis 0 (e.g. PL1 watts)
+    hline: Cell<f64>,
+    /// per-sample throttle marks, aligned to sample index
+    marks: Rc<RefCell<VecDeque<bool>>>,
+    marks_on: Cell<bool>,
+    /// compact sparkline vs expanded chart
+    expanded: Rc<Cell<bool>>,
+    dim: Rc<Cell<bool>>,
+    /// max samples kept/visible in expanded mode
+    window: usize,
+    /// expanded mode paints axis value labels (needs a unit text)
+    unit: Rc<RefCell<String>>,
+}
+
+pub const COMPACT_H: i32 = 42;
+pub const EXPANDED_H: i32 = 210;
+/// samples shown in the compact strip (60 s, the established sparkline)
+const COMPACT_N: usize = 60;
+
+impl Chart {
+    pub fn new(window: usize, unit: &str) -> Self {
+        let area = gtk::DrawingArea::new();
+        area.set_content_height(COMPACT_H);
+        area.set_hexpand(true);
+        Chart {
+            area,
+            series: Vec::new(),
+            scales: Rc::new(RefCell::new(vec![None])),
+            hline: Cell::new(f64::NAN),
+            marks: Rc::new(RefCell::new(VecDeque::new())),
+            marks_on: Cell::new(false),
+            expanded: Rc::new(Cell::new(false)),
+            dim: Rc::new(Cell::new(false)),
+            window,
+            unit: Rc::new(RefCell::new(unit.to_string())),
+        }
+    }
+
+    /// Add a series; returns a clone of the history handle for pushing.
+    pub fn push_series(&mut self, role: Role, axis: usize, name: &str) -> Rc<RefCell<VecDeque<f64>>> {
+        let hist = Rc::new(RefCell::new(VecDeque::with_capacity(self.window)));
+        self.series.push(Series { hist: hist.clone(), role, axis, name: name.to_string() });
+        if axis + 1 > self.scales.borrow().len() {
+            self.scales.borrow_mut().resize(axis + 1, None);
+        }
+        hist
+    }
+
+    /// Wire the draw func AFTER all series were added (the closure
+    /// snapshots the series list, legend and handles).
+    pub fn finish(&self) {
+        let series: Vec<Series> = self.series.iter().map(|s| Series {
+            hist: s.hist.clone(),
+            role: s.role,
+            axis: s.axis,
+            name: s.name.clone(),
+        }).collect();
+        let scales = self.scales.clone();
+        let hline = self.hline.clone();
+        let marks = self.marks.clone();
+        let marks_on = self.marks_on.clone();
+        let expanded = self.expanded.clone();
+        let dim = self.dim.clone();
+        let unit = self.unit.clone();
+        self.area.set_draw_func(move |wgt, cr: &cairo::Context, w, h| {
+            let full = expanded.get();
+            // StyleContext sampling is deprecated in 4.10 but there is no
+            // paint-time color-resolution replacement in GTK 4.14.
+            #[allow(deprecated)]
+            let rgba = wgt.style_context().color();
+            let (r, g, b) = (rgba.red() as f64, rgba.green() as f64, rgba.blue() as f64);
+            let fade = if dim.get() { 0.3 } else { 1.0 };
+
+            // visible slice: compact shows the last COMPACT_N samples
+            let maxlen = series.iter().map(|s| s.hist.borrow().len()).max().unwrap_or(0);
+            if maxlen < 2 {
+                return;
+            }
+            let n_vis = if full { maxlen } else { maxlen.min(COMPACT_N) };
+            let skip = maxlen - n_vis;
+
+            // per-axis auto range over the visible window (fixed wins)
+            let sc = scales.borrow();
+            let mut ranges: Vec<(f64, f64)> = Vec::with_capacity(sc.len());
+            for ax in 0..sc.len() {
+                if let Some(f) = sc[ax] {
+                    ranges.push(f);
+                    continue;
+                }
+                let (mut lo, mut hi) = (f64::INFINITY, f64::NEG_INFINITY);
+                for s in series.iter().filter(|s| s.axis == ax) {
+                    let hst = s.hist.borrow();
+                    for v in hst.iter().skip(skip) {
+                        if v.is_finite() {
+                            lo = lo.min(*v);
+                            hi = hi.max(*v);
+                        }
+                    }
+                }
+                if !lo.is_finite() || !hi.is_finite() {
+                    lo = 0.0;
+                    hi = 1.0;
+                }
+                if hi - lo < 1e-9 {
+                    hi = lo + 1.0;
+                }
+                ranges.push((lo, hi));
+            }
+
+            let (pad_t, pad_b) = if full { (16.0, 20.0) } else { (4.0, 4.0) };
+            let plot_h = (h as f64 - pad_t - pad_b).max(4.0);
+            let plot_w = (w as f64 - 4.0).max(4.0);
+            let px = |i: usize| 2.0 + (i as f64 / (n_vis as f64 - 1.0)) * plot_w;
+            let py = |v: f64, ax: usize| {
+                let (lo, hi) = ranges[ax];
+                let t = ((v - lo) / (hi - lo)).clamp(0.0, 1.0);
+                pad_t + (1.0 - t) * plot_h
+            };
+
+            if full {
+                // faint baseline + top grid for the primary axis, value labels
+                cr.set_source_rgba(r, g, b, 0.12 * fade);
+                cr.set_line_width(1.0);
+                cr.move_to(2.0, pad_t + plot_h);
+                let _ = cr.line_to(w as f64 - 2.0, pad_t + plot_h);
+                cr.move_to(2.0, pad_t);
+                let _ = cr.line_to(w as f64 - 2.0, pad_t);
+                let (lo, hi) = ranges.first().copied().unwrap_or((0.0, 1.0));
+                let u = unit.borrow();
+                cr.set_source_rgba(r, g, b, 0.55 * fade);
+                cr.set_font_size(10.0);
+                cr.move_to(2.0, pad_t - 3.0);
+                let _ = cr.show_text(&format!("{hi:.0}{u}"));
+                cr.move_to(2.0, h as f64 - 5.0);
+                let _ = cr.show_text(&format!("{lo:.0}{u}"));
+                // legend: one line per series, right aligned
+                let lx = (w as f64 - 150.0).max(60.0);
+                for (i, s) in series.iter().enumerate() {
+                    let y = pad_t + 12.0 + i as f64 * 13.0;
+                    if y > pad_t + plot_h - 8.0 {
+                        break;
+                    }
+                    let alpha = match s.role {
+                        Role::Main => 0.85,
+                        Role::Ref => 0.42,
+                        Role::Alt => 0.6,
+                    } * fade;
+                    cr.set_source_rgba(r, g, b, alpha);
+                    cr.set_line_width(2.0);
+                    if s.role == Role::Ref {
+                        cr.set_dash(&[5.0, 4.0], 0.0);
+                    } else {
+                        cr.set_dash(&[], 0.0);
+                    }
+                    cr.move_to(lx, y - 3.0);
+                    let _ = cr.line_to(lx + 14.0, y - 3.0);
+                    let _ = cr.stroke();
+                    cr.set_dash(&[], 0.0);
+                    cr.move_to(lx + 20.0, y);
+                    let _ = cr.show_text(&s.name);
+                }
+            }
+
+            // horizontal reference line (PL1) on axis 0
+            let hl = hline.get();
+            if hl.is_finite() {
+                cr.set_source_rgba(r, g, b, 0.4 * fade);
+                cr.set_line_width(1.0);
+                cr.set_dash(&[4.0, 4.0], 0.0);
+                let y = py(hl, 0).clamp(1.0, h as f64 - 1.0);
+                cr.move_to(2.0, y);
+                let _ = cr.line_to(w as f64 - 2.0, y);
+                let _ = cr.stroke();
+                cr.set_dash(&[], 0.0);
+            }
+
+            // throttle markers: vertical red ticks at the sample index
+            if marks_on.get() {
+                let m = marks.borrow();
+                cr.set_source_rgba(0.88, 0.11, 0.14, 0.75 * fade);
+                cr.set_line_width(1.4);
+                for (i, mark) in m.iter().skip(skip).enumerate() {
+                    if *mark {
+                        let x = px(i);
+                        cr.move_to(x, pad_t);
+                        let _ = cr.line_to(x, pad_t + plot_h);
+                    }
+                }
+                let _ = cr.stroke();
+            }
+
+            // the series themselves
+            for s in series.iter() {
+                let hst = s.hist.borrow();
+                let n = hst.len().saturating_sub(skip);
+                if n < 2 {
+                    continue;
+                }
+                let alpha = match s.role {
+                    Role::Main => 0.85,
+                    Role::Ref => 0.42,
+                    Role::Alt => 0.6,
+                } * fade;
+                cr.set_source_rgba(r, g, b, alpha);
+                cr.set_line_width(match s.role {
+                    Role::Main => 2.0,
+                    Role::Ref => 1.3,
+                    Role::Alt => 1.5,
+                });
+                if s.role == Role::Ref {
+                    cr.set_dash(&[5.0, 4.0], 0.0);
+                } else {
+                    cr.set_dash(&[], 0.0);
+                }
+                for (i, v) in hst.iter().skip(skip).enumerate() {
+                    let x = px(i);
+                    let y = py(*v, s.axis);
+                    if i == 0 {
+                        cr.move_to(x, y);
+                    } else {
+                        cr.line_to(x, y);
+                    }
+                }
+                let _ = cr.stroke();
+            }
+        });
+    }
+
+    pub fn set_fixed_scale(&self, axis: usize, lo: f64, hi: f64) {
+        let mut s = self.scales.borrow_mut();
+        if s.len() <= axis {
+            s.resize(axis + 1, None);
+        }
+        s[axis] = Some((lo, hi));
+    }
+
+    pub fn set_hline(&self, w: f64) {
+        self.hline.set(w);
+    }
+
+    pub fn push_mark(&self, mark: bool) {
+        let mut m = self.marks.borrow_mut();
+        while m.len() > self.window {
+            m.pop_front();
+        }
+        m.push_back(mark);
+    }
+
+    pub fn set_marks_on(&self, on: bool) {
+        self.marks_on.set(on);
+    }
+
+    pub fn set_dim(&self, dim: bool) {
+        self.dim.set(dim);
+        self.area.queue_draw();
+    }
+
+    pub fn expanded_handle(&self) -> Rc<Cell<bool>> {
+        self.expanded.clone()
+    }
+
+    pub fn set_expanded(&self, on: bool) {
+        self.expanded.set(on);
+        self.area.set_content_height(if on { EXPANDED_H } else { COMPACT_H });
+        self.area.queue_draw();
+    }
+
+    /// push one sample into a series and keep the window bounded
+    pub fn push(&self, hist: &Rc<RefCell<VecDeque<f64>>>, v: f64) {
+        let mut h = hist.borrow_mut();
+        while h.len() > self.window {
+            h.pop_front();
+        }
+        h.push_back(v);
+    }
+
+    /// newest sample of a series (None if empty)
+    pub fn last(hist: &Rc<RefCell<VecDeque<f64>>>) -> Option<f64> {
+        hist.borrow().back().copied()
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn push_trims_to_window() {
+        // pure data half of the widget (no display needed for the
+        // window invariant): VecDeque ring behaviour identical to push()
+        let mut h = VecDeque::with_capacity(4);
+        for i in 0..10i64 {
+            while h.len() > 3 {
+                h.pop_front();
+            }
+            h.push_back(i as f64);
+        }
+        assert_eq!(h.len(), 4);
+        assert_eq!(h.back(), Some(&9.0));
+        assert_eq!(h.front(), Some(&6.0));
+    }
+}

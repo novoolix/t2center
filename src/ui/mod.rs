@@ -1,4 +1,5 @@
 pub mod advisory;
+pub mod chart;
 pub mod dashboard;
 pub mod demo;
 pub mod info;

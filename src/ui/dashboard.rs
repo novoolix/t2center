@@ -1,8 +1,14 @@
-//! live dashboard: real sensor values, 60 s sparklines, 1 s refresh.
-//! Read-only: no pkexec needed for any source. Missing hardware -> card
-//! shows an "n/a" pill instead of crashing.
+//! live dashboard: six tile types, each with a 5-minute chart, 1 s
+//! refresh, click-to-module, click-chevron to expand, pencil edit mode
+//! to pick which tiles show (persisted in config dash_tiles).
+//! Read-only: no pkexec needed for any source (the RAPL energy counter
+//! is root-only 0400, so that one value goes through the control
+//! daemon). Missing hardware -> the tile does not exist at all, in the
+//! grid and in the picker. Charts pause while the page is not visible.
+use crate::config::AppConfig;
 use crate::i18n::tr;
 use crate::sensors;
+use crate::ui::chart::{Chart, Role};
 use crate::ui::info;
 use adw::prelude::*;
 use gtk::glib;
@@ -10,7 +16,8 @@ use std::cell::{Cell, RefCell};
 use std::collections::VecDeque;
 use std::rc::Rc;
 
-const HIST: usize = 60;
+/// samples kept per series: 5 min at one sample per second
+const WIN: usize = 300;
 
 fn pill(label: &str, cls: &str) -> gtk::Label {
     let l = gtk::Label::builder().label(label).build();
@@ -19,33 +26,32 @@ fn pill(label: &str, cls: &str) -> gtk::Label {
     l
 }
 
-/// One live card: title + status pill on top, big value, 60 s sparkline.
-struct LiveCard {
+/// One tile: title + status pill, big value (with unit), optional
+/// context subtitle, chart strip (compact) / chart (expanded).
+struct Tile {
+    id: &'static str,
     root: gtk::Box,
+    flow: gtk::FlowBoxChild,
     value: gtk::Label,
     unit: gtk::Label,
-/// small context line under the big value (Wh, wear, runtime est.)
     subtitle: gtk::Label,
     status: gtk::Label,
-    area: gtk::DrawingArea,
-    history: Rc<RefCell<VecDeque<f64>>>,
-/// Some((lo, hi)): draw with a fixed scale (e.g. battery 0..100) so a
-/// flat signal still sits at its real position instead of auto-range
-/// pinning a constant value to the bottom.
-    fixed_scale: Rc<RefCell<Option<(f64, f64)>>>,
-/// grey out the whole card (incl. the curve) while the device is off
-    dim: Rc<Cell<bool>>,
-/// last rendered text/classes: unchanged values skip CSS/text churn
-    last_text: Rc<RefCell<String>>,
-    last_cls: Rc<RefCell<String>>,
+    chart: Chart,
+    /// series handles in push_series order (tile-specific meaning)
+    s: Vec<Rc<RefCell<VecDeque<f64>>>>,
+    page: &'static str,
+    last_text: RefCell<String>,
+    last_cls: RefCell<String>,
+/// per-tick throttled milliseconds, ring of the visible minute
+    throttle_ms: RefCell<VecDeque<u64>>,
 }
 
-impl LiveCard {
-    fn new(title_key: &str, unit: &str) -> Self {
+impl Tile {
+    fn new(id: &'static str, title_key: &str, unit: &str, page: &'static str, window: usize) -> Self {
         let card = gtk::Box::new(gtk::Orientation::Vertical, 6);
         card.add_css_class("t2-card");
         card.add_css_class("card");
-        card.set_size_request(210, -1);
+        card.set_size_request(230, -1);
 
         let top = gtk::Box::new(gtk::Orientation::Horizontal, 8);
         let title = gtk::Label::builder()
@@ -73,87 +79,95 @@ impl LiveCard {
         card.append(&row);
 
         let subtitle = gtk::Label::builder().label("").halign(gtk::Align::Start).wrap(true).xalign(0.0).build();
-// HARD cap: an uncapped wrap-label battery: capacity + wear + grade
-// + runtime blows the card's natural width so the FlowBox fits only
-// ONE card per line -> 6 tall rows (user: "riesig, einer pro zeile").
-// 20 chars keeps >=3 columns at normal window widths.
-        subtitle.set_max_width_chars(20);
+        // HARD cap: an uncapped wrap-label (battery: capacity + wear +
+        // grade + runtime) blows the card's natural width so the FlowBox
+        // fits only ONE card per line (user: "riesig, einer pro zeile").
+        subtitle.set_max_width_chars(22);
         subtitle.set_width_chars(-1);
         subtitle.add_css_class("caption");
         subtitle.add_css_class("dim-label");
         card.append(&subtitle);
 
-        let history = Rc::new(RefCell::new(VecDeque::with_capacity(HIST)));
-        let fixed_scale: Rc<RefCell<Option<(f64, f64)>>> = Rc::new(RefCell::new(None));
-        let area = gtk::DrawingArea::new();
-        area.set_content_height(42);
-        area.set_hexpand(true);
-        let dim = Rc::new(Cell::new(false));
-        {
-            let hist = history.clone();
-            let fs = fixed_scale.clone();
-            let dim = dim.clone();
-            area.set_draw_func(move |wgt, cr, w, h| {
-                let hist = hist.borrow();
-                if hist.len() < 2 {
-                    return;
-                }
-// StyleContext sampling is deprecated in 4.10 but there is no
-// paint-time color-resolution replacement in GTK 4.14.
-                #[allow(deprecated)]
-                let rgba = wgt.style_context().color();
-                let fixed = *fs.borrow();
-                let (mut lo, mut hi) = fixed.unwrap_or((f64::INFINITY, f64::NEG_INFINITY));
-                if fixed.is_none() {
-                    for v in hist.iter() {
-                        lo = lo.min(*v);
-                        hi = hi.max(*v);
-                    }
-                }
-                let span = if hi - lo < 1e-6 { 1.0 } else { hi - lo };
-                let n = hist.len();
-                cr.set_source_rgba(
-                    rgba.red() as f64,
-                    rgba.green() as f64,
-                    rgba.blue() as f64,
-                    if dim.get() { 0.3 } else { 0.85 },
-                );
-                cr.set_line_width(2.0);
-                for (i, v) in hist.iter().enumerate() {
-                    let x = (i as f64 / (n as f64 - 1.0)) * (w as f64 - 4.0) + 2.0;
-// clamp to the axis band: guard-band overshoots energy_now
-// > energy_full and >100C samples must not leave the card
-                    let t = ((v - lo) / span).clamp(0.0, 1.0);
-                    let y = h as f64 - 4.0 - t * (h as f64 - 8.0);
-                    if i == 0 {
-                        cr.move_to(x, y);
-                    } else {
-                        cr.line_to(x, y);
-                    }
-                }
-                let _ = cr.stroke();
-            });
-        }
-        card.append(&area);
+        let mut chart = Chart::new(window, unit);
+        let s = Self::add_series(&mut chart, id);
+        chart.finish();
+        card.append(&chart.area);
 
-        LiveCard {
-            root: card,
+        let root = card;
+        let flow = gtk::FlowBoxChild::new();
+        flow.add_css_class("activatable");
+        flow.set_child(Some(&root));
+        Tile {
+            id,
+            root,
+            flow,
             value,
             unit: unit_l,
             subtitle,
             status,
-            area,
-            history,
-            fixed_scale,
-            dim,
-            last_text: Rc::new(RefCell::new(String::new())),
-            last_cls: Rc::new(RefCell::new(String::new())),
+            chart,
+            s,
+            page,
+            last_text: RefCell::new(String::new()),
+            last_cls: RefCell::new(String::new()),
+            throttle_ms: RefCell::new(VecDeque::with_capacity(60)),
         }
     }
 
-    fn set(&self, value_text: &str, unit: &str, status_key: &str, cls: &str, sample: Option<f64>) {
-// unchanged display (the common case: idle machine) => skip text/CSS
-// churn entirely; the sparkline still scrolls with the new sample
+    /// the approved series set per tile type (chart spec 1..6)
+    fn add_series(c: &mut Chart, id: &str) -> Vec<Rc<RefCell<VecDeque<f64>>>> {
+        let mut v = Vec::new();
+        match id {
+            // temperature + every installed fan + the fan target curve
+            "temp" => {
+                v.push(c.push_series(Role::Main, 0, &tr("chart-leg-temp")));
+                for i in 0..crate::sensors::fan_rpms().len().max(1) {
+                    v.push(c.push_series(Role::Alt, 1, &tr(&format!("fn-live-f{}", i + 1))));
+                }
+                v.push(c.push_series(Role::Ref, 1, &tr("chart-leg-fan-target")));
+            }
+            // fan rpm(s) + target curve
+            "fan" => {
+                for i in 0..crate::sensors::fan_rpms().len().max(1) {
+                    v.push(c.push_series(if i == 0 { Role::Main } else { Role::Alt }, 0, &tr(&format!("fn-live-f{}", i + 1))));
+                }
+                v.push(c.push_series(Role::Ref, 0, &tr("chart-leg-fan-target")));
+            }
+            // package watts + PL1 reference line
+            "power" => {
+                v.push(c.push_series(Role::Main, 0, &tr("chart-leg-watts")));
+            }
+            // clock (main) + whole-cpu load (alt)
+            "cpu" => {
+                v.push(c.push_series(Role::Main, 0, &tr("chart-leg-clock")));
+                v.push(c.push_series(Role::Alt, 1, &tr("chart-leg-load")));
+            }
+            // battery percent + discharge watts
+            "batt" => {
+                v.push(c.push_series(Role::Main, 0, &tr("chart-leg-battery")));
+                v.push(c.push_series(Role::Alt, 1, &tr("chart-leg-discharge")));
+            }
+            // temperature with throttle event markers
+            "throttle" => {
+                v.push(c.push_series(Role::Main, 0, &tr("chart-leg-temp")));
+            }
+            // dGPU busy percent
+            "gpu" => {
+                v.push(c.push_series(Role::Main, 0, &tr("chart-leg-busy")));
+            }
+            _ => {}
+        }
+        v
+    }
+
+    fn push(&self, i: usize, v: f64) {
+        if let Some(h) = self.s.get(i) {
+            self.chart.push(h, v);
+        }
+    }
+
+    fn set(&self, value_text: &str, unit: &str, status_key: &str, cls: &str) {
+        // unchanged display (the common case: idle machine) => skip text/CSS churn
         let key = format!("{value_text}\u{1}{unit}\u{1}{status_key}");
         if *self.last_text.borrow() != key {
             *self.last_text.borrow_mut() = key;
@@ -167,24 +181,616 @@ impl LiveCard {
                 self.status.remove_css_class(old);
             }
             self.status.add_css_class(cls);
-// the status class drives whole-card dimming: a disabled device is
-// grey EVERYWHERE (pill, big value, unit, curve): colour says "off"
+            // the status class drives whole-card dimming: a disabled
+            // device is grey EVERYWHERE (pill, big value, unit, curve)
             let off = cls == "t2-pill-off";
-            self.dim.set(off);
+            self.chart.set_dim(off);
             if off {
                 self.root.add_css_class("t2-card-dim");
             } else {
                 self.root.remove_css_class("t2-card-dim");
             }
         }
-        if let Some(v) = sample {
-            let mut h = self.history.borrow_mut();
-            if h.len() >= HIST {
-                h.pop_front();
-            }
-            h.push_back(v);
+    }
+
+    fn set_na(&self, unit: &str) {
+        self.set("-", unit, "pill-na", "t2-pill-off");
+    }
+}
+
+/// The tile catalogue. Every id here is pickable; availability follows
+/// the hardware, so a 13" machine never sees dGPU or the second fan.
+/// UI-Regel: keine Kachel fuer fehlende Hardware.
+const TILE_ORDER: [&str; 7] = ["temp", "fan", "power", "cpu", "batt", "throttle", "gpu"];
+
+fn tile_title(id: &str) -> &'static str {
+    match id {
+        "temp" => "dash-card-temp",
+        "fan" => "dash-card-fan",
+        "power" => "dash-card-power",
+        "cpu" => "dash-card-cpu",
+        "batt" => "dash-card-batt",
+        "throttle" => "dash-card-throttle",
+        "gpu" => "dash-card-gpu",
+        _ => "dash-card-cpu",
+    }
+}
+
+fn tile_page(id: &str) -> &'static str {
+    match id {
+        "temp" | "throttle" => "specs",
+        "fan" => "fan",
+        "power" | "cpu" | "batt" => "power",
+        "gpu" => "gpu",
+        _ => "overview",
+    }
+}
+
+/// hardware gate: does this machine have the data source at all?
+fn tile_available(id: &str) -> bool {
+    match id {
+        "gpu" => crate::hwprobe::probe().has(crate::hwprobe::Feature::Dgpu),
+        "batt" => std::path::Path::new("/sys/class/power_supply/macsmc-battery").exists(),
+        "throttle" => std::path::Path::new("/sys/devices/system/cpu/cpu0/thermal_throttle").exists(),
+        "fan" => crate::hwprobe::probe().has(crate::hwprobe::Feature::Fans),
+        _ => true,
+    }
+}
+
+/// default selection when the config is empty: the four values that
+/// matter on every machine; gpu joins on machines that have one.
+fn default_tiles() -> Vec<String> {
+    let mut d: Vec<String> = ["temp", "fan", "power", "batt"]
+        .into_iter()
+        .filter(|id| tile_available(id))
+        .map(String::from)
+        .collect();
+    if tile_available("gpu") {
+        d.push("gpu".into());
+    }
+    d
+}
+
+/// the selected tiles, filtered to what this machine can show
+fn active_tiles(cfg: &AppConfig) -> Vec<String> {
+    let sel: Vec<String> = if cfg.dash_tiles.is_empty() {
+        default_tiles()
+    } else {
+        cfg.dash_tiles.clone()
+    };
+    sel.into_iter().filter(|id| TILE_ORDER.contains(&id.as_str()) && tile_available(id)).collect()
+}
+
+/// fan target rpm for one temperature sample, using the t2fand curve
+/// the daemon actually runs (low/high temp, linear|exponential|logarithmic).
+fn fan_target_rpm(cfg: &sensors::FanCfg, (mn, mx): (u32, u32), temp: f64) -> f64 {
+    if cfg.always_full_speed {
+        return mx as f64;
+    }
+    let (lo, hi) = (cfg.low_temp as f64, cfg.high_temp as f64);
+    if temp <= lo {
+        return mn as f64;
+    }
+    if temp >= hi {
+        return mx as f64;
+    }
+    let frac = match cfg.speed_curve.as_str() {
+        "linear" => (temp - lo) / (hi - lo),
+        "exponential" => ((temp - lo) / (hi - lo)).powi(3),
+        // logarithmic: ln(t-lo)/ln(hi-lo), the daemon's shape
+        _ => ((temp - lo).ln() / (hi - lo).ln()).clamp(0.0, 1.0),
+    };
+    mn as f64 + frac * (mx as f64 - mn as f64)
+}
+
+/// `nav` switches the stack to the given page id (card click -> module).
+pub fn build(nav: Box<dyn Fn(&str)>) -> gtk::Widget {
+    let outer = gtk::Box::new(gtk::Orientation::Vertical, 18);
+    outer.set_margin_top(18);
+    outer.set_margin_bottom(18);
+    outer.set_margin_start(18);
+    outer.set_margin_end(18);
+
+    // one single "live" concept: green pill INLINE in front of the
+    // caption text on the SAME row, no second badge. Pencil button on
+    // the right edge toggles the tile picker (edit mode).
+    let head_row = gtk::Box::new(gtk::Orientation::Horizontal, 8);
+    head_row.set_valign(gtk::Align::Center);
+    head_row.append(&pill(&tr("dash-live"), "t2-pill-ok"));
+    let sub = gtk::Label::builder()
+        .label(tr("dash-subtitle"))
+        .halign(gtk::Align::Start)
+        .wrap(true)
+        .xalign(0.0)
+        .build();
+    sub.add_css_class("dim-label");
+    head_row.append(&sub);
+    let edit_hint = gtk::Label::builder().label(tr("dash-edit-hint")).halign(gtk::Align::Start).build();
+    edit_hint.add_css_class("dim-label");
+    edit_hint.set_visible(false);
+    head_row.append(&edit_hint);
+    let spacer = gtk::Label::new(None::<&str>);
+    spacer.set_hexpand(true);
+    head_row.append(&spacer);
+    let edit_btn = gtk::ToggleButton::builder()
+        .icon_name("document-edit-symbolic")
+        .tooltip_text(tr("dash-edit"))
+        .build();
+    edit_btn.add_css_class("flat");
+    head_row.append(&edit_btn);
+    outer.append(&head_row);
+
+    // card grid
+    let grid = gtk::FlowBox::new();
+    // single-click activatable (cards are links to their module page)
+    grid.set_selection_mode(gtk::SelectionMode::Single);
+    grid.set_activate_on_single_click(true);
+    grid.set_max_children_per_line(6);
+    grid.set_min_children_per_line(1);
+    grid.set_homogeneous(true);
+    grid.set_column_spacing(12);
+    grid.set_row_spacing(12);
+
+    let cfg = AppConfig::load();
+    let mut tiles: Vec<Rc<Tile>> = Vec::new();
+    for id in TILE_ORDER {
+        if !tile_available(id) {
+            continue;
         }
-        self.area.queue_draw();
+        let t = Rc::new(Tile::new(id, tile_title(id), "", tile_page(id), WIN));
+        grid.append(&t.flow);
+        tiles.push(t);
+    }
+
+    // expand chevron per tile (bottom right): toggles the big chart.
+    // The tile body itself stays a link to the module page (user:
+    // "alle graphen klickbar zum passenden menuepunkt").
+    for t in tiles.iter() {
+        let chev = gtk::Button::builder()
+            .icon_name("pan-down-symbolic")
+            .css_classes(["flat", "t2-card-link"])
+            .build();
+        let exp = t.chart.expanded_handle();
+        let chart = t.chart.area.clone();
+        chev.connect_clicked(move |b| {
+            let on = !exp.get();
+            exp.set(on);
+            chart.set_content_height(if on {
+                crate::ui::chart::EXPANDED_H
+            } else {
+                crate::ui::chart::COMPACT_H
+            });
+            b.set_icon_name(if on { "pan-up-symbolic" } else { "pan-down-symbolic" });
+            chart.queue_draw();
+        });
+        let ov = gtk::Overlay::new();
+        ov.set_child(Some(&t.root));
+        ov.add_overlay(&chev);
+        chev.set_halign(gtk::Align::End);
+        chev.set_valign(gtk::Align::End);
+        t.flow.set_child(Some(&ov));
+    }
+
+    // per-tile "shown" mark for edit mode (object-select badge)
+    let marks: Vec<gtk::Image> = tiles
+        .iter()
+        .map(|t| {
+            let img = gtk::Image::from_icon_name("object-select-symbolic");
+            img.add_css_class("t2-card-link");
+            img.set_halign(gtk::Align::Start);
+            img.set_valign(gtk::Align::Start);
+            if let Some(ov) = t.flow.child().and_downcast::<gtk::Overlay>() {
+                ov.add_overlay(&img);
+            }
+            img
+        })
+        .collect();
+
+    let nav: Rc<dyn Fn(&str)> = Rc::new(nav);
+    let editing = Rc::new(Cell::new(false));
+    let active: Rc<RefCell<Vec<String>>> = Rc::new(RefCell::new(active_tiles(&cfg)));
+
+    // apply mode + selection: edit mode shows EVERY available tile and
+    // marks the selected ones; normal mode shows only the selection.
+    let apply: Rc<dyn Fn(bool)> = {
+        let tiles = tiles.clone();
+        let marks = marks.clone();
+        let grid = grid.clone();
+        let editing = editing.clone();
+        let active = active.clone();
+        let edit_hint = edit_hint.clone();
+        Rc::new(move |edit: bool| {
+            let act = active.borrow();
+            for (i, t) in tiles.iter().enumerate() {
+                let on = act.iter().any(|id| id == t.id);
+                t.flow.set_visible(edit || on);
+                marks[i].set_visible(edit && on);
+                // in BOTH modes the dim class only ever marks "off":
+                // tick refresh re-adds it for genuinely disabled devices
+                if on {
+                    t.root.remove_css_class("t2-card-dim");
+                } else if edit {
+                    t.root.add_css_class("t2-card-dim");
+                }
+            }
+            editing.set(edit);
+            edit_hint.set_visible(edit);
+            grid.unselect_all();
+        })
+    };
+    apply(false);
+    edit_btn.connect_clicked({
+        let apply = apply.clone();
+        move |b| apply(b.is_active())
+    });
+    {
+        let apply = apply.clone();
+        let tiles = tiles.clone();
+        let active = active.clone();
+        let editing = editing.clone();
+        let gridc = grid.clone();
+        grid.connect_child_activated(move |_g, child| {
+            let hit = tiles.iter().find(|t| std::ptr::eq(&t.flow, child)).cloned();
+            if editing.get() {
+                if let Some(t) = hit {
+                    let mut act = active.borrow_mut();
+                    if let Some(pos) = act.iter().position(|id| id == t.id) {
+                        act.remove(pos);
+                    } else {
+                        act.push(t.id.to_string());
+                    }
+                    let mut newcfg = AppConfig::load();
+                    newcfg.dash_tiles = act.clone();
+                    let _ = newcfg.save();
+                }
+                apply(true);
+            } else if let Some(t) = hit {
+                (nav)(t.page);
+            }
+            gridc.unselect_child(child);
+        });
+    }
+
+    outer.append(&grid);
+
+    // Footer: where the data comes from (info popover, never a tooltip).
+    let note = gtk::Box::new(gtk::Orientation::Horizontal, 8);
+    note.append(&info::caption("dash-graph-caption"));
+    outer.append(&note);
+    let note = gtk::Box::new(gtk::Orientation::Horizontal, 8);
+    note.append(&info::caption("dash-source-caption"));
+    let (info_btn, info_pop) = info::info_button_ex("dash-source-body", false);
+    note.append(&info_btn);
+    // test hook: open the popover shortly after show (screenshot QA)
+    if crate::qa_hook("T2CENTER_TEST_OPEN_POPOVER").is_ok() {
+        gtk::glib::timeout_add_local_once(std::time::Duration::from_millis(900), move || {
+            info_pop.popup();
+        });
+    }
+    note.set_margin_top(6);
+    outer.append(&note);
+
+    // cross-module advisories (contradictory settings)
+    let adv_box = crate::ui::advisory::banner_card();
+    outer.append(&adv_box.inner);
+    adv_box.update(&crate::ui::advisory::live());
+
+    // untested OS/kernel combo -> persistent red hint right up top
+    let hw = crate::hwprobe::probe();
+    if !hw.os_supported || !hw.kernel_t2 {
+        let warn = gtk::Box::builder().orientation(gtk::Orientation::Horizontal).spacing(8).build();
+        warn.add_css_class("t2-card");
+        warn.set_margin_top(6);
+        warn.set_margin_bottom(6);
+        let img = gtk::Image::builder().icon_name("dialog-warning-symbolic").build();
+        img.add_css_class("error");
+        warn.append(&img);
+        // an unsupported OS AND a non-t2 kernel showed only the OS
+        // message: the actionable kernel hint install linux-t2 was
+        // silently dropped exactly on the machines that need it most.
+        for key in [
+            if !hw.os_supported { Some("hw-os-unsupported") } else { None },
+            if !hw.kernel_t2 { Some("hw-kernel-unsupported") } else { None },
+        ]
+        .into_iter()
+        .flatten()
+        {
+            let lbl = gtk::Label::builder().label(tr(key)).wrap(true).xalign(0.0).build();
+            warn.append(&lbl);
+        }
+        let dev = gtk::Label::builder().label(tr("hw-dev-hint")).wrap(true).xalign(0.0).build();
+        dev.add_css_class("caption");
+        dev.add_css_class("dim-label");
+        warn.append(&dev);
+        outer.insert_child_after(&warn, Some(&head_row));
+    }
+
+    // refresh: every active tile, one sample per second. Inactive tiles
+    // cost nothing. Charts pause while the page is not visible (user:
+    // "pausieren wenn nicht sichtbar, damit kein unnötige last").
+    let tick = Tiles { tiles: tiles.clone(), active: active.clone(), last_energy: Cell::new(None), prev_throttle: Cell::new(None), fan_conf: sensors::fan_conf(), fan_bounds: sensors::fan_bounds() };
+    refresh_tick(&tick, true);
+    let weak = outer.downgrade();
+    glib::timeout_add_local(std::time::Duration::from_millis(1000), move || {
+        // After a UI rebuild the old page's widgets are gone -> stop ticking.
+        let Some(outer) = weak.upgrade() else {
+            return glib::ControlFlow::Break;
+        };
+        // charts pause while the page is not visible (user: "pausieren
+        // wenn nicht sichtbar, damit kein unnötige last anfällt"): no
+        // sensor reads, no history growth, no redraws on a hidden page.
+        if !outer.is_visible() {
+            return glib::ControlFlow::Continue;
+        }
+        refresh_tick(&tick, false);
+        adv_box.update(&crate::ui::advisory::live());
+        glib::ControlFlow::Continue
+    });
+
+    outer.upcast()
+}
+
+/// Tick body: all live tiles plus the throttle/energy bookkeeping the
+/// delta math needs between ticks.
+struct Tiles {
+    tiles: Vec<Rc<Tile>>,
+    active: Rc<RefCell<Vec<String>>>,
+    /// last raw RAPL energy counter (microjoules), for the watts delta
+    last_energy: Cell<Option<(u64, std::time::Instant)>>,
+    /// last cumulative throttle counters (count, ms)
+    prev_throttle: Cell<Option<(u64, u64)>>,
+    fan_conf: Option<(sensors::FanCfg, sensors::FanCfg)>,
+    fan_bounds: Vec<(u32, u32)>,
+}
+
+impl Tiles {
+    fn on(&self, id: &str) -> bool {
+        self.active.borrow().iter().any(|t| t == id)
+    }
+    fn tile(&self, id: &str) -> Option<Rc<Tile>> {
+        self.tiles.iter().find(|t| t.id == id).cloned()
+    }
+}
+
+fn refresh_tick(t: &Tiles, first: bool) {
+    let rpms = sensors::fan_rpms();
+    let temp = sensors::cpu_package_temp();
+
+    // fan target curve needs the daemon's config + the rpm bounds
+    let (f1cfg, _f2cfg) = t.fan_conf.clone().unwrap_or_default();
+
+    if let Some(tile) = t.tile("temp").filter(|_| t.on("temp")) {
+        match temp {
+            Some(tv) => {
+                let (pk, pc) = temp_pill(tv);
+                {
+                    // axis follows the VISIBLE window: recomputed each
+                    // tick so an outlier only stretches the axis while
+                    // on screen. Glitch samples (macsmc can emit 0/150
+                    // deg) never take part in the axis.
+                    let sane = |v: f64| (5.0..=120.0).contains(&v);
+                    let h = tile.s[0].borrow();
+                    let (mut lo, mut hi) = (tv, tv);
+                    if !sane(lo) {
+                        lo = 20.0;
+                        hi = 100.0;
+                    }
+                    for &v in h.iter() {
+                        if sane(v) {
+                            lo = lo.min(v);
+                            hi = hi.max(v);
+                        }
+                    }
+                    drop(h);
+                    tile.chart.set_fixed_scale(0, lo, hi.max(lo + 5.0));
+                }
+                tile.push(0, tv);
+                for (i, r) in rpms.iter().enumerate() {
+                    tile.push(1 + i, *r as f64);
+                }
+                if let (Some(b), Some(tv2)) = (t.fan_bounds.first(), temp) {
+                    tile.push(1 + rpms.len().max(1), fan_target_rpm(&f1cfg, *b, tv2));
+                }
+                tile.set(&format!("{tv:.0}"), "°C", pk, pc);
+            }
+            None => tile.set_na("°C"),
+        }
+    }
+
+    if let Some(tile) = t.tile("fan").filter(|_| t.on("fan")) {
+        match rpms.first() {
+            Some(r) => {
+                let (pk, pc) = if *r == 0 { ("pill-off", "t2-pill-off") } else { ("pill-ok", "t2-pill-ok") };
+                for (i, rv) in rpms.iter().enumerate() {
+                    tile.push(i, *rv as f64);
+                }
+                if let (Some(b), Some(tv)) = (t.fan_bounds.first(), temp) {
+                    tile.push(rpms.len().max(1), fan_target_rpm(&f1cfg, *b, tv));
+                }
+                tile.set(&format!("{r}"), "rpm", pk, pc);
+            }
+            None => tile.set_na("rpm"),
+        }
+    }
+
+            // package watts: the RAPL counter is root-only, so the sample comes
+    // from the control daemon; watts = counter delta over the tick gap.
+    if t.on("power") {
+        if let Some(tile) = t.tile("power") {
+            let pl1 = sensors::pl1_limit_w();
+            if pl1 < f64::MAX {
+                tile.chart.set_hline(pl1);
+            }
+            match sensors::package_energy_uj() {
+                Some(e) => {
+                    let now = std::time::Instant::now();
+                    let prev = t.last_energy.replace(Some((e, now)));
+                    if let Some((pe, pt)) = prev {
+                        let dt = (now - pt).as_secs_f64();
+                        if let Some(w) = sensors::watts_between(pe, e, dt) {
+                            tile.push(0, w);
+                            let cls = if w > pl1 { "t2-pill-warn" } else { "t2-pill-ok" };
+                            let pk = if w > pl1 { "pill-warm" } else { "pill-ok" };
+                            tile.set(&format!("{w:.1}"), "W", pk, cls);
+                        }
+                    } else if first {
+                        tile.set_na("W");
+                    }
+                }
+                None => tile.set_na("W"),
+            }
+        }
+    }
+
+    if let Some(tile) = t.tile("cpu").filter(|_| t.on("cpu")) {
+        if let Some((lo, hi)) = sensors::cpu_freq_bounds_ghz() {
+            // axis = the REAL bounds, set fresh each tick (the governor
+            // ceiling moves with battery/TDP; a frozen axis re-creates
+            // the "curve sticks at the bottom" bug). Samples can only
+            // raise hi, never lower the floor.
+            let lo = lo.clamp(0.4, 6.0);
+            let mut hi = hi.clamp(0.4, 6.0);
+            {
+                let h = tile.s[0].borrow();
+                for &v in h.iter() {
+                    if v > hi && v < 6.5 {
+                        hi = v;
+                    }
+                }
+            }
+            tile.chart.set_fixed_scale(0, lo, hi.max(lo + 0.2));
+        }
+        match sensors::cpu_avg_freq_mhz() {
+            Some(m) => {
+                tile.push(0, m / 1000.0);
+                match sensors::cpu_load_pct() {
+                    Some(l) => tile.push(1, l),
+                    None => {}
+                }
+                tile.chart.set_fixed_scale(1, 0.0, 100.0);
+                tile.set(&format!("{:.1}", m / 1000.0), "GHz", "pill-ok", "t2-pill-ok");
+            }
+            None => tile.set_na("GHz"),
+        }
+    }
+
+    if let Some(tile) = t.tile("batt").filter(|_| t.on("batt")) {
+        match sensors::battery_info() {
+            Some(b) => {
+                let (pk, cls) = match b.status.as_str() {
+                    "Charging" => ("pill-charging", "t2-pill-accent"),
+                    "Full" | "Not charging" => ("pill-full", "t2-pill-ok"),
+                    "Discharging" => ("pill-discharging", "t2-pill-warn"),
+                    _ => ("pill-na", "t2-pill-off"),
+                };
+                // big value = percent; subtitle = the NOT-shown extras
+                // (capacity, wear grade, runtime), no doubled value.
+                let pct = b
+                    .energy_full_wh
+                    .filter(|f| *f > 0.0)
+                    .map(|f| (b.energy_now_wh / f * 100.0).clamp(0.0, 100.0));
+                let est = b
+                    .minutes_left
+                    .map(|m| {
+                        let lbl = if b.status.eq_ignore_ascii_case("Charging") {
+                            tr("sp-batt-chargestime")
+                        } else {
+                            tr("dash-batt-runtime")
+                        };
+                        format!(" · {lbl} {}h {:02}min", m / 60, m % 60)
+                    })
+                    .unwrap_or_default();
+                let soh = match b.soh_pct {
+                    Some(v) => format!("{:.0} % {}", v, sensors::soh_grade(v)),
+                    None => tr("pill-na").to_string(),
+                };
+                let full_txt = match b.energy_full_wh {
+                    Some(f) => format!("{} {:.1} Wh · ", tr("dash-batt-full-of"), f),
+                    None => String::new(),
+                };
+                tile.subtitle.set_text(&format!("{full_txt}{soh}{est}"));
+                match pct {
+                    Some(p) => {
+                        tile.chart.set_fixed_scale(0, 0.0, 100.0);
+                        tile.push(0, p);
+                        tile.push(1, b.power_w.abs());
+                        tile.chart.set_fixed_scale(1, 0.0, (b.power_w.abs() * 1.5).max(30.0));
+                        tile.set(&format!("{p:.0}"), "%", pk, cls);
+                    }
+                    None => {
+                        tile.push(0, b.energy_now_wh);
+                        tile.set(&format!("{:.1}", b.energy_now_wh), "Wh", pk, cls);
+                    }
+                }
+            }
+            None => {
+                tile.subtitle.set_text("");
+                tile.set_na("%");
+            }
+        }
+    }
+
+    if let Some(tile) = t.tile("throttle").filter(|_| t.on("throttle")) {
+        match (sensors::package_throttle(), temp) {
+            (Some((_c, ms)), Some(tv)) => {
+                let prev = t.prev_throttle.replace(Some((_c, ms)));
+                let dms = match prev {
+                    Some((_pc, pms)) if ms >= pms => ms - pms,
+                    _ => 0,
+                };
+                tile.chart.push_mark(dms > 0);
+                tile.chart.set_marks_on(true);
+                {
+                    let mut m = tile.throttle_ms.borrow_mut();
+                    while m.len() >= 60 {
+                        m.pop_front();
+                    }
+                    m.push_back(dms);
+                }
+                tile.push(0, tv);
+                let sane = |v: f64| (5.0..=120.0).contains(&v);
+                let (mut lo, mut hi) = (tv, tv);
+                if !sane(lo) {
+                    lo = 20.0;
+                    hi = 100.0;
+                }
+                for &v in tile.s[0].borrow().iter() {
+                    if sane(v) {
+                        lo = lo.min(v);
+                        hi = hi.max(v);
+                    }
+                }
+                tile.chart.set_fixed_scale(0, lo, hi.max(lo + 5.0));
+                // big value = throttled ms inside the visible minute
+                let window_ms = tile.throttle_ms.borrow().iter().sum::<u64>();
+                tile.subtitle.set_text(&tr("dash-throttle-caption"));
+                let cls = if window_ms > 0 { "t2-pill-warn" } else { "t2-pill-ok" };
+                let pk = if window_ms > 0 { "pill-warm" } else { "pill-ok" };
+                tile.set(&format!("{window_ms}"), "ms", pk, cls);
+            }
+            _ => tile.set_na("ms"),
+        }
+    }
+
+    if let Some(tile) = t.tile("gpu").filter(|_| t.on("gpu")) {
+        let (present, power, blacklisted) = sensors::dgpu_state();
+        if blacklisted || !present {
+            tile.set_na("%");
+        } else {
+            match sensors::gpu_busy_percent() {
+                Some(b) => {
+                    tile.chart.set_fixed_scale(0, 0.0, 100.0);
+                    tile.push(0, b as f64);
+                    let cls = if power.eq_ignore_ascii_case("D0") { "t2-pill-warn" } else { "t2-pill-ok" };
+                    let pk = if power.eq_ignore_ascii_case("D0") { "dash-gpu-on" } else { "dash-gpu-sleep" };
+                    tile.set(&format!("{b}"), "%", pk, cls);
+                }
+                None => {
+                    let pk = if power.eq_ignore_ascii_case("D0") { "dash-gpu-on" } else { "dash-gpu-sleep" };
+                    tile.set("-", "%", pk, if power.eq_ignore_ascii_case("D0") { "t2-pill-warn" } else { "t2-pill-ok" });
+                }
+            }
+        }
     }
 }
 
@@ -198,337 +804,43 @@ fn temp_pill(t: f64) -> (&'static str, &'static str) {
     }
 }
 
-/// `nav` switches the stack to the given page id (card click -> module).
-pub fn build(nav: Box<dyn Fn(&str)>) -> gtk::Widget {
-    let outer = gtk::Box::new(gtk::Orientation::Vertical, 18);
-    outer.set_margin_top(18);
-    outer.set_margin_bottom(18);
-    outer.set_margin_start(18);
-    outer.set_margin_end(18);
+#[cfg(test)]
+mod tests {
+    use super::*;
 
-// one single "live" concept: green pill INLINE in front of the caption
-// text on the SAME row (user: " Sensorwerte..."), no second badge
-    let head_row = gtk::Box::new(gtk::Orientation::Horizontal, 8);
-    head_row.set_halign(gtk::Align::Start);
-    head_row.set_valign(gtk::Align::Center);
-    head_row.append(&pill(&tr("dash-live"), "t2-pill-ok"));
-    let sub = gtk::Label::builder()
-        .label(tr("dash-subtitle"))
-        .halign(gtk::Align::Start)
-        .wrap(true)
-        .xalign(0.0)
-        .build();
-    sub.add_css_class("dim-label");
-    head_row.append(&sub);
-    outer.append(&head_row);
-
-// card grid
-    let grid = gtk::FlowBox::new();
-// single-click activatable (cards are links to their module page)
-    grid.set_selection_mode(gtk::SelectionMode::Single);
-    grid.set_activate_on_single_click(true);
-    grid.set_max_children_per_line(6);
-    grid.set_min_children_per_line(1);
-    grid.set_homogeneous(true);
-    grid.set_column_spacing(12);
-    grid.set_row_spacing(12);
-
-    let temp = Rc::new(LiveCard::new("dash-card-temp", "°C"));
-// fixed axes: auto-range stretched 1 °C jitter / idle freq noise across
-// the whole chart (user: "curve jumps but the value is constant").
-    temp.fixed_scale.replace(Some((20.0, 100.0)));
-    let cpu = Rc::new(LiveCard::new("dash-card-cpu", "GHz"));
-// NOTE: no floor: 0.8 GHz floored to 0 squashed the curve upward.
-// scaling_max moves with battery/TDP, so refresh_tick re-reads the
-// bounds; a frozen build-time axis re-created the "curve sticks" bug.
-    if let Some((lo, hi)) = sensors::cpu_freq_bounds_ghz() {
-        cpu.fixed_scale.replace(Some((lo, hi)));
+    #[test]
+    fn fan_target_curve_matches_daemon_shapes() {
+        let (mn, mx) = (2000u32, 6000u32);
+        let cfg = sensors::FanCfg { low_temp: 50, high_temp: 80, speed_curve: "linear".into(), always_full_speed: false };
+        assert_eq!(fan_target_rpm(&cfg, (mn, mx), 40.0), 2000.0);
+        assert_eq!(fan_target_rpm(&cfg, (mn, mx), 90.0), 6000.0);
+        assert_eq!(fan_target_rpm(&cfg, (mn, mx), 65.0), 4000.0);
+        // exponential: (1/2)^3 = 1/8 of the span
+        let cfg2 = sensors::FanCfg { speed_curve: "exponential".into(), ..cfg.clone() };
+        assert_eq!(fan_target_rpm(&cfg2, (mn, mx), 65.0), 2500.0);
+        // logarithmic: ln(t-lo)/ln(hi-lo) = ln(15)/ln(30) = 0.796 of the span
+        let cfg3 = sensors::FanCfg { speed_curve: "logarithmic".into(), ..cfg.clone() };
+        let v = fan_target_rpm(&cfg3, (mn, mx), 65.0);
+        assert!((v - 2000.0 - 0.7962 * 4000.0).abs() < 5.0, "log curve {v}");
+        // full-speed override beats everything
+        let cfg4 = sensors::FanCfg { always_full_speed: true, ..cfg.clone() };
+        assert_eq!(fan_target_rpm(&cfg4, (mn, mx), 10.0), 6000.0);
     }
-    let batt = Rc::new(LiveCard::new("dash-card-batt", "Wh"));
-// axis is set from capacity at first tick (0..full Wh) so the curve
-// shows the same quantity as the big Wh label
-// capacity axis arrives with the first real tick (None -> auto range)
-    let gpu = Rc::new(LiveCard::new("dash-card-gpu", ""));
 
-// Fan cards follow the HARDWARE: the T2 hwmon exposes one fanN_input
-// installed fan (16" models: two, 13"/mini: one). Build as many live
-// cards as there are tachometers, no hardcoded single fan.
-    let n_fans = sensors::fan_rpms().len().max(1);
-    let fan_cards: Vec<Rc<LiveCard>> = (1..=n_fans)
-        .map(|i| Rc::new(LiveCard::new(&format!("fn-live-f{i}"), "rpm")))
-        .collect();
-
-// every card links to its module page user: "alle graphen klickbar...
-// zu dem passenden menuepunkt verlinken"): temp->specs (sensors live in
-// the specs detail, cpu/batt->power, gpu->gpu, fan cards->fan.
-    let mut dests: Vec<(&Rc<LiveCard>, &'static str)> =
-        vec![(&temp, "specs"), (&cpu, "power"), (&batt, "power")];
-// the gpu card follows the hardware: 13"/mini models ship no discrete
-// GPU, their page is hidden by the same Feature::Dgpu gate the sidebar
-// uses: a card that navigates nowhere (or worse, claims a device the
-// machine lacks) must not appear at all
-    if crate::hwprobe::probe().has(crate::hwprobe::Feature::Dgpu) {
-        dests.push((&gpu, "gpu"));
-    }
-    for c in fan_cards.iter() {
-        dests.push((c, "fan"));
-    }
-    for (c, _page) in &dests {
-// small chevron = visual affordance that the card is a link
-        let chevron = gtk::Image::from_icon_name("pan-end-symbolic");
-        chevron.add_css_class("t2-card-link");
-// inert so it never steals the card's click no pass-through API
-// before GTK 4.16
-        chevron.set_can_target(false);
-        let ov = gtk::Overlay::new();
-        ov.set_child(Some(&c.root));
-        ov.add_overlay(&chevron);
-        chevron.set_halign(gtk::Align::End);
-        chevron.set_valign(gtk::Align::End);
-        let child = gtk::FlowBoxChild::new();
-        child.add_css_class("activatable");
-        child.set_child(Some(&ov));
-        grid.append(&child);
-    }
-    let nav: Rc<dyn Fn(&str)> = Rc::new(nav);
-    {
-        let nav = nav.clone();
-        let g = grid.clone();
-        let pages: Vec<&'static str> = dests.iter().map(|(_, p)| *p).collect();
-        grid.connect_child_activated(move |_g, child| {
-// append order == dests order: resolve by child index
-            let idx = child.index();
-            let page = if idx >= 0 {
-                pages.get(idx as usize).copied().unwrap_or("")
-            } else {
-                ""
-            };
-            if !page.is_empty() {
-                (nav)(page);
-            }
-// this is a link, not a selectable list, never keep a selection
-            g.unselect_child(child);
-        });
-    }
-    outer.append(&grid);
-
-// Footer: where the data comes from (info popover, never a tooltip).
-    let note = gtk::Box::new(gtk::Orientation::Horizontal, 8);
-    note.append(&info::caption("dash-graph-caption"));
-    outer.append(&note);
-    let note = gtk::Box::new(gtk::Orientation::Horizontal, 8);
-    note.append(&info::caption("dash-source-caption"));
-    let (info_btn, info_pop) = info::info_button_ex("dash-source-body", false);
-    note.append(&info_btn);
-// test hook: open the popover shortly after show (screenshot QA)
-    if crate::qa_hook("T2CENTER_TEST_OPEN_POPOVER").is_ok() {
-        gtk::glib::timeout_add_local_once(std::time::Duration::from_millis(900), move || {
-            info_pop.popup();
-        });
-    }
-    note.set_margin_top(6);
-    outer.append(&note);
-
-// cross-module advisories (contradictory settings)
-    let adv_box = crate::ui::advisory::banner_card();
-    outer.append(&adv_box.inner);
-    adv_box.update(&crate::ui::advisory::live());
-
-// untested OS/kernel combo -> persistent red hint right up top
-    let hw = crate::hwprobe::probe();
-    if !hw.os_supported || !hw.kernel_t2 {
-        let warn = gtk::Box::builder().orientation(gtk::Orientation::Horizontal).spacing(8).build();
-        warn.add_css_class("t2-card");
-        warn.set_margin_top(6);
-        warn.set_margin_bottom(6);
-        let img = gtk::Image::builder().icon_name("dialog-warning-symbolic").build();
-        img.add_css_class("error");
-        warn.append(&img);
-// an unsupported OS AND a non-t2 kernel showed
-// only the OS message: the actionable kernel hint install
-// linux-t2 was silently dropped exactly on the machines that need
-// it most. Both hints now render.
-        for key in [
-            if !hw.os_supported { Some("hw-os-unsupported") } else { None },
-            if !hw.kernel_t2 { Some("hw-kernel-unsupported") } else { None },
-        ].into_iter().flatten() {
-            let lbl = gtk::Label::builder().label(tr(key)).wrap(true).xalign(0.0).build();
-            warn.append(&lbl);
+    #[test]
+    fn tile_selection_filters_unavailable_and_unknown() {
+        let mut cfg = AppConfig::default();
+        cfg.dash_tiles = vec!["temp".into(), "nonsense".into()];
+        let sel = active_tiles(&cfg);
+        assert!(sel.contains(&"temp".to_string()));
+        assert!(!sel.iter().any(|t| t == "nonsense"));
+        // gpu only when the machine has one; never duplicate
+        if !tile_available("gpu") {
+            cfg.dash_tiles = vec!["gpu".into()];
+            assert!(!active_tiles(&cfg).iter().any(|t| t == "gpu"));
         }
-        let dev = gtk::Label::builder().label(tr("hw-dev-hint")).wrap(true).xalign(0.0).build();
-        dev.add_css_class("caption");
-        dev.add_css_class("dim-label");
-        warn.append(&dev);
-        outer.insert_child_after(&warn, Some(&head_row));
-    }
-
-// refresh: re-derive all values every second
-    let cards = Cards { temp, cpu, batt, gpu, fans: fan_cards };
-    refresh_tick(&cards);
-    let weak_temp = cards.temp.root.downgrade();
-    let weak_gpu = cards.gpu.root.downgrade();
-    glib::timeout_add_local(std::time::Duration::from_millis(1000), move || {
-// After a UI rebuild the old page's widgets are gone -> stop ticking.
-        if weak_temp.upgrade().is_none() || weak_gpu.upgrade().is_none() {
-            return glib::ControlFlow::Break;
-        }
-        refresh_tick(&cards);
-        adv_box.update(&crate::ui::advisory::live());
-        glib::ControlFlow::Continue
-    });
-
-    outer.upcast()
-}
-
-/// Tick body same logic as the initial refresh; kept as a free fn so the
-/// timeout closure can call it without moving the original closure out.
-struct Cards {
-    temp: Rc<LiveCard>,
-    cpu: Rc<LiveCard>,
-    batt: Rc<LiveCard>,
-    gpu: Rc<LiveCard>,
-/// one card per physical fan detected at build time
-    fans: Vec<Rc<LiveCard>>,
-}
-
-fn refresh_tick(cards: &Cards) {
-    let Cards { temp, cpu, batt, gpu, fans } = cards;
-
-    match sensors::cpu_package_temp() {
-        Some(t) => {
-            let (pk, pc) = temp_pill(t);
-// axis follows the VISIBLE window (last minute): recomputed
-// from the history each tick, so an outlier only stretches the
-// axis while it is on screen and the axis rebases once it ages
-// out. Fixed sanity clamp: no macsmc glitch sample (0/150 deg)
-// ever warps the chart.
-            {
-// glitch samples (macsmc can emit 0/150 deg) never take
-// part in the axis, or one tick warps the whole chart
-                let sane = |v: f64| (5.0..=120.0).contains(&v);
-                let h = temp.history.borrow();
-                let (mut lo, mut hi) = (t, t);
-                if !sane(lo) { lo = 20.0; hi = 100.0; }
-                for &v in h.iter() {
-                    if sane(v) {
-                        lo = lo.min(v);
-                        hi = hi.max(v);
-                    }
-                }
-                drop(h);
-                let hi = hi.max(lo + 5.0);
-                temp.fixed_scale.replace(Some((lo, hi)));
-            }
-            temp.set(&format!("{t:.0}"), "°C", pk, pc, Some(t));
-        }
-        None => temp.set("-", "°C", "pill-na", "t2-pill-off", None),
-    }
-    let rpms = sensors::fan_rpms();
-    for (i, card) in fans.iter().enumerate() {
-        match rpms.get(i) {
-            Some(&v) => {
-                let (pk, pc) = if v == 0 { ("pill-off", "t2-pill-off") } else { ("pill-ok", "t2-pill-ok") };
-                card.set(&format!("{v}"), "rpm", pk, pc, Some(v as f64));
-            }
-            None => card.set("-", "rpm", "pill-na", "t2-pill-off", None),
-        }
-    }
-// governor ceiling moves (battery/TDP): axis = the REAL bounds, set
-// fresh each tick with a sanity clamp. NOT hysteresis: bounds are not
-// samples, and an expand-only ratchet re-creates the "curve sticks at
-// the bottom" bug after one AC spike.
-    if let Some((lo, hi)) = sensors::cpu_freq_bounds_ghz() {
-// axis covers bounds AND the visible samples cur_freq can briefly
-// exceed scaling_max so the curve never glues itself to an edge
-// recomputed fresh each tick, no ratchet.
-        let lo = lo.clamp(0.4, 6.0);
-        let mut hi = hi.clamp(0.4, 6.0);
-        {
-            let h = cpu.history.borrow();
-            for &v in h.iter() {
-// bounds carry the low end; visible samples can only raise hi
-                if v > hi && v < 6.5 { hi = v; }
-            }
-        }
-        let hi = hi.max(lo + 0.2);
-        cpu.fixed_scale.replace(Some((lo, hi)));
-    }
-    match sensors::cpu_avg_freq_mhz() {
-// sample in GHz: the fixed axis is GHz raw MHz would pin the
-// line far above the chart
-        Some(m) => cpu.set(
-            &format!("{:.1}", m / 1000.0),
-            "GHz",
-            "pill-ok",
-            "t2-pill-ok",
-            Some(m / 1000.0),
-        ),
-        None => cpu.set("-", "GHz", "pill-na", "t2-pill-off", None),
-    }
-    match sensors::battery_info() {
-        Some(b) => {
-            let (pk, cls) = match b.status.as_str() {
-                "Charging" => ("pill-charging", "t2-pill-accent"),
-                "Full" | "Not charging" => ("pill-full", "t2-pill-ok"),
-                "Discharging" => ("pill-discharging", "t2-pill-warn"),
-                _ => ("pill-na", "t2-pill-off"),
-            };
-// big value = current charge in Wh, ONE decimal, shown ONCE.
-// subtitle = the NOT-yet-shown extras only capacity, wear
-// grade, runtime, no value repeated twice user 20:58.
-// minutes_left already picks the status-correct source
-// time_to_empty/time_to_full, else power_now per status
-// a second estimate from AC draw showed nonsense while charging.
-            let est = b
-                .minutes_left
-                .map(|m| {
-                    let lbl = if b.status.eq_ignore_ascii_case("Charging") {
-                        tr("sp-batt-chargestime")
-                    } else {
-                        tr("dash-batt-runtime")
-                    };
-                    format!(" · {lbl} {}h {:02}min", m / 60, m % 60)
-                })
-                .unwrap_or_default();
-            let soh = match b.soh_pct {
-                Some(v) => format!("{:.0} % {}", v, tr(sensors::soh_grade(v))),
-                None => tr("pill-na").to_string(),
-            };
-// unknown capacity -> "-", never fake "full = current level"
-            let full_txt = match b.energy_full_wh {
-                Some(f) => format!("{} {:.1} Wh", tr("dash-batt-full-of"), f),
-// unknown capacity -> omit the segment entirely; a bare
-// preposition ("von") reads broken in all 16 languages
-                None => String::new(),
-            };
-// one fact once: wear% is the complement of SoH% -> the card
-// shows SoH only (user: no doubled values). The specs page
-// intentionally lists both as separate detail rows.
-            let head = if full_txt.is_empty() {
-                String::new()
-            } else {
-                format!("{full_txt} · ")
-            };
-            batt.subtitle.set_text(&format!("{head}{soh}{est}"));
-            match b.energy_full_wh {
-                Some(f) => batt.fixed_scale.replace(Some((0.0, f.max(1.0)))),
-                None => batt.fixed_scale.replace(None),
-            };
-            batt.set(&format!("{:.1}", b.energy_now_wh), "Wh", pk, cls, Some(b.energy_now_wh));
-        }
-        None => {
-            batt.subtitle.set_text("");
-            batt.set("-", "Wh", "pill-na", "t2-pill-off", None);
-        }
-    }
-    let (present, power, blacklisted) = sensors::dgpu_state();
-    if blacklisted || (!present && !blacklisted) {
-        gpu.set(&tr("dash-gpu-off"), "", "pill-off", "t2-pill-off", None);
-    } else if present {
-        if power.eq_ignore_ascii_case("D0") {
-            gpu.set(&tr("dash-gpu-on"), "", "pill-on", "t2-pill-warn", None);
-        } else {
-            gpu.set(&tr("dash-gpu-sleep"), "", "pill-sleep", "t2-pill-ok", None);
-        }
+        // empty selection -> the default set, never empty
+        let d = default_tiles();
+        assert!(d.iter().any(|t| t == "temp"));
     }
 }
