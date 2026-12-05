@@ -83,8 +83,9 @@ pub const EXPANDED_H: i32 = 210;
 /// one sample per second: a full minute of samples, and the width unit
 /// of the fisheye axis (the newest minute gets the larger slice)
 pub const MINUTE_S: usize = 60;
-/// width share the newest minute always gets, compact and expanded
-const RECENT_SHARE: f64 = 0.55;
+/// width share the newest minute gets: one third for the current
+/// minute, two thirds for the four older minutes compressed
+const RECENT_SHARE: f64 = 1.0 / 3.0;
 
 impl Chart {
     pub fn new(window: usize) -> Self {
@@ -289,12 +290,14 @@ impl Chart {
                 // values belong at the top next to the window caption,
                 // not at the axis edges: one colored name+value entry
                 // per series, right aligned. The Main series is what
-                // the big headline number already shows, so it is
-                // skipped here (fans: only their per-fan values).
+                // the big headline number already shows, and reference
+                // curves (the fan target line) are context only: both
+                // are skipped, the header stays short (fans: only
+                // their rpm values).
                 cr.set_font_size(9.0);
                 let mut x = w as f64 - 4.0;
                 for s in series.iter().rev() {
-                    if s.role == Role::Main {
+                    if s.role != Role::Alt {
                         continue;
                     }
                     let Some(v) = s.hist.borrow().back().copied() else { continue };
