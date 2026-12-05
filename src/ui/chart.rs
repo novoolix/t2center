@@ -31,11 +31,13 @@ pub struct Series {
     /// series with the same axis id share their auto scale window
     pub axis: usize,
     pub name: String,
+    /// resolved at finish(): 0=foreground, 1=accent, 2=success, 3=warning
+    pub slot: u8,
 }
 
 impl Clone for Series {
     fn clone(&self) -> Self {
-        Series { hist: self.hist.clone(), role: self.role, axis: self.axis, name: self.name.clone() }
+        Series { hist: self.hist.clone(), role: self.role, axis: self.axis, name: self.name.clone(), slot: self.slot }
     }
 }
 
@@ -88,9 +90,12 @@ impl Chart {
     }
 
     /// Add a series; returns a clone of the history handle for pushing.
-    pub fn push_series(&mut self, role: Role, axis: usize, name: &str) -> Rc<RefCell<VecDeque<f64>>> {
+    /// slot picks the colour: 0 = foreground, 1 = accent, 2 = success,
+    /// 3 = warning: several series in one tile must be told apart at a
+    /// glance, not by dash pattern alone (user feedback).
+    pub fn push_series(&mut self, role: Role, axis: usize, name: &str, slot: u8) -> Rc<RefCell<VecDeque<f64>>> {
         let hist = Rc::new(RefCell::new(VecDeque::with_capacity(self.window)));
-        self.series.push(Series { hist: hist.clone(), role, axis, name: name.to_string() });
+        self.series.push(Series { hist: hist.clone(), role, axis, name: name.to_string(), slot });
         if axis + 1 > self.scales.borrow().len() {
             self.scales.borrow_mut().resize(axis + 1, None);
         }
@@ -105,6 +110,7 @@ impl Chart {
             role: s.role,
             axis: s.axis,
             name: s.name.clone(),
+            slot: s.slot,
         }).collect();
         let scales = self.scales.clone();
         let hline = self.hline.clone();
@@ -118,9 +124,33 @@ impl Chart {
             // StyleContext sampling is deprecated in 4.10 but there is no
             // paint-time color-resolution replacement in GTK 4.14.
             #[allow(deprecated)]
-            let rgba = wgt.style_context().color();
+            let ctx = wgt.style_context();
+            #[allow(deprecated)]
+            let rgba = ctx.color();
             let (r, g, b) = (rgba.red() as f64, rgba.green() as f64, rgba.blue() as f64);
             let fade = if dim.get() { 0.3 } else { 1.0 };
+            // per-slot line colours from the theme: 0 fg, 1 accent,
+            // 2 success, 3 warning. lookup_color failures mix a fixed
+            // hue from the foreground so lines stay distinguishable
+            // even in an exotic theme.
+            #[allow(deprecated)]
+            let slot_rgb = |slot: u8| -> (f64, f64, f64) {
+                let named = match slot {
+                    1 => "accent_bg_color",
+                    2 => "success_color",
+                    3 => "warning_color",
+                    _ => return (r, g, b),
+                };
+                match ctx.lookup_color(named) {
+                    Some(c) => (c.red() as f64, c.green() as f64, c.blue() as f64),
+                    None => match slot {
+                        1 => (r * 0.4 + 0.45, g * 0.4 + 0.55, b * 0.4 + 0.9),
+                        2 => (r * 0.4 + 0.25, g * 0.4 + 0.8, b * 0.4 + 0.45),
+                        3 => (r * 0.4 + 0.95, g * 0.4 + 0.6, b * 0.4 + 0.2),
+                        _ => (r, g, b),
+                    },
+                }
+            };
 
             // visible slice: compact shows the last COMPACT_N samples
             let maxlen = series.iter().map(|s| s.hist.borrow().len()).max().unwrap_or(0);
@@ -192,11 +222,12 @@ impl Chart {
                         break;
                     }
                     let alpha = match s.role {
-                        Role::Main => 0.85,
-                        Role::Ref => 0.42,
-                        Role::Alt => 0.6,
+                        Role::Main => 0.9,
+                        Role::Ref => 0.5,
+                        Role::Alt => 0.8,
                     } * fade;
-                    cr.set_source_rgba(r, g, b, alpha);
+                    let (lr, lg, lb) = slot_rgb(s.slot);
+                    cr.set_source_rgba(lr, lg, lb, alpha);
                     cr.set_line_width(2.0);
                     if s.role == Role::Ref {
                         cr.set_dash(&[5.0, 4.0], 0.0);
@@ -240,7 +271,7 @@ impl Chart {
                 let _ = cr.stroke();
             }
 
-            // the series themselves
+            // the series themselves: colour = slot, dash/width = role
             for s in series.iter() {
                 let hst = s.hist.borrow();
                 let n = hst.len().saturating_sub(skip);
@@ -248,15 +279,16 @@ impl Chart {
                     continue;
                 }
                 let alpha = match s.role {
-                    Role::Main => 0.85,
-                    Role::Ref => 0.42,
-                    Role::Alt => 0.6,
+                    Role::Main => 0.9,
+                    Role::Ref => 0.5,
+                    Role::Alt => 0.8,
                 } * fade;
-                cr.set_source_rgba(r, g, b, alpha);
+                let (sr, sg, sb) = slot_rgb(s.slot);
+                cr.set_source_rgba(sr, sg, sb, alpha);
                 cr.set_line_width(match s.role {
                     Role::Main => 2.0,
                     Role::Ref => 1.3,
-                    Role::Alt => 1.5,
+                    Role::Alt => 1.6,
                 });
                 if s.role == Role::Ref {
                     cr.set_dash(&[5.0, 4.0], 0.0);

@@ -122,40 +122,40 @@ impl Tile {
         match id {
             // temperature + every installed fan + the fan target curve
             "temp" => {
-                v.push(c.push_series(Role::Main, 0, &tr("chart-leg-temp")));
+                v.push(c.push_series(Role::Main, 0, &tr("chart-leg-temp"), 1));
                 for i in 0..crate::sensors::fan_rpms().len().max(1) {
-                    v.push(c.push_series(Role::Alt, 1, &tr(&format!("fn-live-f{}", i + 1))));
+                    v.push(c.push_series(Role::Alt, 1, &tr(&format!("fn-live-f{}", i + 1)), if i == 0 { 0 } else { 2 }));
                 }
-                v.push(c.push_series(Role::Ref, 1, &tr("chart-leg-fan-target")));
+                v.push(c.push_series(Role::Ref, 1, &tr("chart-leg-fan-target"), 3));
             }
             // fan rpm(s) + target curve
             "fan" => {
                 for i in 0..crate::sensors::fan_rpms().len().max(1) {
-                    v.push(c.push_series(if i == 0 { Role::Main } else { Role::Alt }, 0, &tr(&format!("fn-live-f{}", i + 1))));
+                    v.push(c.push_series(if i == 0 { Role::Main } else { Role::Alt }, 0, &tr(&format!("fn-live-f{}", i + 1)), if i == 0 { 1 } else { 0 }));
                 }
-                v.push(c.push_series(Role::Ref, 0, &tr("chart-leg-fan-target")));
+                v.push(c.push_series(Role::Ref, 0, &tr("chart-leg-fan-target"), 3));
             }
             // package watts + PL1 reference line
             "power" => {
-                v.push(c.push_series(Role::Main, 0, &tr("chart-leg-watts")));
+                v.push(c.push_series(Role::Main, 0, &tr("chart-leg-watts"), 1));
             }
             // clock (main) + whole-cpu load (alt)
             "cpu" => {
-                v.push(c.push_series(Role::Main, 0, &tr("chart-leg-clock")));
-                v.push(c.push_series(Role::Alt, 1, &tr("chart-leg-load")));
+                v.push(c.push_series(Role::Main, 0, &tr("chart-leg-clock"), 1));
+                v.push(c.push_series(Role::Alt, 1, &tr("chart-leg-load"), 0));
             }
             // battery percent + discharge watts
             "batt" => {
-                v.push(c.push_series(Role::Main, 0, &tr("chart-leg-battery")));
-                v.push(c.push_series(Role::Alt, 1, &tr("chart-leg-discharge")));
+                v.push(c.push_series(Role::Main, 0, &tr("chart-leg-battery"), 2));
+                v.push(c.push_series(Role::Alt, 1, &tr("chart-leg-discharge"), 3));
             }
             // temperature with throttle event markers
             "throttle" => {
-                v.push(c.push_series(Role::Main, 0, &tr("chart-leg-temp")));
+                v.push(c.push_series(Role::Main, 0, &tr("chart-leg-temp"), 1));
             }
             // dGPU busy percent
             "gpu" => {
-                v.push(c.push_series(Role::Main, 0, &tr("chart-leg-busy")));
+                v.push(c.push_series(Role::Main, 0, &tr("chart-leg-busy"), 1));
             }
             _ => {}
         }
@@ -350,7 +350,7 @@ pub fn build(nav: Box<dyn Fn(&str)>) -> gtk::Widget {
     for t in tiles.iter() {
         let chev = gtk::Button::builder()
             .icon_name("pan-down-symbolic")
-            .css_classes(["flat", "t2-card-link"])
+            .css_classes(["flat", "t2-chart-expand"])
             .build();
         let exp = t.chart.expanded_handle();
         let chart = t.chart.area.clone();
@@ -378,7 +378,7 @@ pub fn build(nav: Box<dyn Fn(&str)>) -> gtk::Widget {
         .iter()
         .map(|t| {
             let img = gtk::Image::from_icon_name("object-select-symbolic");
-            img.add_css_class("t2-card-link");
+            img.add_css_class("t2-edit-mark");
             img.set_halign(gtk::Align::Start);
             img.set_valign(gtk::Align::Start);
             if let Some(ov) = t.flow.child().and_downcast::<gtk::Overlay>() {
@@ -421,6 +421,18 @@ pub fn build(nav: Box<dyn Fn(&str)>) -> gtk::Widget {
         })
     };
     apply(false);
+    // test hook: open the tile picker shortly after show (QA clicks
+    // the pencil blindly; the hook puts the page in edit mode directly)
+    if crate::qa_hook("T2CENTER_TEST_EDIT_OPEN").is_ok() {
+        let b = edit_btn.clone();
+        let ap = apply.clone();
+        glib::timeout_add_local_once(std::time::Duration::from_millis(700), move || {
+            b.set_active(true);
+            // emit_clicked() on a ToggleButton toggles the state it just
+            // set and lands back in normal mode; drive the mode directly.
+            ap(true);
+        });
+    }
     edit_btn.connect_clicked({
         let apply = apply.clone();
         move |b| apply(b.is_active())
@@ -432,7 +444,10 @@ pub fn build(nav: Box<dyn Fn(&str)>) -> gtk::Widget {
         let editing = editing.clone();
         let gridc = grid.clone();
         grid.connect_child_activated(move |_g, child| {
-            let hit = tiles.iter().find(|t| std::ptr::eq(&t.flow, child)).cloned();
+            // GTK wrapper objects are not identity-stable: compare the
+            // widgets themselves (ptr::eq here silently matched nothing
+            // and edit mode clicks did nothing at all).
+            let hit = tiles.iter().find(|t| t.flow.as_ptr() == child.as_ptr()).cloned();
             if editing.get() {
                 if let Some(t) = hit {
                     let mut act = active.borrow_mut();

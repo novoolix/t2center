@@ -207,3 +207,39 @@ dropdown.tb-col-act > button,
 dropdown.tb-col-str > button {
     min-width: 0;
 }
+
+/* tile chart expand button: a real visible badge (plain symbolic at
+low opacity was unreadable on the dark card, user report). */
+button.t2-chart-expand {
+    min-width: 24px;
+    min-height: 24px;
+    padding: 2px 5px;
+    margin: 10px;
+    border-radius: 12px;
+    border: 1px solid alpha(@accent_bg_color, 0.65);
+    background-color: alpha(@accent_bg_color, 0.25);
+    opacity: 1;
+}
+button.t2-chart-expand:hover {
+    background-color: alpha(@accent_bg_color, 0.55);
+}
+/* edit mode: shown-tile badge, same visual language as the expand badge */
+image.t2-edit-mark {
+    min-width: 20px;
+    min-height: 20px;
+    margin: 10px;
+    padding: 3px;
+    border-radius: 10px;
+    background-color: alpha(@accent_bg_color, 0.9);
+    color: white;
+}
+/* stronger card hover (user: too subtle): lift + full accent ring.
+flowboxchild carries the hover state; the card sits under an Overlay,
+so the selector must use the descendant relation, not a child one. */
+flowboxchild.activatable:hover .t2-card,
+.t2-card:hover {
+    transform: translateY(-3px);
+    box-shadow:
+        0 8px 18px alpha(black, 0.5),
+        inset 0 0 0 2px alpha(@accent_bg_color, 0.85);
+}
