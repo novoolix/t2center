@@ -27,6 +27,12 @@ pub struct AppConfig {
 /// survive restarts exactly like any other selection.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub dash_tiles: Option<Vec<String>>,
+/// Dashboard tile order as the user dragged it in the edit mode grid.
+/// Same Option semantics as dash_tiles: None = catalogue order,
+/// Some(list) = explicit order. Unknown ids are dropped on load, ids
+/// the list does not mention are appended in catalogue order.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub dash_order: Option<Vec<String>>,
 }
 
 fn default_ambient_pref() -> bool {
@@ -46,6 +52,7 @@ impl Default for AppConfig {
             update_on_start: false,
             ambient_user_pref: default_ambient_pref(),
             dash_tiles: None,
+            dash_order: None,
         }
     }
 }
@@ -303,6 +310,7 @@ mod tests {
             update_on_start: true,
             ambient_user_pref: true,
             dash_tiles: Some(vec!["temp".into(), "power".into()]),
+            dash_order: Some(vec!["power".into(), "temp".into()]),
         };
         let s = serde_json::to_string(&c).unwrap();
         let d: AppConfig = serde_json::from_str(&s).unwrap();
@@ -311,6 +319,7 @@ mod tests {
         assert_eq!(d.language, "de");
         assert_eq!(d.log_level, "verbose");
         assert_eq!(d.dash_tiles, Some(vec!["temp".to_string(), "power".to_string()]));
+        assert_eq!(d.dash_order, Some(vec!["power".to_string(), "temp".to_string()]));
     }
 
     #[test]
@@ -322,6 +331,7 @@ mod tests {
 // old config.json silently loses the ambient-restore information
         assert!(d.ambient_user_pref);
         assert!(d.dash_tiles.is_none());
+        assert!(d.dash_order.is_none());
     }
 
     #[test]
@@ -335,8 +345,18 @@ mod tests {
         let s = serde_json::to_string(&e).unwrap();
         assert!(s.contains(r#""dash_tiles":[]"#), "{s}");
         // an unset field is absent from the written file
+        // the drag order has the same Option semantics
+        let d = AppConfig { dash_order: Some(vec!["batt".into(), "temp".into()]), ..AppConfig::default() };
+        let s = serde_json::to_string(&d).unwrap();
+        assert!(s.contains(r#""dash_order":["batt","temp"]"#), "{s}");
+        let back: AppConfig = serde_json::from_str(&s).unwrap();
+        assert_eq!(back.dash_order, Some(vec!["batt".to_string(), "temp".to_string()]));
+        // an empty order round-trips too (user moved nothing = valid state)
+        let e: AppConfig = serde_json::from_str(r#"{"dash_order": []}"#).unwrap();
+        assert_eq!(e.dash_order, Some(Vec::new()));
         let n = AppConfig::default();
         let sn = serde_json::to_string(&n).unwrap();
         assert!(!sn.contains("dash_tiles"), "{sn}");
+        assert!(!sn.contains("dash_order"), "{sn}");
     }
 }

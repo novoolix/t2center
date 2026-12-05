@@ -291,6 +291,146 @@ fn fan_target_rpm(cfg: &sensors::FanCfg, (mn, mx): (u32, u32), temp: f64) -> f64
     mn as f64 + frac * (mx as f64 - mn as f64)
 }
 
+// ---- edit-mode mouse reorder (drag and drop) ---------------------------
+// GTK4 dropped FlowBox's set_reorderable: the order is maintained by
+// hand, one DragSource per tile child plus a single DropTarget on the
+// grid. Outside edit mode prepare yields no provider, so no drag can
+// ever start and single click (navigate / show-hide toggle) stays
+// exactly as it was.
+
+/// Tile ids in display order: the saved drag order first (unknown ids
+/// dropped, duplicates ignored), then every catalogue id it does not
+/// mention in catalogue order.
+fn merged_order(saved: Option<&Vec<String>>) -> Vec<&'static str> {
+    let mut out: Vec<&'static str> = Vec::new();
+    if let Some(list) = saved {
+        for id in list.iter().map(String::as_str) {
+            // keep the catalogue's static strings, never the borrowed ones
+            if let Some(s) = TILE_ORDER.iter().copied().find(|s| *s == id) {
+                if !out.contains(&s) {
+                    out.push(s);
+                }
+            }
+        }
+    }
+    for id in TILE_ORDER {
+        if !out.contains(&id) {
+            out.push(id);
+        }
+    }
+    out
+}
+
+/// Position of a grid child (-1 when the widget is not in this grid).
+/// GTK4 keeps no public child-index lookup, so the child list is
+/// walked: at most 7 tiles, the bound only guards a runaway loop.
+fn child_index(grid: &gtk::FlowBox, child: &gtk::FlowBoxChild) -> i32 {
+    for i in 0..64 {
+        match grid.child_at_index(i) {
+            Some(c) => {
+                if c.as_ptr() == child.as_ptr() {
+                    return i;
+                }
+            }
+            None => break,
+        }
+    }
+    -1
+}
+
+/// Tile ids of the grid children in current visual order.
+fn grid_id_order(grid: &gtk::FlowBox, tiles: &[Rc<Tile>]) -> Vec<String> {
+    let mut ids = Vec::new();
+    for i in 0..64 {
+        match grid.child_at_index(i) {
+            Some(c) => {
+                if let Some(t) = tiles.iter().find(|t| t.flow.as_ptr() == c.as_ptr()) {
+                    ids.push(t.id.to_string());
+                }
+            }
+            None => break,
+        }
+    }
+    ids
+}
+
+/// Persist the visual order. dash_order holds every available tile id
+/// (hidden ones keep their slot), so build and drag see one model.
+/// An unchanged order does not rewrite the config file.
+fn persist_grid_order(grid: &gtk::FlowBox, tiles: &[Rc<Tile>]) {
+    let ids = grid_id_order(grid, tiles);
+    let mut cfg = AppConfig::load();
+    if cfg.dash_order.as_deref() == Some(ids.as_slice()) {
+        return;
+    }
+    cfg.dash_order = Some(ids);
+    if let Err(e) = cfg.save() {
+        eprintln!("t2center: dashboard order not saved: {e}");
+    }
+}
+
+/// Land the dragged child in the hovered slot. The hovered index comes
+/// from the pre-removal list: dragging right, the remove shifts the
+/// hovered child left and inserting at the hovered index puts the
+/// dragged child into the slot it started in; dragging left, inserting
+/// at that index takes the hovered slot directly. Either way the
+/// dragged child ends under the pointer and the crossed tiles shift
+/// into the vacated gap.
+fn move_grid_child(grid: &gtk::FlowBox, dragged: &gtk::FlowBoxChild, target: i32) {
+    let from = child_index(grid, dragged);
+    if from < 0 || target < 0 || target == from {
+        return;
+    }
+    grid.remove(dragged);
+    grid.insert(dragged, target);
+}
+
+/// Ring the tile under the pointer while an internal drag is in flight
+/// (the reorder target). Exactly one child carries the ring at a time.
+fn set_drop_highlight(
+    grid: &gtk::FlowBox,
+    hl: &RefCell<Option<gtk::FlowBoxChild>>,
+    dragged: &gtk::FlowBoxChild,
+    x: f64,
+    y: f64,
+) {
+    let over = match grid.child_at_pos(x as i32, y as i32) {
+        Some(c) if c.as_ptr() != dragged.as_ptr() => Some(c),
+        _ => None,
+    };
+    let same = match (hl.borrow().as_ref(), over.as_ref()) {
+        (Some(a), Some(b)) => a.as_ptr() == b.as_ptr(),
+        (None, None) => true,
+        _ => false,
+    };
+    if same {
+        return;
+    }
+    if let Some(prev) = hl.borrow_mut().take() {
+        prev.remove_css_class("t2-card-drop-target");
+    }
+    if let Some(c) = over {
+        c.add_css_class("t2-card-drop-target");
+        *hl.borrow_mut() = Some(c);
+    }
+}
+
+/// Rebuild the child order from a saved id list (undo of a cancelled
+/// drag; ids missing from the list are appended).
+fn apply_id_order(grid: &gtk::FlowBox, tiles: &[Rc<Tile>], order: &[String]) {
+    grid.remove_all();
+    let mut rest: Vec<&Rc<Tile>> = tiles.iter().collect();
+    for id in order {
+        if let Some(pos) = rest.iter().position(|t| t.id == id) {
+            grid.append(&rest[pos].flow);
+            rest.remove(pos);
+        }
+    }
+    for t in rest {
+        grid.append(&t.flow);
+    }
+}
+
 /// `nav` switches the stack to the given page id (card click -> module).
 pub fn build(nav: Box<dyn Fn(&str)>) -> gtk::Widget {
     let outer = gtk::Box::new(gtk::Orientation::Vertical, 18);
@@ -333,7 +473,9 @@ pub fn build(nav: Box<dyn Fn(&str)>) -> gtk::Widget {
     // single-click activatable (cards are links to their module page)
     grid.set_selection_mode(gtk::SelectionMode::Single);
     grid.set_activate_on_single_click(true);
-    grid.set_max_children_per_line(6);
+    // three tiles per row at most: six made every chart too narrow to
+    // read a single value off it
+    grid.set_max_children_per_line(3);
     grid.set_min_children_per_line(1);
     grid.set_homogeneous(true);
     grid.set_column_spacing(12);
@@ -341,7 +483,7 @@ pub fn build(nav: Box<dyn Fn(&str)>) -> gtk::Widget {
 
     let cfg = AppConfig::load();
     let mut tiles: Vec<Rc<Tile>> = Vec::new();
-    for id in TILE_ORDER {
+    for id in merged_order(cfg.dash_order.as_ref()) {
         if !tile_available(id) {
             continue;
         }
@@ -492,6 +634,128 @@ pub fn build(nav: Box<dyn Fn(&str)>) -> gtk::Widget {
             }
             gridc.unselect_child(child);
         });
+    }
+
+    // ---- edit-mode mouse reorder -------------------------------------
+    // DragSource per tile: prepare only hands out a provider while the
+    // pencil toggle is on, so a normal-mode press never becomes a drag.
+    // A press WITHOUT movement still fires child-activated (edit toggle
+    // / navigate); only crossing the DnD threshold starts the reorder.
+    {
+        let drag_state: Rc<RefCell<Option<gtk::FlowBoxChild>>> = Rc::new(RefCell::new(None));
+        // child order when the drag began: a cancelled drag restores it
+        let order_at_start: Rc<RefCell<Vec<String>>> = Rc::new(RefCell::new(Vec::new()));
+        // ring on the tile under the pointer during the flight
+        let hl: Rc<RefCell<Option<gtk::FlowBoxChild>>> = Rc::new(RefCell::new(None));
+        let grid_dt = grid.clone();
+        let tiles_dnd: Vec<Rc<Tile>> = tiles.clone();
+        for t in tiles.iter() {
+            let child = t.flow.clone();
+            let id = t.id.to_string();
+            let ds = gtk::DragSource::builder()
+                .actions(gtk::gdk::DragAction::MOVE)
+                .build();
+            {
+                let editing = editing.clone();
+                ds.connect_prepare(move |_, _, _| {
+                    if !editing.get() {
+                        return None;
+                    }
+                    Some(gtk::gdk::ContentProvider::for_value(&id.to_value()))
+                });
+            }
+            {
+                let state = drag_state.clone();
+                let start = order_at_start.clone();
+                let grid = grid_dt.clone();
+                let tiles = tiles_dnd.clone();
+                let child = child.clone();
+                ds.connect_drag_begin(move |src, _| {
+                    *state.borrow_mut() = Some(child.clone());
+                    *start.borrow_mut() = grid_id_order(&grid, &tiles);
+                    child.add_css_class("t2-card-dragging");
+                    src.set_icon(Some(&gtk::WidgetPaintable::new(Some(&child))), 0, 0);
+                });
+            }
+            {
+                // cancelled (escape, dropped nowhere): put every child
+                // back where the drag found it, save nothing
+                let state = drag_state.clone();
+                let start = order_at_start.clone();
+                let grid = grid_dt.clone();
+                let tiles = tiles_dnd.clone();
+                let child = child.clone();
+                let hl = hl.clone();
+                ds.connect_drag_cancel(move |_, _, _| {
+                    *state.borrow_mut() = None;
+                    child.remove_css_class("t2-card-dragging");
+                    if let Some(prev) = hl.borrow_mut().take() {
+                        prev.remove_css_class("t2-card-drop-target");
+                    }
+                    let list = start.borrow().clone();
+                    apply_id_order(&grid, &tiles, &list);
+                    true
+                });
+            }
+            {
+                let state = drag_state.clone();
+                let child = child.clone();
+                let grid = grid_dt.clone();
+                let tiles = tiles_dnd.clone();
+                let hl = hl.clone();
+                ds.connect_drag_end(move |_, _, success| {
+                    *state.borrow_mut() = None;
+                    child.remove_css_class("t2-card-dragging");
+                    if let Some(prev) = hl.borrow_mut().take() {
+                        prev.remove_css_class("t2-card-drop-target");
+                    }
+                    if success {
+                        persist_grid_order(&grid, &tiles);
+                    }
+                });
+            }
+            child.add_controller(ds);
+        }
+        // one DropTarget for the whole grid: motion only rings the tile
+        // under the pointer, the reorder itself happens on drop, so the
+        // drag gesture never loses its source widget mid-flight
+        let dt = gtk::DropTarget::new(glib::Type::STRING, gtk::gdk::DragAction::MOVE);
+        dt.set_preload(true);
+        {
+            let state = drag_state.clone();
+            let hl = hl.clone();
+            let grid = grid_dt.clone();
+            dt.connect_motion(move |_, x, y| {
+                let dragged = match state.borrow().as_ref() {
+                    Some(c) => c.clone(),
+                    // no internal drag in flight: refuse everything else
+                    None => return gtk::gdk::DragAction::empty(),
+                };
+                set_drop_highlight(&grid, &hl, &dragged, x, y);
+                gtk::gdk::DragAction::MOVE
+            });
+        }
+        {
+            let state = drag_state.clone();
+            let hl = hl.clone();
+            let grid = grid_dt.clone();
+            dt.connect_drop(move |_, _, x, y| {
+                let dragged = match state.borrow().as_ref() {
+                    Some(c) => c.clone(),
+                    None => return false,
+                };
+                if let Some(prev) = hl.borrow_mut().take() {
+                    prev.remove_css_class("t2-card-drop-target");
+                }
+                if let Some(target) = grid.child_at_pos(x as i32, y as i32) {
+                    if target.as_ptr() != dragged.as_ptr() {
+                        move_grid_child(&grid, &dragged, child_index(&grid, &target));
+                    }
+                }
+                true
+            });
+        }
+        grid.add_controller(dt);
     }
 
     outer.append(&grid);
@@ -888,6 +1152,20 @@ fn temp_pill(t: f64) -> (&'static str, &'static str) {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn merged_order_keeps_saved_first_and_appends_the_rest() {
+        let saved = vec!["gpu".to_string(), "nonsense".to_string(), "temp".to_string(), "gpu".to_string()];
+        let o = merged_order(Some(&saved));
+        assert_eq!(&o[..2], &["gpu", "temp"][..]);
+        assert_eq!(o.len(), TILE_ORDER.len());
+        for id in TILE_ORDER {
+            assert!(o.contains(&id), "{id} missing");
+        }
+        // no saved order: the catalogue order verbatim
+        assert_eq!(merged_order(None), TILE_ORDER.to_vec());
+        assert_eq!(merged_order(Some(&Vec::new())), TILE_ORDER.to_vec());
+    }
 
     #[test]
     fn fan_target_curve_matches_daemon_shapes() {

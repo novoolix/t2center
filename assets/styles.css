@@ -224,6 +224,18 @@ button.t2-chart-expand:hover {
     background-color: alpha(@accent_bg_color, 0.55);
 }
 /* edit mode: shown-tile badge, same visual language as the expand badge */
+/* edit-mode drag and drop: the tile under the cursor while dragging
+gets an accent ring; class lives on the flowboxchild, but the opaque
+.t2-card covers the child's own box-shadow, so the ring must be drawn
+on the descendant card (same pattern as the hover rule below) */
+flowboxchild.t2-card-dragging .t2-card {
+    box-shadow: inset 0 0 0 2px alpha(@accent_bg_color, 0.85);
+    opacity: 0.55;
+    transform: scale(0.97);
+}
+flowboxchild.t2-card-drop-target .t2-card {
+    box-shadow: inset 0 0 0 3px alpha(@accent_bg_color, 0.95);
+}
 image.t2-edit-mark {
     min-width: 20px;
     min-height: 20px;
