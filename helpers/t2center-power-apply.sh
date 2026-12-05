@@ -109,6 +109,85 @@ share_pct() { # share_pct <pct> -> that share of max, "" = skip RAPL
 # write -> real failure (counted)
 # readback != wanted -> real failure (counted)
 # WRERR is checked before the APPLIED line; a counted failure exits 1.
+# Package power limits per branch. A PL of 0 written into a constraint
+# node means UNLIMITED, and unlimited is measurably wrong on these
+# machines: with PL uncapped on battery the i9 parks at base clock
+# (2300 MHz) and drops to 800 MHz once thermald is out of the way,
+# while an explicit 45 W yields 2700-3380 MHz. Every preset therefore
+# programs an explicit budget taken from the table below instead of
+# relying on constraint_0_max_power_uw, which these Macs do not expose.
+# Battery budgets stay at or below what the pack and its age support.
+PRODUCT=$(cat /sys/devices/virtual/dmi/id/product_name 2>/dev/null || true)
+pl_table() { # pl_table <preset> <ac|bat> -> watts, "" = unknown model
+  case "$PRODUCT/$1/$2" in
+    MacBookPro16,1/performance/*) echo 45;;
+    MacBookPro16,1/factory/*)     echo 45;;
+    MacBookPro16,1/balanced/ac)   echo 35;;
+    MacBookPro16,1/balanced/bat)  echo 30;;
+    MacBookPro16,1/cool/ac)       echo 25;;
+    MacBookPro16,1/cool/bat)      echo 20;;
+    MacBookPro16,2/performance/*) echo 28;;
+    MacBookPro16,2/balanced/ac)   echo 22;;
+    MacBookPro16,2/balanced/bat)  echo 20;;
+    MacBookPro16,2/cool/ac)       echo 16;;
+    MacBookPro16,2/cool/bat)      echo 15;;
+    *) case "$1/$2" in
+         performance/*) echo 45;;
+         balanced/ac)   echo 35;; balanced/bat) echo 30;;
+         cool/ac)       echo 25;; cool/bat)     echo 20;;
+       esac;;
+  esac
+}
+
+# One profile per preset+power source: boost, governor, EPP, ceiling of
+# intel_pstate, and the package budget in watts. The two branches are
+# described independently so a preset can be the standard for the grid,
+# for the battery, or for both. min_perf_pct is the driver's idle floor,
+# never touched: the clocks-drop bug lives in max_perf_pct alone.
+profile() { # profile <preset> <ac|bat> -> "BOOST GOV EPP MAXPCT W"
+  case "$1/$2" in
+    cool/ac)      echo "0 powersave balance_power 70 $(pl_table cool ac)";;
+    cool/bat)     echo "0 powersave power         70 $(pl_table cool bat)";;
+    balanced/ac)  echo "0 powersave balance_power 90 $(pl_table balanced ac)";;
+    balanced/bat) echo "0 powersave power         90 $(pl_table balanced bat)";;
+    performance/ac) echo "1 powersave performance 100 $(pl_table performance ac)";;
+    performance/bat) echo "1 powersave performance 100 $(pl_table performance bat)";;
+    *) return 1;;
+  esac
+}
+
+# Unassigned branch: the factory behaviour of this machine expressed as
+# explicit keys. TLP's own battery default (CPU_MAX_PERF_ON_BAT=30) is
+# what pins these Macs to 800 MHz once a preset is removed, so "no
+# profile" still writes the ceiling open instead of leaving keys empty.
+neutral() { # neutral <ac|bat> -> "BOOST GOV EPP MAXPCT W"
+  w=$(pl_table factory "$1")
+  echo "1 powersave default 100 ${w:-0}"
+}
+
+# Resolve one branch's line: the assigned profile, or the factory
+# behaviour when the branch carries no profile ("-").
+resolve() { # resolve <preset|-> <ac|bat> -> "BOOST GOV EPP MAXPCT W"
+  if preset_valid "$1"; then profile "$1" "$2"; else neutral "$2"; fi
+}
+
+# Which branch is live right now: 1 = battery, 0 = grid. macsmc-ac is
+# the T2 adapter node; power_supply/mains and AC adapter nodes cover
+# machines without it. Unknown source is treated as battery (the safe
+# branch: it never programs the higher budget of the two).
+on_battery() {
+  for n in /sys/bus/platform/devices/macsmc-ac/online \
+           /sys/class/power_supply/mains/online \
+           /sys/class/power_supply/AC/online; do
+    if [ -r "$n" ]; then
+      v=$(cat "$n" 2>/dev/null)
+      [ "$v" = "1" ] && return 0
+      [ "$v" = "0" ] && return 1
+    fi
+  done
+  return 1
+}
+
 WRERR=0
 write_sysfs() {
   ws_node="$1"; ws_want="$2"
@@ -116,11 +195,34 @@ write_sysfs() {
     echo "note: $ws_node absent (driver inactive?): skipped" >&2
     return 0
   fi
+# The pstate driver treats the EPP string "default" as an alias for the
+# platform preference: it accepts the write but echoes the RESOLVED
+# policy back (on this machine "balance_performance"), never the word
+# "default". A strict readback compare against "default" would report a
+# working apply as failed, so for that one value the readback is
+# validated against ..._available_preferences instead of the literal.
+  ws_soft=""
+  ws_avail_f=""
+  case "$ws_node" in
+    */energy_performance_preference)
+      if [ "$ws_want" = "default" ]; then
+        ws_avail_f=$(cat "${ws_node%/*}/energy_performance_available_preferences" 2>/dev/null)
+        [ -n "$ws_avail_f" ] && ws_soft=1
+      fi
+      ;;
+  esac
   if ! echo "$ws_want" >"$ws_node" 2>/dev/null; then
     echo "error: write rejected by $ws_node" >&2
     WRERR=$((WRERR + 1)); return 1
   fi
   ws_got=$(cat "$ws_node" 2>/dev/null)
+  if [ -n "$ws_soft" ]; then
+    for ws_try in $ws_avail_f; do
+      [ "$ws_got" = "$ws_try" ] && return 0
+    done
+    echo "error: $ws_node readback '$ws_got' is not an offered preference" >&2
+    WRERR=$((WRERR + 1)); return 1
+  fi
   if [ "$ws_got" != "$ws_want" ]; then
     echo "error: $ws_node readback '$ws_got' != '$ws_want'" >&2
     WRERR=$((WRERR + 1)); return 1
@@ -128,7 +230,106 @@ write_sysfs() {
   return 0
 }
 
+# Preset selection is per power source: the app assigns a standard
+# profile for the grid and for the battery (plus a battery turbo
+# switch) and hands the choice to this helper; a udev power-source hook
+# calls the branch verb so the live half follows the plug without the
+# app running. The selection persists in a small state file next to
+# the daemon rollout flag, guarded by the same dir invariants.
+preset_valid() { case "$1" in cool|balanced|performance) return 0;; *) return 1;; esac; }
+
+STATE="/etc/t2center/power-preset"
+state_guard() {
+  if [ -L /etc/t2center ] || [ -L "$STATE" ]; then
+    echo "REFUSED: /etc/t2center or $STATE is a symlink" >&2; return 1
+  fi
+}
+save_state() { # save_state <ac> <bat> <turbo_bat>
+  install -d -m 755 /etc/t2center || return 1
+  state_guard || return 1
+  st_tmp=$(mktemp /etc/t2center/power-preset.t2c.XXXXXX) || return 1
+  printf '%s %s %s\n' "$1" "$2" "$3" >"$st_tmp" && mv -f "$st_tmp" "$STATE"
+}
+read_state() { # -> PS_AC PS_BAT TB
+  state_guard || return 1
+  [ -r "$STATE" ] || return 1
+  set -- $(cat "$STATE" 2>/dev/null) || return 1
+  [ "$#" -ge 3 ] || return 1
+  preset_valid "$1" || return 1
+  preset_valid "$2" || return 1
+  case "$3" in 0|1) ;; *) return 1;; esac
+  PS_AC="$1"; PS_BAT="$2"; TB="$3"
+}
+
+# Kernel writes for one branch: pstate ceiling/turbo, RAPL budget,
+# per-cpu EPP and governor. Used by the udev branch verb; the preset
+# tail below inlines the same writes from its already-resolved values.
+live_apply() { # live_apply <preset|neutral> <ac|bat>
+  set -- $(resolve "$1" "$2")
+  [ "$#" -ge 5 ] || { echo "error: no profile for $1/$2" >&2; return 1; }
+  la_boost=$1; la_gov=$2; la_epp=$3; la_max=$4; la_w=$5
+  if [ "$2" = bat ] && [ "${TB:-1}" = 0 ]; then la_boost=0; fi
+  write_sysfs "$PSTATE/no_turbo" $((1 - la_boost)) || true
+  write_sysfs "$PSTATE/max_perf_pct" "$la_max" || true
+# the watt budget goes through the grid helper: off-grid values would
+# fail the strict readback and report a working apply as failed.
+  la_pl=$(grid_floor $(( la_w * 1000000 )))
+  if [ -n "$la_pl" ]; then
+    write_sysfs "$RAPL/constraint_0_power_limit_uw" "$la_pl" || true
+    write_sysfs "$RAPL/constraint_1_power_limit_uw" "$la_pl" || true
+  else
+    echo "note: ${la_w} W below one RAPL grid step: PL left unchanged" >&2
+  fi
+  for la_cpu in /sys/devices/system/cpu/cpu*/cpufreq/energy_performance_preference; do
+    [ -e "$la_cpu" ] || continue
+    write_sysfs "$la_cpu" "$la_epp" || true
+  done
+  for la_cpu in /sys/devices/system/cpu/cpu*/cpufreq/scaling_governor; do
+    [ -e "$la_cpu" ] || continue
+    write_sysfs "$la_cpu" "$la_gov" || true
+  done
+}
+
 case "$PRESET" in
+  cool|balanced|performance)
+# One-shot apply of one preset to BOTH branches (the assignment model's
+# shortcut): the tail resolves each branch from the profile table and
+# the battery turbo switch keeps its saved value.
+    if on_battery; then BR=bat; else BR=ac; fi
+    PS_AC="$PRESET"; PS_BAT="$PRESET"
+    TB=1; read_state && TB="$TB"
+    ;;
+  standard)
+# standard <ac-preset|-> <bat-preset|-> <turbo-on-battery 0|1>: assign
+# the standard profile per power source. "-" leaves a branch unassigned
+# (factory behaviour). The assignment is persisted for the udev hook.
+    PS_AC="${2:-}"; PS_BAT="${3:-}"; TB="${4:-}"
+    for w in "$PS_AC" "$PS_BAT"; do
+      [ "$w" = "-" ] && continue
+      preset_valid "$w" || { echo "usage: $0 standard <cool|balanced|performance|-> <...> <0|1>" >&2; exit 2; }
+    done
+    case "$TB" in 0|1) ;; *) echo "usage: turbo-on-battery must be 0 or 1" >&2; exit 2;; esac
+    if on_battery; then BR=bat; else BR=ac; fi
+    ;;
+  branch)
+# branch <ac|bat>: udev power-source hook. Applies the assigned profile
+# for the new source to the kernel nodes. No drop-in rewrite (it already
+# describes both branches) and no tlp start (TLP's own udev rule runs
+# tlp auto for the same event). If a preset apply holds the lock right
+# now, that apply covers the state: exit quietly instead of racing it.
+    BR="${2:-}"
+    case "$BR" in ac|bat) ;; *) echo "usage: $0 branch <ac|bat>" >&2; exit 2;; esac
+    helper_apply_lock power || exit 0
+    TB=1
+    if read_state; then :; else PS_AC="-"; PS_BAT="-"; TB=1; fi
+    if [ "$BR" = ac ]; then P="$PS_AC"; else P="$PS_BAT"; fi
+    if preset_valid "$P"; then live_apply "$P" "$BR" || true; else live_apply neutral "$BR" || true; fi
+    if [ "$WRERR" -gt 0 ]; then
+      echo "error: branch $BR incomplete: $WRERR sysfs write(s) failed" >&2; exit 1
+    fi
+    echo "BRANCH $BR applied"
+    exit 0
+    ;;
   status)
 # Print current live values as key=value lines for the app to display.
     echo "no_turbo=$(cat "$PSTATE/no_turbo" 2>/dev/null)"
@@ -168,37 +369,6 @@ PSTAT
     else echo "tlp_conf_unreadable=1"; fi
     exit 0
     ;;
-  cool)
-    BOOST=0; BOOST_BAT=0; GOV=powersave; GOV_BAT=powersave
-    EPP_AC=balance_power; EPP_BAT=power
-    NO_TURBO=1; MAXPCT=70; PL1=$(share_pct 44); PL2=$(share_pct 55)
-    ;;
-  balanced)
-    BOOST=0; BOOST_BAT=0; GOV=powersave; GOV_BAT=powersave
-    EPP_AC=balance_power; EPP_BAT=power
-    NO_TURBO=1; MAXPCT=90; PL1=$(share_pct 78); PL2=$(share_pct 100)
-    ;;
-  performance)
-    BOOST=1; BOOST_BAT=0; GOV=powersave; GOV_BAT=powersave
-    EPP_AC=performance; EPP_BAT=balance_power
-    NO_TURBO=0
-# performance deliberately programs the chip's whole declared ceiling.
-# Reuse the cached, normalized rapl_max_uw_val (same source and base as
-# share_pct) and the shared grid helper, so all three presets agree.
-# A 0 there means no readable max: leave the PL uncapped explicitly,
-# which is performance's intent and matches the readback.
-    if [ "$rapl_max_uw_val" -eq 0 ]; then
-      echo "note: no readable RAPL max_power_uw: performance preset leaves PL uncapped" >&2
-      PL1=0
-    else
-      PL1=$(grid_floor "$rapl_max_uw_val")
-      # max under one grid step: no representable cap, uncap (0) is the
-      # honest choice, not a value above the declared maximum.
-      [ -n "$PL1" ] || PL1=0
-    fi
-    PL2=$PL1
-    MAXPCT=100
-    ;;
   reset)
 # guards FIRST: a later REFUSED exit used to leave
 # the kernel factory-reset while the TLP drop-in stayed (half state).
@@ -220,6 +390,11 @@ PSTAT
     write_sysfs "$PSTATE/max_perf_pct" 100 || true
     write_sysfs "$RAPL/constraint_0_power_limit_uw" 0 || true
     write_sysfs "$RAPL/constraint_1_power_limit_uw" 0 || true
+# the per-source assignment belongs to the tuning as well: the udev
+# hook must fall back to factory behaviour, not re-apply a preset the
+# user just discarded.
+    state_guard || exit 4
+    rm -f "$STATE"
 # kernel writes FIRST, drop-in removal only once they all stuck:
 # the old order rm-ed the TLP profile and restarted tlp BEFORE the
 # WRERR gate, so a rejected kernel write left the machine still capped
@@ -238,20 +413,49 @@ PSTAT
       fi
       rm -f "$TLP_CONF"
     fi
+# TLP stock caps the BATTERY branch at CPU_MAX_PERF_ON_BAT=30: a bare
+# drop-in removal handed the machine straight to that default and the
+# i9 stuck at 800 MHz under load. Factory behaviour is uncapped, so
+# the neutral profile (turbo on, 100 %, explicit budget) replaces the
+# removed one whenever TLP is present.
+    if command -v tlp >/dev/null 2>&1; then
+      install -d -m 755 /etc/tlp.d
+      set -- $(neutral ac);   r_boost_ac=$1; r_gov_ac=$2; r_epp_ac=$3; r_max_ac=$4; r_w_ac=$5
+      set -- $(neutral bat);  r_boost_bat=$1; r_gov_bat=$2; r_epp_bat=$3; r_max_bat=$4; r_w_bat=$5
+      rtmp=$(mktemp "$TLP_CONF.t2c.XXXXXX") || { echo "temp create failed" >&2; exit 4; }
+      {
+        echo "CPU_BOOST_ON_AC=$r_boost_ac"
+        echo "CPU_BOOST_ON_BAT=$r_boost_bat"
+        echo "CPU_SCALING_GOVERNOR_ON_AC=$r_gov_ac"
+        echo "CPU_SCALING_GOVERNOR_ON_BAT=$r_gov_bat"
+        echo "CPU_ENERGY_PERF_POLICY_ON_AC=$r_epp_ac"
+        echo "CPU_ENERGY_PERF_POLICY_ON_BAT=$r_epp_bat"
+        echo "CPU_MAX_PERF_ON_AC=$r_max_ac"
+        echo "CPU_MAX_PERF_ON_BAT=$r_max_bat"
+      } >"$rtmp"
+      chmod 644 "$rtmp" && mv -f "$rtmp" "$TLP_CONF" || { rm -f "$rtmp"; echo "error: neutral drop-in install failed" >&2; exit 4; }
+    fi
     systemctl is-active --quiet tlp && ( 9<&-; tlp start ) >/dev/null 2>&1 || true
-    echo "RESET factory defaults (uncapped, drop-in removed)"
+    echo "RESET factory defaults (uncapped, neutral drop-in)"
     exit 0
     ;;
   *)
-    echo "usage: $0 <cool|balanced|performance|status|reset>" >&2
+    echo "usage: $0 <cool|balanced|performance|standard|branch|status|reset>" >&2
     exit 2
     ;;
 esac
-# the presets only assigned variables above (status exited inside the
-# case), so taking the shared lock HERE still precedes every write.
+# the preset/standard verbs only assigned PS_AC/PS_BAT/TB/BR above
+# (status/reset/branch exit inside the case), so taking the shared
+# lock HERE still precedes every write.
 helper_apply_lock power || exit 5
 
-# TLP drop-in: rewrite the known keys, keep everything else
+# Resolve both branches up front: boost, governor, EPP, ceiling, watts.
+# The battery turbo switch overrides only the battery branch's boost.
+set -- $(resolve "$PS_AC" ac);   b_ac=$1; GOV_AC=$2; EPP_AC=$3; MAXPCT_AC=$4; W_AC=$5
+set -- $(resolve "$PS_BAT" bat); b_bat=$1; GOV_BAT=$2; EPP_BAT=$3; MAXPCT_BAT=$4; W_BAT=$5
+[ "$TB" = 0 ] && b_bat=0
+
+# TLP drop-in: rewrite the known keys for BOTH branches, keep the rest.
 TLPTMP=""
 if [ -f "$TLP_CONF" ]; then
 # refuse symlinked drop-in sed -i / >> would write
@@ -259,33 +463,23 @@ if [ -f "$TLP_CONF" ]; then
   [ ! -L "$TLP_CONF" ] || { echo "REFUSED: $TLP_CONF is a symlink" >&2; exit 4; }
 # keep the FIRST pristine backup; re-applying presets must not
 # replace it with the previous preset's tuned file.
-# minor: this guard pair was pasted TWICE
-# idempotent but noise; one pair is enough.
   dirs_root_owned || exit 3
   bak_guard "$TLP_CONF.t2center-bak"
   if [ ! -e "$TLP_CONF.t2center-bak" ]; then
     cp -a "$TLP_CONF" "$TLP_CONF.t2center-bak"
   fi
-# the guard comment promised temp+rename but set_key still wrote
-# in place (sed -i / >>) with a check-vs-use gap. Operate on a temp copy
-# atomic rename at the end: same pattern as gpu/backlight/touchbar.
-# power was the LAST writer on a PID-predictable
-# temp + check-then-rm (squat window) while gpu/fan/backlight/touchbar all
-# temp files here use mktemp (atomic O_EXCL, unpredictable name).
+# stage on a temp copy + atomic rename (gpu/backlight/touchbar pattern).
   TLPTMP=$(mktemp "$TLP_CONF.t2c.XXXXXX") || { echo "temp create failed" >&2; exit 4; }
 # defense-in-depth: -P never dereferences a source swapped
 # for a symlink between the guard and this copy.
   cp -P -p "$TLP_CONF" "$TLPTMP" || { rm -f "$TLPTMP"; echo "temp copy failed" >&2; exit 4; }
 elif command -v tlp >/dev/null 2>&1; then
 # no drop-in existed -> the preset was kernel/RAPL
-# only = VOLATILE, and the next tlp start silently reverted to stock.
-# TLP is installed: create the drop-in fresh guards first; the shared
-# set_key tail below appends all keys to the empty temp.
+# only = VOLATILE, and the next tlp start silently reverted to stock
+# (whose battery default CPU_MAX_PERF_ON_BAT=30 pins these Macs low).
+# TLP is installed: create the drop-in fresh guards first.
   dirs_root_owned || exit 3
-# TLP does NOT ship
-# etc/tlp.d by default: mktemp died with "temp create failed" in
-# exactly this branch's common case (tlp installed, no drop-in dir).
-# Create it explicitly (755 root, same pattern as the other helpers).
+# TLP does NOT ship /etc/tlp.d by default: create it explicitly.
   install -d -m 755 /etc/tlp.d
   TLPTMP=$(mktemp "$TLP_CONF.t2c.XXXXXX") || { echo "temp create failed" >&2; exit 4; }
 else
@@ -306,32 +500,48 @@ if [ -n "$TLPTMP" ]; then
       printf '%s=%s\n' "$k" "$v" >>"$TLPTMP"
     fi
   }
-  set_key CPU_BOOST_ON_AC "$BOOST"
-  set_key CPU_BOOST_ON_BAT "$BOOST_BAT"
-  set_key CPU_SCALING_GOVERNOR_ON_AC "$GOV"
+  set_key CPU_BOOST_ON_AC "$b_ac"
+  set_key CPU_BOOST_ON_BAT "$b_bat"
+  set_key CPU_SCALING_GOVERNOR_ON_AC "$GOV_AC"
   set_key CPU_SCALING_GOVERNOR_ON_BAT "$GOV_BAT"
   set_key CPU_ENERGY_PERF_POLICY_ON_AC "$EPP_AC"
   set_key CPU_ENERGY_PERF_POLICY_ON_BAT "$EPP_BAT"
+# TLP's own perf ceilings: leaving these keys unset lets the stock
+# battery default (30 %) reappear on the next tlp run, which is the
+# 800 MHz stickiness; both branches carry the preset's ceiling.
+  set_key CPU_MAX_PERF_ON_AC "$MAXPCT_AC"
+  set_key CPU_MAX_PERF_ON_BAT "$MAXPCT_BAT"
   chmod 644 "$TLPTMP" || { rm -f "$TLPTMP"; TLPTMP=""; echo "drop-in chmod failed" >&2; exit 4; }
 fi
 
-# intel_pstate (turbo + perf cap)
-# the
-# `[ -w ] && echo... || true` form masked EVERY real write failure
-# root: -w nearly always true, kernel can still reject EINVAL/EROFS
-# and the script printed APPLIED anyway. write_sysfs keeps the
-# foreign-kernel skip but counts writes; WRERR gates APPLIED.
+# intel_pstate (turbo + perf ceiling) + RAPL budget + per-cpu EPP and
+# governor for the branch that is live right now. Values come from the
+# resolved lines above (no second table lookup: the drop-in and the
+# kernel must describe the same state).
+if [ "$BR" = bat ]; then
+  NO_TURBO=$((1 - b_bat)); MAXPCT="$MAXPCT_BAT"; W="$W_BAT"; EPP="$EPP_BAT"; GOV="$GOV_BAT"
+else
+  NO_TURBO=$((1 - b_ac)); MAXPCT="$MAXPCT_AC"; W="$W_AC"; EPP="$EPP_AC"; GOV="$GOV_AC"
+fi
 write_sysfs "$PSTATE/no_turbo" "$NO_TURBO" || true
 write_sysfs "$PSTATE/max_perf_pct" "$MAXPCT" || true
-
-# RAPL package PL1/PL2 (t2 kernel: files named *_power_limit_uw)
-# empty PL = firmware declared no max -> skip, never write 0 (uncap).
-if [ -n "$PL1" ]; then
-  write_sysfs "$RAPL/constraint_0_power_limit_uw" "$PL1" || true
+# RAPL package PL1/PL2: an explicit watt budget, never 0 (uncapped
+# reads back as unlimited and parks the clocks at base).
+pl_w=$(grid_floor $(( W * 1000000 )))
+if [ -n "$pl_w" ]; then
+  write_sysfs "$RAPL/constraint_0_power_limit_uw" "$pl_w" || true
+  write_sysfs "$RAPL/constraint_1_power_limit_uw" "$pl_w" || true
+else
+  echo "note: ${W} W below one RAPL grid step: PL left unchanged" >&2
 fi
-if [ -n "$PL2" ]; then
-  write_sysfs "$RAPL/constraint_1_power_limit_uw" "$PL2" || true
-fi
+for cpu in /sys/devices/system/cpu/cpu*/cpufreq/energy_performance_preference; do
+  [ -e "$cpu" ] || continue
+  write_sysfs "$cpu" "$EPP" || true
+done
+for cpu in /sys/devices/system/cpu/cpu*/cpufreq/scaling_governor; do
+  [ -e "$cpu" ] || continue
+  write_sysfs "$cpu" "$GOV" || true
+done
 
 if [ "$WRERR" -gt 0 ]; then
 # the drop-in was staged but NEVER installed on a failed preset:
@@ -349,6 +559,9 @@ fi
 if [ -n "$TLPTMP" ]; then
   mv -f "$TLPTMP" "$TLP_CONF" || { rm -f "$TLPTMP"; echo "error: drop-in install failed (kernel limits are live, persistence is not)" >&2; exit 4; }
 fi
+
+# the branch assignment survives reboot and the udev hook: store it.
+save_state "$PS_AC" "$PS_BAT" "$TB" || echo "note: preset state file not written (hook will use factory profile)" >&2
 
 # apply TLP immediately if present
 if command -v tlp >/dev/null 2>&1; then

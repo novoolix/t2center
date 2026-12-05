@@ -92,8 +92,14 @@ helper_apply_lock() {
       # through to the re-checked best-effort path below.
       if [ -d /var/lib/t2center/lock ] && [ ! -L /var/lib/t2center/lock ] \
          && [ "$(stat -c '%u %a' /var/lib/t2center/lock)" = "0 700" ]; then
-        exec 8<>/var/lib/t2center/lock/bootstrap 2>/dev/null || true
-        if [ -e /proc/self/fd/8 ]; then flock -w 5 8 || true; fi
+        # The braces are REQUIRED: `exec <redirs>` without a command makes
+        # its own redirections PERMANENT for the whole script, so a bare
+        # `exec 8<>... 2>/dev/null` sends every later error message of
+        # every verb into /dev/null (silent rc=1). A group scopes the
+        # stderr silencer to the open attempt and keeps fd 8 open.
+        if { exec 8<>/var/lib/t2center/lock/bootstrap; } 2>/dev/null; then
+          if [ -e /proc/self/fd/8 ]; then flock -w 5 8 || true; fi
+        fi
       fi
     fi
     if [ -L /run/lock/t2center ] || [ ! -d /run/lock/t2center ] || [ "$(stat -c '%u' /run/lock/t2center)" != "0" ]; then
@@ -126,7 +132,7 @@ helper_apply_lock() {
     # the bootstrap lock only guards the inspect/reclaim steps above:
     # release it before the verb's own fd 9 acquire so it is never
     # inherited by children or held across the whole apply.
-    [ -e /proc/self/fd/8 ] && exec 8>&- 2>/dev/null || true
+    if [ -e /proc/self/fd/8 ]; then { exec 8>&-; } 2>/dev/null || true; fi
   fi
   if [ -L /run/lock/t2center ] || [ ! -d /run/lock/t2center ] || [ "$(stat -c '%u' /run/lock/t2center)" != "0" ]; then
 # reclaim above failed (not root, or /run unwritable): refuse rather
