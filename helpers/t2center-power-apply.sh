@@ -370,8 +370,18 @@ case "$PRESET" in
 # branch the last apply programmed, so a repeat for the same source has
 # nothing left to write. The check runs UNDER the apply lock: a rapid
 # unplug/replug while the unplug apply is still writing must not read
-# the stale pre-flip mark and skip the re-apply it still owes.
-    helper_apply_lock power || exit 0
+# the stale pre-flip mark and skip the re-apply it still owes. A
+# contended lock must NOT drop the flip either: udev fires no second
+# event for it, so the acquire is retried briefly before giving up.
+    la_try=0
+    until helper_apply_lock power; do
+      la_try=$((la_try + 1))
+      if [ "$la_try" -ge 8 ]; then
+        echo "note: branch $BR lock stayed busy for 4 s: left to the next event" >&2
+        exit 0
+      fi
+      sleep 0.5
+    done
     if [ -f "$BRANCH_MARK" ] && ! [ -L "$BRANCH_MARK" ] && [ "$(cat "$BRANCH_MARK" 2>/dev/null)" = "$BR" ]; then
       echo "BRANCH $BR unchanged"
       exit 0

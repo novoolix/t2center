@@ -240,6 +240,11 @@ pub fn build(state: &Rc<AppState>) -> gtk::Widget {
     assign.add(&r_tb);
     let b_assign = gtk::Button::builder().label(tr("pw-assign-apply")).halign(gtk::Align::End).build();
     b_assign.add_css_class("suggested-action");
+// until the saved state was read back, every widget value the Save
+// would write is a guess (the switch in particular sits at its
+// off default): Save stays disabled until the first successful read
+// populates the widgets.
+    b_assign.set_sensitive(false);
 // current assignment into the widgets (0 = factory "-", 1..3 presets).
 // daemon-only read: never a pkexec fallback during page build.
 // true = the daemon answered and the widgets carry the saved truth.
@@ -256,6 +261,7 @@ pub fn build(state: &Rc<AppState>) -> gtk::Widget {
         let dd_ac = dd_ac.clone();
         let dd_bat = dd_bat.clone();
         let sw_tb = sw_tb.clone();
+        let b_save = b_assign.clone();
         let ac_t = dd_ac_touched.clone();
         let bat_t = dd_bat_touched.clone();
         move || match sensors::power_assignment() {
@@ -277,6 +283,7 @@ pub fn build(state: &Rc<AppState>) -> gtk::Widget {
                 }
                 sw_tb.set_active(tb);
                 sw_tb.set_sensitive(true);
+                b_save.set_sensitive(true);
                 true
             }
         }
