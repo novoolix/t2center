@@ -1251,10 +1251,10 @@ pub fn build(state: &Rc<AppState>) -> gtk::Widget {
         .title(tr("ad-group-preamp"))
         .description(tr("ad-preamp-body"))
         .build();
-    g_pre.add(&gain_row("ad-gin", "ad-gin-body", get("g_in", 1.0), -20.0, 12.0, &store, "{k}".to_string(), &regs, &dirty));
-    g_pre.add(&gain_row("ad-gout", "ad-gout-body", get("g_out", 1.0), -20.0, 12.0, &store, "{k}".to_string(), &regs, &dirty));
-    g_pre.add(&pct_row("ad-gdry", "ad-gdry-body", get("g_dry", 0.0), &store, "{k}".to_string(), &regs, &dirty));
-    g_pre.add(&pct_row("ad-gwet", "ad-gwet-body", get("g_wet", 1.0), &store, "{k}".to_string(), &regs, &dirty));
+    g_pre.add(&gain_row("ad-gin", "ad-gin-body", get("g_in", 1.0), -20.0, 12.0, &store, "g_in".to_string(), &regs, &dirty));
+    g_pre.add(&gain_row("ad-gout", "ad-gout-body", get("g_out", 1.0), -20.0, 12.0, &store, "g_out".to_string(), &regs, &dirty));
+    g_pre.add(&pct_row("ad-gdry", "ad-gdry-body", get("g_dry", 0.0), &store, "g_dry".to_string(), &regs, &dirty));
+    g_pre.add(&pct_row("ad-gwet", "ad-gwet-body", get("g_wet", 1.0), &store, "g_wet".to_string(), &regs, &dirty));
     if tunable { outer.append(&g_pre); }
 
 // bands
@@ -1664,6 +1664,17 @@ mod tests {
         let m = repo_file("factory/16_1/11-t2_161_mic.conf");
         let sc = generic_nodes(&m).into_iter().find(|n| n.name == "compressor").unwrap();
         assert!(sc.ctls.iter().any(|x| x.key == "Ratio (1:n)"));
+    }
+
+    #[test]
+    fn row_wiring_contains_no_unexpanded_placeholder_keys() {
+// every store key written by a row must be a real control name:
+// a placeholder left in a call site silently routes several sliders
+// onto one HashMap entry (shared value, clobbered callbacks).
+        let src = repo_file("src/ui/audio.rs");
+        for bad in ["\"{k}\"", "\"{}\"", "\"{name}\"", "\"{b}\""] {
+            assert!(!src.contains(bad), "unexpanded key placeholder: {bad}");
+        }
     }
 
     #[test]
