@@ -437,18 +437,6 @@ pub fn package_power_w() -> Option<f64> {
     Some(de / 1e6 / dt)
 }
 
-/// Package watts over a short sample window: the cheap variant of
-/// package_power_w for the 1 s dashboard tick (300 ms would overrun the
-/// tick). None when energy_uj is not readable by this user.
-pub fn package_power_now_w() -> Option<f64> {
-    let path = "/sys/class/powercap/intel-rapl:0/energy_uj";
-    let e0 = read_i64(path)?;
-    std::thread::sleep(std::time::Duration::from_millis(50));
-    let e1 = read_i64(path)?;
-    let de = (e1 - e0).max(0) as f64;
-    Some(de / 1e6 / 0.05)
-}
-
 /// Long-term power cap (PL1) in watts, world-readable RAPL constraint 0.
 /// 0 means "no limit" and maps to f64::MAX so callers can filter it out.
 pub fn pl1_limit_w() -> f64 {

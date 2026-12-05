@@ -258,12 +258,13 @@ fn default_tiles() -> Vec<String> {
     d
 }
 
-/// the selected tiles, filtered to what this machine can show
+/// the selected tiles, filtered to what this machine can show. An
+/// unset selection (old configs) falls back to the hardware default;
+/// an explicit empty selection stays empty.
 fn active_tiles(cfg: &AppConfig) -> Vec<String> {
-    let sel: Vec<String> = if cfg.dash_tiles.is_empty() {
-        default_tiles()
-    } else {
-        cfg.dash_tiles.clone()
+    let sel: Vec<String> = match &cfg.dash_tiles {
+        None => default_tiles(),
+        Some(v) => v.clone(),
     };
     sel.into_iter().filter(|id| TILE_ORDER.contains(&id.as_str()) && tile_available(id)).collect()
 }
@@ -482,7 +483,7 @@ pub fn build(nav: Box<dyn Fn(&str)>) -> gtk::Widget {
                         act.push(t.id.to_string());
                     }
                     let mut newcfg = AppConfig::load();
-                    newcfg.dash_tiles = act.clone();
+                    newcfg.dash_tiles = Some(act.clone());
                     let _ = newcfg.save();
                 }
                 apply(true);
@@ -893,17 +894,21 @@ mod tests {
     #[test]
     fn tile_selection_filters_unavailable_and_unknown() {
         let mut cfg = AppConfig::default();
-        cfg.dash_tiles = vec!["temp".into(), "nonsense".into()];
+        cfg.dash_tiles = Some(vec!["temp".into(), "nonsense".into()]);
         let sel = active_tiles(&cfg);
         assert!(sel.contains(&"temp".to_string()));
         assert!(!sel.iter().any(|t| t == "nonsense"));
         // gpu only when the machine has one; never duplicate
         if !tile_available("gpu") {
-            cfg.dash_tiles = vec!["gpu".into()];
+            cfg.dash_tiles = Some(vec!["gpu".into()]);
             assert!(!active_tiles(&cfg).iter().any(|t| t == "gpu"));
         }
-        // empty selection -> the default set, never empty
-        let d = default_tiles();
+        // an explicit empty selection stays empty (the user hid all tiles)
+        cfg.dash_tiles = Some(vec![]);
+        assert!(active_tiles(&cfg).is_empty());
+        // an unset selection falls back to the hardware default
+        cfg.dash_tiles = None;
+        let d = active_tiles(&cfg);
         assert!(d.iter().any(|t| t == "temp"));
     }
 }

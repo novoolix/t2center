@@ -21,10 +21,12 @@ pub struct AppConfig {
     #[serde(default = "default_ambient_pref")]
     pub ambient_user_pref: bool,
 /// Dashboard tile ids the user switched ON in edit mode. Unknown ids
-/// are dropped on load; empty (missing field on old configs) = the
-/// default set, computed from the hardware by the dashboard itself.
-    #[serde(default)]
-    pub dash_tiles: Vec<String>,
+/// are dropped on load. None (missing field on old configs) = the
+/// default set, computed from the hardware by the dashboard itself;
+/// Some(vec![]) = the user deliberately hid every tile, which must
+/// survive restarts exactly like any other selection.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub dash_tiles: Option<Vec<String>>,
 }
 
 fn default_ambient_pref() -> bool {
@@ -43,7 +45,7 @@ impl Default for AppConfig {
             log_level: String::new(),
             update_on_start: false,
             ambient_user_pref: default_ambient_pref(),
-            dash_tiles: Vec::new(),
+            dash_tiles: None,
         }
     }
 }
@@ -300,7 +302,7 @@ mod tests {
             log_level: "verbose".into(),
             update_on_start: true,
             ambient_user_pref: true,
-            dash_tiles: vec!["temp".into(), "power".into()],
+            dash_tiles: Some(vec!["temp".into(), "power".into()]),
         };
         let s = serde_json::to_string(&c).unwrap();
         let d: AppConfig = serde_json::from_str(&s).unwrap();
@@ -308,7 +310,7 @@ mod tests {
         assert_eq!(d.accent, "#ff8800");
         assert_eq!(d.language, "de");
         assert_eq!(d.log_level, "verbose");
-        assert_eq!(d.dash_tiles, vec!["temp".to_string(), "power".to_string()]);
+        assert_eq!(d.dash_tiles, Some(vec!["temp".to_string(), "power".to_string()]));
     }
 
     #[test]
@@ -319,12 +321,22 @@ mod tests {
 // the pref MUST default to true (GNOME default) or an
 // old config.json silently loses the ambient-restore information
         assert!(d.ambient_user_pref);
-        assert!(d.dash_tiles.is_empty());
+        assert!(d.dash_tiles.is_none());
     }
 
     #[test]
     fn tile_selection_roundtrip() {
         let d: AppConfig = serde_json::from_str(r#"{"dash_tiles": ["temp","gpu"]}"#).unwrap();
-        assert_eq!(d.dash_tiles, vec!["temp".to_string(), "gpu".to_string()]);
+        assert_eq!(d.dash_tiles, Some(vec!["temp".to_string(), "gpu".to_string()]));
+        // a hidden-everything selection survives restarts as Some([])
+        let e: AppConfig = serde_json::from_str(r#"{"dash_tiles": []}"#).unwrap();
+        assert_eq!(e.dash_tiles, Some(Vec::new()));
+        // and it serializes back out (not skipped as if unset)
+        let s = serde_json::to_string(&e).unwrap();
+        assert!(s.contains(r#""dash_tiles":[]"#), "{s}");
+        // an unset field is absent from the written file
+        let n = AppConfig::default();
+        let sn = serde_json::to_string(&n).unwrap();
+        assert!(!sn.contains("dash_tiles"), "{sn}");
     }
 }
