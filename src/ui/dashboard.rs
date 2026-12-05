@@ -351,6 +351,7 @@ pub fn build(nav: Box<dyn Fn(&str)>) -> gtk::Widget {
 
     // expand chevron per tile (bottom right): toggles the big chart.
     // The tile body itself stays a link to the module page.
+    let mut chevs: Vec<(String, gtk::Button, crate::ui::chart::Chart)> = Vec::new();
     for t in tiles.iter() {
         let chev = gtk::Button::builder()
             .icon_name("pan-down-symbolic")
@@ -377,7 +378,24 @@ pub fn build(nav: Box<dyn Fn(&str)>) -> gtk::Widget {
         ov.add_overlay(&chev);
         chev.set_halign(gtk::Align::End);
         chev.set_valign(gtk::Align::End);
+        chevs.push((t.id.to_string(), chev.clone(), t.chart.clone()));
         t.flow.set_child(Some(&ov));
+    }
+
+    // test hook: expand the named tiles (comma separated ids) shortly
+    // after show, deterministic proof of the expanded chart layout
+    if let Ok(ids) = crate::test_hook("T2CENTER_TEST_EXPAND") {
+        let ids: Vec<String> = ids.split(',').map(|x| x.trim().to_string()).collect();
+        let snaps: Vec<(String, gtk::Button, crate::ui::chart::Chart)> = chevs
+            .into_iter()
+            .filter(|(id, _, _)| ids.iter().any(|i| i == id))
+            .collect();
+        glib::timeout_add_local_once(std::time::Duration::from_millis(800), move || {
+            for (_id, b, chart) in snaps {
+                chart.set_expanded(true);
+                b.set_icon_name("pan-up-symbolic");
+            }
+        });
     }
 
     // per-tile "shown" mark for edit mode (object-select badge)
