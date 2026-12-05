@@ -61,11 +61,19 @@ PSTATE="/sys/devices/system/cpu/intel_pstate"
 # skip RAPL writes entirely, pstate/EPP still shape the preset.
 rapl_max_uw() {
   m=$(cat "$RAPL/constraint_0_max_power_uw" 2>/dev/null || true)
-  case "$m" in ''|*[!0-9]*) echo 0 ;; *) echo "$m" ;; esac
+  case "$m" in ''|*[!0-9]*) echo 0; return ;; esac
+  # leading zeros would poison arithmetic (octal); kernels emit plain
+  # decimal but a defensive strip costs nothing
+  while [ "${m#0}" != "$m" ] && [ -n "$m" ]; do m=${m#0}; done
+  [ -n "$m" ] || m=0
+  echo "$m"
 }
 rapl_max_uw_val=$(rapl_max_uw)
-share_pct() { # share_pct <pct> -> watt value of that share of max, 0 = skip
-  [ "$rapl_max_uw_val" -gt 0 ] || { echo 0; return; }
+# An empty string (not 0) is the skip marker: a numeric 0 handed to a
+# constraint *_power_limit_uw node means "uncapped", which is the
+# opposite of a limiting preset.
+share_pct() { # share_pct <pct> -> that share of max, "" = skip RAPL
+  [ "$rapl_max_uw_val" -gt 0 ] || { echo ""; return; }
   echo $(( rapl_max_uw_val * $1 / 100 ))
 }
 
@@ -290,8 +298,13 @@ write_sysfs "$PSTATE/no_turbo" "$NO_TURBO" || true
 write_sysfs "$PSTATE/max_perf_pct" "$MAXPCT" || true
 
 # RAPL package PL1/PL2 (t2 kernel: files named *_power_limit_uw)
-write_sysfs "$RAPL/constraint_0_power_limit_uw" "$PL1" || true
-write_sysfs "$RAPL/constraint_1_power_limit_uw" "$PL2" || true
+# empty PL = firmware declared no max -> skip, never write 0 (uncap).
+if [ -n "$PL1" ]; then
+  write_sysfs "$RAPL/constraint_0_power_limit_uw" "$PL1" || true
+fi
+if [ -n "$PL2" ]; then
+  write_sysfs "$RAPL/constraint_1_power_limit_uw" "$PL2" || true
+fi
 
 if [ "$WRERR" -gt 0 ]; then
 # the drop-in was staged but NEVER installed on a failed preset:
