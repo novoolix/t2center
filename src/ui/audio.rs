@@ -673,7 +673,7 @@ fn gain_row(
     db_lo: f64,
     db_hi: f64,
     store: &Rc<RefCell<HashMap<String, f64>>>,
-    key: &'static str,
+    key: String,
     regs: &RegMap,
     dirty: &Dirty,
 ) -> adw::ActionRow {
@@ -689,21 +689,23 @@ fn gain_row(
     scale.add_css_class("t2-card");
     let st = store.clone();
     {
+        let key = key.clone();
         let v2 = val.clone();
         let dirty = dirty.clone();
         scale.connect_value_changed(move |s| {
             let d = s.value();
-            st.borrow_mut().insert(key.to_string(), db_to_gain(d));
+            st.borrow_mut().insert(key.clone(), db_to_gain(d));
             v2.set_text(&format!("{d:+.1} dB"));
             dirty.touch();
         });
     }
     {
+        let key = key.clone();
         let s2 = scale.clone();
         let st2 = store.clone();
-        regs.borrow_mut().insert(key.to_string(), Rc::new(move |x: f64| {
+        regs.borrow_mut().insert(key.clone(), Rc::new(move |x: f64| {
             s2.set_value(gain_to_db(x));
-            st2.borrow_mut().insert(key.to_string(), x);
+            st2.borrow_mut().insert(key.clone(), x);
         }));
     }
     row.add_suffix(&info::info_button(body_key, false));
@@ -718,7 +720,7 @@ fn pct_row(
     body_key: &str,
     initial: f64,
     store: &Rc<RefCell<HashMap<String, f64>>>,
-    key: &'static str,
+    key: String,
     regs: &RegMap,
     dirty: &Dirty,
 ) -> adw::ActionRow {
@@ -733,10 +735,11 @@ fn pct_row(
     scale.add_css_class("t2-card");
     let st = store.clone();
     {
+        let key = key.clone();
         let v2 = val.clone();
         let dirty = dirty.clone();
         scale.connect_value_changed(move |s| {
-            st.borrow_mut().insert(key.to_string(), s.value());
+            st.borrow_mut().insert(key.clone(), s.value());
             v2.set_text(&format!("{:.0} %", s.value() * 100.0));
             dirty.touch();
         });
@@ -745,10 +748,10 @@ fn pct_row(
         let s2 = scale.clone();
         let st2 = store.clone();
         let v2 = val.clone();
-        regs.borrow_mut().insert(key.to_string(), Rc::new(move |x: f64| {
+        regs.borrow_mut().insert(key.clone(), Rc::new(move |x: f64| {
             s2.set_value(x);
             v2.set_text(&format!("{:.0} %", x * 100.0));
-            st2.borrow_mut().insert(key.to_string(), x);
+            st2.borrow_mut().insert(key.clone(), x);
         }));
     }
     row.add_suffix(&info::info_button(body_key, false));
@@ -763,7 +766,7 @@ fn log_hz_row(
     body_key: &str,
     initial_hz: f64,
     store: &Rc<RefCell<HashMap<String, f64>>>,
-    key: &'static str,
+    key: String,
     regs: &RegMap,
     dirty: &Dirty,
 ) -> adw::ActionRow {
@@ -781,11 +784,12 @@ fn log_hz_row(
     scale.add_css_class("t2-card");
     let st = store.clone();
     {
+        let key = key.clone();
         let v2 = val.clone();
         let dirty = dirty.clone();
         scale.connect_value_changed(move |s| {
             let hz = (10f64.powf(s.value() / 100.0) * 10.0).min(20000.0);
-            st.borrow_mut().insert(key.to_string(), hz);
+            st.borrow_mut().insert(key.clone(), hz);
             v2.set_text(&format!("{:.0} Hz", hz));
             dirty.touch();
         });
@@ -794,11 +798,11 @@ fn log_hz_row(
         let s2 = scale.clone();
         let st2 = store.clone();
         let v2 = val.clone();
-        regs.borrow_mut().insert(key.to_string(), Rc::new(move |x: f64| {
+        regs.borrow_mut().insert(key.clone(), Rc::new(move |x: f64| {
             let hz = x.max(10.0);
             s2.set_value((100.0 * ((hz / 10.0).log10())).clamp(0.0, 300.0));
             v2.set_text(&format!("{:.0} Hz", hz));
-            st2.borrow_mut().insert(key.to_string(), x);
+            st2.borrow_mut().insert(key.clone(), x);
         }));
     }
     row.add_suffix(&info::info_button(body_key, false));
@@ -821,7 +825,7 @@ fn band_row(
     initial: f64,
     spec: Spec,
     store: &Rc<RefCell<HashMap<String, f64>>>,
-    key: &'static str,
+    key: String,
     regs: &RegMap,
     dirty: &Dirty,
 ) -> adw::ActionRow {
@@ -842,11 +846,12 @@ fn band_row(
     scale.add_css_class("t2-card");
     let st = store.clone();
     {
+        let key = key.clone();
         let v2 = val.clone();
         let dirty = dirty.clone();
         scale.connect_value_changed(move |s| {
             let x = s.value();
-            st.borrow_mut().insert(key.to_string(), x);
+            st.borrow_mut().insert(key.clone(), x);
             v2.set_text(&if unit == "dB" {
                 format!("{:+.0} dB", gain_to_db(x))
             } else {
@@ -859,14 +864,14 @@ fn band_row(
         let s2 = scale.clone();
         let st2 = store.clone();
         let v2 = val.clone();
-        regs.borrow_mut().insert(key.to_string(), Rc::new(move |x: f64| {
+        regs.borrow_mut().insert(key.clone(), Rc::new(move |x: f64| {
             s2.set_value(x.clamp(lo, hi));
             v2.set_text(&if unit == "dB" {
                 format!("{:+.0} dB", gain_to_db(x))
             } else {
                 format!("{x:.1} {unit}")
             });
-            st2.borrow_mut().insert(key.to_string(), x);
+            st2.borrow_mut().insert(key.clone(), x);
         }));
     }
     row.add_suffix(&info::info_button(body_key, false));
@@ -1246,10 +1251,10 @@ pub fn build(state: &Rc<AppState>) -> gtk::Widget {
         .title(tr("ad-group-preamp"))
         .description(tr("ad-preamp-body"))
         .build();
-    g_pre.add(&gain_row("ad-gin", "ad-gin-body", get("g_in", 1.0), -20.0, 12.0, &store, "g_in", &regs, &dirty));
-    g_pre.add(&gain_row("ad-gout", "ad-gout-body", get("g_out", 1.0), -20.0, 12.0, &store, "g_out", &regs, &dirty));
-    g_pre.add(&pct_row("ad-gdry", "ad-gdry-body", get("g_dry", 0.0), &store, "g_dry", &regs, &dirty));
-    g_pre.add(&pct_row("ad-gwet", "ad-gwet-body", get("g_wet", 1.0), &store, "g_wet", &regs, &dirty));
+    g_pre.add(&gain_row("ad-gin", "ad-gin-body", get("g_in", 1.0), -20.0, 12.0, &store, "{k}".to_string(), &regs, &dirty));
+    g_pre.add(&gain_row("ad-gout", "ad-gout-body", get("g_out", 1.0), -20.0, 12.0, &store, "{k}".to_string(), &regs, &dirty));
+    g_pre.add(&pct_row("ad-gdry", "ad-gdry-body", get("g_dry", 0.0), &store, "{k}".to_string(), &regs, &dirty));
+    g_pre.add(&pct_row("ad-gwet", "ad-gwet-body", get("g_wet", 1.0), &store, "{k}".to_string(), &regs, &dirty));
     if tunable { outer.append(&g_pre); }
 
 // bands
@@ -1259,10 +1264,10 @@ pub fn build(state: &Rc<AppState>) -> gtk::Widget {
             .title(format!("{} {}", tr("ad-band-title"), b))
             .build();
         if has_f {
-            g.add(&log_hz_row("ad-band-f", "ad-band-f-body", parse_control(&bands_snapshot, &format!("sf_{b}")).unwrap_or(100.0), &store, Box::leak(format!("sf_{b}").into_boxed_str()) as &'static str, &regs, &dirty));
+            g.add(&log_hz_row("ad-band-f", "ad-band-f-body", parse_control(&bands_snapshot, &format!("sf_{b}")).unwrap_or(100.0), &store, format!("sf_{b}"), &regs, &dirty));
         }
-        g.add(&band_row("ad-band-th", "ad-band-th-body", parse_control(&bands_snapshot, &format!("al_{b}")).unwrap_or(0.25), Spec { lo: 0.001, hi: 1.0, unit: "dB" }, &store, Box::leak(format!("al_{b}").into_boxed_str()) as &'static str, &regs, &dirty));
-        g.add(&band_row("ad-band-ratio", "ad-band-ratio-body", parse_control(&bands_snapshot, &format!("cr_{b}")).unwrap_or(2.0), Spec { lo: 1.0, hi: 20.0, unit: "1:n" }, &store, Box::leak(format!("cr_{b}").into_boxed_str()) as &'static str, &regs, &dirty));
+        g.add(&band_row("ad-band-th", "ad-band-th-body", parse_control(&bands_snapshot, &format!("al_{b}")).unwrap_or(0.25), Spec { lo: 0.001, hi: 1.0, unit: "dB" }, &store, format!("al_{b}"), &regs, &dirty));
+        g.add(&band_row("ad-band-ratio", "ad-band-ratio-body", parse_control(&bands_snapshot, &format!("cr_{b}")).unwrap_or(2.0), Spec { lo: 1.0, hi: 20.0, unit: "1:n" }, &store, format!("cr_{b}"), &regs, &dirty));
 // mute switch
         let mrow = adw::ActionRow::builder()
             .title(tr("ad-band-mute"))
@@ -1275,9 +1280,10 @@ pub fn build(state: &Rc<AppState>) -> gtk::Widget {
         {
             let st = store.clone();
             let dirty = dirty.clone();
-            let key: &'static str = Box::leak(format!("bm_{b}").into_boxed_str());
+            let key = format!("bm_{b}");
+            let key2 = key.clone();
             sw.connect_state_set(move |_, on| {
-                st.borrow_mut().insert(key.to_string(), if on { 1.0 } else { 0.0 });
+                st.borrow_mut().insert(key.clone(), if on { 1.0 } else { 0.0 });
                 dirty.touch();
                 glib::Propagation::Proceed
             });
@@ -1285,7 +1291,7 @@ pub fn build(state: &Rc<AppState>) -> gtk::Widget {
             let st2 = store.clone();
             regs.borrow_mut().insert(format!("bm_{b}"), Rc::new(move |x: f64| {
                 sw2.set_active(x >= 0.5);
-                st2.borrow_mut().insert(key.to_string(), if x >= 0.5 { 1.0 } else { 0.0 });
+                st2.borrow_mut().insert(key2.clone(), if x >= 0.5 { 1.0 } else { 0.0 });
             }));
         }
         mrow.add_suffix(&info::info_button("ad-band-mute-body", false));
@@ -1324,7 +1330,7 @@ pub fn build(state: &Rc<AppState>) -> gtk::Widget {
         }
         let g = adw::PreferencesGroup::builder().title(n.name.clone()).build();
         for (key, spec, val) in rows {
-            let full = Box::leak(format!("{}:{}", n.name, key).into_boxed_str()) as &'static str;
+            let full = format!("{}:{}", n.name, key);
             let body = "ad-ctl-body";
             let row: adw::ActionRow = match spec.kind {
                 CtlKind::Bool => {
@@ -1333,16 +1339,18 @@ pub fn build(state: &Rc<AppState>) -> gtk::Widget {
                     {
                         let st = store.clone();
                         let dirty = dirty.clone();
+                        let full = full.clone();
+                        let full2 = full.clone();
                         sw.connect_state_set(move |_, on| {
-                            st.borrow_mut().insert(full.to_string(), if on { 1.0 } else { 0.0 });
+                            st.borrow_mut().insert(full.clone(), if on { 1.0 } else { 0.0 });
                             dirty.touch();
                             glib::Propagation::Proceed
                         });
                         let sw2 = sw.clone();
                         let st2 = store.clone();
-                        regs.borrow_mut().insert(full.to_string(), Rc::new(move |x: f64| {
+                        regs.borrow_mut().insert(full2.clone(), Rc::new(move |x: f64| {
                             sw2.set_active(x >= 0.5);
-                            st2.borrow_mut().insert(full.to_string(), x);
+                            st2.borrow_mut().insert(full2.clone(), x);
                         }));
                     }
                     r.add_suffix(&info::info_button(body, false));

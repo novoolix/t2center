@@ -74,14 +74,17 @@ rapl_max_uw_val=$(rapl_max_uw)
 # opposite of a limiting preset.
 share_pct() { # share_pct <pct> -> that share of max, "" = skip RAPL
   [ "$rapl_max_uw_val" -gt 0 ] || { echo ""; return; }
+  # a chip declaring less than one grid step cannot represent any cap:
+  # anything we could write would be >= its max — skip instead.
+  [ "$rapl_max_uw_val" -ge 125000 ] || { echo ""; return; }
   v=$(( rapl_max_uw_val * $1 / 100 ))
   # RAPL nodes store the limit in 1/8 W steps: a value off that grid is
   # silently rounded DOWN by the kernel (measured on both T2 kernels:
   # 19800000 -> 19750000, 12320000 -> 12250000), which would fail the
   # strict readback below and report an applied preset as broken.
-  # Program the grid value directly so write and readback agree — but
-  # never floor a nonzero budget down to 0 (= uncapped): clamp to one
-  # grid step instead.
+  # Program the grid value directly so write and readback agree — the
+  # floor never exceeds max (it is <= v <= max), and a nonzero budget
+  # never collapses to 0 (= uncapped) because one grid step fits.
   a=$(( v / 125000 * 125000 ))
   [ "$a" -gt 0 ] || a=125000
   echo "$a"
@@ -176,6 +179,10 @@ PSTAT
     if [ -f "$RAPL/constraint_0_max_power_uw" ]; then
       PL1=$(cat "$RAPL/constraint_0_max_power_uw" 2>/dev/null || true)
       case "$PL1" in ''|*[!0-9]*) echo "note: unreadable RAPL max_power_uw — performance preset leaves PL uncapped" >&2; PL1=0 ;; esac
+      # same leading-zero strip as rapl_max_uw: $(( )) reads 0-padded
+      # values as octal, which would disagree with share_pct's base
+      while [ "${PL1#0}" != "$PL1" ] && [ -n "$PL1" ]; do PL1=${PL1#0}; done
+      [ -n "$PL1" ] || PL1=0
       # same 1/8 W grid rule as share_pct: an off-grid max would be
       # rounded down by the kernel and fail the strict readback.
       # 125000 uW is the smallest representable cap, so a tiny nonzero
@@ -183,8 +190,14 @@ PSTAT
       case "$PL1" in
         0|"") ;;
         *)
-          PL1=$(( PL1 / 125000 * 125000 ))
-          [ "$PL1" -gt 0 ] || PL1=125000
+          # below one grid step no representable cap exists; for the
+          # performance preset the honest choice is the explicit uncap
+          # (0), not a value above the chip's declared maximum.
+          if [ "$PL1" -lt 125000 ]; then
+            PL1=0
+          else
+            PL1=$(( PL1 / 125000 * 125000 ))
+          fi
           ;;
       esac
     else
