@@ -188,17 +188,22 @@ on_battery() {
       [ "$v" = "0" ] && return 0
     fi
   done
-# no readable adapter node: a discharging battery is the only proof of
-# the battery branch. A readable non-discharging battery status ("Full",
-# "Charging", "Not charging") positively indicates the adapter feeds
-# the battery: grid. With nothing readable at all fall back to grid,
-# the same default as before this function existed.
+# no readable adapter node: battery status is the next evidence. A
+# discharging battery proves the battery branch; a readable status that
+# is NOT discharging ("Full", "Charging", "Not charging") proves the
+# adapter feeds the battery: grid. If no status can be read at all the
+# source stays unknown and the safe branch wins: battery, never the
+# higher budget of the two.
+  saw_status=0
   for s in /sys/class/power_supply/*/status; do
     [ -r "$s" ] || continue
     v=$(cat "$s" 2>/dev/null)
+    [ -n "$v" ] || continue
+    saw_status=1
     [ "$v" = "Discharging" ] && return 0
   done
-  return 1
+  [ "$saw_status" = 1 ] && return 1
+  return 0
 }
 
 WRERR=0
