@@ -245,15 +245,19 @@ pub fn build(state: &Rc<AppState>) -> gtk::Widget {
 // true = the daemon answered and the widgets carry the saved truth.
     let assign_loaded: Rc<std::cell::Cell<bool>> = Rc::new(std::cell::Cell::new(false));
 // selecting a slot is user intent: a later retry read must not clobber
-// an unsaved edit. The retry's own set_selected fires the same notify,
-// so programmatic writes raise the applying flag while they run.
-    let user_touched: Rc<std::cell::Cell<bool>> = Rc::new(std::cell::Cell::new(false));
-    let applying: Rc<std::cell::Cell<bool>> = Rc::new(std::cell::Cell::new(false));
+// an unsaved edit, so each dropdown tracks its own selection and keeps
+// it. The retry keeps running for the switch regardless: the switch is
+// insensitive until the read lands, so the user can never have set it,
+// and cancelling the retry on a dropdown edit would strand it disabled
+// with a wrong value while Save writes it out.
+    let dd_ac_touched: Rc<std::cell::Cell<bool>> = Rc::new(std::cell::Cell::new(false));
+    let dd_bat_touched: Rc<std::cell::Cell<bool>> = Rc::new(std::cell::Cell::new(false));
     let load_assignment = {
         let dd_ac = dd_ac.clone();
         let dd_bat = dd_bat.clone();
         let sw_tb = sw_tb.clone();
-        let applying = applying.clone();
+        let ac_t = dd_ac_touched.clone();
+        let bat_t = dd_bat_touched.clone();
         move || match sensors::power_assignment() {
             None => false,
             Some((ac, bat, tb)) => {
@@ -265,34 +269,25 @@ pub fn build(state: &Rc<AppState>) -> gtk::Widget {
                         _ => 0,
                     }
                 };
-                applying.set(true);
-                dd_ac.set_selected(slot(&ac));
-                dd_bat.set_selected(slot(&bat));
+                if !ac_t.get() {
+                    dd_ac.set_selected(slot(&ac));
+                }
+                if !bat_t.get() {
+                    dd_bat.set_selected(slot(&bat));
+                }
                 sw_tb.set_active(tb);
-                applying.set(false);
                 sw_tb.set_sensitive(true);
                 true
             }
         }
     };
-    for dd in [&dd_ac, &dd_bat] {
-        let t = user_touched.clone();
-        let ap = applying.clone();
-        dd.connect_selected_notify(move |_| {
-            if !ap.get() {
-                t.set(true);
-            }
-        });
+    {
+        let t = dd_ac_touched.clone();
+        dd_ac.connect_selected_notify(move |_| t.set(true));
     }
     {
-        let t = user_touched.clone();
-        let ap = applying.clone();
-        sw_tb.connect_state_set(move |_, _| {
-            if !ap.get() {
-                t.set(true);
-            }
-            glib::Propagation::Proceed
-        });
+        let t = dd_bat_touched.clone();
+        dd_bat.connect_selected_notify(move |_| t.set(true));
     }
     assign_loaded.set(load_assignment());
     let load_assignment = Rc::new(load_assignment);
@@ -395,7 +390,6 @@ pub fn build(state: &Rc<AppState>) -> gtk::Widget {
     let st2 = state.clone();
     let la_tick = load_assignment.clone();
     let loaded_tick = assign_loaded.clone();
-    let touched_tick = user_touched.clone();
     let assign_retries: Rc<std::cell::Cell<u32>> = Rc::new(std::cell::Cell::new(0));
     glib::timeout_add_local(std::time::Duration::from_millis(4000), move || {
         if weak.upgrade().is_none() {
@@ -405,10 +399,10 @@ pub fn build(state: &Rc<AppState>) -> gtk::Widget {
 // until it answers: retry the assignment read on the following ticks
 // instead of leaving the widgets frozen at their defaults forever.
 // Capped: an unreachable daemon costs bounded time, not an 800 ms
-// stall for the whole session. Once the user picked a slot the retry
-// is over: pushing saved state under an unsaved edit would clobber it.
+// stall for the whole session. Per-widget touched flags (not a retry
+// cancel) keep any unsaved dropdown edit from being overwritten.
         let n = assign_retries.get();
-        if !loaded_tick.get() && !touched_tick.get() && n < 15 {
+        if !loaded_tick.get() && n < 15 {
             assign_retries.set(n + 1);
             if la_tick() {
                 loaded_tick.set(true);
