@@ -1,14 +1,14 @@
 //! multi-model T2 support. Detects the actual T2 Mac hardware at
 //! startup so pages only appear when the underlying hardware exists, and
 //! flags OS/kernel combinations that are untested for this app (t2linux).
-//! All probes are user-readable sysfs/procfs checks — no root, no side
+//! All probes are user-readable sysfs/procfs checks, no root, no side
 //! effects. Results are computed once and cached in a OnceLock.
 use std::fs;
 use std::path::Path;
 use std::sync::OnceLock;
 
 /// Every feature page the app can offer, keyed by detected hardware.
-// ALL_LEN removed — a hand-pinned count can drift WITH the vec
+// ALL_LEN removed: a hand-pinned count can drift WITH the vec
 // and the test still passes; specs.rs feat_key is an exhaustive match and
 // is the real compile-time pin
 
@@ -95,7 +95,7 @@ fn apple_usb_ids() -> Vec<String> {
 }
 
 /// dGPU presence: a PCI *display controller* (class 0x03) from a discrete
-/// GPU vendor: NVIDIA 0x10de, 2018 or AMD 0x1002, 2019 16" — the T2 remap
+/// GPU vendor: NVIDIA 0x10de, 2018 or AMD 0x1002, 2019 16": the T2 remap
 /// keeps the real AMD ids. 0x106b Apple is deliberately EXCLUDED: the T2
 /// chip's own display function matches class 0x03 and would light up the
 /// GPU page on 13" non-dGPU models.
@@ -113,7 +113,7 @@ fn dgpu_present() -> bool {
                 .unwrap_or_default();
 // allow-list real discrete vendors: exclusions (Intel iGPU, virtio)
 // still matched the T2 chip's own display function 0x106b
-// class 0x03 — on 13" non-dGPU models that falsely enabled the
+// class 0x03: on 13" non-dGPU models that falsely enabled the
 // GPU page
             if matches!(vendor.as_str(), "0x10de" | "0x1002") {
                 return true;
@@ -123,7 +123,7 @@ fn dgpu_present() -> bool {
     false
 }
 
-/// T2 bridge / NVMe controller vendor (Apple 0x106b) — audio probe only.
+/// T2 bridge / NVMe controller vendor (Apple 0x106b): audio probe only.
 fn apple_bridge_pci() -> bool {
 // 0x106b alone also matches NVMe/SMC/TB bridges
 // require an Apple-class PCI *audio* function (class 0x04) for BridgeAudio
@@ -246,7 +246,7 @@ fn read_os_release() -> (String, String) {
 fn t2_model(product: &str) -> bool {
     [
 // MacBookAir9,1 = MacBook Air Retina 13" 2020
-// A2179, Ice Lake — a T2 machine missing from this list: Fans
+// A2179, Ice Lake: a T2 machine missing from this list: Fans
 // Touch ID and BridgeAudio were phantom-suppressed on it. Touch
 // Bar stays correct: tb_model gates on MacBookPro only, and the
 // Air 9,x has no Touch Bar (ALS missing too, ).
@@ -258,14 +258,14 @@ fn t2_model(product: &str) -> bool {
 
 /// The Touch Bar variant set is NARROWER than the T2 set: the function-key
 /// models MacBookPro15,4 (13" 2019) and MacBookPro16,4 (13" 2020) have a T2
-/// but NO Touch Bar — an unqualified T2-model gate would hand those machines
+/// but NO Touch Bar: an unqualified T2-model gate would hand those machines
 /// a phantom Touch Bar page. Corroboration terms (USB 8302 / appletb LED)
 /// stay on the feature line for everything outside this list.
-/// "T2" != "Touch ID" — Mac mini 8,x has the T2 chip but
+/// "T2" != "Touch ID". Mac mini 8,x has the T2 chip but
 /// no fingerprint sensor at all. Only T2 MacBooks (Pro/Air) ship Touch ID.
 /// Ambient light sensor: every MacBook Pro 13,x (late 2016) onward ships
 /// one. MacBook Air never does 2015 7,x has none, and neither do the T2
-/// Airs 8,x/9,x — caught comment claiming 7,x was the
+/// Airs 8,x/9,x: caught comment claiming 7,x was the
 /// 2018 T2 Air: 7,x is 2015 Broadwell, and the T2 Airs lack ALS entirely.
 /// DMI corroboration therefore stays MacBookPro-only, so an early-autostart
 /// probe cannot cache the ALS page away when iio modules load later.
@@ -306,7 +306,7 @@ fn detect() -> Hw {
     let usb = apple_usb_ids();
     let features = vec![
 // TouchBar + TouchId still gated ONLY on runtime USB
-// enumeration — the exact autostart race removed
+// enumeration: the exact autostart race removed
 // KbdBacklight/Trackpad OnceLock caches false for the whole session
 // when the probe runs before USB settles. Every T2 MacBookPro ships
 // a Touch Bar and Touch ID; DMI model is the fact, enumeration is
@@ -330,18 +330,18 @@ fn detect() -> Hw {
 // the whole session (OnceLock never re-probes). Every MacBook
 // shipped a keyboard backlight - the model alone is the fact.
 // the third disjunct was DEAD code short-circuited by the
-// first term — dropped. Model gate is the fact; LED presence stays
+// first term: dropped. Model gate is the fact; LED presence stays
 // as corroboration for non-MacBook-class kernels.
         (Feature::KbdBacklight, product.starts_with("MacBook")
             || kbd_backlight_present()),
-// ALS stayed a pure runtime probe — the OnceLock
+// ALS stayed a pure runtime probe: the OnceLock
 // cached false forever when the session autostarted before t2-iio
 // modules loaded, hiding the ALS controls with no re-probe. OR the
 // DMI fact: every 2016+ MacBook Pro/Air ships an ambient sensor.
         (Feature::AlsSensor, als_present() || dmi_macbookpro_2016_plus(&product)),
         (Feature::Dgpu, dgpu_present()),
 // Fans was the ONLY pure runtime probe left on this
-// list — an autostart before the SMC hwmon registers fan*_input
+// list: an autostart before the SMC hwmon registers fan*_input
 // cached false in the OnceLock for the whole session and hid the
 // fan page with no re-probe. Every T2 model we support ships fans
 // OR the DMI fact like every sibling feature does.
@@ -356,11 +356,11 @@ fn detect() -> Hw {
         } else {
             touchid_model(&product)
         }),
-// same autostart race as ALS — t2bce modules may
+// same autostart race as ALS: t2bce modules may
 // load after probe. OR the DMI fact only T2 Macs have bridge
 // audio; the T2 chip itself is a DMI-model fact.
         (Feature::BridgeAudio, bridge_audio_present() || t2_model(&product)),
-// same model gate — every MacBook (Pro/Air) has a trackpad
+// same model gate: every MacBook (Pro/Air) has a trackpad
 // runtime USB/LED state must not decide feature presence permanently.
         (Feature::Trackpad, product.starts_with("MacBook")
             || trackpad_present()),
@@ -369,7 +369,7 @@ fn detect() -> Hw {
     Hw {
 // the t2_mac field had ZERO consumers feature
 // probing all goes through the per-feature product gates above, so
-// it was removed — the comment below documents why the DMI
+// it was removed: the comment below documents why the DMI
 // product gate is authoritative; the features list carries it.
         product,
         os,
@@ -403,7 +403,7 @@ mod tests {
         assert!(t2_model("MacBookAir8,2"));
         assert!(t2_model("Macmini8,1")); // T2 mini: NO Touch ID, NO Touch Bar
         assert!(!tb_model("Macmini8,1"));
-// mini has no fingerprint sensor — Touch ID is a MacBook fact
+// mini has no fingerprint sensor. Touch ID is a MacBook fact
 // Airs (ANY generation) never corroborate ALS; only
 // MacBookPro 13,x (late 2016) and up.
         assert!(dmi_macbookpro_2016_plus("MacBookPro16,1"));
@@ -423,7 +423,7 @@ mod tests {
         assert!(!tb_model("MacBookPro16,4"));
         assert!(tb_model("MacBookPro15,2"));
 // MacBook Air Retina 13" 2020 (A2179) is a T2 + Touch ID
-// machine but has NO Touch Bar and NO ALS — every gate in one line.
+// machine but has NO Touch Bar and NO ALS: every gate in one line.
         assert!(t2_model("MacBookAir9,1"));
         assert!(touchid_model("MacBookAir9,1"));
         assert!(!tb_model("MacBookAir9,1"));
@@ -473,7 +473,7 @@ mod tests {
 // the features vec in detect() is hand-maintained: a new Feature
 // variant compiles (specs.rs feat_key is the only exhaustive match)
 // yet stays ABSENT from the UI when nobody adds the row. Pin the row
-// count per variant — adding an enum variant without a row fails here.
+// count per variant: adding an enum variant without a row fails here.
         let fl = probe().feature_list();
         let all = [
             Feature::TouchBar,

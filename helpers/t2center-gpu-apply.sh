@@ -5,13 +5,13 @@
 # change: it recovers the boot config from its snapshot, removes a dGPU
 # blacklist that contradicts the display wiring, keeps the connector
 # mitigation in the grub defaults, and rebuilds every installed kernel's
-# initrd — then verifies each one actually carries the storage driver the
+# initrd: then verifies each one actually carries the storage driver the
 # root device needs.
 # A toggle that never finishes writing its initramfs bricked a real MacBookPro16,1 this
 # way (33 MB initrd with ZERO modules -> 'ALERT! UUID=... does not exist'); repair is
 # the way back out of that state, and it verifies instead of trusting update-initramfs.
 set -eu
-# pkexec inherits the caller's env incl. PATH — as root
+# pkexec inherits the caller's env incl. PATH: as root
 # here, never resolve commands through it
 PATH=/usr/sbin:/usr/bin:/sbin:/bin
 BL="/etc/modprobe.d/blacklist-amdgpu.conf"
@@ -21,20 +21,20 @@ ACT="${1:-}"
 # without the dir-integrity gate the other helpers got.
 dirs_root_owned() {
   local d u m
-# etc itself joined the list — both conf writes go
+# etc itself joined the list: both conf writes go
 # through it and fan/backlight/touchbar already guard it; a symlinked /etc
 # made the two dirs' root-ownership check meaningless.
   for d in /etc /etc/modprobe.d /etc/default /boot /boot/grub; do
 # a DEAD symlink fails -e (it follows) so the -L gate
-# below never saw it — the dir slipped through the invariant. Catch
+# below never saw it: the dir slipped through the invariant. Catch
 # every symlink BEFORE the existence skip.
-    if [ -L "$d" ]; then echo "reject: $d is a symlink — remove it before applying" >&2; return 1; fi
+    if [ -L "$d" ]; then echo "reject: $d is a symlink: remove it before applying" >&2; return 1; fi
     [ -e "$d" ] || continue
 # the old duplicate -L block lived here
 # unreachable behind the gate above; removed as dead code.
     u=$(stat -c '%u' "$d" 2>/dev/null)
     if [ "$u" != "0" ]; then
-      echo "reject: $d is not root-owned (uid=$u) — fix ownership before applying" >&2
+      echo "reject: $d is not root-owned (uid=$u): fix ownership before applying" >&2
       return 1
     fi
 # the gate used ${m: -2} (bash) in
@@ -43,7 +43,7 @@ dirs_root_owned() {
 # bits directly; shell-independent and cannot misread a mode string.
     if find "$d" -maxdepth 0 -perm /g+w,o+w 2>/dev/null | grep -Fxq "$d"; then
       m=$(stat -c '%a' "$d" 2>/dev/null)
-      echo "reject: $d mode $m is group/world-writable — chmod go-w $d before applying" >&2
+      echo "reject: $d mode $m is group/world-writable: chmod go-w $d before applying" >&2
       return 1
     fi
   done
@@ -54,11 +54,11 @@ dirs_root_owned() {
 # without ever being an "inode someone planted". Same owner/write bar.
   if [ -e "$GRUBCFG" ] && [ ! -L "$GRUBCFG" ]; then
     if [ "$(stat -c '%u' "$GRUBCFG" 2>/dev/null)" != "0" ]; then
-      echo "reject: $GRUBCFG is not root-owned — fix ownership before applying" >&2
+      echo "reject: $GRUBCFG is not root-owned: fix ownership before applying" >&2
       return 1
     fi
     if find "$GRUBCFG" -maxdepth 0 -perm /g+w,o+w 2>/dev/null | grep -Fxq "$GRUBCFG"; then
-      echo "reject: $GRUBCFG is group/world-writable — chmod go-w before applying" >&2
+      echo "reject: $GRUBCFG is group/world-writable: chmod go-w before applying" >&2
       return 1
     fi
   fi
@@ -68,19 +68,19 @@ dirs_root_owned() {
 # EFI gpu-power-prefs: 4-byte attribute header + value; 1 = Intel-first.
 # rc: 0 = confirmed Intel, 1 = confirmed a value that is NOT Intel,
 # 2 = nothing readable (no efivar, or a corrupt one). An existing file
-# whose bytes cannot be read must NOT count as "confirmed not Intel" —
+# whose bytes cannot be read must NOT count as "confirmed not Intel" : 
 # it proves nothing, and acting on it could silently undo a chosen
 # dGPU-off state.
 # the canonical Intel-first routing value as the od decimal token
-# string (";1;0;0;0"): EVERY verdict in this helper — probe, write
-# verification, signal handler — compares against this one definition,
+# string (";1;0;0;0"): EVERY verdict in this helper: probe, write
+# verification, signal handler: compares against this one definition,
 # so no drift between copies can silently split the truth standard.
 mux_canonical() {
   printf '\001\000\000\000' | od -A n -t u1 | tr -s ' ' ';'
 }
 mux_intel() {
   # the WHOLE 4-byte value must equal the canonical Intel-first
-  # little-endian 01 00 00 00 — a value with the low byte set but
+  # little-endian 01 00 00 00: a value with the low byte set but
   # anything else non-zero is corrupt, and corrupt counts as
   # non-Intel so the repair rewrites the canonical form.
   _muxe=$(mux_canonical)
@@ -110,7 +110,7 @@ panel_drv() {
   echo unknown
 }
 # Resolve the block backing the mounted root to the storage DRIVERS it
-# needs — nvme here, ahci/sd_mod/virtio_blk on other machines, every
+# needs: nvme here, ahci/sd_mod/virtio_blk on other machines, every
 # layer of an LVM/md stack at once. A correct initrd must carry each of
 # them or that boot drops to 'ALERT! UUID=... does not exist', so the
 # repair must demand exactly what THIS machine's root requires instead
@@ -173,10 +173,10 @@ drv_builtin() {
   grep -qE "/${_d}(\.ko(\.(zst|xz|gz))?)?$" "$_f"
 }
 # mux_restore's unlock window, tracked so an unexpected shell death
-# (a set -e abort — no signal, so no trap handler runs) still re-pins
+# (a set -e abort, no signal, so no trap handler runs) still re-pins
 # the firmware variable through the repair route's EXIT trap. The
 # signal handlers below re-pin directly; this guard is the catch-all
-# for every route that arms it — mux_restore is only ever called from
+# for every route that arms it: mux_restore is only ever called from
 # the repair route, which is exactly such a caller. The per-call reset
 # of the window flags at mux_restore entry is safe for the same
 # reason: the helper process is single-purpose, one repair, one
@@ -193,13 +193,13 @@ mux_repin_guard() {
     return 0
   fi
   # a failed re-pin leaves the flag set on purpose: the variable IS
-  # still physically unpinned, so any later exit path may try again —
+  # still physically unpinned, so any later exit path may try again : 
   # the flag tracks the physical state, not whether a pin was attempted.
   # One warning per run: a signal handler that already reported the
   # failure stays reported once, the guard still retries the pin.
   if [ "$_mwarned" != 1 ]; then
     _mwarned=1
-    echo "note: the mux variable could not be re-pinned after an abnormal exit — re-pin it (chattr +i) before the next boot" >&2
+    echo "note: the mux variable could not be re-pinned after an abnormal exit: re-pin it (chattr +i) before the next boot" >&2
   fi
   return 0
 }
@@ -207,7 +207,7 @@ mux_repin_guard() {
 # This hardware routes the internal panel by firmware default through the
 # AMD card; every macOS boot and every failed-boot recovery silently
 # resets the variable back to that default, and with the panel on the AMD
-# card the dGPU idles at full power on the shared heatsink — the hot
+# card the dGPU idles at full power on the shared heatsink: the hot
 # machine this box measured. The repair's target wiring is Intel-first
 # (value 01), so a CONFIRMED non-Intel value gets written back. An
 # unknown mux (no readable efivar) proves nothing and is never written.
@@ -230,21 +230,21 @@ mux_restore() {
   for f in /sys/firmware/efi/efivars/gpu-power-prefs-*; do
     [ -f "$f" ] || continue
     if [ -n "$_mf" ]; then
-      echo "note: more than one gpu-power-prefs efivar — the mux is left alone; set it manually" >&2
+      echo "note: more than one gpu-power-prefs efivar: the mux is left alone; set it manually" >&2
       return 2
     fi
     _mf="$f"
   done
   [ -n "$_mf" ] || return 2
   if [ -L "$_mf" ]; then
-    echo "note: the gpu-power-prefs efivar is a symlink — the mux is left alone" >&2
+    echo "note: the gpu-power-prefs efivar is a symlink: the mux is left alone" >&2
     return 2
   fi
   # header bytes straight off the live variable, BEFORE anything is
   # unlocked or staged: od -t o1 prints each byte as exactly 3 octal
   # digits, so four well-formed tokens are the only accepted shape.
   # Anything else (short read, unrecognised od output) aborts the whole
-  # operation WITHOUT touching the variable — a header that cannot be
+  # operation WITHOUT touching the variable: a header that cannot be
   # read is never replaced by a default one, because the default
   # belongs to this firmware generation and can be wrong on another.
   _mfmt=""; _mtok=0
@@ -255,23 +255,23 @@ mux_restore() {
     esac
   done
   if [ "$_mtok" != 4 ]; then
-    echo "note: the gpu-power-prefs attribute header could not be read as four known bytes — the mux is left alone; set it manually" >&2
+    echo "note: the gpu-power-prefs attribute header could not be read as four known bytes: the mux is left alone; set it manually" >&2
     return 2
   fi
   # /root holds the undo copy: same dir-integrity bar dirs_root_owned
   # applies to the other snapshot locations.
   if [ -L /root ]; then
-    echo "note: /root is a symlink — no safe place for the mux backup; the mux is left alone" >&2
+    echo "note: /root is a symlink, no safe place for the mux backup; the mux is left alone" >&2
     return 2
   fi
   if [ "$(stat -c '%u' /root 2>/dev/null)" != "0" ] \
      || find /root -maxdepth 0 -perm /g+w,o+w 2>/dev/null | grep -Fxq /root; then
-    echo "note: /root is not a clean root-owned directory — no safe place for the mux backup; the mux is left alone" >&2
+    echo "note: /root is not a clean root-owned directory, no safe place for the mux backup; the mux is left alone" >&2
     return 2
   fi
   _mbak=/root/gpu-power-prefs.pre-t2center.bak
   if [ -L "$_mbak" ]; then
-    echo "note: $_mbak is a symlink — refusing to use it as the mux backup" >&2
+    echo "note: $_mbak is a symlink: refusing to use it as the mux backup" >&2
     return 2
   fi
   if [ ! -e "$_mbak" ]; then
@@ -280,11 +280,11 @@ mux_restore() {
     # EXACT size gate: gpu-power-prefs on this firmware is exactly 8
     # bytes (4-byte attribute header + 4-byte little-endian value,
     # measured live). A shorter or longer variable is truncated or a
-    # foreign format — the write below emits exactly 8 bytes and would
+    # foreign format: the write below emits exactly 8 bytes and would
     # silently shorten a longer one while the undo would restore a
     # half-written firmware state, so anything but 8 is never acted on.
     _mbtmp=$(mktemp /root/gpu-power-prefs.t2c.XXXXXX) \
-      || { echo "note: cannot create the mux backup temp in /root — the mux is left alone" >&2; return 2; }
+      || { echo "note: cannot create the mux backup temp in /root: the mux is left alone" >&2; return 2; }
     _bak_ok=0
     if cat "$_mf" > "$_mbtmp" 2>/dev/null; then
       _srcb=$(wc -c < "$_mf" 2>/dev/null || true)
@@ -293,19 +293,19 @@ mux_restore() {
     fi
     if [ "$_bak_ok" != 1 ]; then
       rm -f "$_mbtmp"
-      echo "note: could not capture a complete 8-byte backup of the mux efivar — the mux is left alone" >&2
+      echo "note: could not capture a complete 8-byte backup of the mux efivar: the mux is left alone" >&2
       return 2
     fi
     mv -f "$_mbtmp" "$_mbak" \
-      || { rm -f "$_mbtmp"; echo "note: cannot move the mux backup into place — the mux is left alone" >&2; return 2; }
+      || { rm -f "$_mbtmp"; echo "note: cannot move the mux backup into place: the mux is left alone" >&2; return 2; }
   fi
   # Arm the signal trap BEFORE dropping the pin, so no signal can land
   # in the gap between arming and unlocking. From the unlock until the
   # re-pin below, HUP/INT/TERM (systemctl stop, an interrupt) would
   # otherwise leave the firmware variable unpinned with no diagnostic;
   # the handler re-pins and warns if that itself fails. Be honest about
-  # the limit: a SIGKILL — which is exactly how the daemon's timeout
-  # kills its process group — is uncatchable by any handler, so on that
+  # the limit: a SIGKILL: which is exactly how the daemon's timeout
+  # kills its process group: is uncatchable by any handler, so on that
   # death the variable stays unpinned until the next repair run, which
   # verifies and re-pins it idempotently. Each signal exits with its
   # own 128+signum status, so the caller sees which one interrupted
@@ -316,7 +316,7 @@ mux_restore() {
     # lands as another (synchronous) invocation which the busy flag
     # below returns from at once. Disarming first instead would make
     # any later signal a default death, and a shell killed by an
-    # uncaught signal does NOT run its EXIT trap — the guard retry
+    # uncaught signal does NOT run its EXIT trap: the guard retry
     # would be skipped exactly when the re-pin failed.
     if [ "$_mkbusy" = 1 ]; then return; fi
     _mkbusy=1
@@ -325,15 +325,15 @@ mux_restore() {
     else
       # keep the window open so the repair route's EXIT guard gets one
       # more attempt at the pin on the way out; the warning itself is
-      # stated once — the guard stays quiet about a repeat.
+      # stated once: the guard stays quiet about a repeat.
       _mwarned=1
-      echo "note: the mux variable could not be re-pinned after a signal — re-pin it (chattr +i) before the next boot" >&2
+      echo "note: the mux variable could not be re-pinned after a signal: re-pin it (chattr +i) before the next boot" >&2
     fi
     # mux_restore only ever runs after mux_intel CONFIRMED a non-Intel
     # value, so if the routing byte reads Intel now, this run's write
     # landed: the panel wiring is firmware-changed and only a reboot
     # activates it. The repair route's own reboot note keys on
-    # _mux_set, which a signalled run never reaches — say it here.
+    # _mux_set, which a signalled run never reaches: say it here.
     # A byte that cannot be read at all must NOT silence the boot check
     # WHILE A WRITE WAS IN FLIGHT: it may have landed before the
     # signal, and a silent boot-file change is the exact risk class
@@ -342,13 +342,13 @@ mux_restore() {
     # the note honest instead of demanding a boot check for nothing.
     _mkb=$(od -A n -t u1 -j 4 -N 4 "$_mf" 2>/dev/null | tr -s ' ' ';')
     if [ "$_mkb" = "$_mkbe" ]; then
-      echo "note: the Intel-first mux value is already in place — the panel switches over at the next reboot" >&2
+      echo "note: the Intel-first mux value is already in place: the panel switches over at the next reboot" >&2
     elif [ -z "$_mkb" ]; then
       # Only while a write is genuinely in flight: a signal BEFORE the
       # printf changed nothing, and a transient read failure there must
       # not demand a boot check for a change that never started.
       if [ "$_mwrote" = 1 ]; then
-        echo "note: it could not be read whether the Intel-first mux write landed before the signal — verify gpu-power-prefs before the next boot" >&2
+        echo "note: it could not be read whether the Intel-first mux write landed before the signal: verify gpu-power-prefs before the next boot" >&2
       fi
     else
       # a readable value that is NOT Intel-first. While a write was in
@@ -356,9 +356,9 @@ mux_restore() {
       # the refusal branch compares full bytes), so demand a boot
       # check; without a write in flight the verdict is solid.
       if [ "$_mwrote" = 1 ]; then
-        echo "note: the mux variable does not read as Intel-first after an interrupted write — verify gpu-power-prefs before the next boot" >&2
+        echo "note: the mux variable does not read as Intel-first after an interrupted write: verify gpu-power-prefs before the next boot" >&2
       else
-        echo "note: the mux variable does not read as Intel-first — the panel routing was not switched by this interrupted run" >&2
+        echo "note: the mux variable does not read as Intel-first: the panel routing was not switched by this interrupted run" >&2
       fi
     fi
     # the window is closed by the re-pin above: only now leave the
@@ -383,8 +383,8 @@ mux_restore() {
   trap '_mkill 141' PIPE
   trap '_mkill 142' ALRM
   # The window flag opens BEFORE the unlock attempt, not after it: a
-  # signal landing in the instant after chattr -i succeeded — before
-  # any later line could run — must still find the flag set, so the
+  # signal landing in the instant after chattr -i succeeded: before
+  # any later line could run: must still find the flag set, so the
   # handler's re-pin failure leaves the EXIT guard armed. On a FAILED
   # unlock the flag is only cleared when lsattr verifies the attribute
   # is still on; an unverifiable state keeps the guard armed.
@@ -393,7 +393,7 @@ mux_restore() {
   if ! chattr -i "$_mf" 2>/dev/null; then
     # do NOT assume the attribute is still on: a failing chattr can be
     # transient and land after the pin already came off. Verify with
-    # lsattr — verifiably immutable closes the window (the guard stays
+    # lsattr: verifiably immutable closes the window (the guard stays
     # out of a state this run never opened); anything else keeps it
     # open so the guard re-pins on the way out.
     _mattr=$(lsattr "$_mf" 2>/dev/null | awk '{print $1}')
@@ -401,7 +401,7 @@ mux_restore() {
       *i*) _mux_open=0 ;;
     esac
     trap - HUP INT TERM QUIT USR1 USR2 PIPE ALRM
-    echo "note: cannot unlock the gpu-power-prefs efivar — the mux is left alone; set it manually" >&2
+    echo "note: cannot unlock the gpu-power-prefs efivar: the mux is left alone; set it manually" >&2
     return 2
   fi
   # From here until the re-pin below the variable is UNPINNED: track that
@@ -417,13 +417,13 @@ mux_restore() {
     # it the write cannot be verified at all, so do not write.
     if chattr +i "$_mf" 2>/dev/null; then _mux_open=0; else \
       _mwarned=1
-      echo "note: the unreadable mux value left the variable UNPINNED — re-pin it (chattr +i) before the next boot" >&2; fi
+      echo "note: the unreadable mux value left the variable UNPINNED: re-pin it (chattr +i) before the next boot" >&2; fi
     trap - HUP INT TERM QUIT USR1 USR2 PIPE ALRM
-    echo "note: the mux value could not be read before writing — no write was attempted; set the mux manually" >&2
+    echo "note: the mux value could not be read before writing, no write was attempted; set the mux manually" >&2
     return 2
   fi
   # in-flight marker armed ONLY for the write itself: a signal before
-  # the printf — including one during the pre-read above — changed
+  # the printf: including one during the pre-read above: changed
   # nothing, and must not get the handler's conservative in-flight
   # wording. The flag lets the signal handler's unknown-landing note
   # fire ONLY when a write was genuinely in flight.
@@ -432,7 +432,7 @@ mux_restore() {
   # interpreter, and in bash).
   _mwrote=1
   if ! printf '%b' "$_mfmt\\001\\000\\000\\000" > "$_mf" 2>/dev/null; then
-    # Do not trust the write's atomicity — read the value back and
+    # Do not trust the write's atomicity: read the value back and
     # compare against this run's pre-write bytes. Identical proves
     # nothing landed; a difference demands the boot check; unreadable
     # gets its own honest note instead of being mislabelled "changed"
@@ -442,29 +442,29 @@ mux_restore() {
     # wording from the handler rather than a clean verdict.
     _mpost=$(od -A n -t u1 "$_mf" 2>/dev/null | tr -s ' ')
     if [ -z "$_mpost" ]; then
-      echo "note: the mux value could not be read after the refused write — verify gpu-power-prefs before the next boot" >&2
+      echo "note: the mux value could not be read after the refused write: verify gpu-power-prefs before the next boot" >&2
     elif [ "$_mpost" != "$_mpre" ]; then
-      echo "note: the mux value changed although the write was refused — verify gpu-power-prefs before the next boot" >&2
+      echo "note: the mux value changed although the write was refused: verify gpu-power-prefs before the next boot" >&2
     fi
     _mwrote=0
     if chattr +i "$_mf" 2>/dev/null; then _mux_open=0; else \
       _mwarned=1
-      echo "note: the refused mux write left the variable UNPINNED — re-pin it (chattr +i) before the next boot" >&2; fi
+      echo "note: the refused mux write left the variable UNPINNED: re-pin it (chattr +i) before the next boot" >&2; fi
     trap - HUP INT TERM QUIT USR1 USR2 PIPE ALRM
-    echo "note: efivarfs refused the Intel-first mux write — the mux is left alone; set it manually" >&2
+    echo "note: efivarfs refused the Intel-first mux write: the mux is left alone; set it manually" >&2
     return 2
   fi
   # read the FULL attribute back, not just the routing flag bytes:
   # the variable must still measure exactly 8 bytes (nothing truncated
   # or left over) AND carry the complete little-endian value 01. Any
-  # other shape means the write did not land — undo it from the backup
+  # other shape means the write did not land: undo it from the backup
   # instead of leaving a half-applied firmware change, and re-pin the
   # variable on EVERY path after this point, also when the undo itself
   # fails: an unpinned firmware variable is the protection this
   # function must not silently drop.
   # read back, and on a DENIAL re-read once before acting on it: a
   # single transient efivarfs read hiccup right after a good write must
-  # not undo a landed Intel-first value back to the AMD backup — the
+  # not undo a landed Intel-first value back to the AMD backup: the
   # undo is the destructive decision and gets the second sample.
   _mexp=$_mkbe  # reuse the call's hoisted canonical value
   _mtot=$(wc -c < "$_mf" 2>/dev/null || true)
@@ -477,19 +477,19 @@ mux_restore() {
   fi
   if [ "$_mtot" != 8 ] || [ "$_vrc" != 0 ] || [ "$_mv" != "$_mexp" ]; then
     if ! cat "$_mbak" > "$_mf" 2>/dev/null; then
-      echo "note: the Intel-first mux write did not verify AND the undo failed — verify gpu-power-prefs before the next boot (old bytes in $_mbak)" >&2
+      echo "note: the Intel-first mux write did not verify AND the undo failed: verify gpu-power-prefs before the next boot (old bytes in $_mbak)" >&2
     else
-      echo "note: the Intel-first mux write did not survive the read-back — the previous value was restored from $_mbak" >&2
+      echo "note: the Intel-first mux write did not survive the read-back: the previous value was restored from $_mbak" >&2
     fi
     if chattr +i "$_mf" 2>/dev/null; then _mux_open=0; else \
       _mwarned=1
-      echo "note: the mux variable could not be re-pinned immutable after the failed write/undo — re-pin it (chattr +i) before the next boot" >&2; fi
+      echo "note: the mux variable could not be re-pinned immutable after the failed write/undo: re-pin it (chattr +i) before the next boot" >&2; fi
     trap - HUP INT TERM QUIT USR1 USR2 PIPE ALRM
     return 2
   fi
   if chattr +i "$_mf" 2>/dev/null; then _mux_open=0; else \
     _mwarned=1
-    echo "note: the mux was written but could not be pinned immutable again — re-pin it (chattr +i) before the next boot" >&2; fi
+    echo "note: the mux was written but could not be pinned immutable again: re-pin it (chattr +i) before the next boot" >&2; fi
   trap - HUP INT TERM QUIT USR1 USR2 PIPE ALRM
   return 0
 }
@@ -497,25 +497,25 @@ mux_restore() {
 # Put a pre-rebuild initrd snapshot back after a rebuild that failed
 # or landed another unverified file: the boot menu then points at
 # exactly what it pointed at before this run. Repair must never leave
-# a newer-but-still-broken file as the only copy — that is how the
+# a newer-but-still-broken file as the only copy: that is how the
 # machine bricked once already.
 restore_initrd() {
 # $1 = initrd path, $2 = snapshot name
   if [ -L "$2" ]; then
-    echo "error: the snapshot $2 is a symlink — refusing to put it back; regenerate $1 manually and verify the boot chain" >&2
+    echo "error: the snapshot $2 is a symlink: refusing to put it back; regenerate $1 manually and verify the boot chain" >&2
     return 0
   fi
   if [ ! -f "$2" ]; then
-    echo "error: no snapshot $2 exists to restore — the unverified $1 stays live; regenerate manually and verify the boot chain" >&2
+    echo "error: no snapshot $2 exists to restore: the unverified $1 stays live; regenerate manually and verify the boot chain" >&2
     return 0
   fi
   mv -f "$2" "$1" \
-    && echo "note: $1 put back from the pre-run snapshot — the rebuild did not land a verified initrd" >&2 \
-    || echo "error: cannot put $2 back at $1 — regenerate manually and verify the boot chain" >&2
+    && echo "note: $1 put back from the pre-run snapshot: the rebuild did not land a verified initrd" >&2 \
+    || echo "error: cannot put $2 back at $1: regenerate manually and verify the boot chain" >&2
 }
 
 # Cross-route serialization: the daemon holds a per-command lock, but
-# the pkexec fallback and manual root runs have none — two gpu applies
+# the pkexec fallback and manual root runs have none: two gpu applies
 # racing the same blacklist/snapshot paths is exactly the interleaving
 # the snapshot exists to survive. One flock, every route.
 # /run/lock is 1777: a local user can pre-plant a symlink there and
@@ -523,18 +523,18 @@ restore_initrd() {
 # crontab, ...). A root-owned 0700 subdir of it is not writable by
 # unprivileged users, so nothing can be planted inside. NOT /run/t2center:
 # that is the backlight daemon's RuntimeDirectory and systemd empties it
-# whenever that unit stops — a deleted lock file makes the next two
+# whenever that unit stops: a deleted lock file makes the next two
 # flocks land on different inodes and serialize nothing.
 # The lock itself lives in the shared apply-lock helper so every verb and
 # every route (daemon, pkexec, manual root) takes the same flock on the
-# same inode — the daemon's own per-command mutex only serialises daemon
+# same inode: the daemon's own per-command mutex only serialises daemon
 # requests, and gpu is currently the pkexec route, so the shell lock IS
 # the cross-route serialiser.
 # explicit guard (like backlight/touchbar): under this helper's
 # set -eu a missing library would abort with the bare shell error;
 # name the cause and use the lock's own refusal code instead.
 LOCK_LIB="$(dirname "$0")/t2center-apply-lock.sh"
-[ -r "$LOCK_LIB" ] || { echo "fatal: apply-lock library $LOCK_LIB is missing or unreadable — refusing to apply unlocked" >&2; exit 5; }
+[ -r "$LOCK_LIB" ] || { echo "fatal: apply-lock library $LOCK_LIB is missing or unreadable: refusing to apply unlocked" >&2; exit 5; }
 . "$LOCK_LIB"
 
 lock_gpu() { helper_apply_lock gpu; }
@@ -548,7 +548,7 @@ grub_cfg_sane() {
 # matters is ONE COMPLETE BOOTABLE STANZA ANYWHERE: a menuentry block
 # carrying its kernel line AND its initrd line before its closing
 # brace (a kernel without its initramfs loads and dies at root-mount).
-# NOT the first block only — real grub.cfgs legitimately open with a
+# NOT the first block only: real grub.cfgs legitimately open with a
 # "System setup"/EFI entry or a memtest stanza that has no initrd of
 # its own, and entries live inside submenus; demanding the shape in
 # block #1 rejects those intact configs, and the on-route failure
@@ -557,7 +557,7 @@ grub_cfg_sane() {
 # over menuentry/submenu blocks (braces nest); function blocks sit
 # before the first menu entry and their stray closing brace is ignored
 # at depth 0. A truncation that leaves NO closed kernel+initrd stanza
-# anywhere still fails the check — that is the case this guard exists
+# anywhere still fails the check: that is the case this guard exists
 # for. multiboot carries its payload inside the kernel line, so no
 # initrd is required for that command alone.
   [ -s "$1" ] && awk '
@@ -604,7 +604,7 @@ grub_cfg_sane() {
           else if (t ~ /^initrd=/ || t == "initrd") has_init = 1
         }
         # same completion rule as the multi-line walk: a kernel command
-        # plus its initramfs — separate initrd command, initrd= kernel
+        # plus its initramfs: separate initrd command, initrd= kernel
         # argument, .efi-image suffix (UKI) or multiboot payload
         if (kpos && (mb || has_init || kpath ~ /\.efi$/)) found = 1
         next
@@ -619,7 +619,7 @@ grub_cfg_sane() {
       kern[depth] = 1
       # multiboot and UKI images (linux /efi/.../*.efi: Fedora GRUB_ENABLE_LINUX_UKI,
       # systemd-boot-style, Arch UKI) carry the initramfs inside the
-      # image — demanding an initrd line would call a perfectly bootable
+      # image: demanding an initrd line would call a perfectly bootable
       # config broken and roll a fresh generation back to a stale snapshot.
       # [[:space:]] not \s: this parser runs under whatever awk the
       # #!/bin/sh resolves to and \s is a GNU extension.
@@ -630,7 +630,7 @@ grub_cfg_sane() {
       if ($1 !~ /^multiboot/ && $2 !~ /\.efi$/) needs_init[depth] = 1
       # a kernel line may carry the initramfs ITSELF as an initrd=
       # argument (grub honours this form); that satisfies the initrd
-      # requirement without a separate initrd command — without this,
+      # requirement without a separate initrd command: without this,
       # such a perfectly bootable stanza reads as damage and a good
       # live config would be rolled back to a stale snapshot.
       if ($0 ~ /(^|[[:space:]])initrd=/) initrd[depth] = 1
@@ -659,7 +659,7 @@ grub_cfg_sane() {
 # the write bar for the LIVE boot config inode: root-owned, not a
 # symlink, not group/world-writable. Every path that puts a file IN
 # PLACE as $GRUBCFG (update-grub's write, a snapshot mv) must face the
-# same bar dirs_root_owned checks up front — otherwise a snapshot
+# same bar dirs_root_owned checks up front: otherwise a snapshot
 # captured from a mis-owned config gets restored as the boot config
 # past the gate, and the next run only notices by refusing.
 # bootable-entry count with a numeric default: grep -c prints NOTHING
@@ -677,15 +677,15 @@ grubcfg_bar_ok() {
   local f="$1"
   [ -e "$f" ] || return 0
   if [ -L "$f" ]; then
-    echo "reject: $f is a symlink — remove it before applying" >&2
+    echo "reject: $f is a symlink: remove it before applying" >&2
     return 1
   fi
   if [ "$(stat -c '%u' "$f" 2>/dev/null)" != "0" ]; then
-    echo "reject: $f is not root-owned — fix ownership before applying" >&2
+    echo "reject: $f is not root-owned: fix ownership before applying" >&2
     return 1
   fi
   if find "$f" -maxdepth 0 -perm /g+w,o+w 2>/dev/null | grep -Fxq "$f"; then
-    echo "reject: $f is group/world-writable — chmod go-w $f before applying" >&2
+    echo "reject: $f is group/world-writable: chmod go-w $f before applying" >&2
     return 1
   fi
   return 0
@@ -695,19 +695,19 @@ grub_preamble_ok() {
 # the header markers that MUST survive: the boot defaults stanza.
 # insmod/loadfont are NOT universal: EFI images frequently have the
 # needed modules built in and emit no column-0 insmod line at all, and
-# indented variants are legal — requiring them reverted intact configs
+# indented variants are legal: requiring them reverted intact configs
 # to stale snapshots (a false-damage verdict). Accept them as extra
 # evidence wherever they appear, but the defaults lines decide.
 # the defaults lines are indented THERE TOO: the stock Ubuntu
 # 00_header template emits `set default=` and `set timeout=` inside
 # if/fi blocks (3-4 leading spaces), never at column 0 on a normal
 # install. A column-0 bar here called every intact Ubuntu config
-# damaged — status screamed grub_recovery_pending forever and the
+# damaged: status screamed grub_recovery_pending forever and the
 # on-route post-write verify would have rolled a successful
 # regeneration back to the pre-run snapshot.
 # BOTH defaults lines are required, each as its own probe: grub-mkconfig
 # writes GRUB_DEFAULT and GRUB_TIMEOUT from the same header section, so
-# a config carrying only one of them IS a partial header — accepting
+# a config carrying only one of them IS a partial header: accepting
 # either alone lets a half-truncated preamble read as intact.
 # the search is REGIONAL, matching the name: only the region BEFORE the
 # first menu entry is the preamble. A header truncated right after the
@@ -718,7 +718,7 @@ grub_preamble_ok() {
 # before the first entry, so the region costs nothing on real files.
 # A file whose FIRST line already opens a menu entry lost its header
 # entirely: that is damage, and the probe must fail it, not re-read
-# the whole file — later fallback and recovery stanzas carry defaults
+# the whole file: later fallback and recovery stanzas carry defaults
 # lines, so an unanchored second pass would call a header-less config
 # intact and defeat the regional cut. The entry delimiter matches
 # grub_cfg_sane: whitespace, not a literal space, so a tab-separated
@@ -756,7 +756,7 @@ GRUB_NEEDS_REGEN=0
 grub_recover() {
 # $1 = 1 (default) lets the defaults-vs-live comparison force a
 # regeneration (the `on` route); 0 (the `off` route) only inspects and
-# restores — off never rewrites the grub defaults, so an unrelated
+# restores: off never rewrites the grub defaults, so an unrelated
 # symlinked defaults file must not block its safe blacklist toggle.
   local REGEN_DECISION=${1:-1}
 # an interrupted snapshot staging (kill between the cp and the mv)
@@ -765,7 +765,7 @@ grub_recover() {
 # when it is found: drop it. A symlink at that name is a refusal, the
 # same guard the snapshot block applies.
   if [ -L "$GRUBCFG.t2center-bak.new" ]; then
-    echo "error: $GRUBCFG.t2center-bak.new is a symlink — remove it before applying" >&2
+    echo "error: $GRUBCFG.t2center-bak.new is a symlink: remove it before applying" >&2
     return 1
   fi
   rm -f "$GRUBCFG.t2center-bak.new"
@@ -773,16 +773,16 @@ grub_recover() {
 # Silently skipping (as the combined -f/-L condition used to) hides the
 # plant, and an mv through it would make grub.cfg itself the link.
   if [ -L "$GRUBCFG.t2center-bak" ]; then
-    echo "error: $GRUBCFG.t2center-bak is a symlink — remove it before applying" >&2
+    echo "error: $GRUBCFG.t2center-bak is a symlink: remove it before applying" >&2
     return 1
   fi
 # same bar for the LIVE name: the sanity walk, preamble probe and the
 # video= grep below all READ $GRUBCFG, and a planted symlink there
 # steers the whole recovery decision through the attacker's file.
-# dirs_root_owned gates directories only — a regular file swapped in
-# passes it — so the link gate must sit HERE, before the first read.
+# dirs_root_owned gates directories only: a regular file swapped in
+# passes it: so the link gate must sit HERE, before the first read.
   if [ -L "$GRUBCFG" ]; then
-    echo "error: $GRUBCFG is a symlink — remove it before applying" >&2
+    echo "error: $GRUBCFG is a symlink: remove it before applying" >&2
     return 1
   fi
   if [ -f "$GRUBCFG.t2center-bak" ] && [ ! -L "$GRUBCFG" ]; then
@@ -790,13 +790,13 @@ grub_recover() {
 # earlier interrupted run may already have half-written, so it is not
 # automatically the good copy. But this branch only runs when the LIVE
 # file already failed sanity: between two damaged boot configs the
-# chronologically older snapshot is still the lesser evil — restore it,
+# chronologically older snapshot is still the lesser evil: restore it,
 # flag a forced regeneration (the on route then rebuilds via
 # update-grub), and tell the operator plainly that both looked damaged.
 # Silent trust in the snapshot was the flaw; silent refusal would just
 # pick the other damaged file.
     if ! grub_cfg_sane "$GRUBCFG.t2center-bak"; then
-      echo "warning: $GRUBCFG.t2center-bak does not look like a complete boot config either — restoring it as the older copy AND forcing a regeneration; verify the boot menu after update-grub" >&2
+      echo "warning: $GRUBCFG.t2center-bak does not look like a complete boot config either: restoring it as the older copy AND forcing a regeneration; verify the boot menu after update-grub" >&2
     fi
     if ! grub_cfg_sane "$GRUBCFG"; then
       # check the snapshot against the write bar BEFORE the mv: a
@@ -804,17 +804,17 @@ grub_recover() {
       # even for the moment between restore and refusal
       grubcfg_bar_ok "$GRUBCFG.t2center-bak" || return 1
       if mv -f "$GRUBCFG.t2center-bak" "$GRUBCFG"; then
-        echo "note: previous grub.cfg regeneration was interrupted — restored from the snapshot" >&2
+        echo "note: previous grub.cfg regeneration was interrupted: restored from the snapshot" >&2
         GRUB_NEEDS_REGEN=1
       else
-        echo "error: grub.cfg was damaged by an interrupted regeneration and restoring the snapshot failed — recover manually from $GRUBCFG.t2center-bak before touching the dGPU" >&2
+        echo "error: grub.cfg was damaged by an interrupted regeneration and restoring the snapshot failed: recover manually from $GRUBCFG.t2center-bak before touching the dGPU" >&2
         return 1
       fi
     elif ! grub_preamble_ok "$GRUBCFG"; then
       grubcfg_bar_ok "$GRUBCFG.t2center-bak" || return 1
       # the live file only lost its preamble; the snapshot might be a
       # COMPLETELY broken boot config. The unsane branch above warns
-      # about a both-damaged state — this branch must not silently
+      # about a both-damaged state: this branch must not silently
       # prefer a worse file over a merely preamble-less one.
       if ! grub_cfg_sane "$GRUBCFG.t2center-bak"; then
         # a route that never regenerates must not swap a merely
@@ -823,16 +823,16 @@ grub_recover() {
         # file live. The regenerating route accepts the tradeoff
         # because its update-grub run rebuilds from the defaults.
         if [ "$REGEN_DECISION" = 0 ]; then
-          echo "error: the live grub.cfg only lost its preamble but $GRUBCFG.t2center-bak looks like an incomplete boot config — not restoring a worse copy on a route that cannot regenerate; run update-grub and verify the boot menu" >&2
+          echo "error: the live grub.cfg only lost its preamble but $GRUBCFG.t2center-bak looks like an incomplete boot config, not restoring a worse copy on a route that cannot regenerate; run update-grub and verify the boot menu" >&2
           return 1
         fi
-        echo "warning: $GRUBCFG.t2center-bak does not look like a complete boot config either — restoring the older copy anyway; verify the boot menu after update-grub" >&2
+        echo "warning: $GRUBCFG.t2center-bak does not look like a complete boot config either: restoring the older copy anyway; verify the boot menu after update-grub" >&2
       fi
       if mv -f "$GRUBCFG.t2center-bak" "$GRUBCFG"; then
-        echo "note: previous grub.cfg regeneration lost its boot preamble — restored from the snapshot" >&2
+        echo "note: previous grub.cfg regeneration lost its boot preamble: restored from the snapshot" >&2
         GRUB_NEEDS_REGEN=1
       else
-        echo "error: grub.cfg lost its boot preamble to an interrupted regeneration and restoring the snapshot failed — recover manually from $GRUBCFG.t2center-bak before touching the dGPU" >&2
+        echo "error: grub.cfg lost its boot preamble to an interrupted regeneration and restoring the snapshot failed: recover manually from $GRUBCFG.t2center-bak before touching the dGPU" >&2
         return 1
       fi
     elif [ "$(grub_entry_count "$GRUBCFG")" -lt "$(grub_entry_count "$GRUBCFG.t2center-bak")" ]; then
@@ -848,13 +848,13 @@ grub_recover() {
 # The flag and its message are only true on a route that REGENERATES:
 # the off route calls grub_recover with REGEN_DECISION=0, never
 # consumes GRUB_NEEDS_REGEN, and must not promise a regeneration that
-# will never run — there, keep the snapshot and say plainly that
+# will never run: there, keep the snapshot and say plainly that
 # nothing is being forced.
       if [ "$REGEN_DECISION" = 1 ]; then
         GRUB_NEEDS_REGEN=1
-        echo "note: live grub.cfg carries fewer entries than the snapshot — may be a legitimate prune or a lost tail; forcing a regeneration and keeping the snapshot for this run; it retires only if the regeneration lands a complete config, and the snapshot is restored if it does not" >&2
+        echo "note: live grub.cfg carries fewer entries than the snapshot: may be a legitimate prune or a lost tail; forcing a regeneration and keeping the snapshot for this run; it retires only if the regeneration lands a complete config, and the snapshot is restored if it does not" >&2
       else
-        echo "note: live grub.cfg carries fewer entries than the snapshot — may be a legitimate prune or a lost tail; keeping the snapshot untouched, this route performs no regeneration" >&2
+        echo "note: live grub.cfg carries fewer entries than the snapshot: may be a legitimate prune or a lost tail; keeping the snapshot untouched, this route performs no regeneration" >&2
       fi
     else
       rm -f "$GRUBCFG.t2center-bak"
@@ -863,7 +863,7 @@ grub_recover() {
 # the kill window is not only inside update-grub: a kill AFTER the
 # mitigation was written to the grub defaults and BEFORE the snapshot
 # leaves no snapshot at all, and the mitigation guard below then sees
-# the mitigation present and skips the whole block — the stale cfg
+# the mitigation present and skips the whole block: the stale cfg
 # boots unmitigated, the exact phantom-connector state this exists to
 # prevent. So compare against the defaults file directly: mitigation
 # asked for but absent from the live cfg -> regenerate.
@@ -878,7 +878,7 @@ grub_recover() {
 # defaults file must not block the safe blacklist toggle: skipping the
 # decision leaves GRUB_NEEDS_REGEN untouched, which is exactly what off
 # does when the comparison finds nothing to do.
-    echo "error: /etc/default/grub is a symlink — refusing to decide regeneration" >&2
+    echo "error: /etc/default/grub is a symlink: refusing to decide regeneration" >&2
     return 1
   fi
   if [ "$REGEN_DECISION" = 1 ] && ! grep -q 'video=eDP-2:d' "$GRUBCFG" 2>/dev/null && grep -q 'video=eDP-2:d' /etc/default/grub; then
@@ -915,26 +915,26 @@ case "$ACT" in
 # user even though the snapshot itself is mode 600.
 # -e follows links and misses dangling ones, so a plant at the
 # snapshot name would report pending=0 through -e alone; -L catches
-# both shapes. A LINK there is not a pending recovery — it is a plant:
+# both shapes. A LINK there is not a pending recovery: it is a plant:
 # every mutating verb will refuse on it (grub_recover), so say which
 # case it is instead of conflating the two into one "pending".
     if [ -L "$GRUBCFG.t2center-bak" ]; then
-      echo "grub_recovery_pending=1"; echo "warning: $GRUBCFG.t2center-bak is a symlink — a mutating verb will refuse until it is removed manually" >&2
+      echo "grub_recovery_pending=1"; echo "warning: $GRUBCFG.t2center-bak is a symlink: a mutating verb will refuse until it is removed manually" >&2
     elif [ -e "$GRUBCFG.t2center-bak" ]; then
       echo "grub_recovery_pending=1"
-      echo "warning: a previous grub.cfg regeneration was interrupted — the next gpu repair run restores the snapshot automatically (or remove $GRUBCFG.t2center-bak after verifying grub.cfg by hand)" >&2
+      echo "warning: a previous grub.cfg regeneration was interrupted: the next gpu repair run restores the snapshot automatically (or remove $GRUBCFG.t2center-bak after verifying grub.cfg by hand)" >&2
     elif [ -L "$GRUBCFG" ]; then
       # the mutating routes refuse a planted link at the live name
       # before reading through it; status keeps the same discipline
       # so its verdict cannot be steered by an attacker's file either
-      echo "grub_recovery_pending=1"; echo "warning: $GRUBCFG is a symlink — a mutating verb will refuse until it is removed manually" >&2
+      echo "grub_recovery_pending=1"; echo "warning: $GRUBCFG is a symlink: a mutating verb will refuse until it is removed manually" >&2
     elif [ -r "$GRUBCFG" ] && { ! grub_cfg_sane "$GRUBCFG" || ! grub_preamble_ok "$GRUBCFG"; }; then
       # the readability guard matters: a non-root invocation (or a
       # 0600 cfg this reader cannot open) would make awk see an empty
       # file and report a damaged config that may be perfectly fine
 # a both-damaged recovery CONSUMES the snapshot (mv IS the restore),
 # so the bak-based signal goes silent exactly when the live file may
-# still be the damaged one — read the live config itself as a second
+# still be the damaged one: read the live config itself as a second
 # pending source instead of trusting the marker's existence.
 # status never takes the apply lock (reads stay lock-free and a
 # status call must never block behind a 100 s apply). update-grub
@@ -945,7 +945,7 @@ case "$ACT" in
       # one extra fixed sleep is not a bound: update-grub's
       # truncate-then-write window has no upper bound on a loaded box,
       # and both samples could land inside it. Sample until the file
-      # QUIESCES instead — mtime unchanged across a settle interval —
+      # QUIESCES instead: mtime unchanged across a settle interval : 
       # then judge the settled state. A write in progress keeps
       # touching the file, so the loop waits it out (bounded), while a
       # genuinely damaged file has a stable mtime and is judged
@@ -954,7 +954,7 @@ case "$ACT" in
       # would call two writes inside one second "stable" and miss a
       # regeneration still mid-write. %y carries sub-second precision.
       # `|| _gs_*=` guards: this helper runs under set -eu and a bare
-      # failing $() in a top-level assignment ABORTS the script — a
+      # failing $() in a top-level assignment ABORTS the script: a
       # grub.cfg mid-write (or briefly gone) would turn the status
       # verb into a hard rc=2 exit before the empty-string check below
       # ever runs, exactly the transient state this loop tolerates.
@@ -965,22 +965,22 @@ case "$ACT" in
         sleep 0.5
         _gs_now=$(stat -c %y "$GRUBCFG" 2>/dev/null) || _gs_now=
         # a vanished file reads as two empty strings comparing equal:
-        # that is not quiesced, it is gone — never call it stable.
+        # that is not quiesced, it is gone, never call it stable.
         if [ -n "$_gs_now" ] && [ "$_gs_now" = "$_gs_prev" ]; then _gs_stable=1; break; fi
         _gs_prev="$_gs_now"; _gs_i=$((_gs_i+1))
       done
       if grub_cfg_sane "$GRUBCFG" && grub_preamble_ok "$GRUBCFG"; then
         echo "grub_recovery_pending=0"
-        echo "note: the first grub.cfg sample looked incomplete but a later one did not — a regeneration was mid-write; status re-checked" >&2
+        echo "note: the first grub.cfg sample looked incomplete but a later one did not: a regeneration was mid-write; status re-checked" >&2
       elif [ "$_gs_stable" = 0 ]; then
         # still being written after the whole wait: report pending but
         # say WHY, so the operator sees regeneration-in-progress rather
         # than an accusation of damage.
         echo "grub_recovery_pending=1"
-        echo "note: grub.cfg is being written as this status runs — verdict sampled from a file still changing; re-check after the write completes" >&2
+        echo "note: grub.cfg is being written as this status runs: verdict sampled from a file still changing; re-check after the write completes" >&2
       else
       echo "grub_recovery_pending=1"
-      echo "warning: the live grub.cfg does not look like a complete boot config — run update-grub and verify the boot menu" >&2
+      echo "warning: the live grub.cfg does not look like a complete boot config: run update-grub and verify the boot menu" >&2
       fi
     else
       echo "grub_recovery_pending=0"
@@ -994,7 +994,7 @@ case "$ACT" in
 # removes a blacklist that contradicts the display wiring, RESTORES the
 # Intel-first display routing in the firmware mux (this hardware's
 # default routes the panel through the AMD card and every macOS boot
-# resets it there — the panel then pins the dGPU at full power on the
+# resets it there: the panel then pins the dGPU at full power on the
 # shared heatsink), keeps the connector mitigation in the grub defaults
 # where the wiring needs it, restores the boot config from its snapshot,
 # rebuilds every initrd and verifies the results. Every step is
@@ -1006,7 +1006,7 @@ case "$ACT" in
                 /etc/default/grub.t2center-bak "$GRUBCFG" \
                 "$GRUBCFG.t2center-bak" "$GRUBCFG.t2center-bak.new"; do
       if [ -L "$_rp" ]; then
-        echo "error: $_rp is a symlink — remove it before repairing" >&2
+        echo "error: $_rp is a symlink: remove it before repairing" >&2
         exit 4
       fi
     done
@@ -1015,13 +1015,13 @@ case "$ACT" in
 #    left a half-written grub.cfg; the snapshot is the only bootable
 #    copy. grub_recover restores it (or retires it when the live file
 #    is fine). rc=1 here means a symlink plant already refused above,
-#    or a snapshot that cannot be put back — the repair must not
+#    or a snapshot that cannot be put back: the repair must not
 #    continue over a boot config it cannot vouch for.
     grub_recover 1 || exit 4
 # 2) dGPU driver config: only the contradictory state gets touched.
 #    The dangerous one is a blacklist while the mux does NOT route the
 #    display to Intel: the panel hangs on the AMD card and next boot
-#    the driver it needs is blocked — a black panel, same class of
+#    the driver it needs is blocked: a black panel, same class of
 #    damage this route exists to undo. The current panel owner does
 #    not matter for the decision: if the blacklist already took effect
 #    the panel reads as 'unknown' (no driver at all) and the state is
@@ -1032,21 +1032,21 @@ case "$ACT" in
 warn_note() {
 # A failure after this route already mutated boot files must still say
 # so: the changes take effect at the next boot, and the caller only
-# sees stderr on failure — silence here would hide that a reboot is
+# sees stderr on failure: silence here would hide that a reboot is
 # now required no matter how the repair ended. A verified initrd
 # rebuild counts too: that new initrd IS the live boot file now. A
 # mux write counts as well: the panel only switches at the next POST.
   [ "$_bl_removed$_grub_regen$_svc_off$_mux_set" = 0000 ] && [ "$_rebuilt" -eq 0 ] && return 0
-  echo "note: earlier repair steps DID change boot-effective files — a reboot is required even though this run failed; fix the cause and run repair again" >&2
+  echo "note: earlier repair steps DID change boot-effective files: a reboot is required even though this run failed; fix the cause and run repair again" >&2
 }
-# One trap covers EVERY exit of this branch — planned refusals and an
+# One trap covers EVERY exit of this branch: planned refusals and an
 # unexpected set -e abort alike (a bare abort would otherwise die in
 # silence after files were already changed). warn_note itself stays
 # silent while nothing was mutated, so arming it early is harmless;
 # the success path exits 0 and the trap only fires on non-zero.
 # mux_repin_guard closes the same hole for the mux: a set -e abort
 # inside mux_restore's unlock window carries no signal, so no trap
-# handler runs — the guard re-pins through this EXIT path instead
+# handler runs: the guard re-pins through this EXIT path instead
 # (it no-ops unless the window is actually open).
     trap '_rexs=$?; mux_repin_guard; [ "$_rexs" -ne 0 ] && warn_note' EXIT
 
@@ -1056,7 +1056,7 @@ warn_note() {
 # the mux efivar present and confirmed non-Intel, or the panel
 # demonstrably driven by amdgpu right now. Mux unreadable AND panel not
 # on AMD (rc 2 + no amdgpu) is undetermined: keep the blacklist and
-# say so — silently destroying a chosen dGPU-off state is the damage
+# say so: silently destroying a chosen dGPU-off state is the damage
 # class this verb must not join.
       _muxrc=0; mux_intel || _muxrc=$?
       _panel=$(panel_drv)
@@ -1073,36 +1073,36 @@ warn_note() {
         rm -f "$BL" || { echo "error: cannot remove $BL" >&2; exit 4; }
         _bl_removed=1
         if [ "$_panel" = "amdgpu" ]; then
-          echo "note: dGPU blacklisted while the panel hangs on the AMD card — blacklist removed; it would black the screen at next boot" >&2
+          echo "note: dGPU blacklisted while the panel hangs on the AMD card: blacklist removed; it would black the screen at next boot" >&2
         else
-          echo "note: dGPU blacklisted while the mux routes the display through it — blacklist removed; it would black the screen at next boot" >&2
+          echo "note: dGPU blacklisted while the mux routes the display through it: blacklist removed; it would black the screen at next boot" >&2
         fi
       else
         if [ "$_muxrc" = 0 ]; then
-          echo "note: dGPU blacklisted and the mux is confirmed Intel-first — consistent dGPU-off state, blacklist kept" >&2
+          echo "note: dGPU blacklisted and the mux is confirmed Intel-first: consistent dGPU-off state, blacklist kept" >&2
         else
-          echo "note: dGPU blacklisted but the display routing cannot be determined (no gpu-power-prefs efivar, panel not on AMD) — blacklist kept; it may be the user's chosen dGPU-off state" >&2
+          echo "note: dGPU blacklisted but the display routing cannot be determined (no gpu-power-prefs efivar, panel not on AMD): blacklist kept; it may be the user's chosen dGPU-off state" >&2
         fi
       fi
     fi
 # 2b) Intel-first display routing: this hardware's firmware default puts
 #     the panel on the AMD card, and every macOS boot (and failed-boot
-#     recovery) silently resets gpu-power-prefs back to that — measured
+#     recovery) silently resets gpu-power-prefs back to that: measured
 #     on this machine as the hot dGPU-at-full-power state. The repair's
 #     wiring target is Intel-first, so a CONFIRMED non-Intel value is
 #     written back (full attribute incl. header, efivarfs semantics,
 #     backed up and read-verified inside mux_restore). A mux that merely
 #     cannot be READ proves nothing and is never written, and an
-#     already-Intel mux is left exactly as it is — idempotent.
+#     already-Intel mux is left exactly as it is: idempotent.
     _muxrc=0; mux_intel || _muxrc=$?
     if [ "$_muxrc" = 1 ]; then
       _mrc=0; mux_restore || _mrc=$?
       if [ "$_mrc" = 0 ]; then
         _mux_set=1
-        echo "note: gpu-power-prefs was AMD-first — restored the Intel-first routing; the panel switches over at the next reboot" >&2
+        echo "note: gpu-power-prefs was AMD-first: restored the Intel-first routing; the panel switches over at the next reboot" >&2
       fi
     elif [ "$_muxrc" = 2 ]; then
-      echo "note: the gpu-power-prefs efivar could not be read — the display routing was left alone" >&2
+      echo "note: the gpu-power-prefs efivar could not be read: the display routing was left alone" >&2
     fi
 # 3) Phantom-connector mitigation: with the panel on Intel and the
 #    driver loaded, amdgpu keeps reporting a connected eDP-2 with no
@@ -1128,7 +1128,7 @@ warn_note() {
       GMODE=$(stat -c '%a' /etc/default/grub 2>/dev/null || echo 644)
       case "$GMODE" in ''|*[!0-7]*) GMODE=644 ;; esac
       sed -i '/^GRUB_CMDLINE_LINUX_DEFAULT=/ s/"$/ video=eDP-2:d"/' "$GRTMP"
-      grep -q 'video=eDP-2:d' "$GRTMP" || { rm -f "$GRTMP"; echo "error: GRUB_CMDLINE_LINUX_DEFAULT line missing or unquoted in /etc/default/grub — cannot add the connector mitigation" >&2; exit 4; }
+      grep -q 'video=eDP-2:d' "$GRTMP" || { rm -f "$GRTMP"; echo "error: GRUB_CMDLINE_LINUX_DEFAULT line missing or unquoted in /etc/default/grub: cannot add the connector mitigation" >&2; exit 4; }
       chmod "$GMODE" "$GRTMP" && mv -f "$GRTMP" /etc/default/grub || { rm -f "$GRTMP"; echo "grub write failed" >&2; exit 4; }
       echo "note: added video=eDP-2:d connector mitigation to /etc/default/grub" >&2
       _need_grub=1
@@ -1165,14 +1165,14 @@ warn_note() {
       ( 9<&-; update-grub ) || {
         if [ -f "$GRUBCFG.t2center-bak" ] && [ ! -L "$GRUBCFG.t2center-bak" ] && mv -f "$GRUBCFG.t2center-bak" "$GRUBCFG"; then
           if grub_cfg_sane "$GRUBCFG" && grub_preamble_ok "$GRUBCFG"; then
-            echo "error: update-grub failed — grub.cfg restored from the pre-run snapshot and verified sane; fix the update-grub cause and run repair again" >&2
+            echo "error: update-grub failed: grub.cfg restored from the pre-run snapshot and verified sane; fix the update-grub cause and run repair again" >&2
           else
-            echo "error: update-grub failed — the pre-run copy put back FAILS the sanity check: the live grub.cfg is not proven bootable; run update-grub manually and verify the boot menu" >&2
+            echo "error: update-grub failed: the pre-run copy put back FAILS the sanity check: the live grub.cfg is not proven bootable; run update-grub manually and verify the boot menu" >&2
           fi
         elif [ -e "$GRUBCFG.t2center-bak" ]; then
-          echo "error: update-grub failed — recover grub.cfg manually from $GRUBCFG.t2center-bak" >&2
+          echo "error: update-grub failed: recover grub.cfg manually from $GRUBCFG.t2center-bak" >&2
         else
-          echo "error: update-grub failed — no pre-run snapshot of grub.cfg existed to restore; regenerate with update-grub once the cause is fixed" >&2
+          echo "error: update-grub failed, no pre-run snapshot of grub.cfg existed to restore; regenerate with update-grub once the cause is fixed" >&2
         fi
         exit 4
       }
@@ -1181,9 +1181,9 @@ warn_note() {
         rm -f "$GRUBCFG.t2center-bak"
       else
         if [ -f "$GRUBCFG.t2center-bak" ] && [ ! -L "$GRUBCFG.t2center-bak" ] && mv -f "$GRUBCFG.t2center-bak" "$GRUBCFG"; then
-          echo "error: update-grub exited 0 but wrote a grub.cfg without a bootable menu or without the connector mitigation the defaults ask for — restored from the snapshot; run update-grub manually once the cause is fixed" >&2
+          echo "error: update-grub exited 0 but wrote a grub.cfg without a bootable menu or without the connector mitigation the defaults ask for: restored from the snapshot; run update-grub manually once the cause is fixed" >&2
         else
-          echo "error: update-grub exited 0 but wrote a grub.cfg without a bootable menu or without the connector mitigation the defaults ask for — recover manually from $GRUBCFG.t2center-bak" >&2
+          echo "error: update-grub exited 0 but wrote a grub.cfg without a bootable menu or without the connector mitigation the defaults ask for: recover manually from $GRUBCFG.t2center-bak" >&2
         fi
         exit 4
       fi
@@ -1203,7 +1203,7 @@ warn_note() {
 #    file is never worse than a new-but-empty one.
     _bad=""; _missing=""
     if [ ! -x /usr/bin/lsinitramfs ]; then
-      echo "error: /usr/bin/lsinitramfs is missing — install initramfs-tools-tools or initramfs-tools before repairing the boot chain" >&2
+      echo "error: /usr/bin/lsinitramfs is missing: install initramfs-tools-tools or initramfs-tools before repairing the boot chain" >&2
       exit 4
     fi
 # Which modules the initrd must carry comes from the live root device:
@@ -1212,7 +1212,7 @@ warn_note() {
 # kernel cannot even build and fail a healthy machine forever. sysfs
 # says nothing -> assume nvme. The sysfs SCSI disk driver is named
 # 'sd' but its loadable module is sd_mod.ko, and a driver compiled
-# into the kernel needs NO module in the initrd at all — demanding one
+# into the kernel needs NO module in the initrd at all: demanding one
 # would fail a healthy machine the same way. The grep accepts any path
 # layout (lsinitramfs prefixes vary with initramfs-tools versions) and
 # only the trailing module name.
@@ -1235,13 +1235,13 @@ warn_note() {
       if [ ! -d "/lib/modules/$_k" ]; then
         # vmlinuz without its module tree: a half-removed kernel install.
         # update-initramfs cannot build for it and the kernel cannot boot,
-        # so do not fail the whole repair over it — say what to remove.
-        echo "note: /boot/vmlinuz-$_k has no /lib/modules/$_k — orphaned kernel skipped; remove it with apt purge" >&2
+        # so do not fail the whole repair over it: say what to remove.
+        echo "note: /boot/vmlinuz-$_k has no /lib/modules/$_k: orphaned kernel skipped; remove it with apt purge" >&2
         continue
       fi
 # Which drivers THIS kernel needs as modules: a driver built into one
 # kernel needs no module in ITS initrd, but a different installed
-# kernel may ship it modularly — the built-in test must run per
+# kernel may ship it modularly: the built-in test must run per
 # kernel or the mixed case silently skips the check that matters.
 # A resolved name that is neither built-in nor a module of this kernel
 # (a bridge or pseudo-driver the walk picked up) must not be demanded
@@ -1253,7 +1253,7 @@ warn_note() {
         if drv_builtin "/lib/modules/$_k/modules.builtin" "$_d"; then _bi=1; continue; fi
         if [ -f "/lib/modules/$_k/modules.dep" ] \
            && ! grep -Eq "(^|/)${_d}\.ko(\.(zst|xz|gz))?:?" "/lib/modules/$_k/modules.dep"; then
-          echo "note: $_d names no module of kernel $_k — not demanded of its initrd" >&2
+          echo "note: $_d names no module of kernel $_k, not demanded of its initrd" >&2
           continue
         fi
         _mods="$_mods $_d"
@@ -1276,9 +1276,9 @@ warn_note() {
         done
       fi
       if [ -n "$_lack" ]; then
-        echo "note: /boot/initrd.img-$_k lacks the storage driver(s):$_lack — regenerating" >&2
+        echo "note: /boot/initrd.img-$_k lacks the storage driver(s):$_lack: regenerating" >&2
         if [ -L "/boot/initrd.img-$_k" ]; then
-          echo "error: /boot/initrd.img-$_k is a symlink — remove it before repairing" >&2
+          echo "error: /boot/initrd.img-$_k is a symlink: remove it before repairing" >&2
           exit 4
         fi
 # Snapshot the old initrd through an O_EXCL temp (a fixed staging name
@@ -1288,7 +1288,7 @@ warn_note() {
 # of a newer-but-still-broken file.
         _irbak="/boot/initrd.img-$_k.t2center-old"
         if [ -L "$_irbak" ] || { [ -e "$_irbak" ] && [ ! -f "$_irbak" ]; }; then
-          echo "error: $_irbak is not a regular file — remove it before repairing" >&2
+          echo "error: $_irbak is not a regular file: remove it before repairing" >&2
           exit 4
         fi
         if [ ! -e "$_irbak" ]; then
@@ -1329,11 +1329,11 @@ warn_note() {
 #    this verb exists to end, and a kernel that shows up in the boot
 #    menu must be bootable.
     if [ -n "$_bad" ]; then
-      echo "error: repair could NOT produce a complete initrd for:$_bad — regenerate manually (update-initramfs -u -k <version>) and check disk space (/boot) and /lib/modules" >&2
+      echo "error: repair could NOT produce a complete initrd for:$_bad: regenerate manually (update-initramfs -u -k <version>) and check disk space (/boot) and /lib/modules" >&2
       exit 4
     fi
     if [ -n "$_missing" ]; then
-      echo "error: kernels without any initrd in /boot:$_missing — install the matching linux-modules package or remove the kernel" >&2
+      echo "error: kernels without any initrd in /boot:$_missing: install the matching linux-modules package or remove the kernel" >&2
       exit 4
     fi
 # 8) Verdict. Every change this route can make takes effect only at the

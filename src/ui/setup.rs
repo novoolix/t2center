@@ -41,14 +41,14 @@ pub fn dsp_verified() -> bool {
     crate::model::dsp_profile(&crate::hwprobe::probe().product).is_some_and(|(_, v)| v)
 }
 
-/// Profile dir of this machine, e.g. "16_1" — one source so conf names
+/// Profile dir of this machine, e.g. "16_1": one source so conf names
 /// cannot drift per module.
 pub fn dsp_dir() -> Option<&'static str> {
     crate::model::dsp_dir(&crate::hwprobe::probe().product)
 }
 
 /// The rows for this machine. A row the hardware cannot use is NOT shown
-/// with a green Ok — an unusable row is not an information, it is noise:
+/// with a green Ok: an unusable row is not an information, it is noise:
 /// it cannot be fixed, cannot be verified and reads as a lie on models
 /// without a profile.
 pub fn components() -> Vec<Component> {
@@ -79,7 +79,7 @@ fn components_for(dsp: bool) -> Vec<Component> {
 /// so PipeWire routes all playback into silence while ALSA reports RUNNING.
 /// RW_INTERLEAVED (what aplay uses) works; disable-mmap forces RW_INTERLEAVED.
 /// The PCI tag comes from the probe: the 16,1 card sits on 04:00.3, the 16,2
-/// on e6:00.3 — a hardcoded tag matches nothing on the other model, which is
+/// on e6:00.3: a hardcoded tag matches nothing on the other model, which is
 /// exactly how a 13" machine ended up with the row green and the rule dead.
 pub fn mmap_fix_lua() -> Option<String> {
     let tag = crate::model::alsa_pci_tag()?;
@@ -111,8 +111,8 @@ pub fn t2_sound_card() -> bool {
 /// True when the whole audio DSP chain is in place. This mirrors the seed
 /// script's plugin gate EXACTLY (drift here means the row shows Ok while
 /// the filter-chain would abort at load): an LV2-capable PipeWire (stock
-/// Ubuntu 24.04 pipewire 1.0.5 ships NO filter-chain-lv2 module at all —
-/// verified against the 1.0.5 .deb contents — the conf's lv2 nodes then
+/// Ubuntu 24.04 pipewire 1.0.5 ships NO filter-chain-lv2 module at all : 
+/// verified against the 1.0.5 .deb contents: the conf's lv2 nodes then
 /// abort the chain), the LV2 bundles the profile's conf names, the FIR
 /// impulse set the confs convolve through, the swh LADSPA plugins the mic
 /// conf instantiates, and the seeded user confs themselves. Every half was
@@ -150,7 +150,7 @@ pub fn audio_dsp_ready() -> bool {
 /// Restart the user's PipeWire stack after an audio-dsp apply, IN THE
 /// USER'S OWN SESSION (this process is the user): from the root helper a
 /// `systemctl --user` against a foreign runtime dir is rejected outright.
-/// Best effort — the services also come up at the next login.
+/// Best effort: the services also come up at the next login.
 fn restart_user_pipewire() {
     let _ = std::process::Command::new("systemctl")
         .args(["--user", "reset-failed", "pipewire.socket", "pipewire.service", "pipewire-pulse.service", "wireplumber.service"])
@@ -224,12 +224,12 @@ pub fn current_xkb_layout() -> Option<String> {
         return None;
     }
     let s = String::from_utf8_lossy(&out.stdout);
-// output shape: [('xkb', 'de')] — take the FIRST source pair
+// output shape: [('xkb', 'de')]: take the FIRST source pair
     let tail = s.split("xkb', '").nth(1)?;
     tail.split("')").next().map(|l| l.trim().to_string())
 }
 
-/// True when the layout is already a Mac variant — then the Option/AltGr
+/// True when the layout is already a Mac variant: then the Option/AltGr
 /// key positions match the physical print and the row is OK.
 pub fn atkey_fix_present() -> bool {
     let out = match std::process::Command::new("gsettings")
@@ -347,7 +347,7 @@ fn check(c: &Component) -> Verdict {
     if let Some(f) = c.fix {
         return match f {
             "audio-dsp" => {
-// unreachable on models without a profile — the row itself is not
+// unreachable on models without a profile: the row itself is not
 // shown there (components filters it). Kept as the second gate behind
 // the helper's own product refusal.
                 if !t2_sound_card() || !dsp_supported() || audio_dsp_ready() {
@@ -471,7 +471,7 @@ pub fn build(state: &Rc<AppState>) -> gtk::Widget {
         let row = adw::ActionRow::builder().title(tr(c.title_key)).build();
 // unmeasured upstream profile: the row is real (the chain WILL run) but
 // its tuning comes from the T2 audio project, not from a measurement of
-// this app — say so where the user triggers the install.
+// this app: say so where the user triggers the install.
         if c.fix == Some("audio-dsp") && !dsp_verified() {
             row.set_subtitle(&tr("setup-dsp-upstream"));
             row.set_subtitle_lines(2);
@@ -557,7 +557,7 @@ pub fn build(state: &Rc<AppState>) -> gtk::Widget {
         };
         btn.connect_clicked(move |_| {
             if comp.fix.is_some() && comp.fix != Some("audio-dsp") {
-// User-level fix: no pkexec, no root — apply directly.
+// User-level fix: no pkexec, no root: apply directly.
                 apply_component(&st, &comp);
                 crate::app::spawn_setup_check_retry(st.clone());
                 rf();
@@ -640,7 +640,7 @@ pub fn build(state: &Rc<AppState>) -> gtk::Widget {
 /// every call goes through the pkexec allowlist helper behind a confirm.
 fn apply_component(st: &Rc<AppState>, c: &Component) -> bool {
     let done = run_apply_component(st, c);
-// the re-check spawn moved to the CALLERS — Fix-all used to
+// the re-check spawn moved to the CALLERS. Fix-all used to
 // launch one ~10-probe storm per component right after the heavy
 // installs, all guaranteed to return the same result.
     done
@@ -651,7 +651,7 @@ fn run_apply_component(st: &Rc<AppState>, c: &Component) -> bool {
 // NOT a user-level fix: PPA add + apt installs need the root helper.
 // The helper's own gate re-proves every plugin file before seeding.
 // The DSP package comes from the t2 repo, so make sure that repo is in
-// place first — the pkg rows below do the same; without it the verb's
+// place first: the pkg rows below do the same; without it the verb's
 // second apt call fails AFTER it already upgraded pipewire.
         let mut ok = true;
         if !repo_present() {
@@ -665,7 +665,7 @@ fn run_apply_component(st: &Rc<AppState>, c: &Component) -> bool {
 // services restart: the root helper cannot do this (measured
 // "Operation not permitted"), this process can. The restart plus the
 // live-sink probe take seconds on the first start (LV2 bundles + FIR
-// convolvers), so they run on a worker — the GTK thread must never
+// convolvers), so they run on a worker: the GTK thread must never
 // block on systemctl or wpctl.
             st.toast(&tr("setup-restarting-pw"));
 // Rc<AppState> must not cross threads: the worker only does the
@@ -698,7 +698,7 @@ fn run_apply_component(st: &Rc<AppState>, c: &Component) -> bool {
                             if verdict.unwrap_or(false) {
                                 st.toast(&tr("setup-applied"));
                             } else {
-                                st.toast(&format!("{}: DSP chain not live yet — log out and in", tr("setup-failed")));
+                                st.toast(&format!("{}: DSP chain not live yet: log out and in", tr("setup-failed")));
                             }
                             crate::app::spawn_setup_check_retry(st.clone());
                             glib::ControlFlow::Break
@@ -707,7 +707,7 @@ fn run_apply_component(st: &Rc<AppState>, c: &Component) -> bool {
                 }
                 Err(e) => {
                     eprintln!("t2center: dsp restart worker spawn failed: {e}");
-                    st.toast(&format!("{}: DSP chain not live yet — log out and in", tr("setup-failed")));
+                    st.toast(&format!("{}: DSP chain not live yet: log out and in", tr("setup-failed")));
                 }
             }
         }
@@ -801,7 +801,7 @@ mod tests {
     use super::*;
 
 /// Every package/service this page may touch must appear in the helper's
-/// allowlists — otherwise the helper would refuse at runtime.
+/// allowlists: otherwise the helper would refuse at runtime.
     #[test]
     fn names_match_helper_allowlists() {
         let helper = std::fs::read_to_string("helpers/t2center-setup-apply.sh").expect("helper");
@@ -853,7 +853,7 @@ mod tests {
 
     #[test]
     fn dsp_row_only_shows_on_profiled_models() {
-// models without a measured profile must not see the row at all —
+// models without a measured profile must not see the row at all : 
 // a green Ok on an unusable row reads as a lie.
         let with = components_for(true);
         let without = components_for(false);
@@ -864,7 +864,7 @@ mod tests {
 
     #[test]
     fn atkey_row_is_a_user_level_fix() {
-// like the mmap row: no apt package, no systemd unit — the helper
+// like the mmap row: no apt package, no systemd unit: the helper
 // allowlists must never see it (names_match_helper_allowlists skips
 // pkg-less rows, which only holds while this stays true).
         let all = components();

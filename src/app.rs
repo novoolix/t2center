@@ -23,7 +23,7 @@ pub struct AppState {
 /// Setup nav icon+label (weak): recoloured by the async setup self-check.
     setup_refs: RefCell<Option<(gtk::glib::WeakRef<gtk::Image>, gtk::glib::WeakRef<gtk::Label>)>>,
 /// Stack id of the page the user is currently on. rebuild_ui re-enters
-/// build_content after every Apply/Reset — without this the fresh stack
+/// build_content after every Apply/Reset: without this the fresh stack
 /// always lands on "overview" and the user never sees the refreshed
 /// sliders on the page they just reset user report 01.12: fan values only
 /// visible after app restart.
@@ -148,7 +148,7 @@ fn build_content(state: &Rc<AppState>, win: &Window) {
 // content header shows the CURRENT PAGE title + icon; the app
 // name moved to the sidebar title (orange, collapses to "T2C")
 // user regression 30.11: adw::HeaderBar AUTO-BINDS the title of
-// the nearest AdwNavigationPage ancestor — giving the content page
+// the nearest AdwNavigationPage ancestor: giving the content page
 // app-title made a white
 // centered "T2 Center" reappear in the content header. An explicit empty
 // title widget kills the auto title for good; nothing else consumes the
@@ -216,7 +216,7 @@ fn build_content(state: &Rc<AppState>, win: &Window) {
     let p0 = stack.add_titled(
         &page_wrap(&dashboard::build(Box::new(move |page: &str| {
 // cards may target a page the hw gate hid
-// gpu/fan on 13" models — only switch to real pages.
+// gpu/fan on 13" models: only switch to real pages.
             if nav_ref.child_by_name(page).is_some() {
                 nav_ref.set_visible_child_name(page);
             }
@@ -258,7 +258,7 @@ fn build_content(state: &Rc<AppState>, win: &Window) {
                 continue;
             }
         }
-// the audio page edits the DSP filter-chain conf — with no measured
+// the audio page edits the DSP filter-chain conf: with no measured
 // profile for this model there is nothing to edit, so no page.
         if id == "audio" && !setup::dsp_supported() {
             continue;
@@ -326,7 +326,7 @@ fn build_content(state: &Rc<AppState>, win: &Window) {
     let stack_names: Vec<String> = stack_pages.iter().map(|(n, _, _)| n.clone()).collect();
 // dev/QA hook: T2CENTER_PAGE=<stack-id> opens that page directly
 // so single pages can be screenshot-verified without GUI clicking.
-// compile-gated to debug — QA drives DEBUG builds; the
+// compile-gated to debug. QA drives DEBUG builds; the
 // release artifact must not carry a debug navigation behaviour at all.
 // routed through qa_hook like every other T2CENTER_* read
 // the release binary must not consult ANY T2CENTER_* env name the
@@ -375,7 +375,7 @@ fn build_content(state: &Rc<AppState>, win: &Window) {
         let st_cp = state.clone();
         stack.connect_visible_child_notify(move |st| {
             let cur = st.visible_child_name().unwrap_or_default();
-// user report 01.12: remember where the user was — rebuild_ui
+// user report 01.12: remember where the user was: rebuild_ui
 // re-enters build_content after every Apply/Reset and a fresh
 // stack would otherwise land on "overview", hiding the very
 // refreshed sliders/inputs the user clicked Reset to see.
@@ -399,7 +399,7 @@ fn build_content(state: &Rc<AppState>, win: &Window) {
     scroller.set_policy(gtk::PolicyType::Never, gtk::PolicyType::Automatic);
     scroller.set_child(Some(&sidebar_list));
 // user report 01.12: after an Apply/Reset triggered rebuild_ui, jump
-// the fresh stack back to the page the user was on — select the NAV ROW
+// the fresh stack back to the page the user was on: select the NAV ROW
 // not just the stack child: the initial row-selected event fires after
 // build and would flip a bare stack switch back to overview, same lesson
 // as the T2CENTER_PAGE hook. Without this the rebuilt sliders/inputs sit
@@ -467,12 +467,12 @@ fn build_content(state: &Rc<AppState>, win: &Window) {
         .height_request(360)
         .build();
 // empty page titles: "Sidebar"/"Content" showed as header title in
-// narrow mode — user wants them gone
+// narrow mode: user wants them gone
 // user journal: an EMPTY NavigationPage title warns on every
 // start ("AdwNavigationPage... is missing a title"). The page title can
 // never leak into the header here: sidebar_header carries the brand
 // label as its title widget, and the narrow-mode back button is the
-// only other consumer — "T2 Center" beats an empty back label.
+// only other consumer: "T2 Center" beats an empty back label.
     split.set_sidebar(Some(&adw::NavigationPage::new(
         &sidebar_toolbar,
         tr("app-title").as_str(),
@@ -484,7 +484,7 @@ fn build_content(state: &Rc<AppState>, win: &Window) {
 // ellipsize instead of stretching the rail.
 // label.measure returns LOGICAL px GtkSnapshot measures without
 // device scale; the old division by scale_factor halved German labels
-// and clipped them — user report 2026-11-28 20:00. CHROME covers
+// and clipped them: user report 2026-11-28 20:00. CHROME covers
 // row margins 4+4, box spacing 10, icon 16, listbox/page padding.
     const CHROME: i32 = 64;
     let natural = nav_widgets
@@ -578,7 +578,7 @@ fn build_content(state: &Rc<AppState>, win: &Window) {
 /// Check the setup components off the UI thread and recolour the nav entry
 /// red = something missing, grey = complete. mpsc + poll: glib 0.20 has
 /// no MainContext::channel anymore.
-// module scope so a TIMED-OUT check can un-arm itself — with
+// module scope so a TIMED-OUT check can un-arm itself: with
 // the flag local to build_content a wedged dpkg lock left the nav colour
 // unset for the entire session (AUTO_CHECKS stayed true, retries impossible).
 static AUTO_CHECKS: std::sync::atomic::AtomicBool = std::sync::atomic::AtomicBool::new(false);
@@ -609,7 +609,7 @@ static RETRY_GEN: std::sync::atomic::AtomicU64 = std::sync::atomic::AtomicU64::n
 
 // the generation-CAS release loop was pasted
 // THREE times inside spawn_update_check worker DoneGuard, spawn-error
-// path, timeout arm — three copies that can drift. One claim + one
+// path, timeout arm: three copies that can drift. One claim + one
 // release helper now; the generation rule release only ever moves the
 // caller's own ODD value up by one, so a stale releaser no-ops is
 // stated once. Moved to module scope to make that possible.
@@ -674,7 +674,7 @@ pub fn spawn_setup_check(state: Rc<AppState>) -> bool {
 // the panicking spawn variant. On thread/PID
 // exhaustion this aborted on the MAIN THREAD spawn_setup_check runs
 // from build_content/setup actions and left AUTO_CHECKS armed
-// forever with no worker and no timer to release it — exactly the
+// forever with no worker and no timer to release it: exactly the
 // failure the orphan path already guards. Builder::spawn
 // returns the error: release the gate and report "not started" so the
 // retry chain / next rebuild_ui re-arms instead.
@@ -702,17 +702,17 @@ pub fn spawn_setup_check(state: Rc<AppState>) -> bool {
         move || match rx_opt.as_ref().map(|rx| rx.try_recv()) {
             Some(Ok(missing)) => {
                 st.set_setup_status(missing);
-// the success path must un-arm too — with the gate
+// the success path must un-arm too: with the gate
 // inside spawn_setup_check, leaving it armed blocked every
 // later re-check from setup.rs (apply/confirm/fix-all).
                 AUTO_CHECKS.store(false, std::sync::atomic::Ordering::SeqCst);
 // a waiting retry chain re-arms exactly when a
-// worker lands — not merely when the 30 s gate un-arms.
+// worker lands, not merely when the 30 s gate un-arms.
                 RETRY_ARMED.store(false, std::sync::atomic::Ordering::SeqCst);
                 gtk::glib::ControlFlow::Break
             }
 // a panicking worker used to leave AUTO_CHECKS true
-// forever (nav colour never recomputed again) — un-arm exactly
+// forever (nav colour never recomputed again): un-arm exactly
 // like the timeout branch below so the next rebuild_ui retries.
             Some(Err(std::sync::mpsc::TryRecvError::Disconnected)) => {
                 AUTO_CHECKS.store(false, std::sync::atomic::Ordering::SeqCst);
@@ -723,7 +723,7 @@ pub fn spawn_setup_check(state: Rc<AppState>) -> bool {
 // a wedged dpkg/apt lock must not keep this timer alive forever
             Some(Err(std::sync::mpsc::TryRecvError::Empty)) if started.elapsed().as_secs() > 30 => {
 // wanted un-arm here so the next rebuild_ui
-// retries — BUT caught the fallout: un-arming at
+// retries. BUT caught the fallout: un-arming at
 // 30 s while the worker is STILL wedged let every setup-page
 // action (apply/confirm/fix-all) spawn a FRESH worker onto
 // the same locked dpkg; workers stacked until the orphan cap.
@@ -733,7 +733,7 @@ pub fn spawn_setup_check(state: Rc<AppState>) -> bool {
 // rebuild. The orphan self-caps at 5 min. The gate is now
 // released by the ORPHAN (worker landed or cap hit), never
 // by the timeout itself: at most one wedged dpkg probe at a
-// time, and is still served — the gate DOES
+// time, and is still served: the gate DOES
 // open again, just only once the old probe is really done.
                 if let Some(rx) = rx_opt.take() {
 // thread::spawn panics when the OS
@@ -751,13 +751,13 @@ pub fn spawn_setup_check(state: Rc<AppState>) -> bool {
                         while std::time::Instant::now() < deadline {
                             match rx.recv_timeout(std::time::Duration::from_secs(5)) {
 // the late result was
-// received and DISCARDED — the nav colour
+// received and DISCARDED: the nav colour
 // never recoloured for the slow-dpkg case
 // this orphan was built for. Hand it to the
 // main thread via LATE_SETUP_STATUS Rc is
 // not Send, the orphan must not touch it.
 // park ONLY while no newer check
-// was started — minutes-old verdicts must
+// was started: minutes-old verdicts must
 // never overwrite a fresh landed one.
                                 Ok(missing) => {
                                     if LATE_SETUP_EPOCH.load(std::sync::atomic::Ordering::SeqCst) == my_epoch {
@@ -773,7 +773,7 @@ pub fn spawn_setup_check(state: Rc<AppState>) -> bool {
                             }
                         }
 // the worker finally ended or the 5-min cap
-// hit: release the retry chain either way — leaving
+// hit: release the retry chain either way: leaving
 // it armed forever would kill every future re-check.
                         RETRY_ARMED.store(false, std::sync::atomic::Ordering::SeqCst);
 // and release the single-flight gate
@@ -791,7 +791,7 @@ pub fn spawn_setup_check(state: Rc<AppState>) -> bool {
 // main thread and repaint. Bounded to the orphan's own cap
 // 5 min / 2 s = 150 polls so nothing can leak a timer.
 // 150 polls = exactly 300 s and
-// the orphan's cap is exactly 300 s — a dpkg that lands at
+// the orphan's cap is exactly 300 s: a dpkg that lands at
 // the last moment parks its verdict after the poller's 150th
 // budget tick consumed the deadline. 165 polls (330 s) keep
 // a 30 s margin so a verdict parked at the cap is still read.
@@ -801,7 +801,7 @@ pub fn spawn_setup_check(state: Rc<AppState>) -> bool {
 // a poller whose
 // check got SUPERSEDED must die immediately. It used to
 // swap-consume parked verdicts and `Continue` on the
-// epoch mismatch — destroying the author's verdict and
+// epoch mismatch: destroying the author's verdict and
 // then idling for the whole 150-tick budget.
                     if LATE_SETUP_EPOCH.load(std::sync::atomic::Ordering::SeqCst) != my_epoch {
                         return gtk::glib::ControlFlow::Break;
@@ -844,7 +844,7 @@ pub fn spawn_setup_check(state: Rc<AppState>) -> bool {
 }
 
 /// app.rs:492: every caller of spawn_setup_check ignored the
-/// single-flight return — when a check started BEFORE the user fixed
+/// single-flight return: when a check started BEFORE the user fixed
 /// something held the gate, the re-check after "Repair"/confirm silently
 /// no-oped and the nav colour kept the stale pre-fix verdict. Requeue a
 /// bounded number of retries until this call owns a fresh check.
@@ -862,7 +862,7 @@ pub fn spawn_setup_check_retry(state: Rc<AppState>) {
 // its own token: the moment the global gate is held by a different
 // arm, this chain retires WITHOUT touching the gate.
 // fetch_add returns the
-// PRE-increment value — the raw return could never equal the subsequent
+// PRE-increment value: the raw return could never equal the subsequent
 // load, so the chain retired on its very first tick AND left
 // RETRY_ARMED=true forever (every later retry dead). token must be the
 // POST-increment generation this chain owns.
@@ -900,7 +900,7 @@ pub fn spawn_setup_check_retry(state: Rc<AppState>) {
 /// Fetch the repo VERSION off the UI thread; toast result. manual=true always
 /// toasts, automatic mode only announces when an update exists.
 pub fn spawn_update_check(state: Rc<AppState>, manual: bool) {
-// single-flight — stacked checks pile up curl + timers
+// single-flight: stacked checks pile up curl + timers
 // with a plain bool the 15-s timeout arm released the
 // gate, a NEW check claimed it, and the old wedged worker then cleared
 // the flag AGAIN (double-clear) -> stacked curl+threads. Generation
@@ -908,7 +908,7 @@ pub fn spawn_update_check(state: Rc<AppState>, manual: bool) {
 // an ODD value up by one, so a dis-armed stale worker's release is a
 // no-op once a newer check holds an odd (newer) generation.
 // the static + claim loop moved to module scope inflight_claim /
-// inflight_release — the release CAS was pasted three times below.
+// inflight_release: the release CAS was pasted three times below.
     let my_gen = inflight_claim();
     if my_gen == 0 {
 // a dropped manual click must not look dead
@@ -919,7 +919,7 @@ pub fn spawn_update_check(state: Rc<AppState>, manual: bool) {
     }
     let (tx, rx) = std::sync::mpsc::channel::<Option<String>>();
     let started = std::time::Instant::now();
-// same class as the setup worker above — a
+// same class as the setup worker above: a
 // spawn panic escapes BEFORE the 300 ms poller below is installed, and
 // that poller is the only other releaser of INFLIGHT generation
 // every later update check would silently no-op (my_gen == 0) for the
@@ -962,7 +962,7 @@ pub fn spawn_update_check(state: Rc<AppState>, manual: bool) {
 // release generation (odd -> even) with the same rule the
 // worker and the timeout arm use, so no newer check is dis-armed.
         inflight_release(my_gen);
-// NO network attempt happened — this is a
+// NO network attempt happened: this is a
 // thread/PID/resource failure of OUR process. "Update source
 // unreachable" sent operators to check their network while the
 // box was out of threads. Honest diagnosis instead.
@@ -1077,7 +1077,7 @@ pub fn run() {
 // a QA instance must not hand off to a live GUI holding the real
 // app id: with the QA master switch set in a build that has QA
 // hooks at all, claim a separate id so screenshot runs open their
-// own window. The gate must mirror lib.rs::qa_hook exactly — hooks
+// own window. The gate must mirror lib.rs::qa_hook exactly: hooks
 // are also live in `--features qa-hooks` release builds, and a QA
 // run there must not share the real id either.
     #[cfg(any(debug_assertions, feature = "qa-hooks"))]

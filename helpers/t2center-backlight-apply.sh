@@ -1,5 +1,5 @@
 #!/bin/bash
-# T2 Center — keyboard/touchbar auto-dim helper. Run via pkexec.
+# T2 Center: keyboard/touchbar auto-dim helper. Run via pkexec.
 # status: service state + current config.json (or defaults)
 # set <src.json>: install config.json (private 0600 tmp streamed by the app)
 # enable+restart t2center-backlightd
@@ -67,7 +67,7 @@ unit_active() {
   done
   return 1
 }
-# pkexec inherits the caller's env incl. PATH — as root
+# pkexec inherits the caller's env incl. PATH: as root
 # here, never resolve commands through it
 PATH=/usr/sbin:/usr/bin:/sbin:/bin
 CONF=/etc/t2center/backlight.json
@@ -75,7 +75,7 @@ SVC=t2center-backlightd
 
 # every owner/symlink guard in this file assumes the config
 # dirs are root-owned 0755. install.sh and the helpers set that, but
-# nothing ever VERIFIED it — a package mishap or hand chmod would silently
+# nothing ever VERIFIED it: a package mishap or hand chmod would silently
 # collapse the whole chain at once. Refuse loudly instead.
 # one shared apply lock for every route (daemon, pkexec, manual root):
 # the daemon's per-command mutex only serialises daemon requests, so a
@@ -84,13 +84,13 @@ SVC=t2center-backlightd
 # the apply lock is not optional: without the library every verb of
 # this helper runs UNLOCKED and reopens the cross-route race the lock
 # closes. This helper has no 'set -e', so a missing '.' would fail
-# silently — fail closed and loud with the lock's own refusal code.
+# silently: fail closed and loud with the lock's own refusal code.
 LOCK_LIB="$(dirname "$0")/t2center-apply-lock.sh"
-[ -r "$LOCK_LIB" ] || { echo "fatal: apply-lock library $LOCK_LIB is missing or unreadable — refusing to apply unlocked" >&2; exit 5; }
+[ -r "$LOCK_LIB" ] || { echo "fatal: apply-lock library $LOCK_LIB is missing or unreadable: refusing to apply unlocked" >&2; exit 5; }
 . "$LOCK_LIB"
 
 dirs_root_owned() {
-# uid==0 alone was NOT enough — a root-owned dir set to
+# uid==0 alone was NOT enough: a root-owned dir set to
 # 0777/0766 by accident (package bug, hand chmod) still lets any local
 # user pre-plant symlinks at predictable PID-based temp names and
 # hollow out every O_EXCL/O_NOFOLLOW guard downstream. Root-owned AND
@@ -100,23 +100,23 @@ dirs_root_owned() {
 # chmod+flock the tiny-dfr writer lock there (stop does exec 8>).
 # the unconditional entry also
 # broke READ-only verbs (status etc.) on legacy machines with odd /var/lib
-# perms — the lock dir is now guarded exactly where its lock is opened
+# perms: the lock dir is now guarded exactly where its lock is opened
 # dir_lock_ok below, called before every exec 8>, not everywhere.
   for d in /etc /etc/t2center /etc/tiny-dfr; do
 # a DEAD symlink fails -e (it follows) so the -L gate
-# below never saw it — the dir slipped through the invariant. Catch
+# below never saw it: the dir slipped through the invariant. Catch
 # every symlink BEFORE the existence skip.
-    if [ -L "$d" ]; then echo "reject: $d is a symlink — remove it before applying" >&2; return 1; fi
+    if [ -L "$d" ]; then echo "reject: $d is a symlink: remove it before applying" >&2; return 1; fi
     [ -e "$d" ] || continue
 # the old duplicate -L block lived here
 # unreachable behind the gate above; removed as dead code.
     u=$(stat -c '%u' "$d" 2>/dev/null)
     if [ "$u" != "0" ]; then
-      echo "reject: $d is not root-owned (uid=$u) — fix ownership (chown root:root $d) before applying" >&2
+      echo "reject: $d is not root-owned (uid=$u): fix ownership (chown root:root $d) before applying" >&2
       return 1
     fi
 # the old *2|*3|*6|*7 case
-# matched only the LAST octal digit — a group-writable 775/757 slipped
+# matched only the LAST octal digit: a group-writable 775/757 slipped
 # through. Check the group AND world digits explicitly owner bits like
 # 711 stay legal.
 # the gate used ${m: -2} (bash) in
@@ -125,7 +125,7 @@ dirs_root_owned() {
 # bits directly; shell-independent and cannot misread a mode string.
     if find "$d" -maxdepth 0 -perm /g+w,o+w 2>/dev/null | grep -Fxq "$d"; then
       m=$(stat -c '%a' "$d" 2>/dev/null)
-      echo "reject: $d mode $m is group/world-writable — chmod go-w $d before applying" >&2
+      echo "reject: $d mode $m is group/world-writable: chmod go-w $d before applying" >&2
       return 1
     fi
   done
@@ -136,36 +136,36 @@ dirs_root_owned() {
 # actually open /var/lib/t2center/tinydfr.lock (stop). Read verbs stay
 # available on machines with legacy perms there; a repair hint is printed.
 dir_lock_ok() {
-# the leaf alone was not enough — a writable/symlinked
+# the leaf alone was not enough: a writable/symlinked
 # var or /var/lib re-opens the same plant path one level up. Walk the
 # chain like dirs_root_owned does the leaf [ -e ] skip stays: creating
 # var/lib/t2center is the verb's own business.
   local d u m
   for d in /var /var/lib; do
-    if [ -L "$d" ]; then echo "reject: $d is a symlink — remove it before applying" >&2; return 1; fi
+    if [ -L "$d" ]; then echo "reject: $d is a symlink: remove it before applying" >&2; return 1; fi
     [ -e "$d" ] || continue
     u=$(stat -c '%u' "$d" 2>/dev/null)
     if [ "$u" != "0" ]; then
-      echo "reject: $d is not root-owned (uid=$u) — fix ownership (chown root:root $d) before applying" >&2
+      echo "reject: $d is not root-owned (uid=$u): fix ownership (chown root:root $d) before applying" >&2
       return 1
     fi
     if find "$d" -maxdepth 0 -perm /g+w,o+w 2>/dev/null | grep -Fxq "$d"; then
       m=$(stat -c '%a' "$d" 2>/dev/null)
-      echo "reject: $d mode $m is group/world-writable — chmod go-w $d before applying" >&2
+      echo "reject: $d mode $m is group/world-writable: chmod go-w $d before applying" >&2
       return 1
     fi
   done
   d=/var/lib/t2center
-  if [ -L "$d" ]; then echo "reject: $d is a symlink — remove it before applying" >&2; return 1; fi
+  if [ -L "$d" ]; then echo "reject: $d is a symlink: remove it before applying" >&2; return 1; fi
   [ -e "$d" ] || return 0
   u=$(stat -c '%u' "$d" 2>/dev/null)
   if [ "$u" != "0" ]; then
-    echo "reject: $d is not root-owned (uid=$u) — fix ownership (chown root:root $d) before applying" >&2
+    echo "reject: $d is not root-owned (uid=$u): fix ownership (chown root:root $d) before applying" >&2
     return 1
   fi
   if find "$d" -maxdepth 0 -perm /g+w,o+w 2>/dev/null | grep -Fxq "$d"; then
     m=$(stat -c '%a' "$d" 2>/dev/null)
-    echo "reject: $d mode $m is group/world-writable — chmod go-w $d before applying" >&2
+    echo "reject: $d mode $m is group/world-writable: chmod go-w $d before applying" >&2
     return 1
   fi
   return 0
@@ -182,7 +182,7 @@ path_no_symlink() {
 # `-L "$CONF"` sees only the LAST component. O_NOFOLLOW refuses exactly
 # that one, so a symlink anywhere ABOVE it (/etc/t2center -> /attacker)
 # is followed happily and the tamper guard reports a clean config read
-# from an attacker-chosen file. Walk the whole chain — every component,
+# from an attacker-chosen file. Walk the whole chain: every component,
 # leaf to root. Write verbs get this through dirs_root_owned; this
 # exists for the read-only verbs, which deliberately skip the ownership
 # checks (legacy machines with odd /var perms must still read status).
@@ -198,12 +198,12 @@ config_schema_ok() {
   python3 -I -c '
 import json,sys,os,errno,stat as _stat
 try:
-# the last two plain opens on the root config — every other
+# the last two plain opens on the root config: every other
 # root-side read here uses O_NOFOLLOW; keep the invariant the
 # O_NOFOLLOW discipline is what makes the root-owned dir load-bearing.
 # dirs_root_owned is load-bearing for the WRITE
 # verbs; the daemon read_config_text refuses a foreign-owned or
-# group/world-writable /etc/t2center — this read path must apply the
+# group/world-writable /etc/t2center: this read path must apply the
 # same invariant or a planted regular config shows config_ok=1 while
 # the daemon fails closed on it.
     try:
@@ -230,7 +230,7 @@ try:
     cfg=json.loads(raw)
 except OSError as _e:
 # ELOOP (O_NOFOLLOW refusal at the config itself) is PROVEN tampering
-# with a file at the config path — same class as a schema defect, not
+# with a file at the config path: same class as a schema defect, not
 # transient IO. It must keep the fail-closed repair response (disable +
 # opt-out marker); only EACCES/ENOENT/IO stay exit 2 (untestable).
     sys.exit(1 if _e.errno==errno.ELOOP else 2)
@@ -271,12 +271,12 @@ for side in ("ac","battery"):
             continue # a FRESH install never shows
 # red (config_ok defaults on absent conf), but config_schema_ok
 # also gates repair/status for PRE-0.7.4 files whose four bools
-# are simply absent — the daemon migrates those in, so the gate
+# are simply absent: the daemon migrates those in, so the gate
 # must not call them broken. Only a PRESENT non-bool is a defect.
         if not isinstance(p[k],bool):
             sys.exit(1)
 # backlight-apply:51-52: als_* were the only ints without the
-# daemon clamp 1_000_000 ceiling — a gate-passing curve silently
+# daemon clamp 1_000_000 ceiling: a gate-passing curve silently
 # diverged from what the daemon applies. Gate == clamp, both directions.
     for k,hi in (("kbd_max",100),("tb_max",255),("dim_after",3600),
                  ("disp_cap",100),("disp_floor",50),("night_cap",100),
@@ -287,7 +287,7 @@ for side in ("ac","battery"):
     if p.get("disp_cap",100)<20:
         sys.exit(1)
 # the set gate (JSONCHK) rejects a
-# dead night window (night_cap>0 && from==to) — this gate
+# dead night window (night_cap>0 && from==to): this gate
 # start/restart/repair/status silently blessed hand-edited ones, so
 # config_ok=1 lied for a profile whose night rule can never fire.
     if p.get("night_cap",0)>0 and p.get("night_from",0)==p.get("night_to",0):
@@ -307,12 +307,12 @@ try:
     mx=int(open(node+"/max_brightness").read().strip())
 # max_brightness=0 means the driver is mid-init or failed: no configured
 # percentage of it is computable, and writing 0 over an unknown parked
-# level would be a blind blast. Fail closed here — the caller only
+# level would be a blind blast. Fail closed here: the caller only
 # writes when this returns a number, so the hand-back is skipped and
 # the node keeps its current (visible, recoverable) level.
     if mx<=0: sys.exit(1)
 # THIS config read drives a root-level brightness write at
-# stop — plain open followed symlinks. O_NOFOLLOW + regular check.
+# stop: plain open followed symlinks. O_NOFOLLOW + regular check.
     _fd = os.open("/etc/t2center/backlight.json", os.O_RDONLY | os.O_NOFOLLOW | os.O_NONBLOCK)
     if not _stat.S_ISREG(os.fstat(_fd).st_mode):
         sys.exit(1)
@@ -352,7 +352,7 @@ try:
         except OSError:
             pass
 # det=None (no power node enumerable) must NOT fall
-# back to the AC profile — daemon treats unknown as not-AC too. The
+# back to the AC profile: daemon treats unknown as not-AC too. The
 # battery profile is the darker, safer hand-back either way.
     if det is not True:
         side="battery"
@@ -375,7 +375,7 @@ case "${1:-}" in
     echo "service=$(systemctl is-active $SVC 2>/dev/null)"
     echo "enabled=$(systemctl is-enabled $SVC 2>/dev/null)"
 # a schema- profile parks the daemon in the
-# boot wait-loop while the unit stays "active" — the GUI showed a healthy
+# boot wait-loop while the unit stays "active": the GUI showed a healthy
 # switch for a daemon doing NOTHING. Surface the schema verdict; the
 # lighting page turns it into a visible warning + Repair hint.
     if [ ! -f "$CONF" ]; then
@@ -391,7 +391,7 @@ case "${1:-}" in
         echo "config_untestable=1"
       fi
     fi
-# do not hardcode iio:device0 — hwprobe finds the ALS
+# do not hardcode iio:device0: hwprobe finds the ALS
 # attribute; mirror that here so non-device0 models show real values
     ALSV=""
 # hwprobe identifies the ALS by device NAME; probing
@@ -414,7 +414,7 @@ case "${1:-}" in
     echo "tb_dim_timeout=$(cat /sys/module/hid_appletb_kbd/parameters/dim_timeout 2>/dev/null)"
     echo "tb_idle_timeout=$(cat /sys/module/hid_appletb_kbd/parameters/idle_timeout 2>/dev/null)"
 # distinguish 'config absent' (bootstrap OK) from 'read/parse
-# failed' (data-loss hazard) — the app gates Apply only on the latter
+# failed' (data-loss hazard): the app gates Apply only on the latter
 # f follows a symlink, python O_NOFOLLOW refuses it
 # the verb used to emit config_present=1 AND config_unreadable=1 in one
 # run. Report the symlink coherently (GUI treats it as unreadable).
@@ -424,14 +424,14 @@ case "${1:-}" in
 # python3 ABSENT is not unreadable: without the fd-reading validator we
 # cannot examine the file at all. The old bare `|| echo
 # config_unreadable=1` then emitted config_present=1 AND
-# config_unreadable=1 together — the GUI read that as a corrupt profile
+# config_unreadable=1 together: the GUI read that as a corrupt profile
 # for a file it never examined. Untestable gets its own marker; the GUI
 # must treat it as neither healthy nor proven-corrupt (Apply stays
 # blocked, Repair does not disable).
       if ! command -v python3 >/dev/null 2>&1; then
         echo "config_untestable=1"
       else
-# bound the dump — sysfs nodes cap themselves, $CONF is
+# bound the dump: sysfs nodes cap themselves, $CONF is
 # the only unbounded file in this verb; never stream an oversized
 # root-owned file into the GUI.
 # #2/#2/: stat-then-cat was the last
@@ -465,7 +465,7 @@ try:
 # tamper evidence and the dump must not bless it as a readable profile.
         if _pf.st_uid!=0 or (_pf.st_mode & 0o022): _unreadable()
 # the 262144 parity check below was
-# dead because the read stayed capped at 65537 — a valid 64-256 KiB
+# dead because the read stayed capped at 65537: a valid 64-256 KiB
 # profile was truncated, failed json.loads and reported bogus
 # config_invalid. Read cap+1 so the parity check can actually fire.
 # read from the fd directly, never via fdopen: fdopen takes ownership
@@ -537,10 +537,10 @@ sys.stdout.write(raw.decode("utf-8","replace"))
 # pkexec (the -p check ran after the open). '<>' never blocks on FIFOs
 # and the -p rejection below still refuses them.
 # switched this to 9< and REINTRODUCED the FIFO
-# hang — a read-only open blocks forever when the (authorising user's own)
+# hang: a read-only open blocks forever when the (authorising user's own)
 # staged file is a FIFO. '9<>' (O_RDWR) never blocks on FIFOs; keep it and
 # reject FIFOs up front instead. the fd/9 dance below was
-# replaced by an O_CREAT-free python open — see the note there.
+# replaced by an O_CREAT-free python open: see the note there.
     [ -p "$SRC" ] && { echo "reject: source is a FIFO" >&2; exit 2; }
 # the bash redirect
 # `exec 9<>"$SRC"` opens with O_RDWR|O_CREAT, and Ubuntu 24.04 ships
@@ -549,15 +549,15 @@ sys.stdout.write(raw.decode("utf-8","replace"))
 # Every GUI `set` died right there with "Permission denied". The open
 # moved into the validator below: os.open WITHOUT O_CREAT and with
 # O_NONBLOCK (an attacker-swapped FIFO still cannot hang pkexec), then
-# regular/owner/size checks on the opened fd itself — the identical
+# regular/owner/size checks on the opened fd itself: the identical
 # "check the opened inode, never re-resolve" chain, minus the open
 # flag the shell redirection forced on since.
 # `install` RE-RESOLVES the path, so the
-# owner could rewrite the inode between validation and copy — the
+# owner could rewrite the inode between validation and copy: the
 # "validated bytes == installed bytes" claim was false. One python
 # process now reads the fd once, validates the bytes and writes EXACTLY
 # those (O_NOFOLLOW on a fresh 0600 tmp the attacker cannot pre-plant).
-# plain install -d inherits the pkexec umask — a
+# plain install -d inherits the pkexec umask: a
 # permissive umask made the fresh dir group/world-writable, the exact
 # invariant dirs_root_owned guards it had already run, and its
 # [ -e ] skip never verified a not-yet-existing dir. Explicit mode.
@@ -582,7 +582,7 @@ try:
         sys.stderr.write("open: wrong owner\n")
         sys.exit(2)
 # size capped HERE on the fd, so validated bytes ==
-# installed bytes — a grown-after-stat file can never be installed.
+# installed bytes: a grown-after-stat file can never be installed.
     data = b""
     while True:
 # with the 65537 request
@@ -599,7 +599,7 @@ try:
 finally:
     os.close(fd)
 cfg = json.loads(data)
-# syntax alone is not a gate — a valid-JSON but semantically
+# syntax alone is not a gate: a valid-JSON but semantically
 # broken profile becomes the live fallback config the root daemon hot-reloads
 # under Restart=always. Mirror the daemon's serde shape required fields
 # bools are bools and clamp ceilings BEFORE install, not after damage.
@@ -612,7 +612,7 @@ for side in ("ac", "battery"):
     p = cfg.get(side)
     if not isinstance(p, dict):
         bad(side + " profile object missing")
-# STRICTER than config_schema_ok ON PURPOSE — this payload is
+# STRICTER than config_schema_ok ON PURPOSE: this payload is
 # produced by own GUI (which migrates legacy files on read), so a
 # missing bool here means a broken writer: fail loud. config_schema_ok
 # gates files already ON DISK (upgrade path) and heals absent bools.
@@ -687,7 +687,7 @@ JSONCHK
     chmod 644 "$BTMP" && mv -f "$BTMP" "$CONF" || { rm -f "$BTMP"; echo "reject: config install failed" >&2; exit 1; }
 # the unit declares ReadWritePaths=/etc/tiny-dfr
 # etc/t2center; a missing target aborts exec with 226/NAMESPACE and
-# Restart=always flaps into StartLimitBurst — the exact class the unit
+# Restart=always flaps into StartLimitBurst: the exact class the unit
 # file documents for RuntimeDirectory. On TB-less T2 models /etc/tiny-dfr
 # never exists (tiny-dfr not installed). Create both BEFORE enable/
 # restart; an empty dir is harmless everywhere.
@@ -699,7 +699,7 @@ JSONCHK
 # failed, APPLIED lied about a reboot-surviving opt-in. Config install
 # + live restart are verified below; persistence gets its own honest
 # marker instead of silence.
-    systemctl is-enabled --quiet "$SVC" 2>/dev/null || echo "warning: unit enabled persistently FAILED — daemon runs now but will NOT autostart after reboot (journalctl -u $SVC; then systemctl enable $SVC)" >&2
+    systemctl is-enabled --quiet "$SVC" 2>/dev/null || echo "warning: unit enabled persistently FAILED: daemon runs now but will NOT autostart after reboot (journalctl -u $SVC; then systemctl enable $SVC)" >&2
 # applying a profile / starting = explicit opt-in
     rm -f /etc/t2center/user-disabled 2>/dev/null || true
 # state-truthful failure: the config IS installed and the
@@ -716,39 +716,39 @@ JSONCHK
     helper_apply_lock lighting || exit 5
    dirs_root_owned || exit 3
 # the unit declares ReadWritePaths=/etc/tiny-dfr
-# etc/t2center — if /etc/tiny-dfr was removed tiny-dfr deinstalled or
+# etc/t2center: if /etc/tiny-dfr was removed tiny-dfr deinstalled or
 # hand-cleaned, systemctl start dies with 226/NAMESPACE and
 # Restart=always flaps. set got this bootstrap in; the other
-# starters were missed — same mktemp-era asymmetry class.
+# starters were missed: same mktemp-era asymmetry class.
    install -d -m 755 /etc/tiny-dfr /etc/t2center
 # without a saved profile the daemon falls back to
 # Config::default and silently rewrites tiny-dfr + kernel dim params
 # an unattended "Start" must not do that; use the Beleuchtung page
-    [ -f "$CONF" ] || { echo "reject: no saved profile ($CONF missing) — use the Beleuchtung page first" >&2; exit 2; }
+    [ -f "$CONF" ] || { echo "reject: no saved profile ($CONF missing): use the Beleuchtung page first" >&2; exit 2; }
     if [ -L "$CONF" ]; then
 # an ELOOP at the config path is proven tampering (schema-class defect
-# per config_schema_ok's own errno split) — refuse with exit 2 like an
+# per config_schema_ok's own errno split): refuse with exit 2 like an
 # invalid profile, not an IO excuse.
-      echo "reject: $CONF is a symlink — config tampered?" >&2; exit 2
+      echo "reject: $CONF is a symlink: config tampered?" >&2; exit 2
     elif { config_schema_ok "$CONF" 2>/dev/null; SC=$?; }; [ "$SC" != 0 ]; then
       if [ "$SC" = 2 ] || [ "$SC" = 127 ]; then
-        echo "reject: saved profile unreadable/untestable ($CONF permissions or IO) — fix access, then retry" >&2
+        echo "reject: saved profile unreadable/untestable ($CONF permissions or IO): fix access, then retry" >&2
       else
-        echo "reject: saved profile fails schema check ($CONF edited by hand?) — apply a valid profile in the Beleuchtung page" >&2
+        echo "reject: saved profile fails schema check ($CONF edited by hand?): apply a valid profile in the Beleuchtung page" >&2
       fi
       exit 2
     fi
     systemctl enable "$SVC" >/dev/null 2>&1 || true
 # same persistence readback for the start verb.
-    systemctl is-enabled --quiet "$SVC" 2>/dev/null || echo "warning: enable FAILED — start works but autostart after reboot does not (systemctl enable $SVC)" >&2
+    systemctl is-enabled --quiet "$SVC" 2>/dev/null || echo "warning: enable FAILED: start works but autostart after reboot does not (systemctl enable $SVC)" >&2
 # applying a profile / starting = explicit opt-in
     rm -f /etc/t2center/user-disabled 2>/dev/null || true
 # after a StartLimitBurst flap (10/300 s) start/restart
 # from the GUI stay dead for 5 minutes "start request repeated too
-# quickly" with no self-heal. The verb IS user intent — clear first.
+# quickly" with no self-heal. The verb IS user intent: clear first.
     systemctl reset-failed "$SVC" >/dev/null 2>&1 || true
 # naked start in a set -u-only script exits 0 even when
-# the systemd job fails (burst-capped unit, ExecStart ENOENT) — the GUI
+# the systemd job fails (burst-capped unit, ExecStart ENOENT): the GUI
 # toasted "STARTED service=failed" as success. Job exit code + the
 # is-active readback are the authority now.
     ( 9<&-; systemctl start "$SVC" ) || { echo "error: service failed to start (service=$(systemctl is-active $SVC 2>/dev/null))" >&2; exit 7; }
@@ -762,22 +762,22 @@ JSONCHK
 # ReadWritePaths dir bootstrap (set/start/repair all have it): absent
 # dirs make restart die 226/NAMESPACE and Restart=always flap.
     install -d -m 755 /etc/tiny-dfr /etc/t2center
-    [ -f "$CONF" ] || { echo "reject: no saved profile ($CONF missing) — use the Beleuchtung page first" >&2; exit 2; }
+    [ -f "$CONF" ] || { echo "reject: no saved profile ($CONF missing): use the Beleuchtung page first" >&2; exit 2; }
     if [ -L "$CONF" ]; then
 # an ELOOP at the config path is proven tampering (schema-class defect
-# per config_schema_ok's own errno split) — refuse with exit 2 like an
+# per config_schema_ok's own errno split): refuse with exit 2 like an
 # invalid profile, not an IO excuse.
-      echo "reject: $CONF is a symlink — config tampered?" >&2; exit 2
+      echo "reject: $CONF is a symlink: config tampered?" >&2; exit 2
     elif { config_schema_ok "$CONF" 2>/dev/null; SC=$?; }; [ "$SC" != 0 ]; then
       if [ "$SC" = 2 ] || [ "$SC" = 127 ]; then
-        echo "reject: saved profile unreadable/untestable ($CONF permissions or IO) — fix access, then retry" >&2
+        echo "reject: saved profile unreadable/untestable ($CONF permissions or IO): fix access, then retry" >&2
       else
-        echo "reject: saved profile fails schema check ($CONF edited by hand?) — apply a valid profile in the Beleuchtung page" >&2
+        echo "reject: saved profile fails schema check ($CONF edited by hand?): apply a valid profile in the Beleuchtung page" >&2
       fi
       exit 2
     fi
     systemctl reset-failed "$SVC" >/dev/null 2>&1 || true
-# same class as start — verify, never toast success on a dead unit.
+# same class as start: verify, never toast success on a dead unit.
     ( 9<&-; systemctl restart "$SVC" ) || { echo "error: service failed to restart (service=$(systemctl is-active $SVC 2>/dev/null))" >&2; exit 7; }
     unit_active "$SVC" || { echo "error: unit not active after restart (service=$(systemctl is-active $SVC 2>/dev/null))" >&2; exit 7; }
     echo "RESTARTED service=$(systemctl is-active $SVC 2>/dev/null)"
@@ -785,7 +785,7 @@ JSONCHK
   repair)
     helper_apply_lock lighting || exit 5
     dirs_root_owned || exit 3
-# same bootstrap as start — repair is exactly the verb
+# same bootstrap as start: repair is exactly the verb
 # that runs after a 226/NAMESPACE flap, so it must create the
 # ReadWritePaths dirs before restarting the unit.
     install -d -m 755 /etc/tiny-dfr /etc/t2center
@@ -795,7 +795,7 @@ JSONCHK
     ERR=0
     CFG_OK=0
 # 0 ok / 1 proven schema defect / 2 unreadable or untestable. Without
-# python3 the gate itself fails and used to count as "invalid" — the
+# python3 the gate itself fails and used to count as "invalid": the
 # repair then DISABLED a daemon whose profile was never examined.
     if ! command -v python3 >/dev/null 2>&1; then
       SC=2
@@ -807,7 +807,7 @@ JSONCHK
     else CFG_OK=0; echo "repair: config fails schema check" >&2; ERR=1; fi
     systemctl reset-failed "$SVC" >/dev/null 2>&1 || true
     if [ "$CFG_OK" = 1 ]; then
-# same readback authority rule as the other verbs — this verb
+# same readback authority rule as the other verbs: this verb
 # exists precisely to self-heal a wedged daemon; believing exit 0 of a
 # job whose unit then fails reports a clean restore for a dead unit.
       if ( 9<&-; systemctl restart "$SVC" ) && systemctl is-active --quiet "$SVC"; then
@@ -820,16 +820,16 @@ JSONCHK
 # state, but do NOT disable it and do NOT write the user-disabled
 # marker a chmod fix restores service without the app re-apply dance.
       ( 9<&-; systemctl stop "$SVC" ) 2>/dev/null || true
-      echo "repair: daemon stopped but stays enabled (profile unreadable — fix perms, then Start)" >&2
+      echo "repair: daemon stopped but stays enabled (profile unreadable: fix perms, then Start)" >&2
     else
 # restarting WITHOUT a valid profile activates
-# Config::default = silent aggressive dimming — leave it stopped.
-# stop alone left the unit ENABLED — the next reboot
+# Config::default = silent aggressive dimming: leave it stopped.
+# stop alone left the unit ENABLED: the next reboot
 # re-entered the profile-less boot wait-loop forever active, no
 # progress. Same opt-out discipline as the stop verb; the GUI `set`
 # verb removes the marker and re-enables on the next real apply.
 # NEVER-configured machines (profile absent) are a legit bootstrap
-# state (install.sh deliberately leaves them enabled+armed) — the
+# state (install.sh deliberately leaves them enabled+armed): the
 # opt-out applies only when a PRESENT config is schema-invalid.
       if [ -f "$CONF" ]; then
         ( 9<&-; systemctl disable "$SVC" ) >/dev/null 2>&1 || true
@@ -843,7 +843,7 @@ JSONCHK
       fi
     fi
 # touch bar display stack: if tiny-dfr is wedged, restart it too.
-# only on machines that HAVE a touch bar — 13"/15" T2
+# only on machines that HAVE a touch bar: 13"/15" T2
 # models have kbd backlight but no appletb/tiny-dfr, and repair failed
 # there forever. Same node-existence gate as the stop path uses.
     if [ -e /sys/class/backlight/appletb_backlight ]; then
@@ -854,7 +854,7 @@ JSONCHK
 # sanity: input devices the daemon needs (model-independent by-id probe)
 # daemon accepts kbd OR mouse nodes (candidate_paths): same union here
 # the daemon itself falls back to /dev/input/by-path on
-# kernels without by-id symlinks — repair must accept the same topology
+# kernels without by-id symlinks: repair must accept the same topology
 # else it cries "node missing" forever on a perfectly healthy daemon.
     { ls /dev/input/by-id 2>/dev/null | grep -q "Apple_Internal_Keyboard.*-event-\(kbd\|mouse\)"; } || { ls /dev/input/by-path 2>/dev/null | grep -q "\-event-\(kbd\|mouse\)"; } || { echo "repair: keyboard input node missing (T2 kbd not enumerated)" >&2; ERR=1; }
 # warnings were invisible (exit 0, app showed plain done)
@@ -868,17 +868,17 @@ JSONCHK
 # stop the writer FIRST: reverting while the daemon still runs lets it
 # re-clobber the reverted keys
 # WAS_RUNNING was read by the old outer gate that cdfe0ed
-# removed — the value became dead. Removed the assignment. The 0-node
+# removed: the value became dead. Removed the assignment. The 0-node
 # handback rule below stays: while the daemon is RUNNING an F-key 0
 # cannot survive (the wake leg re-lights on the very next 100 ms tick)
 # so a node sitting at 0 is either daemon-parked crash class
 # fixed: keyboard stayed dark forever or a deliberate 0 set
-# AFTER a stop — the double-stop edge case is the accepted cost of
+# AFTER a stop: the double-stop edge case is the accepted cost of
 # never leaving a crash-parked keyboard dark.
     LED_ERR=0
     RESTORE_ERR=0
 # the tiny-dfr revert lock used to be acquired only at the
-# LAST leg — a busy lock then exited 5 AFTER disable+stop, leaving the
+# LAST leg: a busy lock then exited 5 AFTER disable+stop, leaving the
 # unit disabled but the touchbar config still daemon-tuned half
 # opt-out. Probe lock availability BEFORE any state change.
     LOCK_HELD=0
@@ -887,14 +887,14 @@ JSONCHK
       install -d -m 700 /var/lib/t2center
       [ -e /var/lib/t2center/tinydfr.lock ] || install -m 600 /dev/null /var/lib/t2center/tinydfr.lock
       chmod 600 /var/lib/t2center/tinydfr.lock 2>/dev/null || true
-      command -v flock >/dev/null 2>&1 || { echo "reject: flock (util-linux) is missing — cannot take the touchbar writer lock" >&2; exit 5; }
+      command -v flock >/dev/null 2>&1 || { echo "reject: flock (util-linux) is missing: cannot take the touchbar writer lock" >&2; exit 5; }
       exec 8>/var/lib/t2center/tinydfr.lock
-      flock -w 10 8 || { echo "reject: touchbar writer lock busy — refusing to stop, nothing changed" >&2; exit 5; }
+      flock -w 10 8 || { echo "reject: touchbar writer lock busy: refusing to stop, nothing changed" >&2; exit 5; }
       LOCK_HELD=1
     fi
 # disable used to run BEFORE stop. A failed stop then
 # left the established half opt-out: unit disabled, daemon still live
-# regulating kernel params, restore skipped (exit 6) — and after any
+# regulating kernel params, restore skipped (exit 6): and after any
 # reboot the tuned kernel params stay forever with no daemon left to
 # undo them. Same rule as the lock probe: no irreversible state
 # change before the stop is VERIFIED.
@@ -902,34 +902,34 @@ JSONCHK
 # "|| true" also ate a REAL stop failure JobTimedOut
 # D-state daemon. The restore legs then rewrote kernel params the live
 # daemon still owned, rm -f'd the ONLY baseline backup, and reported
-# success — the daemon kept regulating while the GUI said off. Verify.
+# success: the daemon kept regulating while the GUI said off. Verify.
     if systemctl is-active --quiet "$SVC" 2>/dev/null; then
-      echo "error: daemon stop failed (unit still active) — no restore, nothing changed, backup kept" >&2
+      echo "error: daemon stop failed (unit still active), no restore, nothing changed, backup kept" >&2
       exit 6
     fi
     ( 9<&-; systemctl disable "$SVC" ) >/dev/null 2>&1 || true
 # structured state marker string-matching service= was
 # fragile; any leg failing AFTER this still tells the app ambient is needed
-# explicit opt-out marker — install.sh must not
+# explicit opt-out marker: install.sh must not
 # re-enable a daemon the user disabled on a machine that never had a
 # profile written either.
 # on a machine where /etc/t2center never existed
 # daemon disabled before any profile, the marker write FAILED silently
-# and install.sh re-armed the daemon — the user opt-out was lost. Create
+# and install.sh re-armed the daemon: the user opt-out was lost. Create
 # the dir (explicit 755, gate already refuses symlinked/foreign /etc/t2center).
     install -d -m 755 /etc/t2center
-    : > /etc/t2center/user-disabled || echo "warning: could not write user-disabled marker — a later reinstall may re-enable the daemon" >&2
+    : > /etc/t2center/user-disabled || echo "warning: could not write user-disabled marker: a later reinstall may re-enable the daemon" >&2
     echo "daemon_stopped=1"
-# kernel-restore FIRST — a failing tiny-dfr revert below
+# kernel-restore FIRST: a failing tiny-dfr revert below
 # must not strand the bar on the daemon's aggressive timeouts
 # restore kernel touch-bar params to the values captured before the daemon
 # first touched them; without a capture, leave them alone
 # mainline 60/15 is measurably wrong on the t2 fork
 # screen_off_blanks may have parked the touch BAR at 0 too
 # the daemon restores max_brightness when the feature is turned off at
-# runtime — stop must do the same or the bar stays dark forever
+# runtime: stop must do the same or the bar stays dark forever
 # an already-stopped daemon + leftover backup used
-# to blast 100% into both LEDs — a user who dimmed via F-keys got flashed.
+# to blast 100% into both LEDs: a user who dimmed via F-keys got flashed.
 # the LIVE-daemon half of that rule still
 # blasted max_brightness over a real configured/user level. Unified rule
 # hand back ONLY a node sitting at 0 (daemon-parked dark), and then to
@@ -945,13 +945,13 @@ JSONCHK
     for NODE in /sys/class/backlight/appletb_backlight /sys/class/leds/:white:kbd_backlight; do
       if [ -f "$NODE/brightness" ] && [ -f "$NODE/max_brightness" ]; then
         CURB=$(cat "$NODE/brightness" 2>/dev/null)
-# an EMPTY CURB means the read failed — not "parked
+# an EMPTY CURB means the read failed, not "parked
 # at 0". Only hand back when the daemon was live or the node really
 # sits at 0; a failed read must never blast 100% over an unknown level.
 # booked ACCEPTED, no change: a daemon that died
 # mid-ramp leaves an intermediate level this gate ignores. Widening
 # to "!= configured" cannot tell that leftover from a manual F-key
-# level the user set on purpose — the "user got flashed" class
+# level the user set on purpose: the "user got flashed" class
 # protected deliberately through and. A non-zero leftover
 # is visible and recovered by the next apply/start normalization
 # an overwritten user level is silent data loss. 0-only stays.
@@ -976,7 +976,7 @@ JSONCHK
             fi
           else
 # this used to cat
-# max_brightness > brightness — a full-blast that breaks the
+# max_brightness > brightness: a full-blast that breaks the
 # "never the raw hardware max" rule stated above. On an
 # unreadable/broken profile we do NOT know any safe level
 # leave the node exactly where it is a daemon-parked 0 stays
@@ -991,17 +991,17 @@ JSONCHK
 # plain < follows a planted symlink. dirs_root_owned covers the dir
 # but the file-level guard keeps the invariant uniform.
     if [ -L "$KBAK" ]; then
-      echo "warning: $KBAK is a symlink — kernel-param restore skipped (kept)" >&2
+      echo "warning: $KBAK is a symlink: kernel-param restore skipped (kept)" >&2
       RESTORE_ERR=1
     elif [ -f "$KBAK" ]; then
       read -r ka kd ki < "$KBAK"
 # validate before writing sysfs as root (Y/N + digits only)
 # sysfs bool params READ as Y/N but the
-# kernel parser also accepts 1/0/y/n — a hand-edited or future-format
+# kernel parser also accepts 1/0/y/n: a hand-edited or future-format
 # backup must not lose the restore over spelling.
       case "$ka" in Y|N|y|n|1|0) ;; *) ka="" ;; esac
 # the param READS back as Y/N, so a
-# 1/0/y backup wrote raw then failed the readback compare — clean
+# 1/0/y backup wrote raw then failed the readback compare: clean
 # restores reported "restore incomplete". Canonise BEFORE writing.
       case "$ka" in Y|y|1) ka="Y" ;; N|n|0) ka="N" ;; esac
 # digit-whitelist alone would write ANY integer into
@@ -1011,13 +1011,13 @@ JSONCHK
       case "$kd" in ""|*[!0-9]*) kd="" ;; esac
       case "$ki" in ""|*[!0-9]*) ki="" ;; esac
 # ki is idle_timeout = dim_after+OFF_DELAY(30) which
-# the daemon legitimately writes up to 3630 — a 3600 ceiling here
+# the daemon legitimately writes up to 3630: a 3600 ceiling here
 # refused the daemon's OWN baseline and stranded the kernel tuned
 # after any crash between write and capture. Per-param ceilings.
       [ -n "$kd" ] && [ "$kd" -gt 3600 ] && kd=""
       [ -n "$ki" ] && [ "$ki" -gt 3630 ] && ki=""
 # a hand-edited backup like "060" wrote fine but the
-# kernel reads back canonical "60" — the compare then faked
+# kernel reads back canonical "60": the compare then faked
 # "restore incomplete" on a CORRECT restore. Canonise decimal-only
 # no arithmetic: $060 would read octal.
 # the old sed stripped
@@ -1060,19 +1060,19 @@ JSONCHK
         chmod 600 /var/lib/t2center/tinydfr.lock 2>/dev/null || true
         exec 8>/var/lib/t2center/tinydfr.lock
 # at THIS point the daemon is already disabled+stopped
-# LEDs handed back and kernel params restored — exit 5 "nothing
+# LEDs handed back and kernel params restored: exit 5 "nothing
 # changed") lied. Report as partial restore (exit 1 + warning, backup
 # kept, daemon_stopped=1 already in the state and let the UI re-arm.
         flock -w 10 8 || { RESTORE_ERR=1; SKIP_REVERT=1; echo "warning: touchbar revert skipped, tiny-dfr writer lock busy (backup kept; run stop again)" >&2; }
       fi
 # a lock acquisition failure used to fall through and
-# run the PYREV read-modify-rename UNLOCKED — exactly the race the
-# lock exists to prevent — and a successful revert+restart then rm'd
+# run the PYREV read-modify-rename UNLOCKED: exactly the race the
+# lock exists to prevent: and a successful revert+restart then rm'd
 # the backup the warning had just promised to keep. With the lock
 # unheld: never touch the config, keep the backup; RESTORE_ERR set
 # at the flock failure makes the tail report a partial restore.
       if [ "${SKIP_REVERT:-0}" = 1 ]; then
-        echo "warning: touchbar config left daemon-tuned (writer lock busy); backup kept — run stop again" >&2
+        echo "warning: touchbar config left daemon-tuned (writer lock busy); backup kept: run stop again" >&2
       else
 # revert ONLY the two keys the daemon owns; user layout edits made after
 # the backup stay intact whole-file mv
@@ -1086,9 +1086,9 @@ try:
 # the BACKUP gets the same top-level-only rule as the live
 # config reader/writer: an AdaptiveBrightness inside [PrimaryLayerKeys]
 # must never masquerade as the original top-level value phantom adaptive
-# mode after Disable — the exact lesson applied to the bak reader.
+# mode after Disable: the exact lesson applied to the bak reader.
     in_sec = False
-# plain open(bak) followed symlinks — the one
+# plain open(bak) followed symlinks: the one
 # Root-Read on the revert path that broke the diff-wide O_NOFOLLOW +
 # S_ISREG rule.
     try:
@@ -1110,10 +1110,10 @@ try:
             orig[m.group(1)] = m.group(2)
 except OSError:
 # exit 0 here made the caller rm -f the ONLY backup after
-# restoring nothing — unlesable backup must keep it (backup-kept path)
+# restoring nothing: unlesable backup must keep it (backup-kept path)
     sys.exit(1)
 try:
-# plain open followed symlinks — the one Root-Read
+# plain open followed symlinks: the one Root-Read
 # on the revert path breaking the diff-wide O_NOFOLLOW+S_ISREG rule.
     import os, stat as _st
     _fd = os.open(conf, os.O_RDONLY | getattr(os, "O_NOFOLLOW", 0))
@@ -1166,18 +1166,18 @@ for ln, line in enumerate("\n".join(out).splitlines(), 1):
 # as "not a key line"; an unterminated inline table still fails below.
     if st[0] == "{":
 # factory/touchbar
-# spreads inline tables one-per-line ending in "}," — the bare
+# spreads inline tables one-per-line ending in "},": the bare
 # endswith("}") check the ENTIRE factory layout and made
 # stop's touchbar revert fail by design. Strip the trailing comma.
         if not st.rstrip(",").endswith("}"):
             sys.exit("line %d: unbalanced inline table" % ln)
         continue
 # multi-line arrays continue with bare values
-# "100,", "1," which have no "=" and no bracket — the old gate called
+# "100,", "1," which have no "=" and no bracket: the old gate called
 # them non-key lines and refused a legitimate revert fail-safe
 # direction, but a false failure on non-factory layouts.
 # the header
-# gate above was widened but this key gate was not — "[1,2]," fell
+# gate above was widened but this key gate was not: "[1,2]," fell
 # through the header branch and died here anyway. Same accept-set as
 # the touchbar validators now.
 # tightening: only exact continuation shapes quoted
@@ -1190,7 +1190,7 @@ for ln, line in enumerate("\n".join(out).splitlines(), 1):
         sys.exit("line %d: not a toml key line: %s" % (ln, st[:40]))
 # parity: the daemon and both touchbar validators count
 # UNESCAPED quotes outside inline comments; this fourth writer the stop
-# revert had NO quote gate at all — a backup line cut mid-string or a
+# revert had NO quote gate at all: a backup line cut mid-string or a
 # hand-corrupted bak sailed through PYREV and got mv'd into tiny-dfr
 # which then failed to start with the bad bytes installed. Same
 # escape/comment-aware rule; escaped and comment quotes stay legal.
@@ -1210,7 +1210,7 @@ for ln, line in enumerate("\n".join(out).splitlines(), 1):
     if q % 2:
         sys.exit("line %d: unbalanced quotes: %s" % (ln, st[:40]))
 tmp = f"{conf}.t2center.{os.getpid()}.stop.tmp" # PID-unique, concurrent stops cannot clobber each other
-# same O_NOFOLLOW|O_EXCL-class flags as the set path — a
+# same O_NOFOLLOW|O_EXCL-class flags as the set path: a
 # predictable name opened with plain open would follow a planted symlink.
 # project invariant is predictable-name -> O_EXCL; a
 # leftover from a crashed run must be refused-and-replaced, not silently
@@ -1246,7 +1246,7 @@ except FileExistsError:
         sys.exit("refusing: staged temp reappeared after reaping a stale leftover: " + tmp)
 with os.fdopen(fd, "w", encoding="utf-8") as f:
     f.write("\n".join(out) + "\n")
-# os.replace inherits the TMP mode — 0600 here silently made
+# os.replace inherits the TMP mode: 0600 here silently made
 # etc/tiny-dfr/config.toml unreadable by the unprivileged GUI same class
 # as the daemon-side fix that was missed on this stop path.
 os.chmod(tmp, 0o644)
@@ -1254,7 +1254,7 @@ os.replace(tmp, conf)
 PYREV
       if [ $? -eq 0 ]; then
 # the rm used to run BEFORE the restart and `|| true`
-# swallowed a failing restart — the user had reverted the file but
+# swallowed a failing restart: the user had reverted the file but
 # lost the only backup and never saw the failure tiny-dfr kept
 # running the daemon-injected config. Restart FIRST; drop the
 # backup only once the service actually came back.
@@ -1266,14 +1266,14 @@ PYREV
         fi
       else
 # never delete the only backup after a failed revert
-# service is already stopped — say so, the app re-arms
+# service is already stopped: say so, the app re-arms
 # GNOME ambient on that marker even though this verb exits 1
         echo "reject: touchbar revert failed, backup kept (service=$(systemctl is-active $SVC 2>/dev/null))" >&2
         exit 1
       fi
       fi
     fi
-# a partial restore must not look like a clean disable — the app
+# a partial restore must not look like a clean disable: the app
 # still sees daemon_stopped=1 (ambient re-armed) but now also a failure.
     if [ "$LED_ERR" = 1 ] || [ "$RESTORE_ERR" = 1 ]; then
       echo "warning: partial restore (LED hand-back or kernel params failed); daemon stays stopped" >&2

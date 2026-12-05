@@ -190,16 +190,16 @@ fn update_live(f1: &gtk::Label, f2: &gtk::Label, cpu: &gtk::Label) {
         if let Some(v) = val {
             let extra = bounds
                 .get(i)
-                .map(|(mn, mx)| format!("  ·  {mn}–{mx}"))
+                .map(|(mn, mx)| format!("  ·  {mn}-{mx}"))
                 .unwrap_or_default();
             lbl.set_text(&format!("{v} rpm{extra}"));
         } else {
-            lbl.set_text("–");
+            lbl.set_text("-");
         }
     }
     match sensors::cpu_package_temp() {
         Some(t) => cpu.set_text(&format!("{t:.0} °C")),
-        None => cpu.set_text("–"),
+        None => cpu.set_text("-"),
     }
 }
 
@@ -229,7 +229,7 @@ pub fn build(state: &Rc<AppState>) -> gtk::Widget {
             .title(tr(key))
             .subtitle(tr(&format!("{key}-caption")))
             .build();
-        let v = gtk::Label::builder().label("–").build();
+        let v = gtk::Label::builder().label("-").build();
         v.add_css_class("t2-value-sm");
         v.set_valign(gtk::Align::Center);
         row.add_suffix(&v);
@@ -328,7 +328,7 @@ pub fn build(state: &Rc<AppState>) -> gtk::Widget {
 // workers and the current_page pin keeps the
 // user ON the fan page instead of overview.
 // rebuild REPLACES the
-// toast_overlay — a toast queued before it lands
+// toast_overlay: a toast queued before it lands
 // on the detached old overlay and never shows.
 // Rebuild first, toast second (all apply sites).
                             st2.rebuild_ui();

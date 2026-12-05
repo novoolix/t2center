@@ -1,11 +1,11 @@
 #!/bin/sh
-# t2center touch bar bring-up — THE single implementation, called by the
+# t2center touch bar bring-up. THE single implementation, called by the
 # .deb postinst, install.sh and the setup-assistant helper. Never inline
 # this logic into another script: the three install paths must not drift.
 #
 # What has to happen on a fresh box, in order:
 # 1. tiny-dfr must be installed and not masked; without a live daemon the
-#    USB switch and the appletbdrm bind must NOT happen — config 2 behind
+#    USB switch and the appletbdrm bind must NOT happen: config 2 behind
 #    an absent daemon takes the bar's keyboard function away for no
 #    renderer, and a masked unit is an administrator's deliberate "no".
 # 2. The composite USB device only exposes its DRM display on configuration
@@ -18,7 +18,7 @@
 # 4. tiny-dfr ships STATIC (its postinst only starts it once, no [Install]
 #    section): plain systemctl enable is a no-op and the bar dies after
 #    every reboot. A namespaced drop-in supplies the boot target. WantedBy
-#    is an [Install] directive — under [Unit] systemd ignores it.
+#    is an [Install] directive: under [Unit] systemd ignores it.
 # 5. The config switch re-enumerates the device asynchronously: verify the
 #    write by read-back with retries, and retry the start itself until the
 #    BindsTo= dependency job lands. A start fired too early fails once and
@@ -31,10 +31,10 @@
 # the bus, we switch BACK to config 1: a dead renderer must not strand the
 # bar without its keyboard function.
 #
-# Marker contract — exactly one of these on stdout, always:
-#   TOUCHBAR_SKIPPED exit 0 — nothing touched (no unit, or admin masked it)
-#   TOUCHBAR_READY   exit 0 — the bar is up and survives reboots
-#   TOUCHBAR_FAILED  exit 1 — the reason is on stderr
+# Marker contract: exactly one of these on stdout, always:
+#   TOUCHBAR_SKIPPED exit 0: nothing touched (no unit, or admin masked it)
+#   TOUCHBAR_READY   exit 0: the bar is up and survives reboots
+#   TOUCHBAR_FAILED  exit 1: the reason is on stderr
 # An unexpected set -e abort must not look like a different failure, so the
 # EXIT trap reports the marker for any path that did not report one itself.
 set -eu
@@ -58,7 +58,7 @@ report() {
 # back on config 1; it runs on hard failures, on the SKIPPED paths (an
 # absent unit rules out any live renderer, a masked unit cannot render:
 # masking is a decision about the daemon, not about a dead keyboard),
-# AND on unexpected set -e/signal aborts (traps below) — so no exit
+# AND on unexpected set -e/signal aborts (traps below): so no exit
 # path can leave the bar stranded. Only a LIVE renderer is ever left
 # on config 2.
 revert_dead_bus() {
@@ -69,13 +69,13 @@ revert_dead_bus() {
         [ "$(cat "$p2/idProduct" 2>/dev/null)" = "8302" ] || continue
         # no [ -L ] check on bConfigurationValue: sysfs attribute files
         # are kernel-created in a root-owned directory, userspace cannot
-        # plant a symlink there — and a false guard would silently
+        # plant a symlink there: and a false guard would silently
         # strand the bar by skipping the revert write
         [ "$(cat "$p2/bConfigurationValue" 2>/dev/null)" = "2" ] || continue
         echo 1 > "$p2/bConfigurationValue" 2>/dev/null || true
         # same async re-enumeration as the flip: one immediate read-back
         # frequently still shows 2, so verify with the bounded retry and
-        # re-issue the write each round — if the device was mid-reset the
+        # re-issue the write each round: if the device was mid-reset the
         # first write was lost, and a read-only wait would give up on it
         i=0
         back=$(cat "$p2/bConfigurationValue" 2>/dev/null || echo "?")
@@ -89,11 +89,11 @@ revert_dead_bus() {
             echo "touchbar-init: reverted bus to config 1 so the bar keeps its keyboard function" >&2
         elif [ "$back" = "?" ]; then
 # device left the bus during the revert: USB applies the default
-# configuration on re-enumeration, so it cannot stay on config 2 —
+# configuration on re-enumeration, so it cannot stay on config 2 : 
 # a transitional state, not a stranded bar
             echo "touchbar-init: device left the bus during revert; config 1 applies on reconnect" >&2
         else
-            rev_note="revert to config 1 failed (bus now $back) — the bar may stay without keyboard function"
+            rev_note="revert to config 1 failed (bus now $back): the bar may stay without keyboard function"
         fi
     done
 # the loop's last test is usually false (no match): without this the
@@ -117,7 +117,7 @@ abort_handler() {
 # EXIT covers a normal exit or a set -e abort. A shell killed by an
 # UNHANDLED signal does NOT run its EXIT trap (documented the same way
 # for the mux helper in DECISIONS.md), so the signals that can end this
-# run from outside — the setup helper's `timeout`, an operator Ctrl-C —
+# run from outside: the setup helper's `timeout`, an operator Ctrl-C : 
 # get their own handler running the identical revert+report path.
 trap 'abort_handler' INT TERM HUP
 trap 'if [ -z "$reported" ]; then
@@ -134,7 +134,7 @@ UNIT_OK=0
 [ -e /etc/systemd/system/tiny-dfr.service ] && UNIT_OK=1
 [ -e /usr/lib/systemd/system/tiny-dfr.service ] && UNIT_OK=1
 if [ "$UNIT_OK" = 0 ]; then
-    echo "touchbar-init: tiny-dfr not installed — nothing brought up" >&2
+    echo "touchbar-init: tiny-dfr not installed: nothing brought up" >&2
     # not installed means no renderer can exist: if an earlier or
     # crashed run left the bus on config 2, the bar is stranded
     # without keyboard function even though THIS run skips. The
@@ -144,7 +144,7 @@ if [ "$UNIT_OK" = 0 ]; then
     exit 0
 fi
 # systemd quirk: is-enabled prints the state to STDERR (not stdout)
-# whenever it is anything but "enabled", and exits non-zero — capture
+# whenever it is anything but "enabled", and exits non-zero: capture
 # both streams, and keep the rc out of set -e via the if.
 unit_state=""
 if unit_state=$(systemctl is-enabled tiny-dfr 2>&1); then
@@ -152,10 +152,10 @@ if unit_state=$(systemctl is-enabled tiny-dfr 2>&1); then
 fi
 [ -n "$unit_state" ] || unit_state=unknown
 if [ "$unit_state" = masked ]; then
-    echo "touchbar-init: tiny-dfr is masked (admin decision) — not starting it" >&2
+    echo "touchbar-init: tiny-dfr is masked (admin decision), not starting it" >&2
     # masking is a decision about the DAEMON, not about leaving the
     # keyboard dead: a masked unit cannot be a live renderer, so a
-    # config-2 bus left by any earlier run is a stranded bar — the
+    # config-2 bus left by any earlier run is a stranded bar: the
     # bus-state revert invariant applies here too (revert only, no start)
     revert_dead_bus
     report TOUCHBAR_SKIPPED
@@ -167,7 +167,7 @@ mp_note=""
 
 # Boot target BEFORE any bus switch: this block's hard rejects (planted
 # symlink, unwritable dir) must never run after a flip this script made,
-# or the failed exit leaves the bus on config 2 with no renderer — the
+# or the failed exit leaves the bus on config 2 with no renderer: the
 # exact stranded state the revert below exists to prevent. Enabling does
 # not depend on the live device, and surviving the NEXT reboot matters
 # even when this very start attempt fails. The drop-in carries our own
@@ -182,7 +182,7 @@ if [ -L "$d" ] || { [ -e "$d" ] && [ ! -d "$d" ]; } || { [ -e "$f" ] && [ -L "$f
     echo "touchbar-init: reject: $d is a symlink or not a directory (or $f is a symlink)" >&2
 # no report-before-revert here: report() sets the marker and disarms
 # the trap's revert, but an earlier crashed run may have left config 2
-# — the bus-state invariant holds on EVERY FAILED exit
+# the bus-state invariant holds on EVERY FAILED exit
     if ! systemctl is-active --quiet tiny-dfr 2>/dev/null; then revert_dead_bus; fi
     [ -n "$rev_note" ] && echo "touchbar-init: $rev_note" >&2
     report TOUCHBAR_FAILED
@@ -190,7 +190,7 @@ if [ -L "$d" ] || { [ -e "$d" ] && [ ! -d "$d" ]; } || { [ -e "$f" ] && [ -L "$f
 fi
 if [ -f "$f" ] && [ "$(cat "$f")" != "$DROPIN_CONTENT" ]; then
     echo "touchbar-init: reject: $f holds foreign content, leaving it alone" >&2
-    fail="${fail:+$fail; }$f is not ours — boot target not guaranteed"
+    fail="${fail:+$fail; }$f is not ours: boot target not guaranteed"
 else
     [ -d "$d" ] || install -d "$d"
     t=$(mktemp "$d/.99-t2center-boot.XXXXXX") || {
@@ -225,20 +225,20 @@ fi
 
 modprobe_out=$(modprobe appletbdrm 2>&1) || mp_note="modprobe appletbdrm: $modprobe_out"
 # older t2 kernels build the driver in: "not found" there is the
-# documented normal case (header comment 3), not a warning — every
+# documented normal case (header comment 3), not a warning: every
 # postinst run on those boxes would emit misleading noise. Keep the
 # note for the failure line; only warn on genuine load failures.
 if [ -n "$mp_note" ] && ! printf '%s' "$modprobe_out" | grep -qi "not found"; then
     echo "touchbar-init: warning: $mp_note" >&2
 # a genuine load failure means the DRM device can never appear: the
 # config flip (10x2s) and start retries (8x1s) are all guaranteed to
-# fail — fail fast with the real reason instead of 30s of futile retry.
+# fail: fail fast with the real reason instead of 30s of futile retry.
 # The bus-state invariant still holds: an earlier run may have left
-# config 2, and a dead module means no live renderer — revert first.
+# config 2, and a dead module means no live renderer: revert first.
     if ! systemctl is-active --quiet tiny-dfr 2>/dev/null; then
         revert_dead_bus
     fi
-    fail="appletbdrm failed to load — $modprobe_out"
+    fail="appletbdrm failed to load: $modprobe_out"
     [ -n "$rev_note" ] && fail="${fail}; $rev_note"
     echo "touchbar-init: $fail" >&2
     report TOUCHBAR_FAILED
@@ -248,7 +248,7 @@ fi
 swatched=0
 # exactly one Touch Bar per T2 Mac (firmware fact, not coincidence): the
 # loop examines the FIRST 05ac:8302 device and stops there regardless of
-# outcome — a second matching device would mean unexpected hardware, and
+# outcome: a second matching device would mean unexpected hardware, and
 # letting a later device mask a failed first one would declare a dead bar
 # healthy. Single-device coverage is the explicit assumption of this
 # script; revert_dead_bus keys on live bus state instead of on this pick.
@@ -264,7 +264,7 @@ for d in /sys/bus/usb/devices/*/idVendor; do
     while [ "$got" != "2" ] && [ "$i" -lt 10 ]; do
 # match the repair verb's proven timing (0, settle, 2): a write hard
 # on the heels of the reset is prone to being dropped mid-window
-# capture the last write error — a swallowed EINVAL/EPERM must not
+# capture the last write error: a swallowed EINVAL/EPERM must not
 # degrade into the generic "no device reached config 2"
         werr=$( { echo 0 > "$pdir/bConfigurationValue"; } 2>&1) || true
         sleep 1
@@ -277,10 +277,10 @@ for d in /sys/bus/usb/devices/*/idVendor; do
 # stop at the first 05ac:8302 device whatever its outcome: a later
 # match must never mask a failed first one (a second such device
 # would be unexpected hardware, and the retry/revert logic assumes
-# one bar — see the comment above the loop)
+# one bar: see the comment above the loop)
     break
 done
-[ "$swatched" = 1 ] || fail="${fail:+$fail; }no 05ac:8302 device reached USB config 2 — the bar stays keyboard-only${werr:+; last write error: $werr}${mp_note:+; $mp_note}"
+[ "$swatched" = 1 ] || fail="${fail:+$fail; }no 05ac:8302 device reached USB config 2: the bar stays keyboard-only${werr:+; last write error: $werr}${mp_note:+; $mp_note}"
 
 # Bring the service up unless it is already healthy. A healthy bar is left
 # alone: postinst runs on every apt upgrade and must not flicker the panel.
@@ -320,7 +320,7 @@ fi
 
 # The revert keys on the BUS STATE, not on who flipped it: config 2 with
 # no live renderer is a stranded bar regardless of whether this run, an
-# earlier run, or a crashed run put it there — and restoring keyboard
+# earlier run, or a crashed run put it there: and restoring keyboard
 # function strictly beats a dead panel. A LIVE renderer is never ripped
 # back: the bar works now, and USB resets to config 1 on reboot anyway.
 if [ -n "$fail" ] && ! systemctl is-active --quiet tiny-dfr; then

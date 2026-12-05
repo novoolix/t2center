@@ -1,4 +1,4 @@
-/* T2 Center design system — GTK4 (4.14) CSS. GTK 4.14 has NO var/color-mix support (parser errors) — named colors (@name, @define-color) and alpha are the correct primitives, matching libadwaita 1.5 internals. No GTK3-isms, no filter:brightness. Card surfaces come from the libadwaita `.card` class; we only add motion. */
+/* T2 Center design system .  GTK4 (4.14) CSS. GTK 4.14 has NO var/color-mix support (parser errors) :  named colors (@name, @define-color) and alpha are the correct primitives, matching libadwaita 1.5 internals. No GTK3-isms, no filter:brightness. Card surfaces come from the libadwaita `.card` class; we only add motion. */
 
 /* cards: hover lift (accent inset ring makes it visible in dark too) */
 .t2-card {
@@ -61,7 +61,7 @@
     background-color: alpha(@yellow_2, 0.4);
 }
 .t2-pill-off {
-    /* visible grey: alpha over window_fg is a valid GTK color — @dim_label_color is an Adwaita-internal name GTK silently drops (that was the bug) */
+    /* visible grey: alpha over window_fg is a valid GTK color :  @dim_label_color is an Adwaita-internal name GTK silently drops (that was the bug) */
     color: alpha(@window_fg_color, 0.45);
     background-color: alpha(@window_fg_color, 0.10);
 }
@@ -132,7 +132,7 @@ label.t2-nav-missing {
     color: @error_color;
 }
 
-/* disabled device: whole card grey (GPU/dGPU off etc.). selectors must match the classes the widgets ACTUALLY carry (t2-value/ t2-unit/caption) — the old.t2-big/.t2-card-title names existed nowhere, so dimming silently never applied. */
+/* disabled device: whole card grey (GPU/dGPU off etc.). selectors must match the classes the widgets ACTUALLY carry (t2-value/ t2-unit/caption) :  the old.t2-big/.t2-card-title names existed nowhere, so dimming silently never applied. */
 .t2-card-dim .t2-value,
 .t2-card-dim .t2-unit {
     color: alpha(@window_fg_color, 0.45);
@@ -180,7 +180,7 @@ dropdown.tb-col-act {
 dropdown.tb-col-str {
     min-width: 92px;
 }
-/* the 4 tool buttons (up/down/duplicate/delete): pack tight — GTK circle buttons carry generous padding + a theme min-width, both overridden here */
+/* the 4 tool buttons (up/down/duplicate/delete): pack tight .  GTK circle buttons carry generous padding + a theme min-width, both overridden here */
 button.tb-col-ico {
     min-width: 24px;
     min-height: 24px;

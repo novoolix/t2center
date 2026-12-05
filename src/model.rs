@@ -2,19 +2,19 @@
 //! where its audio silicon sits. Model identity is a DMI fact; the DSP
 //! table mirrors the profile set shipped under /usr/local/share/t2center/
 //! dsp (upstream t2-apple-audio-dsp FIRs) plus the measured 16_1 chain.
-//! Every UI gate (Setup row, audio page, conf names) asks THIS module —
+//! Every UI gate (Setup row, audio page, conf names) asks THIS module : 
 //! scattered product-string comparisons are what made model support
 //! untraceable.
 use std::fs;
 
 /// DSP profile for a DMI product name: (profile dir, measured on our own
 /// hardware). `Some((dir, false))` means the FIRs come from the T2 Linux
-/// team, not from a measurement of this app — the UI must say so.
+/// team, not from a measurement of this app: the UI must say so.
 /// `None` = no profile exists for that model anywhere: no row, no page.
 pub fn dsp_profile(product: &str) -> Option<(&'static str, bool)> {
     match product {
         // the chain this app measures end-to-end (confs + FIR WAVs of the
-        // speakers161 package) — verified
+        // speakers161 package): verified
         "MacBookPro16,1" => Some(("16_1", true)),
         // upstream t2-apple-audio-dsp master profiles (not re-measured here)
         "MacBookPro16,2" => Some(("16_2", false)),
@@ -38,7 +38,7 @@ pub fn dsp_dir(product: &str) -> Option<&'static str> {
 /// Seeded speaker conf name for a profile: 16_1 keeps the upstream package
 /// names (161, no underscore); generated profiles use the dir verbatim.
 /// The seed script, the audio page and the factory reset must agree on
-/// these exact strings — one definition, no per-module literals.
+/// these exact strings: one definition, no per-module literals.
 pub fn dsp_conf_names(product: &str) -> Option<(String, String)> {
     let d = dsp_dir(product)?;
     if d == "16_1" {
@@ -115,7 +115,7 @@ fn glob_one(pattern: &str) -> Option<String> {
 
 /// Parse factory/<dir>/requirements.txt from the same candidate roots the
 /// audio page uses for factory confs: installed tree first, then the dev
-/// repo layout. None when the file is nowhere to be found — the caller
+/// repo layout. None when the file is nowhere to be found: the caller
 /// then reports the profile as not ready rather than guessing a plugin set.
 pub fn profile_requirements(dir: &str) -> Option<Vec<Requirement>> {
     let rel = format!("requirements.txt");
@@ -156,7 +156,7 @@ pub fn profile_requirements(dir: &str) -> Option<Vec<Requirement>> {
 /// PipeWire's ALSA monitor names every node of the T2 sound card after
 /// the PCI function hosting it (16,1: 04:00.3, 16,2: e6:00.3). Anything
 /// keyed on a node name (the MMAP rule, raw-sink targeting) MUST use
-/// this, not a literal — a 16,2 with a 16,1 literal silently matches
+/// this, not a literal: a 16,2 with a 16,1 literal silently matches
 /// nothing.
 pub fn alsa_pci_tag() -> Option<String> {
     pci_audio_function().map(|f| pci_tag(&f))
@@ -167,7 +167,7 @@ pub fn alsa_pci_tag() -> Option<String> {
 fn pci_audio_function() -> Option<String> {
 // sorted like the seeder's python scan: if a machine ever shows more
 // than one Apple multimedia function, both routes must settle on the
-// same one. An unreadable vendor/class belongs to some other device —
+// same one. An unreadable vendor/class belongs to some other device : 
 // skip it, never abort the whole scan over it.
     let mut names: Vec<String> = match fs::read_dir("/sys/bus/pci/devices") {
         Ok(rd) => rd.flatten().map(|e| e.file_name().to_string_lossy().into_owned()).collect(),
@@ -229,7 +229,7 @@ mod tests {
     #[test]
     fn generated_requirements_name_no_bundle_the_confs_avoid() {
         // the swh LV2 limiter appears in exactly the two graphs that
-        // reference it — over-blocking the rest silently kills their DSP
+        // reference it: over-blocking the rest silently kills their DSP
         let read = |d: &str| std::fs::read_to_string(format!("factory/{d}/requirements.txt")).unwrap();
         for d in ["16_2", "16_3", "15_2", "15_4", "8_1", "8_2", "9_1"] {
             assert!(!read(d).contains("fast_lookahead_limiter-swh"), "{d} must not gate on the swh LV2 limiter");
@@ -262,7 +262,7 @@ mod tests {
         assert_eq!(dsp_profile("Macmini8,1"), None);
         assert_eq!(dsp_profile("MacBookPro13,3"), None);
         assert_eq!(dsp_profile(""), None);
-        // exactly one verified profile — everything else is upstream data
+        // exactly one verified profile: everything else is upstream data
         let verified: Vec<_> = ["MacBookPro16,1", "MacBookPro16,2", "MacBookAir9,1"]
             .iter()
             .filter(|p| dsp_profile(p).is_some_and(|(_, v)| v))

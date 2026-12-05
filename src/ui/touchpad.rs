@@ -1,4 +1,4 @@
-//! Touchpad module — pure gsettings (org.gnome.desktop.peripherals.touchpad)
+//! Touchpad module: pure gsettings (org.gnome.desktop.peripherals.touchpad)
 //! no root. Changes apply instantly; every control has a caption + info popover.
 use crate::app::AppState;
 use crate::i18n::tr;

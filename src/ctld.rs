@@ -7,7 +7,7 @@
 //!   maps to a fixed installed helper, so argument injection at the exec
 //!   boundary is structurally impossible;
 //! - the sender is authenticated with SO_PEERCRED (the kernel-stamped uid of
-//!   the connecting process) — nothing the client can forge; the gate is the
+//!   the connecting process): nothing the client can forge; the gate is the
 //!   uid range PLUS a live login session PLUS admin-group membership;
 //! - every argument set passes an explicit whitelist BEFORE the spawn; the
 //!   helpers keep their own validators (defense in depth, same gates the
@@ -27,7 +27,7 @@ pub const SOCKET_DIR: &str = "/run/t2center-ctl";
 /// payload (the config bodies travel via staged files, never the socket).
 /// Hard ceiling for one request LINE including its newline: admitted
 /// CONTENT is at most LINE_CAP-1 bytes (the newline counts toward the
-/// cap — stated here because the boundary check counts it).
+/// cap: stated here because the boundary check counts it).
 pub const LINE_CAP: u64 = 65536;
 const OUT_CAP: usize = 131072;
 /// concurrent command threads; everything beyond is refused outright
@@ -85,7 +85,7 @@ impl Drop for UidGuard {
 /// The ONLY programs this daemon can ever exec. Command names are the
 /// stable protocol tokens; the helper filenames stay an implementation
 /// detail behind them. The single source of truth for which command
-/// routes to which helper — the client's routing gate (ctl::daemon_cmd_for)
+/// routes to which helper: the client's routing gate (ctl::daemon_cmd_for)
 /// and the daemon's exec table both derive from this one table, so they
 /// can never drift apart.
 pub const HELPERS: [(&str, &str); 5] = [
@@ -107,7 +107,7 @@ pub fn cmd_for_helper(helper: &str) -> Option<&'static str> {
 
 /// SO_PEERCRED via getsockopt: the kernel-stamped (uid, gid, pid) of the
 /// connecting process. std's equivalent is unstable, so this goes through
-/// libc directly — the values cannot be forged by the client.
+/// libc directly: the values cannot be forged by the client.
 pub fn peer_cred(stream: &std::os::unix::net::UnixStream) -> Option<(u32, u32, u32)> {
     use std::os::unix::io::AsRawFd;
     let mut cred: libc::ucred = unsafe { std::mem::zeroed() };
@@ -129,7 +129,7 @@ pub fn peer_cred(stream: &std::os::unix::net::UnixStream) -> Option<(u32, u32, u
 }
 
 /// SO_PEERCRED gate: root plus human login sessions. System accounts
-/// (uid<1000) and the nobody/nogroup range stay out — the GUI always runs
+/// (uid<1000) and the nobody/nogroup range stay out: the GUI always runs
 /// as a logged-in user, and a compromised system daemon should not be able
 /// to drive the hardware config through this socket.
 pub fn peer_allowed(uid: u32) -> bool {
@@ -140,7 +140,7 @@ pub fn peer_allowed(uid: u32) -> bool {
 /// session. systemd-logind creates /run/user/<uid> (0700, uid-owned) for
 /// every graphical/tty session and keeps it while any session or linger is
 /// active. System services, container users and descoped daemons in the
-/// numeric range have no such directory — or do not own it — so the bare
+/// numeric range have no such directory: or do not own it: so the bare
 /// range alone, which admits them, is not the trust boundary.
 /// logind's own user record (root-written, world-readable, cannot be
 /// forged by the uid): only real graphical/tty sessions show up under
@@ -168,7 +168,7 @@ pub fn session_live(uid: u32) -> bool {
         return true; // root CLI / admin path stays
     }
     // The daemon unit runs with ProtectHome=true, and in that mount
-    // namespace /run/user is masked to an empty inaccessible dir — the
+    // namespace /run/user is masked to an empty inaccessible dir: the
     // runtime-dir probe this gate used would fail for EVERY logged-in
     // user, permanently, and the failure only ever showed up in a live
     // install (the install-time socket probe connects as uid 0 and
@@ -183,7 +183,7 @@ pub fn session_live(uid: u32) -> bool {
 /// Third gate for every mutating verb: membership in a system admin
 /// group (sudo, wheel) as the system's own user/group database reports
 /// it. SO_PEERCRED pins the uid, the group list is then resolved through
-/// NSS — neither side of that pair is anything the peer can influence.
+/// NSS: neither side of that pair is anything the peer can influence.
 /// This is the admin semantics the interactive-authorization route always
 /// carried, kept while dropping only the password prompt that motivated
 /// the daemon. Residual risk is the same the old route had: code already
@@ -193,7 +193,7 @@ pub fn session_live(uid: u32) -> bool {
 /// maps (LDAP/AD via SSSD) hand out records well past one page and the
 /// call answers ERANGE; a fixed buffer would lock a legitimate admin
 /// out of every mutating verb on exactly those accounts. The buffer is
-/// returned because the record's string fields POINT INTO it — the
+/// returned because the record's string fields POINT INTO it: the
 /// caller must keep it alive as long as it uses the record.
 fn nss_grow(cap_in: usize, max: usize, mut call: impl FnMut(&mut [u8]) -> libc::c_int) -> Option<Vec<u8>> {
     let mut cap = cap_in;
@@ -269,7 +269,7 @@ pub fn peer_is_admin(uid: u32) -> bool {
         // use-after-free. One owned name + one plain gid bounds the
         // buffer-alive invariant to the FFI calls that need it.
         // pw_name NULL-check: glibc fills it for every real record, but
-        // a corrupt NSS module could hand back a NULL char* — from_ptr
+        // a corrupt NSS module could hand back a NULL char*: from_ptr
         // on it is UB; fail closed like every other unreadable record.
         if pwst.pw_name.is_null() {
             dlog("error", &format!("passwd record for uid {uid} has no name; refusing"));
@@ -339,7 +339,7 @@ pub fn peer_is_admin(uid: u32) -> bool {
             }
         }
         // neither admin group exists on this system at all: failing closed
-        // is safe but every mutating verb is now silently dead — say so
+        // is safe but every mutating verb is now silently dead: say so
         // once, the deployment (and the user-facing log) needs the cause
         if !found_any
             && !NO_ADMINGROUP_WARNED.swap(true, std::sync::atomic::Ordering::Relaxed)
@@ -379,7 +379,7 @@ fn is_bool(s: &str) -> bool {
     s == "true" || s == "false"
 }
 
-/// exact flat shape /tmp/<base><digits-and-dashes>.<ext> — mirrors the
+/// exact flat shape /tmp/<base><digits-and-dashes>.<ext>: mirrors the
 /// helper-side glob (e.g. /tmp/t2center-backlight-1234-567890.json) so a
 /// traversal or an arbitrary root read can never be requested.
 fn flat_tmp_shape(p: &str, base: &str, ext: &str) -> bool {
@@ -392,14 +392,14 @@ fn flat_tmp_shape(p: &str, base: &str, ext: &str) -> bool {
     let Some(tail) = body.strip_prefix(base) else {
         return false;
     };
-    // bounded tail: digits and dashes only, and never unbounded — a
+    // bounded tail: digits and dashes only, and never unbounded: a
     // 1 MiB "path" would otherwise reach the helper argv intact even
     // though every real staged name is a pid plus a timestamp
     !tail.is_empty() && tail.len() <= 64 && tail.chars().all(|c| c == '-' || c.is_ascii_digit())
 }
 
 /// Kernel-truth check of a staged payload before any root spawn: the
-/// SAME open shape the helper validators use — O_NOFOLLOW on the single
+/// SAME open shape the helper validators use. O_NOFOLLOW on the single
 /// component (a symlink there is ELOOP, never opened), O_NONBLOCK (a
 /// FIFO cannot pin the open), then fstat ON THE OPENED FD so the
 /// described inode is the opened inode. Owner must be the requesting
@@ -445,7 +445,7 @@ fn staged_payload_ok(path: &str, peer_uid: u32) -> Result<(), String> {
 }
 
 /// First gate per command, mirroring each helper's usage contract.
-/// The helpers re-validate independently — this whitelist narrows the
+/// The helpers re-validate independently: this whitelist narrows the
 /// surface, it does not replace their checks.
 pub fn args_allowed(cmd: &str, a: &[String]) -> bool {
     let s: Vec<&str> = a.iter().map(String::as_str).collect();
@@ -496,7 +496,7 @@ fn cmd_lock(cmd: &str) -> &'static Mutex<()> {
 /// set when a killed helper could NOT be reaped within the bounded
 /// window. A root orphan may still be mid-mutation of this target, and
 /// the mutex _guard dropping would otherwise admit a second concurrent
-/// run onto half-applied state — the exact race the poisoned-mutex
+/// run onto half-applied state: the exact race the poisoned-mutex
 /// refusal above documents. Refusal lasts until the next daemon restart,
 /// same as the panic-poison contract.
 fn cmd_poisoned(cmd: &str) -> &'static std::sync::atomic::AtomicBool {
@@ -550,7 +550,7 @@ pub fn exec_command(req: &CtlReq, uid: u32, peer_pid: u32) -> CtlReply {
     // so the daemon's worst-case answer time is budget-bounded FROM
     // THE FIRST GATE, not from spawn. Gates measured from spawn let a
     // tens-of-seconds NSS stall extend the true answer time past the
-    // client timeout — the double-execution invariant erodes with
+    // client timeout: the double-execution invariant erodes with
     // every unmeasured step. The drain deadline is initialised to
     // budget+5s from this same clock at spawn (below).
     let budget = crate::ctl::verb_budget(&req.cmd);
@@ -572,14 +572,14 @@ pub fn exec_command(req: &CtlReq, uid: u32, peer_pid: u32) -> CtlReply {
     // the security gate deciding which verbs this daemon may execute AT
     // ALL. Without this check every local process running under an
     // admin uid could drive the wire directly and reach gpu/fan/
-    // lighting/touchbar long before the GUI routes them — bypassing
+    // lighting/touchbar long before the GUI routes them: bypassing
     // the interactive polkit route those verbs still deliberately use.
     // ping stays open (health probe); everything else must be listed.
     if req.cmd != "ping" && !crate::ctl::rollout_lists(&req.cmd) {
         // reject[12]: the CLIENT matches this TAG (not prose) to decide
-        // "daemon executed nothing, pkexec fallback is safe" — wording
+        // "daemon executed nothing, pkexec fallback is safe": wording
         // may change, the tag must not.
-        return reject("reject[12]: command is not daemon-routed (rollout marker) — use the polkit route");
+        return reject("reject[12]: command is not daemon-routed (rollout marker): use the polkit route");
     }
     // authorisation depth: the socket is reachable by every live login
     // session (read verbs: the status pages must render for any user),
@@ -594,17 +594,17 @@ pub fn exec_command(req: &CtlReq, uid: u32, peer_pid: u32) -> CtlReply {
     // user who logs out (or whose session is torn down) while the
     // request waited in the queue must not reach a root helper either.
     // The admin-group gate above is already re-evaluated at this
-    // instant, so the liveness gate moves to the same point — both
+    // instant, so the liveness gate moves to the same point: both
     // halves of the documented boundary are enforced where root
     // execution actually begins, inside the same budget clock.
     // (uid 0 has no login session to hold it to: session_live exempts
     // root by design, that is the CLI path.)
     if !session_live(uid) {
-        return reject("reject[14]: login session ended before the command ran — nothing was executed");
+        return reject("reject[14]: login session ended before the command ran: nothing was executed");
     }
     // same trust chain the pkexec route enforced: the installed helper
     // must be root-owned, not group/world-writable, not a link, a real
-    // file, with a clean parent chain — dev builds resolve repo helpers.
+    // file, with a clean parent chain: dev builds resolve repo helpers.
     let Some(path) = privexec::helper_path(helper) else {
         return reject("helper missing or refused by the trust gate");
     };
@@ -616,12 +616,12 @@ pub fn exec_command(req: &CtlReq, uid: u32, peer_pid: u32) -> CtlReply {
     // slow mutating run (gpu build up to 400 s) must not blind the
     // GUI's status polling with reject[7]. Reads mutate nothing, and
     // the lock's whole purpose is preventing double MUTATION of one
-    // target — a guard the mutating branch still enforces in full.
+    // target: a guard the mutating branch still enforces in full.
     // Accepted transient: while update-grub sits inside its
     // truncate-then-write of grub.cfg, a gpu status read may observe a
     // half-written file and report one wrong frame (display-only, the
-    // next refresh heals). The alternative — serialising status behind
-    // a 400 s apply — blinds the GUI for the whole run. Only
+    // next refresh heals). The alternative: serialising status behind
+    // a 400 s apply: blinds the GUI for the whole run. Only
     // update-grub's own in-place rewrite carries this window; every
     // staged config write the verbs make is atomic via temp+rename.
     let _guard = if verb_is_read(&req.cmd, &req.args) {
@@ -677,7 +677,7 @@ pub fn exec_command(req: &CtlReq, uid: u32, peer_pid: u32) -> CtlReply {
     // in depth), but a root spawn should never even start for a payload
     // that fails the kernel-truth check. Same shape as the helper's
     // python open: O_NOFOLLOW on the single component, then fstat the
-    // fd we actually hand over — owner must be the peer, regular file,
+    // fd we actually hand over: owner must be the peer, regular file,
     // bounded size. Path components of /tmp itself are trusted as
     // sticky+world-writable; the flat-name gate already excludes
     // traversal.
@@ -695,7 +695,7 @@ pub fn exec_command(req: &CtlReq, uid: u32, peer_pid: u32) -> CtlReply {
     // follows whatever inode sits at that name NOW. Shrink the
     // resolution-to-spawn window to microseconds with the same
     // file/chain/regular-file gate run_helper applies. Dev/repo paths are
-    // deliberately skipped there too — that trust boundary is the
+    // deliberately skipped there too: that trust boundary is the
     // developer's build tree.
     if std::path::Path::new(&path).starts_with(privexec::INSTALLED_HELPERS) {
         let hp = std::path::Path::new(&path);
@@ -728,15 +728,15 @@ pub fn exec_command(req: &CtlReq, uid: u32, peer_pid: u32) -> CtlReply {
     // minimum run window, spawning is pointless: the very first
     // try_wait would SIGKILL a just-started healthy helper and report
     // a timeout the helper never caused. Refuse honestly BEFORE any
-    // root execution instead — nothing ran, the client shows the
+    // root execution instead: nothing ran, the client shows the
     // rejection, no fallback re-run.
     if budget <= start.elapsed() + crate::ctl::MIN_RUN_WINDOW {
         dlog("error", &format!(
-            "gates consumed the {} run window ({}s spent) — refusing before spawn",
+            "gates consumed the {} run window ({}s spent): refusing before spawn",
             req.cmd,
             start.elapsed().as_secs()
         ));
-        return reject("reject[13]: system gates took too long — refused before any root command ran; retry shortly");
+        return reject("reject[13]: system gates took too long: refused before any root command ran; retry shortly");
     }
     let mut child = match c.spawn() {
         Ok(c) => c,
@@ -749,13 +749,13 @@ pub fn exec_command(req: &CtlReq, uid: u32, peer_pid: u32) -> CtlReply {
     // block on a full pipe while we poll the child. Builder::spawn with
     // explicit failure handling: the plain spawn PANICS when the OS
     // refuses a thread, which would unwind out of this worker while the
-    // freshly spawned root helper keeps running — the one path that can
+    // freshly spawned root helper keeps running: the one path that can
     // poison the per-command lock with a live orphan. Here a refused
     // drain thread kills the group back before returning.
 /// Reap after SIGKILL without pinning the worker: a helper stuck in
 /// uninterruptible sleep (D-state) is unkillable until its I/O settles,
 /// and a blocking wait() would hold this slot AND the per-command lock
-/// forever — systemd restart cannot help because the daemon stays
+/// forever: systemd restart cannot help because the daemon stays
 /// healthy. Bounded reap: the rejection is delivered, the plane stays
 /// serving, and the stray process (if any) is reported in the log.
 fn reap_bounded(child: &mut std::process::Child) -> bool {
@@ -851,7 +851,7 @@ fn reap_bounded(child: &mut std::process::Child) -> bool {
                         // _guard drop and admitting a concurrent run.
                         cmd_poisoned(&req.cmd).store(true, Ordering::SeqCst);
                     }
-                    // the group is killed, so the pipes close promptly —
+                    // the group is killed, so the pipes close promptly : 
                     // unless a grandchild escaped the group; cap the
                     // drain grace at 2 s like the success path instead of
                     // waiting out the original budget+5 s deadline
@@ -870,7 +870,7 @@ fn reap_bounded(child: &mut std::process::Child) -> bool {
                         let arg0: String = req.args.first().cloned().unwrap_or_default()
                             .chars().take(64).collect();
                         dlog("error", &format!(
-                            "daemon: uid {uid} pid {peer_pid} ran {} {} — TIMEOUT after {}s, state may be partially applied",
+                            "daemon: uid {uid} pid {peer_pid} ran {} {}. TIMEOUT after {}s, state may be partially applied",
                             req.cmd, arg0, budget.as_secs()
                         ));
                     }
@@ -878,7 +878,7 @@ fn reap_bounded(child: &mut std::process::Child) -> bool {
                         ok: false,
                         stdout: String::new(),
                         stderr: format!(
-                            "timeout[9]: aborted after {}s — verify the state before retrying",
+                            "timeout[9]: aborted after {}s: verify the state before retrying",
                             budget.as_secs()
                         ),
                     };
@@ -908,7 +908,7 @@ fn reap_bounded(child: &mut std::process::Child) -> bool {
                     let arg0: String = req.args.first().cloned().unwrap_or_default()
                         .chars().take(64).collect();
                     dlog("error", &format!(
-                        "daemon: uid {uid} pid {peer_pid} ran {} {} — wait failed ({e}), state may be partially applied",
+                        "daemon: uid {uid} pid {peer_pid} ran {} {}: wait failed ({e}), state may be partially applied",
                         req.cmd, arg0
                     ));
                 }
@@ -921,7 +921,7 @@ fn reap_bounded(child: &mut std::process::Child) -> bool {
     // the joins below can return. Tighten it to two more seconds: a
     // helper that exits while leaving writers behind gets a short grace
     // to flush, then the reply goes out with what was captured. (No
-    // group kill here — a helper may legitimately have started a
+    // group kill here: a helper may legitimately have started a
     // detached service; only the run-timeout path may kill the tree.)
     drain_deadline.store(start.elapsed().as_millis() as u64 + 2_000, Ordering::Relaxed);
     let stdout = out_h.join().unwrap_or_default();
@@ -932,7 +932,7 @@ fn reap_bounded(child: &mut std::process::Child) -> bool {
     // that record too. One line per mutating run (success AND failure),
     // naming the uid that asked, so a hardware change can be traced back
     // after the fact without reintroducing the per-click confirmation.
-    // Read verbs stay silent — they would flood the journal on status
+    // Read verbs stay silent: they would flood the journal on status
     // polling.
     if !verb_is_read(&req.cmd, &req.args) {
         let arg0 = req.args.first().cloned().unwrap_or_default();
@@ -940,7 +940,7 @@ fn reap_bounded(child: &mut std::process::Child) -> bool {
         dlog(
             if ok { "audit" } else { "error" },
             &format!(
-                "daemon: uid {uid} pid {peer_pid} ran {} {} — exit {:?} after {}s",
+                "daemon: uid {uid} pid {peer_pid} ran {} {}: exit {:?} after {}s",
                 req.cmd,
                 arg0,
                 status.code(),
@@ -960,7 +960,7 @@ fn reap_bounded(child: &mut std::process::Child) -> bool {
 /// the loop: the drain neither blocks indefinitely on a writer that
 /// never closes (a grandchild that survived the helper and inherited
 /// the pipe) nor spins hot while the helper is quiet. Bounded drain
-/// threads give every join() on every path a transitive deadline — a
+/// threads give every join() on every path a transitive deadline: a
 /// slot, a worker and a per-command lock can never be pinned forever.
 fn read_capped<R: std::io::Read + std::os::unix::io::AsRawFd>(
     r: &mut R,
@@ -1007,19 +1007,19 @@ fn read_capped<R: std::io::Read + std::os::unix::io::AsRawFd>(
 }
 
 /// Create the socket dir and clear a stale socket from a crashed start.
-/// A foreign-owned or link/dir leftover at the socket path is refused —
+/// A foreign-owned or link/dir leftover at the socket path is refused : 
 /// binding through someone else's inode would hijack the bus.
 pub fn prepare_socket() -> std::io::Result<()> {
     // look BEFORE creating: create_dir_all follows a planted symlink
     // and would build the missing hierarchy at the link TARGET (even
     // outside /run) before the validation below rejects startup. The
-    // verdict is the same either way — refuse — but refusing must not
+    // verdict is the same either way: refuse: but refusing must not
     // leave side effects at someone else's path.
     match std::fs::symlink_metadata(SOCKET_DIR) {
         Ok(md) if md.file_type().is_symlink() => {
             return Err(std::io::Error::new(
                 std::io::ErrorKind::PermissionDenied,
-                "socket directory is a symlink — remove it before binding",
+                "socket directory is a symlink: remove it before binding",
             ));
         }
         Ok(_) => {}
@@ -1032,7 +1032,7 @@ pub fn prepare_socket() -> std::io::Result<()> {
     // the DIRECTORY carries the trust of the socket path: a stale or
     // foreign-owned SOCKET_DIR would let its owner swap the socket inode
     // between our unlink and bind, hijacking the whole bus. Setting the
-    // mode is not enough — owner and shape must be verified first
+    // mode is not enough: owner and shape must be verified first
     // (fail closed; in the deployment systemd builds this dir root-owned
     // through RuntimeDirectory=, so a deviation means tampering).
     let dir_md = std::fs::symlink_metadata(SOCKET_DIR)?;
@@ -1040,25 +1040,25 @@ pub fn prepare_socket() -> std::io::Result<()> {
     if dir_md.file_type().is_symlink() {
         return Err(std::io::Error::new(
             std::io::ErrorKind::PermissionDenied,
-            "socket directory is a symlink — remove it before binding",
+            "socket directory is a symlink: remove it before binding",
         ));
     }
     if !dir_md.file_type().is_dir() {
         return Err(std::io::Error::new(
             std::io::ErrorKind::PermissionDenied,
-            "socket directory path is not a directory — remove it before binding",
+            "socket directory path is not a directory: remove it before binding",
         ));
     }
     if dir_md.uid() != 0 {
         return Err(std::io::Error::new(
             std::io::ErrorKind::PermissionDenied,
-            "socket directory not root-owned — investigate before binding",
+            "socket directory not root-owned: investigate before binding",
         ));
     }
     if dir_md.mode() & 0o022 != 0 {
         return Err(std::io::Error::new(
             std::io::ErrorKind::PermissionDenied,
-            "socket directory group/world-writable — chmod go-w before binding",
+            "socket directory group/world-writable: chmod go-w before binding",
         ));
     }
     std::fs::set_permissions(SOCKET_DIR, std::fs::Permissions::from_mode(0o755))?;
@@ -1068,13 +1068,13 @@ pub fn prepare_socket() -> std::io::Result<()> {
             if md.uid() != 0 {
                 return Err(std::io::Error::new(
                     std::io::ErrorKind::PermissionDenied,
-                    "stale socket not root-owned — investigate before binding",
+                    "stale socket not root-owned: investigate before binding",
                 ));
             }
             if md.file_type().is_symlink() || md.file_type().is_dir() {
                 return Err(std::io::Error::new(
                     std::io::ErrorKind::PermissionDenied,
-                    "socket path occupied by link/dir — remove it first",
+                    "socket path occupied by link/dir: remove it first",
                 ));
             }
             std::fs::remove_file(SOCKET_PATH)?;
@@ -1188,11 +1188,11 @@ pub fn run() -> std::io::Result<()> {
                 ) =>
             {
                 // transient descriptor pressure: keep the listener, cool off
-                dlog("error", &format!("accept failed ({e}) — continuing"));
+                dlog("error", &format!("accept failed ({e}): continuing"));
                 std::thread::sleep(std::time::Duration::from_millis(200));
             }
             Err(e) => {
-                dlog("error", &format!("accept failed ({e}) — exiting for respawn"));
+                dlog("error", &format!("accept failed ({e}): exiting for respawn"));
                 return Err(e);
             }
         }
@@ -1217,7 +1217,7 @@ pub fn handle_conn(mut stream: UnixStream) {
     };
     // cred.2 is the kernel-stamped pid at connect(): pairing it with
     // the uid in the audit line answers WHICH process acted, not just
-    // which account — the one gap a uid-only journal leaves.
+    // which account: the one gap a uid-only journal leaves.
     // one combined refusal used to hide WHICH gate tripped: a missing
     // logind record (a legitimately logged-in admin on a box logind does
     // not track) reads identical to "system account, never allowed".
@@ -1236,7 +1236,7 @@ pub fn handle_conn(mut stream: UnixStream) {
         let msg = if std::fs::metadata(&rec).is_ok() {
             "no active login session for the peer uid (logind tracks the user, none is active)"
         } else {
-            "logind does not track the peer uid at all — the live-session gate cannot pass; this box needs logind or the root CLI path"
+            "logind does not track the peer uid at all: the live-session gate cannot pass; this box needs logind or the root CLI path"
         };
         answer(&mut stream, &reply_err(2, msg));
         return;
@@ -1247,12 +1247,12 @@ pub fn handle_conn(mut stream: UnixStream) {
     // a peer that connects and dribbles (or never sends a newline) would
     // otherwise hold a worker thread AND a slot forever: MAX_CONC such
     // connections freeze the whole control plane. A per-read SO_RCVTIMEO
-    // alone does NOT cover this — it re-arms on every byte, so a peer
+    // alone does NOT cover this: it re-arms on every byte, so a peer
     // sending one byte every few seconds pins the slot indefinitely.
     // The bound is therefore a TOTAL framing window: a short per-read
     // timeout catches silent peers quickly, the cumulative deadline
     // catches slow-but-alive dribblers. Once a command is dispatched,
-    // the reply may legitimately take minutes — this covers only the
+    // the reply may legitimately take minutes: this covers only the
     // request line.
     // the framing bound IS the defense against a silent or dribbling
     // peer pinning a slot: if it cannot be armed, refuse the connection
@@ -1303,7 +1303,7 @@ pub fn handle_conn(mut stream: UnixStream) {
                 if let Some(pos) = raw.iter().position(|b| *b == b'\n') {
                     // the cap is a contract on the COMPLETE line, newline
                     // included: an over-cap line that arrives inside one
-                    // chunk must reject here, not reach the executor —
+                    // chunk must reject here, not reach the executor : 
                     // the top-of-loop guard only bounds between reads
                     if pos + 1 > LINE_CAP as usize {
                         break reply_err(6, "request line too long");
@@ -1350,7 +1350,7 @@ impl Drop for SlotGuard {
 /// refuses lines above 256 KiB and would misclassify the result of a
 /// successful command as a transport failure. Both fields can hit the
 /// per-field cap at the same time, so the COMBINED line gets its own
-/// bound — shrink the larger field by halves until the serialisation
+/// bound: shrink the larger field by halves until the serialisation
 /// fits (terminates: each pass at least halves one non-empty field).
 fn fit_wire(r: &mut CtlReply) {
     const WIRE_BUDGET: usize = 200_000;
@@ -1385,7 +1385,7 @@ fn fit_wire(r: &mut CtlReply) {
 /// Worker-thread answer with the daemon's own diagnosis attached: a
 /// reply that cannot be written (SO_SNDTIMEO arming failed, peer died,
 /// serialization) leaves the peer at EOF, which the client reads as a
-/// transport failure — without this line journald cannot tell a dead
+/// transport failure: without this line journald cannot tell a dead
 /// peer from a daemon that failed its own transport.
 fn answer(stream: &mut UnixStream, reply: &CtlReply) {
     if let Err(e) = write_reply(stream, reply) {
@@ -1396,8 +1396,8 @@ fn answer(stream: &mut UnixStream, reply: &CtlReply) {
 /// Refusal on the ACCEPT thread (busy / over-share / no worker). The
 /// reply is a few dozen bytes, but a peer that set a tiny receive buffer
 /// and never reads could still stall the single accept thread until the
-/// normal 10 s SNDTIMEO fires — during which every other user waits.
-/// A refusal is disposable: 250 ms and it is gone — one hostile peer
+/// normal 10 s SNDTIMEO fires: during which every other user waits.
+/// A refusal is disposable: 250 ms and it is gone: one hostile peer
 /// that never reads must not be able to hold the accept loop for a
 /// full second per connection.
 fn write_reject(stream: &mut UnixStream, msg: &str) {
@@ -1407,7 +1407,7 @@ fn write_reject(stream: &mut UnixStream, msg: &str) {
     // legitimate status click behind a 250 ms serial write each. A
     // well-behaved peer's first write into an empty buffer never
     // blocks; if this one would, the peer is adversarial and dropping
-    // the message is the right answer — a closed connection is already
+    // the message is the right answer: a closed connection is already
     // a transport error the client falls back on.
     let r = CtlReply {
         ok: false,
@@ -1443,7 +1443,7 @@ fn write_reply_timeout(
     fit_wire(&mut reply);
     // bound the write too: a peer that passes the gates but stops reading
     // would otherwise wedge this worker (and its slot) in write_all once
-    // the socket send buffer fills — the framing RCVTIMEO guards reads
+    // the socket send buffer fills: the framing RCVTIMEO guards reads
     // only, so the reply path needs its own SNDTIMEO. If even that
     // cannot be armed, give up the write: caller treats a failed reply
     // as a dead peer, and a never-ending block is the worse failure.
@@ -1560,7 +1560,7 @@ mod tests {
         // the factory marker routes every apply verb (admin-group and
         // live-session gates carry the authorisation), so the refusal
         // invariant now lives on the marker FILE: it must list EXACTLY
-        // the verbs the exec table implements — derived from HELPERS
+        // the verbs the exec table implements: derived from HELPERS
         // so a verb added to (or withdrawn from) the table breaks this
         // test until the marker follows. A wire request for anything
         // no helper implements must still die at the whitelist gate.
@@ -1579,7 +1579,7 @@ mod tests {
         // "EXACTLY" means multiset equality AND per-side uniqueness:
         // a verb listed twice in the marker or in HELPERS is a defect
         // this gate exists to catch, so uniqueness is asserted by
-        // name before the sets are compared — a bare dedup would
+        // name before the sets are compared: a bare dedup would
         // collapse duplicates silently and a bare multiset compare
         // would fail with an opaque array diff instead of naming the
         // defect.
@@ -1595,7 +1595,7 @@ mod tests {
         assert_eq!(
             listed_unique.len(),
             listed_sorted.len(),
-            "the rollout marker lists a verb twice — one line per verb"
+            "the rollout marker lists a verb twice: one line per verb"
         );
         assert_eq!(listed_unique, routed_unique, "factory marker and the exec table drifted");
         // a verb no helper will EVER implement must die at the
@@ -1606,7 +1606,7 @@ mod tests {
         // probed from BOTH caller classes: the unknown-token refusal
         // must not depend on the caller's admin membership at all.
         // the refusal itself fires at the helper lookup, before the
-        // admin gate is consulted — that is what makes the pair worth
+        // admin gate is consulted: that is what makes the pair worth
         // keeping: it pins the lookup as the refusal point for every
         // caller, and if routing ever grew a colliding token, the
         // non-admin leg would refuse at the admin gate instead of

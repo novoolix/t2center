@@ -102,16 +102,16 @@ impl Default for Config {
 }
 
 /// Hot-reload variant: a truncated/half-written file must NOT reset the
-/// running profile to factory defaults — keep the last good config until a
+/// running profile to factory defaults: keep the last good config until a
 /// complete one lands the mtime poll can read the
 /// helper's non-atomic write window.
 /// {"ac":{},"battery":{}} is an OBJECT and passed the old
-/// gate — serde then filled BOTH profiles with factory defaults dim_after
+/// gate: serde then filled BOTH profiles with factory defaults dim_after
 /// 60, link_kbd true: the very regression the gate exists to prevent.
 /// Presence alone is not enough: demand the fields serde has no default for
 /// mirrors the helper JSONCHK schema gate at install time.
 pub fn raw_profile_complete(v: &serde_json::Value) -> bool {
-// mere presence was not enough — {"kbd_max":"abc"} passed
+// mere presence was not enough: {"kbd_max":"abc"} passed
 // this gate, then from_value failed and the boot wait-loop turned into
 // a silent forever-retry. Demand a NON-NEGATIVE INTEGER here, so a type
 // break never even reaches the parser and the wait loop keeps waiting
@@ -121,7 +121,7 @@ pub fn raw_profile_complete(v: &serde_json::Value) -> bool {
             .and_then(|p| p.as_object())
             .map(|o| {
                 ["dim_after", "kbd_max", "tb_max"].iter().all(|k| {
-// kbd_max/tb_max are u32 in the model — an
+// kbd_max/tb_max are u32 in the model: an
 // oversized value passed this gate, failed serde
 // AFTERWARDS, and parked the daemon in the boot
 // wait-loop with a schema-valid-looking file on disk.
@@ -149,7 +149,7 @@ pub fn raw_profile_complete(v: &serde_json::Value) -> bool {
                     o.get(*k).and_then(|x| x.as_bool()).is_some()
                 })
 // OPTIONAL fields with a serde default must
-// still have the RIGHT TYPE when present — a string in
+// still have the RIGHT TYPE when present: a string in
 // screen_off_blanks or night_from passed this gate, failed
 // serde, and parked the daemon in the boot wait-loop while
 // the helper gates (JSONCHK, config_schema_ok) reject it.
@@ -185,7 +185,7 @@ pub fn raw_profile_complete(v: &serde_json::Value) -> bool {
 /// values.: "both true" contradicted default_profile for als
 /// factory als:false and would have switched ambient dimming on
 /// unasked; git history shows every GUI-written file carried both bools
-/// since, so this shape only comes from hand-edits — there is no
+/// since, so this shape only comes from hand-edits: there is no
 /// "historical behavior" to inherit and the factory value is the only
 /// defensible one. link_kbd stays true == factory true == the original
 /// hard-wired follow-the-dim behaviour. Any other defect still faces the
@@ -242,7 +242,7 @@ fn read_config_text(path: &str) -> Option<String> {
     use std::os::unix::fs::OpenOptionsExt;
 // every HELPER write-verb
 // enforces dirs_root_owned (root-owned AND not group/world-writable)
-// but the root daemon read its config with O_NOFOLLOW alone — a
+// but the root daemon read its config with O_NOFOLLOW alone: a
 // world-writable /etc/t2center (package bug, hand-chmod) lets a local
 // user plant a REGULAR backlight.json that O_NOFOLLOW cannot catch, and
 // the daemon would apply it as root. Same invariant, same file shape
@@ -255,9 +255,9 @@ fn read_config_text(path: &str) -> Option<String> {
             use std::os::unix::fs::MetadataExt;
             if !md.file_type().is_dir() || md.uid() != 0 || (md.mode() & 0o022) != 0 {
 // a silent None made "config dir
-// " indistinguishable from "no config" — the daemon
+// " indistinguishable from "no config": the daemon
 // sat idle with zero evidence. Say it.
-                eprintln!("t2center-backlightd: config dir {} fails the root-owned/not-writable invariant — config read refused", dir.display());
+                eprintln!("t2center-backlightd: config dir {} fails the root-owned/not-writable invariant: config read refused", dir.display());
                 return None;
             }
         }
@@ -273,7 +273,7 @@ fn read_config_text(path: &str) -> Option<String> {
     }
 // metadata said small, but the file could grow
 // between stat and read (sysfs/inotify-adjacent writes). Cap the READ
-// itself and re-verify the actually-read length — "validated bytes ==
+// itself and re-verify the actually-read length: "validated bytes ==
 // read bytes", the rule every helper validator already follows.
     let mut s = String::new();
     let read_ok = std::io::Read::read_to_string(
@@ -289,7 +289,7 @@ fn read_config_text(path: &str) -> Option<String> {
 pub fn reload_config(path: &str, cur: &Config) -> Config {
 // the boot wait-loop demands BOTH profile objects in the
 // raw JSON; hot reload used to accept {} / {"ac":{...}} and serde filled
-// the gap with aggressive Config::default — same hole, one tick later.
+// the gap with aggressive Config::default: same hole, one tick later.
 // Anything incomplete keeps the last known good config.
     match read_config_text(path) {
         Some(s) => serde_json::from_str::<serde_json::Value>(&s)
@@ -318,13 +318,13 @@ pub fn clamp(mut c: Config) -> Config {
         p.disp_cap = p.disp_cap.clamp(20, 100);
         p.disp_floor = p.disp_floor.min(50);
 // a floor above the cap silently made the
-// floor the effective cap — keep the ordering the UI assumes.
+// floor the effective cap: keep the ordering the UI assumes.
         p.disp_floor = p.disp_floor.min(p.disp_cap);
         p.night_cap = p.night_cap.min(100);
         p.night_from = p.night_from.min(23);
         p.night_to = p.night_to.min(23);
 // als_* were the last unbounded ints in the trust
-// boundary — 1e6 is ~30x the brightest reading this IIO channel has
+// boundary: 1e6 is ~30x the brightest reading this IIO channel has
 // ever produced (~34k on this box).
         p.als_dark = p.als_dark.clamp(0, 1_000_000);
         p.als_mid = p.als_mid.clamp(0, 1_000_000);
@@ -396,7 +396,7 @@ pub fn kbd_level(max_pct: u32, scale: f64, phase: u8) -> u32 {
 // announcement floor must never be BRIGHTER than the active level
 // the 300 "announcement minimum" was tuned for the
 // MBP16,1 ceiling of 14660 (~2 %). On a panel with a small real
-// max_brightness it was a huge fraction — scale it with the true
+// max_brightness it was a huge fraction: scale it with the true
 // hardware ceiling instead (still >=3 so it never dies fully).
         1 => (max as f64 * scale * 0.2)
             .max((kbd_hw_max() as f64 * 0.02).max(3.0))
@@ -415,7 +415,7 @@ struct Ev {
     value: i32,
 }
 
-// this mirrors the kernel input_event ONLY on 64-bit — on a
+// this mirrors the kernel input_event ONLY on 64-bit: on a
 // 32-bit build timeval shrinks to 8 bytes and every evdev read would
 // misparse silently. Fail at compile time instead.
 const _: () = assert!(
@@ -499,7 +499,7 @@ impl InputWatcher {
 // re-enumeration made candidate_paths return nothing for one scan
 // and retain closed EVERY open keyboard fd; open failures leave no fd
 // entry, so the next non-empty scan could not resurrect them via the
-// push path either — idle detection silently died until the manual
+// push path either: idle detection silently died until the manual
 // 30 s re-init. Keep fds through an EMPTY scan; they are dropped
 // the next non-empty scan that genuinely lacks the device.
         if !self.paths.is_empty() {
@@ -557,7 +557,7 @@ fn write_sys(path: &str, val: &str) {
 // the UI could not be distinguished from a wedged I2C write when
 // debugging. Every stateful write path already read-verifies gmux
 // set_gmux return, LEDs via read_sys, TB level via current_tiny_state
-// so the state machine does not depend on this — but the journal now
+// so the state machine does not depend on this: but the journal now
 // SEES the failure instead of pretending success.
 // every other root write in this codebase refuses
 // symlinks; this was the one exception. O_NOFOLLOW on the sysfs paths
@@ -636,10 +636,10 @@ fn ac_source() -> Option<&'static str> {
         return Some(s.as_str());
     }
 // while the node was missing this ran EVERY 100 ms control
-// tick — read_dir("/sys/class/power_supply") + per-entry exists at
+// tick: read_dir("/sys/class/power_supply") + per-entry exists at
 // ~10x/s for the whole boot. Same retry discipline as every other
 // re-probe in this file: at most one scan per 5 s.
-// this used UNIX_EPOCH wall-clock seconds — after a
+// this used UNIX_EPOCH wall-clock seconds: after a
 // backward NTP step (fast-forward RTC at boot, timesyncd steps back)
 // prev sat ahead of `now` for the whole step and NO re-scan could ever
 // fire: the 60-s fallback pinned AC profile on battery for hours.
@@ -690,7 +690,7 @@ fn ac_online(last: &mut Option<bool>) -> Option<bool> {
 /// both muxed GPUs expose an eDP connector; only the active one is On.
 /// this runs on every 100 ms tick twice: main loop +
 /// display_tick and read_dir/sys/class/drm churned a real syscall storm
-/// for zero benefit — DPMS flips at most every few seconds. Value cached
+/// for zero benefit. DPMS flips at most every few seconds. Value cached
 /// for 1 s; the daemon loop is single-threaded so a plain Cell fits.
 fn screen_on() -> bool {
     use std::cell::RefCell;
@@ -737,7 +737,7 @@ pub const ALS_PATH: &str = "/sys/bus/iio/devices/iio:device0/in_illuminance_raw"
 // hardcoding iio:device0 silently pins ALS to full brightness on models
 // where the sensor sits on another device index.
 fn als_source() -> Option<&'static str> {
-// same boot-race class as ac_source — the IIO node can
+// same boot-race class as ac_source: the IIO node can
 // enumerate late; pinning the ALS_PATH fallback in a OnceLock then lasted
 // the whole session (ALS dead forever). Pin only on real discovery.
     static ALS: std::sync::OnceLock<String> = std::sync::OnceLock::new();
@@ -746,7 +746,7 @@ fn als_source() -> Option<&'static str> {
     }
     if let Ok(rd) = std::fs::read_dir("/sys/bus/iio/devices") {
 // the helper's status verb picks the ALS by NAME walking the
-// iio:device* GLOB — bash expands that in sorted order. readdir hands
+// iio:device* GLOB: bash expands that in sorted order. readdir hands
 // us filesystem order: with two name-matching sensors the helper
 // showed one device's lux while the daemon regulated off the other.
 // Sort by path first so both sides tie-break identically.
@@ -785,7 +785,7 @@ fn als_source() -> Option<&'static str> {
 }
 
 /// median of the last <=5 samples: the sensor glitches TV in view, hand in
-/// front. One sample per ALS tick, NO sleeping — the old 5x60 ms burst
+/// front. One sample per ALS tick, NO sleeping: the old 5x60 ms burst
 /// blocked the 100 ms control loop and delayed keyboard wake up to ~360 ms
 pub fn als_median(samples: &[i64]) -> Option<i64> {
     if samples.is_empty() {
@@ -833,7 +833,7 @@ pub fn display_target_pct(scale: f64, prof: &Profile, h: u32) -> f64 {
     let mut cap = (prof.disp_cap as f64 / 100.0).clamp(0.2, 1.0);
     if prof.night_cap > 0 && in_night(h, prof.night_from, prof.night_to) {
 // clamp caps night_cap at every config input, but
-// this function must not trust its caller — re-clamp locally.
+// this function must not trust its caller: re-clamp locally.
         cap = cap.min((prof.night_cap.min(100)) as f64 / 100.0);
 // inside the night window the floor must not silently
 // undo an explicit night cap (night_cap=5 + floor=15 -> stayed 15 %).
@@ -893,7 +893,7 @@ fn set_gmux(v: i64) -> (i64, bool) {
         let d = if x < v { step.min(v - x) } else { step.min(x - v) };
         x = if x < v { x + d } else { x - d };
         write_sys(GMUX_PATH, &x.to_string());
-// this runs in the control loop — 25 ms x 40 stalled
+// this runs in the control loop: 25 ms x 40 stalled
 // key-wake ~1 s; 10 ms keeps the fade smooth and the stall bounded
         std::thread::sleep(std::time::Duration::from_millis(10));
 // after a few steps check whether ANYTHING moved
@@ -907,7 +907,7 @@ fn set_gmux(v: i64) -> (i64, bool) {
     }
 // report what sysfs actually holds now caller must not treat an
 // ineffective write as a user override; stalled=false also covers "budget
-// exhausted while moving" — next tick finishes the ramp
+// exhausted while moving": next tick finishes the ramp
     (read_sys(GMUX_PATH).unwrap_or(x), false)
 }
 
@@ -932,7 +932,7 @@ fn display_tick(prof: &Profile, scale: f64, dc: &mut DisplayCtl, kbd_ramped: boo
     }
     let woke = std::mem::replace(&mut dc.was_off, false);
 // transient I2C read failure must not mix the 65535
-// pseudo-max with a real brightness — keep the last known max
+// pseudo-max with a real brightness: keep the last known max
     let max = match read_sys("/sys/class/backlight/gmux_backlight/max_brightness") {
         Some(m) => {
             dc.max_cache = m;
@@ -940,7 +940,7 @@ fn display_tick(prof: &Profile, scale: f64, dc: &mut DisplayCtl, kbd_ramped: boo
         }
         None if dc.max_cache > 0 => dc.max_cache,
 // cold-start + transient I2C failure used to fall
-// back to gmux_max's 65535 pseudo-max — the exact full-blast-on
+// back to gmux_max's 65535 pseudo-max: the exact full-blast-on
 // unknown-scale failure the touch-bar side forbids (tb_max_cached).
 // Hold this tick instead: the loop retries in 100 ms and a real read
 // fills max_cache before anything is ever written against a guess.
@@ -976,18 +976,18 @@ fn display_tick(prof: &Profile, scale: f64, dc: &mut DisplayCtl, kbd_ramped: boo
     }
     let (after, stalled) = set_gmux(want);
 // do not store the i64::MIN read-failure sentinel as if it
-// were a real sysfs value — keep the last trusted one so the dead-band
+// were a real sysfs value: keep the last trusted one so the dead-band
 // comparison stays meaningful (the stalled back-off covers the wedge).
     if after != i64::MIN {
         dc.last_written = after;
     }
 // the old absolute 30%-distance gate paused a ramp that was
-// still making progress — 30 s freeze per 8-step segment, minutes for a
+// still making progress: 30 s freeze per 8-step segment, minutes for a
 // big jump, contradicting set_gmux's "budget exhausted while moving
 // next tick finishes the ramp". Wedge = value did NOT move toward
 // the target since the previous tick (locked driver, wedged I2C).
 // last_want == MIN is the FIRST tick: no baseline yet, so "no progress"
-// cannot be claimed — a mid-ramp return there must NOT pause.
+// cannot be claimed: a mid-ramp return there must NOT pause.
     let progress = dc.last_want == i64::MIN
         || (after as i128 - want as i128).unsigned_abs()
             < (dc.last_want as i128 - want as i128).unsigned_abs();
@@ -1000,7 +1000,7 @@ fn display_tick(prof: &Profile, scale: f64, dc: &mut DisplayCtl, kbd_ramped: boo
     }
     if stalled || (!progress && after != want) {
 // write never took effect (locked driver, wedged I2C): track the
-// real value and back off 30 s — never claim a user override that
+// real value and back off 30 s, never claim a user override that
 // never happened, never hot-loop the retry.
 // with the time-sliced ramp a mid-ramp return is NORMAL and
 // only far from the target; the old 3 % gate would have mistaken a
@@ -1009,7 +1009,7 @@ fn display_tick(prof: &Profile, scale: f64, dc: &mut DisplayCtl, kbd_ramped: boo
     }
 }
 
-// an unreadable max_brightness wedged I2C — the exact
+// an unreadable max_brightness wedged I2C: the exact
 // scenario the rest of this file handles with keep-last-known used to
 // clamp the bar restore to a hardcoded 2 (~off). Cache like DisplayCtl.
 static TB_MAX_CACHE: std::sync::atomic::AtomicI64 = std::sync::atomic::AtomicI64::new(0);
@@ -1022,7 +1022,7 @@ fn tb_max_cached() -> i64 {
         }
         _ => {
 // hardcoded 255
-// claiming "clamped by the kernel" — LIVE on this very box
+// claiming "clamped by the kernel". LIVE on this very box
 // max_brightness is 2 and the sysfs parser CLAMPS WRITES, so
 // 255 was a full-blast write, worse than the 2 it replaced.
 // Read the node again at use time (this fn already does); on a
@@ -1037,13 +1037,13 @@ fn tb_max_cached() -> i64 {
 // a missing LED node used to hit the blind write below
 // every 100 ms tick -> open-failed ~10x/second into journald forever.
 // Back off 10 s per failure; the boot-race class still recovers.
-// moved to module scope — the keystroke-WAKE path had the
+// moved to module scope: the keystroke-WAKE path had the
 // one stateful write bypassing this backoff wedged node = unverified
 // write per keystroke. Wake now consults AND arms it after a failed
 // readback.
 // display (DisplayCtl::paused_until) and the touch
 // bar (apply_tb_level reverify) both protect against manual/external writes
-// the kbd LED had no such guard — an F-key dimmed level was ramped back to
+// the kbd LED had no such guard: an F-key dimmed level was ramped back to
 // profile within ~100 ms. Node reads a value we did NOT last write => manual
 // change: pause profile normalization for 30 s (same shape as the display rule).
 static KBD_LAST_WRITTEN: std::sync::atomic::AtomicU32 = std::sync::atomic::AtomicU32::new(u32::MAX);
@@ -1055,7 +1055,7 @@ fn set_kbd_led(v: u32) -> bool {
 // returns true if this call consumed the bounded
 // write-ramp (up to 20x5 ms of blocking sleep). The caller chain feeds
 // that into display_tick so the gmux ramp (up to 8x10 ms) yields the
-// same 100 ms tick — both ramps in one tick starve the evdev poll and
+// same 100 ms tick: both ramps in one tick starve the evdev poll and
 // push the documented <=0.2 s key-wake past its budget.
     const P: &str = "/sys/class/leds/:white:kbd_backlight/brightness";
 // consult the armed backoff BEFORE branching. A node that is
@@ -1095,7 +1095,7 @@ fn set_kbd_led(v: u32) -> bool {
         }
 // ramp gently (max ~0.3 s) so changes are not a hard flicker
 // bounded: a wedged/locked LED must not spin the loop
-// halve dwell and double step — the ramp stays smooth
+// halve dwell and double step: the ramp stays smooth
 // but the worst-case block of the 100 ms control loop drops to 100 ms
         let step = 3000u32;
         let mut x = cur;
@@ -1108,13 +1108,13 @@ fn set_kbd_led(v: u32) -> bool {
             write_sys(P, &x.to_string());
 // 30 ms x 20 stalled key-wake ~0.6 s in the loop
             std::thread::sleep(std::time::Duration::from_millis(5));
-// mirror set_gmux's early abort — a wedged
+// mirror set_gmux's early abort: a wedged
 // LED burned all 20 steps (~200 ms) at every phase change
             if steps == 3 && read_sys(P).map(|x| x as u32).unwrap_or(cur) == cur {
-// remember WHY the ramp ended — a wedged LED
+// remember WHY the ramp ended: a wedged LED
 // gets no unconditional follow-up write that was the last
 // un-backed-off write on this path.
-// arm the 10 s backoff HERE too — without it the
+// arm the 10 s backoff HERE too: without it the
 // next 100 ms tick re-ran the whole ramp ~30x/s against a
 // stuck LED, the exact spurious-write class the backoff
 // exists to stop.
@@ -1126,7 +1126,7 @@ fn set_kbd_led(v: u32) -> bool {
         if x != v && !wedged {
             write_sys(P, &v.to_string());
 // this was the ONLY state-carrying root write
-// without read-verify — the project rule set_gmux, set_tb_idle
+// without read-verify: the project rule set_gmux, set_tb_idle
 // stop path is "the read is the authority". On mismatch the
 // LED is write-gated or wedged late: back off like a failed
 // node probe instead of believing success.
@@ -1139,7 +1139,7 @@ fn set_kbd_led(v: u32) -> bool {
 // manual F-key write.
 // on a wedge the node froze part-way (probe at step 3 still read
 // cur); on a clean ramp it holds v. Either way the NEXT tick compares
-// node vs LAST_WRITTEN — without this store our own commanded level
+// node vs LAST_WRITTEN: without this store our own commanded level
 // reads as a manual F-key write and pauses profile normalization for
 // 30 s. Re-read the node so the baseline is the node's real value
 // ("the read is the authority"), never our intent.
@@ -1205,13 +1205,13 @@ fn set_tb_idle(dim_after: u64, last: &mut (u64, bool), skip_until: &mut Option<s
 // 4th report: live autodim=OFF left the daemon-pushed
 // aggressive timeouts in the module params; restore the captured
 // baseline so a later re-enable cannot inherit them
-// same invariant on the baseline backup — its
+// same invariant on the baseline backup: its
 // values become root sysfs writes, so the read must be as
 // hardened as every other root-side read here.
             if let Some(s) = read_config_text("/etc/t2center/tb-kernel.bak") {
 // validate before root sysfs writes (digits only).
 // same 3600 ceiling the helper stop-verb applies
-// to the SAME backup file — trust-boundary
+// to the SAME backup file: trust-boundary
 // parity: both writers of these params clamp identically.
                 fn num(v: Option<&str>, limit: u64) -> Option<&str> {
                     v.filter(|v| {
@@ -1239,7 +1239,7 @@ fn set_tb_idle(dim_after: u64, last: &mut (u64, bool), skip_until: &mut Option<s
 // decide what a later autodim re-enable inherits, so a write that the
 // driver clamped or dropped must not look like a clean restore. The
 // helper stop verb flags this as RESTORE_ERR; the journal gets the same
-// verdict. No invented fallback values — writing defaults over an
+// verdict. No invented fallback values: writing defaults over an
 // unknown kernel state is the blast this guard exists to avoid. The
 // written strings are already validated integers, so the readback
 // compares them directly: a parse fallback would fabricate a value
@@ -1253,7 +1253,7 @@ fn set_tb_idle(dim_after: u64, last: &mut (u64, bool), skip_until: &mut Option<s
                         || (matches!(want_idle, Some(w) if got_idle.is_some() && got_idle != Some(w)))
                     {
                         eprintln!(
-                            "t2center-backlightd: kernel dim/idle restore did not land (wanted {d}/{i}, got {:?}/{:?}) — params may stay daemon-tuned",
+                            "t2center-backlightd: kernel dim/idle restore did not land (wanted {d}/{i}, got {:?}/{:?}): params may stay daemon-tuned",
                             got_dim, got_idle
                         );
                     }
@@ -1262,12 +1262,12 @@ fn set_tb_idle(dim_after: u64, last: &mut (u64, bool), skip_until: &mut Option<s
 // no readable baseline: autodim is OFF so the stale timeouts are
 // inert, but a later manual re-enable would inherit them. Say so once
 // instead of leaving the drift invisible.
-                eprintln!("t2center-backlightd: autodim off but no kernel-param baseline at /etc/t2center/tb-kernel.bak — dim/idle params left as-is");
+                eprintln!("t2center-backlightd: autodim off but no kernel-param baseline at /etc/t2center/tb-kernel.bak: dim/idle params left as-is");
             }
         }
         *last = want;
     } else {
-// back off on ANY non-convergence — a driver that clamps
+// back off on ANY non-convergence: a driver that clamps
 // the timeouts we push would otherwise hammer 3 writes + 3 reads
 // every 100 ms forever
         *skip_until = Some(std::time::Instant::now() + std::time::Duration::from_secs(60));
@@ -1279,13 +1279,13 @@ fn set_kbd_idle(prof: &Profile, scale: f64, phase: u8, screen_off: bool) -> bool
         set_kbd_led(kbd_level(prof.kbd_max, scale, phase))
     } else {
 // the UI promises "Aus = Tastaturbeleuchtung bleibt
-// immer an, nur die Touch Bar dimmt" — idle-off must NOT kill the
+// immer an, nur die Touch Bar dimmt": idle-off must NOT kill the
 // unlinked keyboard; only the explicit screen-off blank may
         let lvl = if phase == 2 && screen_off {
             0
         } else {
 // link_kbd=OFF promises the keyboard NEVER follows
-// ambient light ("only the Touch Bar dims") — multiplying by the
+// ambient light ("only the Touch Bar dims"): multiplying by the
 // ALS scale dimmed it anyway whenever als=true. Fixed level now.
             (prof.kbd_max.min(100) as f64 / 100.0 * kbd_hw_max() as f64) as u32
         };
@@ -1294,7 +1294,7 @@ fn set_kbd_idle(prof: &Profile, scale: f64, phase: u8, screen_off: bool) -> bool
 }
 
 /// parse a TOML scalar: stock tiny-dfr configs carry inline comments
-/// "ActiveBrightness = 128 # bar level" — strip everything after '#'
+/// "ActiveBrightness = 128 # bar level": strip everything after '#'
 /// before parsing
 pub fn parse_tiny_value(v: &str) -> Option<u32> {
     v.split('#').next()?.trim().parse::<u32>().ok()
@@ -1310,7 +1310,7 @@ fn current_tiny_state() -> Option<(u32, bool)> {
     tiny_state_in(&read_config_text("/etc/tiny-dfr/config.toml")?)
 }
 
-/// parse only TOP-LEVEL keys — exactly the scope the writer
+/// parse only TOP-LEVEL keys: exactly the scope the writer
 /// apply_tb_level and the stop-PYREV operate on. A layout section carrying
 /// the same key names must never masquerade as the daemon's state.
 pub fn tiny_state_in(s: &str) -> Option<(u32, bool)> {
@@ -1344,7 +1344,7 @@ pub fn tiny_state_in(s: &str) -> Option<(u32, bool)> {
     Some((ab?, ad?))
 }
 
-/// snapshot the kernel touch-bar params at daemon start — BEFORE
+/// snapshot the kernel touch-bar params at daemon start. BEFORE
 /// the first tick rewrites them. The pkexec helper could not do this reliably
 /// if the enabled service already started at boot, its capture saw the
 /// daemon's own values instead of the kernel baseline. stop restores them.
@@ -1368,7 +1368,7 @@ fn capture_tb_baseline() {
 // this was the last production root write
 // via plain std::fs::write follows a planted symlink; errors eaten
 // by `let _ =`. Same O_EXCL|O_NOFOLLOW discipline as everywhere
-// else, and a failure gets logged — losing the pristine baseline is
+// else, and a failure gets logged: losing the pristine baseline is
 // exactly what made un-lovable.
         use std::io::Write;
         use std::os::unix::fs::OpenOptionsExt;
@@ -1385,7 +1385,7 @@ fn capture_tb_baseline() {
             Ok(())
         })();
         if let Err(e) = r {
-            eprintln!("t2center-backlightd: tb-kernel baseline capture FAILED: {e} — stop/restore will lack pristine values");
+            eprintln!("t2center-backlightd: tb-kernel baseline capture FAILED: {e}: stop/restore will lack pristine values");
         }
     }
 }
@@ -1396,9 +1396,9 @@ fn capture_tb_baseline() {
 /// helper uses flock1 on the same file. Dropped on return.
 fn tb_lock() -> Option<std::fs::File> {
     use std::os::unix::io::AsRawFd;
-// root-owned dir — /run/lock is world-writable, so any
+// root-owned dir: /run/lock is world-writable, so any
 // local user could hold an advisory lock there forever (helper DoS).
-// NOT under /run/t2center either — systemd deletes that
+// NOT under /run/t2center either: systemd deletes that
 // dir on every daemon stop/restart (RuntimeDirectory), which would hand
 // daemon and helper different lock inodes. /var/lib persists.
     let _ = std::fs::create_dir_all("/var/lib/t2center");
@@ -1407,14 +1407,14 @@ fn tb_lock() -> Option<std::fs::File> {
 // it root-only; tighten an existing one on every daemon start.
     use std::os::unix::fs::{OpenOptionsExt, PermissionsExt};
 // the lock was the ONE root write here without
-// O_NOFOLLOW — a planted symlink at tinydfr.lock made the daemon
+// O_NOFOLLOW: a planted symlink at tinydfr.lock made the daemon
 // chmod(0600)+open an attacker-chosen target. Same trust boundary as
 // read_config_text: refuse a foreign-owned/writable state dir, refuse
 // the symlink at open.
     if let Ok(md) = std::fs::symlink_metadata("/var/lib/t2center") {
         use std::os::unix::fs::MetadataExt;
         if !md.file_type().is_dir() || md.uid() != 0 || (md.mode() & 0o022) != 0 {
-            eprintln!("t2center-backlightd: /var/lib/t2center fails the root-owned/not-writable invariant — lock refused");
+            eprintln!("t2center-backlightd: /var/lib/t2center fails the root-owned/not-writable invariant: lock refused");
             return None;
         }
     }
@@ -1470,10 +1470,10 @@ fn apply_tb_level(
                 *fail_streak = 0;
             } else {
 // this is the MAIN failure mode job queued
-// unit dead and it used to reset nothing — the backoff only
+// unit dead and it used to reset nothing: the backoff only
 // grew on exec failures. Count it too.
                 *fail_streak = fail_streak.saturating_add(1);
-                eprintln!("t2center-backlightd: tiny-dfr restart job queued but unit not active — level {} will be retried (backoff streak {})", pw, *fail_streak);
+                eprintln!("t2center-backlightd: tiny-dfr restart job queued but unit not active: level {} will be retried (backoff streak {})", pw, *fail_streak);
                 *last_tb = u32::MAX;
             }
         }
@@ -1481,14 +1481,14 @@ fn apply_tb_level(
     let want = if prof.als { (255.0 * scale.max(0.2) * (prof.tb_max as f64 / 255.0)) as u32 } else { prof.tb_max };
     if want == *last_tb {
 // the touchbar helper may have mv'd over level since we
-// recorded it — outside the flicker window, re-verify the file rather
+// recorded it: outside the flicker window, re-verify the file rather
 // than trusting last_tb forever
         if last_restart.elapsed().as_secs() < 300
             || last_reverify.elapsed() < std::time::Duration::from_secs(5)
         {
             return;
         }
-// external-edit re-check at most every 5 s — steady state
+// external-edit re-check at most every 5 s: steady state
 // used to re-open+parse the whole config on every 100 ms tick
         *last_reverify = std::time::Instant::now();
         if current_tiny_state() == Some((want, false)) {
@@ -1517,7 +1517,7 @@ fn apply_tb_level(
     if !std::path::Path::new(conf).exists() {
         return;
     }
-// this backup USED to run before tb_lock — in that
+// this backup USED to run before tb_lock: in that
 // window the touchbar helper could be mid-replace and the "original"
 // backup would capture a tampered state forever. Copy happens inside
 // the lock below instead.
@@ -1526,7 +1526,7 @@ fn apply_tb_level(
 // config with the same level short-circuits and leaves adaptive mode on
 // a failed tiny-dfr restart set last_tb=u32::MAX
 // but this short-circuit re-claimed "file already
-// holds the level" and returned WITHOUT restarting — the bar kept
+// holds the level" and returned WITHOUT restarting: the bar kept
 // running the old brightness forever while the daemon believed it
 // applied. u32::MAX = restart pending: bypass the file-only shortcut.
     let restart_pending = *last_tb == u32::MAX;
@@ -1538,7 +1538,7 @@ fn apply_tb_level(
 // exclusive lock SHARED with the touchbar helper around
 // read-modify-rename-restart; the mtime CAS alone leaves a micro-window
     let Some(_tb_lock) = tb_lock() else {
-// lock busy (helper installing) — retry next tick
+// lock busy (helper installing): retry next tick
         return;
     };
 // one-time backup so Deaktivieren/factory paths can restore
@@ -1585,7 +1585,7 @@ fn apply_tb_level(
         }
         if in_section {
 // appending at EOF would land inside the LAST
-// section — top-level keys go to the very top instead
+// section: top-level keys go to the very top instead
             out = format!("{extra}{out}");
         } else {
             out.push_str(&extra);
@@ -1608,7 +1608,7 @@ fn apply_tb_level(
             for l in t.lines() {
                 let l = l.trim();
 // blank lines reached the "not a key line" arm and the whole
-// rewrite failed forever — factory/touchbar.toml CONTAINS
+// rewrite failed forever: factory/touchbar.toml CONTAINS
 // blank lines, so a Factory Reset + ALS silently killed all
 // touch-bar level updates. PYREV (4th writer) skips them.
                 if l.is_empty() || l.starts_with("#") {
@@ -1624,7 +1624,7 @@ fn apply_tb_level(
                     }
                 }
 // bracket balance alone let string/key
-// fragments through — a rewrite that cut a line mid-string
+// fragments through: a rewrite that cut a line mid-string
 // must fail HERE, not in tiny-dfr's parser on next start.
 // Same shape rules as the helper stop-revert validator
 // lineage: odd quotes, dangling inline tables and
@@ -1642,7 +1642,7 @@ fn apply_tb_level(
                     return Err(std::io::Error::new(std::io::ErrorKind::InvalidData, "unbalanced inline table"));
                 }
 // multi-line array continuations ("100,", "1,")
-// have no '=' and no bracket — PYREV accepts them
+// have no '=' and no bracket. PYREV accepts them
 // isdigit; the daemon gate must agree (KEEP IN SYNC).
                 if !l.starts_with(['}', ']', '"', '{', '['])
                     && !l.starts_with(|c: char| c.is_ascii_digit())
@@ -1716,7 +1716,7 @@ fn apply_tb_level(
 // a failed restart must not record the level as applied
 // otherwise the value short-circuits forever and the bar stays stale
 // without --no-block this waited for the WHOLE
-// restart job (seconds) inside the 100 ms control loop — the
+// restart job (seconds) inside the 100 ms control loop: the
 // very keyboard-wake latency worked to remove.
 // no-block returns once the job is queued; tiny-dfr's own
 // restart policy covers a failing start.
@@ -1726,7 +1726,7 @@ fn apply_tb_level(
                 .map(|s| s.success())
                 .unwrap_or(false);
             if ok {
-// do NOT commit the level yet — verification
+// do NOT commit the level yet: verification
 // above commits it once the unit is provably active.
                 *tb_pending = Some((want, std::time::Instant::now()));
             } else {
@@ -1739,13 +1739,13 @@ fn apply_tb_level(
 // level runs through write+restart again.
                 *last_tb = u32::MAX;
             }
-// throttle per ATTEMPT, not per success — a
+// throttle per ATTEMPT, not per success: a
 // permanently failing restart must retry no sooner than the 60 s
 // flicker throttle, not every 100 ms tick
             *last_restart = std::time::Instant::now();
         } else {
 // a failed config write must ALSO respect the
-// throttle — without this the whole read/rewrite cycle retried
+// throttle: without this the whole read/rewrite cycle retried
 // every 100 ms tick when the write kept failing.
             *last_restart = std::time::Instant::now();
         }
@@ -1757,7 +1757,7 @@ pub fn run() {
     capture_tb_baseline();
 // a missing/corrupt profile must NOT fail open to
 // Config::default at boot Restart=always re-arms aggressive dimming
-// every start; the interactive verbs refuse it since — wait for
+// every start; the interactive verbs refuse it since: wait for
 // a real profile instead (set creates it, stop disables the unit).
     let mut wait_logged = std::time::Instant::now();
     let cfg0 = loop {
@@ -1829,10 +1829,10 @@ pub fn run() {
                     mtime = Some(t);
                     cfg = reload_config(CONFIG_PATH, &cfg);
                     last_tb = u32::MAX;
-// a reload is user intent — leave the restart
+// a reload is user intent: leave the restart
 // throttle window or the new value waits 60 s unseen.
 // the same rule covers the 60 s kernel-param
-// backoff — clear it too or the new dim_after sits unseen.
+// backoff: clear it too or the new dim_after sits unseen.
                     last_restart = std::time::Instant::now()
                         - std::time::Duration::from_secs(600);
                     tb_idle_skip = None;
@@ -1848,10 +1848,10 @@ pub fn run() {
 // module may enumerate AFTER daemon start. Retry until captured
 // capture_tb_baseline is a no-op once the backup file exists.
         if !tb_bak {
-// attempt every tick, not every 10 s — narrows the
+// attempt every tick, not every 10 s: narrows the
 // window in which a param write could poison the baseline
 // on TB-less T2 machines (mini/Air) the
-// module NEVER appears — the 500 ms retry burned ~6 doomed sysfs
+// module NEVER appears: the 500 ms retry burned ~6 doomed sysfs
 // reads per second for the whole session. Absent module -> slow.
             let tb_mod_present = std::path::Path::new("/sys/module/hid_appletb_kbd").exists();
             let tb_interval_ms: u128 = if tb_mod_present { 500 } else { 30_000 };
@@ -1872,10 +1872,10 @@ pub fn run() {
                 .filter(|t| t.elapsed().as_secs() > 60)
                 .map(|_| {
 // guard: a box whose power nodes never
-// enumerate must not sit dark forever — log, default.
+// enumerate must not sit dark forever: log, default.
 // the default used to be AC, which
 // pinned the BRIGHTEST profile forever on a battery machine
-// whose node vanished mid-session — the exact error class
+// whose node vanished mid-session: the exact error class
 // this file avoids elsewhere ("battery is darker/safer").
 // Unknown state now takes the darker battery branch: a dim
 // screen is recoverable via the GUI, a permanent full-blast
@@ -1908,20 +1908,20 @@ pub fn run() {
 // key/touchpad press: restore keyboard instantly (no ramp wait).
 // suppressed while screen_off_blanks has the panel off
 // a keystroke must not re-light the kbd into a dark room.
-// the wake must NOT be link_kbd-gated — an
+// the wake must NOT be link_kbd-gated: an
 // unlinked profile goes 0 on idle phase 2 and stayed dark until
 // the next level tick and never wakes from screen-off blank
 // because the ramp only fires once per phase change
             const P: &str = "/sys/class/leds/:white:kbd_backlight/brightness";
             let lvl = kbd_level(prof.kbd_max, if prof.als { cur_scale } else { 1.0 }, 0);
 // a failed sysfs read used to look like "0=dark"
-// and wrote lvl blind (up to full) over an UNKNOWN level — the
+// and wrote lvl blind (up to full) over an UNKNOWN level: the
 // exact blast this file's failed-read rule forbids. Write only
 // on a confirmed 0.
             if lvl > 0 {
 // honour the shared LED backoff here too.
 // the wake used to
-// live INSIDE `if let Some(t) = KBD_NODE_BACKOFF` — in the
+// live INSIDE `if let Some(t) = KBD_NODE_BACKOFF`: in the
 // healthy state that is None, the pattern never matched and
 // the instant-restore never fired dead code; recovery only
 // via the 100 ms level-tick ramp. Correct logic: skip ONLY
@@ -1956,7 +1956,7 @@ pub fn run() {
                             } else {
 // read_sys yields i64; the node is sysfs
 // brightness 0..max, clamped by the kernel
-// itself — same u32 cast set_kbd_led uses.
+// itself: same u32 cast set_kbd_led uses.
                                 KBD_LAST_WRITTEN
                                     .store(after.max(0) as u32, std::sync::atomic::Ordering::Relaxed);
                             }
@@ -1997,11 +1997,11 @@ pub fn run() {
         } else {
 // resetting the hysteresis state here made the
 // next ALS side (e.g. AC plug-in) start at scale 1.0 = full
-// brightness and converge down — a visible flash for the user.
+// brightness and converge down: a visible flash for the user.
 // Keep the last ALS scale; the sampler re-converges within ~2 s
 // and non-ALS profiles use their fixed level regardless.
 // return cur_scale to match the stated
-// contract — every current consumer gates on prof.als itself
+// contract: every current consumer gates on prof.als itself
 // so this is behavior-neutral but closes the latent trap.
             cur_scale
         };
@@ -2039,7 +2039,7 @@ pub fn run() {
 // apply_tb_level tick (up to 60 s)
 // prof.tb_max is the tiny-dfr
 // 0..255 scale, appletb brightness is ABSOLUTE max 2
-// live — lvl.minmx pinned full blast at any level >0.
+// live: lvl.minmx pinned full blast at any level >0.
 // Convert proportionally ceil keeps a configured low
 // level visible, mirroring tiny-dfr's own mapping.
                     let mx = tb_max_cached();
@@ -2056,7 +2056,7 @@ pub fn run() {
                 );
             }
         } else if tb_blank.take().is_some() {
-// this path used max_brightness — the same 100 %
+// this path used max_brightness: the same 100 %
 // flash the blanked=false path fixed in. Return to the
 // CONFIGURED bar level instead.
             let mx = tb_max_cached();
@@ -2072,7 +2072,7 @@ pub fn run() {
         }
 // trace: the baseline retry runs every 10 s, but
 // set_tb_idle wrote autodim/dim_timeout/idle_timeout on the FIRST
-// tick the module appeared — a late capture then stored OUR values as
+// tick the module appeared: a late capture then stored OUR values as
 // the kernel baseline; stop later restores them and deletes the file
 // losing the true defaults forever. Never touch the params until the
 // pristine baseline is on disk.
@@ -2086,7 +2086,7 @@ pub fn run() {
             apply_tb_level(&prof, scale, &mut last_restart, &mut last_tb, &mut last_tb_reverify, &mut tb_pending, &mut tb_fail_streak);
         }
 // if the keyboard already burned its bounded ramp this
-// tick, the display ramp holds one tick (100 ms) — invisible for ALS
+// tick, the display ramp holds one tick (100 ms): invisible for ALS
 // and the documented wake latency stops being starved.
         display_tick(&prof, scale, &mut disp, kbd_ramped);
 
@@ -2207,7 +2207,7 @@ mod tests {
         assert!(!raw_profile_complete(&v2));
         let full: serde_json::Value = serde_json::from_str(
 // link_kbd/als are serde-required now, so the "full"
-// fixture must carry them — without them the gate rejects by design.
+// fixture must carry them: without them the gate rejects by design.
             r#"{"ac":{"dim_after":0,"kbd_max":5,"tb_max":90,"link_kbd":true,"als":true},"battery":{"dim_after":60,"kbd_max":7,"tb_max":60,"link_kbd":true,"als":false}}"#,
         )
         .unwrap();
@@ -2230,7 +2230,7 @@ mod tests {
         let _ = std::fs::remove_dir_all(&dir);
         assert_eq!(got.ac.dim_after, 300);
 // migration injects FACTORY values link_kbd true
-// als FALSE — a blanket true switched ambient dimming on unasked.
+// als FALSE: a blanket true switched ambient dimming on unasked.
         assert!(got.ac.link_kbd && got.battery.link_kbd);
         assert!(!got.ac.als && !got.battery.als);
     }
@@ -2284,7 +2284,7 @@ mod tests {
 // serde must never be STRICTER than the raw gate a gate pass
 // that serde then refuses would park the daemon; serde being
 // more LENIENT on incomplete objects is the known hole
-// the raw gate exists to plug — allowed, pinned here as such.
+// the raw gate exists to plug: allowed, pinned here as such.
             let parsed: Result<Config, _> = serde_json::from_value(migrated.clone());
             assert!(!parsed.is_err() || !want, "raw gate accepted but serde refused: {txt}");
             if want {
@@ -2301,7 +2301,7 @@ mod tests {
     fn factory_touchbar_layout_survives_daemon_validator() {
 // the daemon validator BLANK lines
 // and digit-only array continuations that PYREV accepts. The shipped
-// factory layout has real blank lines — after a Factory Reset the
+// factory layout has real blank lines: after a Factory Reset the
 // daemon's apply_tb_level rewrite failed forever ALS dead, only a
 // journal line. Pin the actual factory file through the same rules.
         let src = std::fs::read_to_string(concat!(
@@ -2330,7 +2330,7 @@ mod tests {
 
     #[test]
     fn serde_required_bools_rejected_at_gate() {
-// link_kbd/als have no serde default — the boot gate must
+// link_kbd/als have no serde default: the boot gate must
 // reject files missing them, not wait behind an "active" unit.
         let no_link = r#"{"ac":{"dim_after":300,"kbd_max":100,"tb_max":255,"als":true},"battery":{"dim_after":30,"kbd_max":80,"tb_max":100,"als":false}}"#;
         let v: serde_json::Value = serde_json::from_str(no_link).unwrap();
@@ -2359,7 +2359,7 @@ mod tests {
     #[test]
     fn type_broken_profile_rejected_at_gate() {
 // {"kbd_max":"abc"} is valid JSON with the keys all
-// PRESENT — the old contains_key gate waved it through, then
+// PRESENT: the old contains_key gate waved it through, then
 // from_value failed and the boot wait-loop retried forever without
 // ever applying a profile. The gate itself must demand integers.
         let v: serde_json::Value = serde_json::from_str(
@@ -2483,7 +2483,7 @@ mod tests {
     #[test]
     fn night_cap_below_floor_is_not_neutralized() {
 // night_cap=5 with disp_floor=15 used to sit at the
-// 15 % floor all night — the floor must step down inside the night
+// 15 % floor all night: the floor must step down inside the night
 // window so an explicit cap is actually honored.
         let mut p = Config::default().ac;
         p.disp_floor = 15;

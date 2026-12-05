@@ -16,7 +16,7 @@ fn kv_row(title_key: &str, caption_key: &str) -> (adw::ActionRow, gtk::Label) {
         .title(tr(title_key))
         .subtitle(tr(caption_key))
         .build();
-    let v = gtk::Label::builder().label("–").build();
+    let v = gtk::Label::builder().label("-").build();
     v.add_css_class("t2-value-sm");
     v.set_valign(gtk::Align::Center);
     row.add_suffix(&v);
@@ -250,7 +250,7 @@ fn refresh_into(
     let turbo_txt = if ps.no_turbo { tr("pw-turbo-off") } else { tr("pw-turbo-on") };
     v_turbo.set_text(&turbo_txt);
     v_cap.set_text(&format!("{} %", ps.max_perf_pct));
-    v_epp.set_text(if ps.epp_ac.is_empty() { "–" } else { &ps.epp_ac });
+    v_epp.set_text(if ps.epp_ac.is_empty() { "-" } else { &ps.epp_ac });
     let fmt_pl = |w: f64| {
         if w >= f64::MAX / 2.0 {
             tr("pw-pl-unlimited")

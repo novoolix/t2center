@@ -1,6 +1,6 @@
 //! Touch Bar module (tiny-dfr). Full editor over /etc/tiny-dfr/config.toml
 //! per-button kind/label/action, add/remove/reorder rows, presets, guarded
-//! apply (no empty layers — an empty layer panics tiny-dfr). Applying
+//! apply (no empty layers: an empty layer panics tiny-dfr). Applying
 //! regenerates the config, stages it in a world-readable temp file and lets
 //! the pkexec helper install it (with backup) and `systemctl restart tiny-dfr`
 //! STATIC unit: restart, never enable. Reset loads the FACTORY layout into
@@ -18,7 +18,7 @@ const KINDS: [&str; 4] = ["Text", "Icon", "Time", "Battery"];
 
 /// Key codes tiny-dfr accepts factory config vocabulary + modifier keys for
 /// combos. Anything outside this list would make the daemon reject the
-/// config — so the editor blocks it before applying.
+/// config: so the editor blocks it before applying.
 const ACTION_KEYS: &[&str] = &[
     "F1", "F2", "F3", "F4", "F5", "F6", "F7", "F8", "F9", "F10", "F11", "F12",
     "Print", "Sleep", "Time", "Battery", "Search",
@@ -181,7 +181,7 @@ fn parse_flag(content: &str, key: &str) -> Option<String> {
 fn factory_content() -> String {
 // T2 Center's OWN default layout full set: F1-F12 + Print + Sleep + clock
 // + battery / 11 media icons + clock. The tiny-dfr package template only
-// has bare F-keys + 12 media icons — users consider THAT incomplete, so
+// has bare F-keys + 12 media icons: users consider THAT incomplete, so
 // the app ships and resets to its own factory file.
     for p in ["/usr/local/lib/t2center/factory/touchbar.toml", "factory/touchbar.toml"] {
         if let Ok(s) = std::fs::read_to_string(p) {
@@ -224,7 +224,7 @@ fn helper_status() -> (String, Vec<(String, String)>) {
 
 fn build_config(mld: bool, dp_ms: i32, primary: &[Btn], media: &[Btn]) -> String {
     let mut s = String::new();
-    s.push_str("# T2 Center — Touch-Bar-Belegung (merged ueber /usr/share/tiny-dfr/config.toml)\n\n");
+    s.push_str("# T2 Center. Touch-Bar-Belegung (merged ueber /usr/share/tiny-dfr/config.toml)\n\n");
     s.push_str(&format!("MediaLayerDefault = {}\n", if mld { "true" } else { "false" }));
     s.push_str(&format!("DoublePressSwitchLayers = {dp_ms}\n"));
     s.push_str("ShowButtonOutlines = true\nAdaptiveBrightness = true\n\n");
@@ -303,7 +303,7 @@ fn action_options(current: &str) -> Vec<String> {
 
 /// One editable layer: model + group widget + the widgets currently shown.
 /// Each row is a real GtkGrid (one fixed-width track per column) so GTK
-/// not guesswork — guarantees column alignment across all rows.
+/// not guesswork: guarantees column alignment across all rows.
 struct LayerCtl {
     model: Rc<RefCell<Vec<Btn>>>,
     group: adw::PreferencesGroup,
@@ -330,7 +330,7 @@ impl LayerCtl {
         self.rows.borrow_mut().clear();
         let model = self.model.borrow().clone();
         let used: i32 = model.iter().map(|b| b.stretch.borrow().max(1)).sum();
-        self.group.set_title(&format!("{} — {used}/24", tr(self.title_key)));
+        self.group.set_title(&format!("{}: {used}/24", tr(self.title_key)));
 
 // ONE GtkGrid for header + all rows: GTK computes column widths
 // all cells, so every column is perfectly aligned by construction.
@@ -672,7 +672,7 @@ pub fn build(state: &Rc<AppState>) -> gtk::Widget {
         .unwrap_or(200);
 
 // status
-// no group title — the page heading already names this page
+// no group title: the page heading already names this page
     let g_st = adw::PreferencesGroup::builder().build();
     for (key, _body, val) in [
         ("tb-service", tr("tb-service-body"), service),
@@ -824,9 +824,9 @@ pub fn build(state: &Rc<AppState>) -> gtk::Widget {
                 let _ = std::fs::write(d, &cfg);
             }
 // stage owner-only (0600, O_EXCL, O_NOFOLLOW)
-// at the fixed /tmp shape the helper accepts — never fs::write
+// at the fixed /tmp shape the helper accepts, never fs::write
 // world-readable, follows pre-planted symlinks
-// touchbar staged ONE create_new — an EEXIST at
+// touchbar staged ONE create_new: an EEXIST at
 // the predicted name (planted or racing) killed the Apply, while
 // lighting.rs drew a fresh name up to 3x. Same bounded retry here
 // nanos changes per attempt, helper glob accepts PID+nanos.

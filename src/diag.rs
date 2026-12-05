@@ -1,10 +1,10 @@
 //! App-side diagnostic log: capture the app's own
 //! errors/warnings so users can file them together with their hardware
-//! details — helping support other T2 configurations. Level is a user
+//! details: helping support other T2 configurations. Level is a user
 //! setting ("off" | "errors" | "verbose"); default "errors". The log lives at
 //! ~/.local/state/t2center/app.log (rotated at ~256 KB) and the report
 //! composer bundles log tail + spec sheet into one text the user can paste
-//! into a bug report (GitHub/Matrix — no telemetry, nothing is auto-sent).
+//! into a bug report (GitHub/Matrix, no telemetry, nothing is auto-sent).
 use gtk::glib;
 use std::cell::RefCell;
 use std::io::Write;
@@ -63,7 +63,7 @@ static LOG_LOCK: std::sync::Mutex<()> = std::sync::Mutex::new(());
 /// Append one line if the current level allows it. Never panics on I/O error.
 /// Serialised: the daemon reaches this from the accept loop and up to
 /// MAX_CONC worker threads at once, and the rotation below is a
-/// check-then-rename pair — two threads rotating together make the
+/// check-then-rename pair: two threads rotating together make the
 /// second rename fail silently and both then append to a fresh file,
 /// which loses exactly the audit records this exists to keep.
 pub fn log(kind: &str, msg: &str) {
@@ -80,14 +80,14 @@ pub fn log(kind: &str, msg: &str) {
     }
 // Lock order is mutex -> sidecar: the in-process mutex serialises
 // every thread here, so the cross-process flock needs no retry sleep
-// at all (one LOCK_NB try). The older order — flock first with a
-// 100 ms sleep budget — burned those milliseconds on the GTK main
+// at all (one LOCK_NB try). The older order: flock first with a
+// 100 ms sleep budget: burned those milliseconds on the GTK main
 // thread even when the only competitor was a sibling thread the
 // mutex alone could have serialised.
 // the mutex only serialises THIS process: the daemon and the GUI both
 // append to the same path, and their rotation check-then-rename pairs
 // can still interleave across processes (second rename fails, both
-// append to a fresh file — the exact audit loss the mutex exists to
+// append to a fresh file: the exact audit loss the mutex exists to
 // stop). flock on a sidecar file serialises across processes;
 // flock failure is non-fatal, the write itself never blocks on it.
     // 0600, not the umask default: the sidecar is world-WRITABLE under
@@ -103,7 +103,7 @@ pub fn log(kind: &str, msg: &str) {
         .write(true)
         .mode(0o600)
         // O_NOFOLLOW: a planted symlink at the sidecar name (dangling
-        // or not) must NOT read as ENOENT — a dangling link would
+        // or not) must NOT read as ENOENT: a dangling link would
         // otherwise classify as "provably absent" and license the
         // unguarded rename while its owner races to create the target
         // and hold LOCK_EX there. With O_NOFOLLOW a symlink yields
@@ -120,7 +120,7 @@ pub fn log(kind: &str, msg: &str) {
     // file), so rotation is safe unguarded and skipping it would let
     // the log grow unboundedly on a read-only-home early boot. Any
     // OTHER open failure (foreign-owned sidecar, unwritable dir)
-    // leaves the file present and lockable by its owner — rotation
+    // leaves the file present and lockable by its owner: rotation
     // then waits for the lock like always.
     let mut lock_held = false;
     // a NON-ENOENT open failure (foreign-owned sidecar, unwritable
@@ -128,7 +128,7 @@ pub fn log(kind: &str, msg: &str) {
     // it: the file EXISTS and its owner can hold a live LOCK_EX while
     // making our own open fail (chmod 000 does exactly that), so an
     // unguarded rename would race a holder we can neither see nor
-    // evict — the audit loss the sidecar lock exists to prevent.
+    // evict: the audit loss the sidecar lock exists to prevent.
     // Rotation stays gated. The audit still survives such an outage
     // the bounded way: appends continue (the log itself is usually
     // still openable) up to the 4 MiB drop ceiling, and the drop
@@ -137,7 +137,7 @@ pub fn log(kind: &str, msg: &str) {
     // until the rename below; the gate itself reads lock_held.
     // the in-process mutex is taken FIRST (below): it already
     // serialises every thread of this process, so the cross-process
-    // flock needs NO sleep-retry at all — one LOCK_NB attempt. A loss
+    // flock needs NO sleep-retry at all: one LOCK_NB attempt. A loss
     // means a foreign process holds the sidecar (mid-rotation); this
     // call skips rotation, the next log line retries. Same guarantee,
     // zero slept milliseconds on the GTK main thread.
@@ -163,13 +163,13 @@ pub fn log(kind: &str, msg: &str) {
             }
         }
         // the sidecar could not be opened: rotation may only proceed
-        // when it is PROVABLY absent (ENOENT) — a foreign-owned or
+        // when it is PROVABLY absent (ENOENT): a foreign-owned or
         // unwritable-directory sidecar EXISTS, and its owner can hold
         // LOCK_EX there; renaming the log past that holder is the
         // audit loss the sidecar lock exists to prevent.
         Err(e) if e.kind() == std::io::ErrorKind::NotFound => {
             // absent. "Absent" is only safe as a licence to rotate
-            // unguarded if it STAYS absent until our rename — another
+            // unguarded if it STAYS absent until our rename: another
             // process could create the sidecar and take LOCK_EX in the
             // gap. Close the gap in the honest direction: claim the
             // sidecar ourselves with O_EXCL semantics and lock it. If
@@ -198,7 +198,7 @@ pub fn log(kind: &str, msg: &str) {
                 }
                 Err(_) => {
                     // a concurrent creator won the race: the file now
-                    // EXISTS and is not ours — that is exactly the
+                    // EXISTS and is not ours: that is exactly the
                     // "present but not lockable by us" state, so
                     // rotation stays gated (fail closed, never the
                     // absent-case licence).
@@ -223,14 +223,14 @@ pub fn log(kind: &str, msg: &str) {
     }
 // A foreign-held sidecar must NEVER be answered with an unguarded
 // rename: whoever owns that file can hold LOCK_EX deliberately and
-// steer every rename we attempt — the audit loss this lock exists to
+// steer every rename we attempt: the audit loss this lock exists to
 // prevent. What must be gated is the RENAME, not the append: O_APPEND
 // writes are single atomic appends, so while the lock is out of reach
 // records keep going into the main log and the file simply grows past
 // its usual rotation size until the holder releases and the next
 // locked call rotates. An unbounded growth (and an attacker holding
 // the sidecar deliberately) is still bounded by the hard ceiling
-// below: only past 4 MiB — 16x the normal rotation point — are appends
+// below: only past 4 MiB: 16x the normal rotation point: are appends
 // dropped, so a transient blockage loses nothing while a sustained
 // hostile hold cannot fill the disk.
     static DROP_ARMED: std::sync::atomic::AtomicBool =
@@ -241,18 +241,18 @@ pub fn log(kind: &str, msg: &str) {
             // a dropped audit record must never be indistinguishable
             // from a written one. The announcement re-arms after each
             // outage clears (the next successful LOCKED append below),
-            // so it is once per OUTAGE WINDOW per process — the GUI
+            // so it is once per OUTAGE WINDOW per process: the GUI
             // and the daemon share the log but own separate flags, so
             // one shared outage can announce twice at most. A shared
             // cross-process latch would need the very sidecar that is
             // blocked here, so double-announce is the accepted bound;
             // swallowing a later outage is not.
             if DROP_ARMED.swap(false, Ordering::Relaxed) {
-                eprintln!("t2center: app.log appends dropped (over 4 MiB and its sidecar lock is held by another process) — clear whoever holds {} to resume auditing", sidecar_path.display());
+                eprintln!("t2center: app.log appends dropped (over 4 MiB and its sidecar lock is held by another process): clear whoever holds {} to resume auditing", sidecar_path.display());
             }
             // the record is not simply gone: mirror it into a small
             // outbox file that sits OUTSIDE the contested sidecar's
-            // reach. Capped at 64 KiB PER WRITER — the cap is a
+            // reach. Capped at 64 KiB PER WRITER: the cap is a
             // per-process check (the sidecar serialising the main log
             // is exactly what is blocked), so N writer processes can
             // land up to N caps of records; growth is still bounded,
@@ -284,7 +284,7 @@ pub fn log(kind: &str, msg: &str) {
             // the announcement for the next one AND drain the outbox
             // back into the main log. Without a drain the outbox sits
             // at its cap forever after the first big outage and every
-            // LATER outage loses its records with no evidence at all —
+            // LATER outage loses its records with no evidence at all : 
             // the exact failure the outbox exists to prevent. Under
             // the lock this is safe: the drain is the only moment both
             // files are touched together, and a rename-into-place
@@ -305,12 +305,12 @@ pub fn log(kind: &str, msg: &str) {
 /// Copy everything the outbox collected during an outage into the
 /// main log, then replace it with the compacted copy. Caller holds
 /// the sidecar lock (the only moment both files are touched
-/// together) — that flock is what serialises drains across
+/// together): that flock is what serialises drains across
 /// processes: a second drain can only start where the first still
 /// holds the sidecar, which LOCK_EX forbids, so two drains can never
 /// clobber each other's rename. Read is capped: a hostile writer
 /// that filled the outbox past its per-writer cap via many processes
-/// must not make one log() call allocate without bound — the copy
+/// must not make one log() call allocate without bound: the copy
 /// keeps the TAIL (the newest records are the ones an operator reads
 /// first).
 fn drain_outbox(path: &std::path::Path) {
@@ -325,7 +325,7 @@ fn drain_outbox(path: &std::path::Path) {
     // symlink AT the outbox name is simply replaced by a real file.
     // The outbox INODE is never mutated: everything below either
     // leaves it completely untouched or atomically replaces the name
-    // with the compacted copy — a crash mid-drain cannot shred it,
+    // with the compacted copy: a crash mid-drain cannot shred it,
     // and a concurrent truncator cannot turn an in-place shift into
     // a zero-filled hole (the hazard an earlier revision had).
     use std::io::{Read as _, Seek as _, Write as _};
@@ -421,12 +421,12 @@ fn drain_outbox(path: &std::path::Path) {
     }
     // Final gate immediately before the commit: any size change
     // during the copy (appended bytes we never staged into the swap)
-    // aborts the rename — those bytes stay in the untouched outbox
+    // aborts the rename: those bytes stay in the untouched outbox
     // and the head duplicates next drain, per the documented
     // contract. The irreducible window is between this stat and the
     // rename: a drop-path writer whose outbox fd was open across the
     // rename appends to the replaced inode and those records go with
-    // it — the same window (same size class) the in-place ftruncate
+    // it: the same window (same size class) the in-place ftruncate
     // design had, where the identical race had the fresh bytes cut
     // off the end. Never wider, never garbage: the replaced file is
     // complete, the replacement is staged and validated first.
@@ -439,7 +439,7 @@ fn drain_outbox(path: &std::path::Path) {
     // swap's bytes are on stable storage; an fsync failure aborts the
     // commit instead of publishing a file that a power loss could
     // empty. The directory fsync after the rename anchors the new
-    // name itself — best effort, the old name was already durable.
+    // name itself: best effort, the old name was already durable.
     if tmp.sync_all().is_err() {
         drop(tmp);
         let _ = std::fs::remove_file(&swap);
@@ -609,7 +609,7 @@ mod tests {
         // shrink/regrow race (that one needs a concurrent writer, see
         // the racing test below): whatever the drain does, every byte
         // that existed in the outbox must end up in the main log or
-        // still sit in the outbox — never destroyed un-copied.
+        // still sit in the outbox, never destroyed un-copied.
         let d = tmp_log_dir("noloss");
         let main = d.join("app.log");
         let outbox = d.join("app.log.outbox");
@@ -630,7 +630,7 @@ mod tests {
         // accounted for (no sparse holes that would fake "garbage").
         // The drain must stay inside the documented band: no panic,
         // and it may only ever emit bytes the writer actually put
-        // there — never invented content.
+        // there, never invented content.
         let d = tmp_log_dir("thrash");
         let main = d.join("app.log");
         let outbox = d.join("app.log.outbox");

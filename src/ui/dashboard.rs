@@ -35,7 +35,7 @@ struct LiveCard {
     fixed_scale: Rc<RefCell<Option<(f64, f64)>>>,
 /// grey out the whole card (incl. the curve) while the device is off
     dim: Rc<Cell<bool>>,
-/// last rendered text/classes — unchanged values skip CSS/text churn
+/// last rendered text/classes: unchanged values skip CSS/text churn
     last_text: Rc<RefCell<String>>,
     last_cls: Rc<RefCell<String>>,
 }
@@ -64,7 +64,7 @@ impl LiveCard {
         card.append(&top);
 
         let row = gtk::Box::new(gtk::Orientation::Horizontal, 4);
-        let value = gtk::Label::builder().label("–").build();
+        let value = gtk::Label::builder().label("-").build();
         value.add_css_class("t2-value");
         row.append(&value);
         let unit_l = gtk::Label::builder().label(unit).valign(gtk::Align::End).build();
@@ -168,7 +168,7 @@ impl LiveCard {
             }
             self.status.add_css_class(cls);
 // the status class drives whole-card dimming: a disabled device is
-// grey EVERYWHERE (pill, big value, unit, curve) — colour says "off"
+// grey EVERYWHERE (pill, big value, unit, curve): colour says "off"
             let off = cls == "t2-pill-off";
             self.dim.set(off);
             if off {
@@ -238,7 +238,7 @@ pub fn build(nav: Box<dyn Fn(&str)>) -> gtk::Widget {
 // the whole chart (user: "curve jumps but the value is constant").
     temp.fixed_scale.replace(Some((20.0, 100.0)));
     let cpu = Rc::new(LiveCard::new("dash-card-cpu", "GHz"));
-// NOTE: no floor — 0.8 GHz floored to 0 squashed the curve upward.
+// NOTE: no floor: 0.8 GHz floored to 0 squashed the curve upward.
 // scaling_max moves with battery/TDP, so refresh_tick re-reads the
 // bounds; a frozen build-time axis re-created the "curve sticks" bug.
     if let Some((lo, hi)) = sensors::cpu_freq_bounds_ghz() {
@@ -252,7 +252,7 @@ pub fn build(nav: Box<dyn Fn(&str)>) -> gtk::Widget {
 
 // Fan cards follow the HARDWARE: the T2 hwmon exposes one fanN_input
 // installed fan (16" models: two, 13"/mini: one). Build as many live
-// cards as there are tachometers — no hardcoded single fan.
+// cards as there are tachometers, no hardcoded single fan.
     let n_fans = sensors::fan_rpms().len().max(1);
     let fan_cards: Vec<Rc<LiveCard>> = (1..=n_fans)
         .map(|i| Rc::new(LiveCard::new(&format!("fn-live-f{i}"), "rpm")))
@@ -265,7 +265,7 @@ pub fn build(nav: Box<dyn Fn(&str)>) -> gtk::Widget {
         vec![(&temp, "specs"), (&cpu, "power"), (&batt, "power")];
 // the gpu card follows the hardware: 13"/mini models ship no discrete
 // GPU, their page is hidden by the same Feature::Dgpu gate the sidebar
-// uses — a card that navigates nowhere (or worse, claims a device the
+// uses: a card that navigates nowhere (or worse, claims a device the
 // machine lacks) must not appear at all
     if crate::hwprobe::probe().has(crate::hwprobe::Feature::Dgpu) {
         dests.push((&gpu, "gpu"));
@@ -306,7 +306,7 @@ pub fn build(nav: Box<dyn Fn(&str)>) -> gtk::Widget {
             if !page.is_empty() {
                 (nav)(page);
             }
-// this is a link, not a selectable list — never keep a selection
+// this is a link, not a selectable list, never keep a selection
             g.unselect_child(child);
         });
     }
@@ -345,7 +345,7 @@ pub fn build(nav: Box<dyn Fn(&str)>) -> gtk::Widget {
         img.add_css_class("error");
         warn.append(&img);
 // an unsupported OS AND a non-t2 kernel showed
-// only the OS message — the actionable kernel hint install
+// only the OS message: the actionable kernel hint install
 // linux-t2 was silently dropped exactly on the machines that need
 // it most. Both hints now render.
         for key in [
@@ -421,7 +421,7 @@ fn refresh_tick(cards: &Cards) {
             }
             temp.set(&format!("{t:.0}"), "°C", pk, pc, Some(t));
         }
-        None => temp.set("–", "°C", "pill-na", "t2-pill-off", None),
+        None => temp.set("-", "°C", "pill-na", "t2-pill-off", None),
     }
     let rpms = sensors::fan_rpms();
     for (i, card) in fans.iter().enumerate() {
@@ -430,17 +430,17 @@ fn refresh_tick(cards: &Cards) {
                 let (pk, pc) = if v == 0 { ("pill-off", "t2-pill-off") } else { ("pill-ok", "t2-pill-ok") };
                 card.set(&format!("{v}"), "rpm", pk, pc, Some(v as f64));
             }
-            None => card.set("–", "rpm", "pill-na", "t2-pill-off", None),
+            None => card.set("-", "rpm", "pill-na", "t2-pill-off", None),
         }
     }
-// governor ceiling moves (battery/TDP) — axis = the REAL bounds, set
+// governor ceiling moves (battery/TDP): axis = the REAL bounds, set
 // fresh each tick with a sanity clamp. NOT hysteresis: bounds are not
 // samples, and an expand-only ratchet re-creates the "curve sticks at
 // the bottom" bug after one AC spike.
     if let Some((lo, hi)) = sensors::cpu_freq_bounds_ghz() {
 // axis covers bounds AND the visible samples cur_freq can briefly
 // exceed scaling_max so the curve never glues itself to an edge
-// recomputed fresh each tick — no ratchet.
+// recomputed fresh each tick, no ratchet.
         let lo = lo.clamp(0.4, 6.0);
         let mut hi = hi.clamp(0.4, 6.0);
         {
@@ -454,7 +454,7 @@ fn refresh_tick(cards: &Cards) {
         cpu.fixed_scale.replace(Some((lo, hi)));
     }
     match sensors::cpu_avg_freq_mhz() {
-// sample in GHz — the fixed axis is GHz raw MHz would pin the
+// sample in GHz: the fixed axis is GHz raw MHz would pin the
 // line far above the chart
         Some(m) => cpu.set(
             &format!("{:.1}", m / 1000.0),
@@ -463,7 +463,7 @@ fn refresh_tick(cards: &Cards) {
             "t2-pill-ok",
             Some(m / 1000.0),
         ),
-        None => cpu.set("–", "GHz", "pill-na", "t2-pill-off", None),
+        None => cpu.set("-", "GHz", "pill-na", "t2-pill-off", None),
     }
     match sensors::battery_info() {
         Some(b) => {
@@ -475,7 +475,7 @@ fn refresh_tick(cards: &Cards) {
             };
 // big value = current charge in Wh, ONE decimal, shown ONCE.
 // subtitle = the NOT-yet-shown extras only capacity, wear
-// grade, runtime — no value repeated twice user 20:58.
+// grade, runtime, no value repeated twice user 20:58.
 // minutes_left already picks the status-correct source
 // time_to_empty/time_to_full, else power_now per status
 // a second estimate from AC draw showed nonsense while charging.
@@ -494,7 +494,7 @@ fn refresh_tick(cards: &Cards) {
                 Some(v) => format!("{:.0} % {}", v, tr(sensors::soh_grade(v))),
                 None => tr("pill-na").to_string(),
             };
-// unknown capacity -> "–", never fake "full = current level"
+// unknown capacity -> "-", never fake "full = current level"
             let full_txt = match b.energy_full_wh {
                 Some(f) => format!("{} {:.1} Wh", tr("dash-batt-full-of"), f),
 // unknown capacity -> omit the segment entirely; a bare
@@ -518,7 +518,7 @@ fn refresh_tick(cards: &Cards) {
         }
         None => {
             batt.subtitle.set_text("");
-            batt.set("–", "Wh", "pill-na", "t2-pill-off", None);
+            batt.set("-", "Wh", "pill-na", "t2-pill-off", None);
         }
     }
     let (present, power, blacklisted) = sensors::dgpu_state();

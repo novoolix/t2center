@@ -4,11 +4,11 @@
 //! applied in two steps: rewrite the conf (+ backup) for persistence, then
 //! push the values live with `pw-cli set-param <dsp-node> Props` verified
 //! filter-chain accepts `params` and applies them immediately, no PipeWire
-//! restart — a restart would tear down every playing stream. Only if the
+//! restart: a restart would tear down every playing stream. Only if the
 //! live push fails do we fall back to restarting pipewire/wireplumber.
 //! Output switching (DSP sink vs raw ALSA sink) goes through wpctl
 //! set-default; WirePlumber moves running streams to the new default
-//! target. User-level only — no root, no polkit.
+//! target. User-level only, no root, no polkit.
 use crate::app::AppState;
 use crate::i18n::tr;
 use crate::ui::info;
@@ -23,8 +23,8 @@ pub const DSP_SINK_NAME: &str = "effect_input.filter-chain-speakers";
 
 /// Seeded speaker conf of this machine's profile: 10-t2_161_speakers.conf
 /// on the 16,1, 10-t2_16_2_speakers.conf on the 16,2. The name comes from
-/// the model table — the same source the seed script writes its files from
-/// — so a machine looks for the conf it actually received.
+/// the model table: the same source the seed script writes its files from,
+/// so a machine looks for the conf it actually received.
 fn conf_name() -> Option<String> {
     crate::model::dsp_conf_names(&crate::hwprobe::probe().product).map(|(s, _)| s)
 }
@@ -37,14 +37,14 @@ const BANDS: [(u32, bool); 4] = [(0, false), (1, true), (2, true), (7, true)];
 // ---- generic graph-node controls -------------------------------------
 // The band editor below only fits the measured 16_1 chain (one lsp
 // mb_compressor named "compressor" with mix stages). Generated upstream
-// profiles run a different chain per model — bankstown bass extender,
+// profiles run a different chain per model: bankstown bass extender,
 // lsp loudness compressors, FIR convolvers, lsp per-woofer band
 // compressors/limiters. Every chain node exposes its controls in the
 // conf, so the editor derives nodes + controls from the conf itself and
 // keys every value as "<node>:<control>": nodes that share control
 // names (fwoofer_bp/rwoofer_bp both carry al_0) never collide, in the
 // conf, in the store, and in the live push (filter-chain addresses
-// params as node:control — verified against the running chains on both
+// params as node:control: verified against the running chains on both
 // models, quoted LADSPA names included).
 
 /// one parsed `control = { key = value }` entry (quoted LADSPA names kept)
@@ -183,7 +183,7 @@ fn node_ctls(content: &str) -> Vec<(String, Option<String>, usize, usize)> {
             b'{' => depth += 1,
             b'}' => {
                 // a '}' at depth 0 closes the block AROUND nodes = [ ... ];
-                // the node array is done — stop before underflowing depth
+                // the node array is done: stop before underflowing depth
                 if depth == 0 {
                     break;
                 }
@@ -427,7 +427,7 @@ pub fn ctl_spec(plugin: Option<&str>, key: &str) -> Option<CtlSpec> {
 /// keys the band editor renders: same parameter under two store keys
 /// (bare vs scoped) would mean two sliders fighting, a duplicated
 /// param in the live payload and a double write in the conf. Only the
-/// rows actually built by the band editor belong here — everything
+/// rows actually built by the band editor belong here: everything
 /// else on that node (at_0, rt_0, kn_0, sla_0, ce_0, cbe_1) is edited
 /// through the generic scoped editor.
 fn band_editor_bare_keys() -> Vec<String> {
@@ -444,7 +444,7 @@ fn band_editor_bare_keys() -> Vec<String> {
 }
 
 /// nodes the generic editor renders: every node with a control block.
-/// The lsp mb_compressor node named "compressor" is included as well —
+/// The lsp mb_compressor node named "compressor" is included as well : 
 /// only the exact bare keys the band editor already sliders
 /// (band_editor_bare_keys) are skipped by the caller, so its remaining
 /// knobs (attack, knee, lookahead, band-enable switches) stay editable.
@@ -519,7 +519,7 @@ fn dsp_dir() -> Option<&'static str> {
 /// Read a factory snapshot and fill its placeholders exactly like the
 /// seeding script does: @T2PCI@ -> this machine's ALSA PCI tag, @DSPDIR@ ->
 /// the installed FIR wav directory. A placeholder that cannot be resolved
-/// (no T2 audio function) is a hard error — writing the file with the
+/// (no T2 audio function) is a hard error: writing the file with the
 /// placeholder left in it would load a filter-chain bound to a node name
 /// that can never exist.
 fn render_factory_src(path: &Path) -> Result<String, String> {
@@ -565,7 +565,7 @@ pub fn set_control(content: &mut String, key: &str, value: &str) -> bool {
                 if t[..eq].trim() == key {
                     let rhs = &t[eq + 1..];
                     let comment = rhs.find('#').map(|i| rhs[i..].to_string()).unwrap_or_default();
-// prefix keeps indentation + "key =" — replace only the value part
+// prefix keeps indentation + "key =": replace only the value part
                     out.push_str(&line[..line.len() - rhs.len()]);
                     out.push(' ');
                     out.push_str(value);
@@ -994,7 +994,7 @@ pub fn live_payload(store: &HashMap<String, f64>) -> String {
     format!("{{ \"params\": [ {} ] }}", pairs.join(", "))
 }
 
-/// Push the editor values into the running filter chain — instant, no
+/// Push the editor values into the running filter chain: instant, no
 /// service restart, playing streams keep running.
 pub fn apply_live(store: &HashMap<String, f64>) -> Result<(), String> {
     let id = dsp_node_id().ok_or_else(|| "DSP node not found".to_string())?;
@@ -1053,7 +1053,7 @@ fn persist_conf(store: &HashMap<String, f64>, content: &str) -> Result<String, S
 }
 
 /// Persist + push into the running chain (no restart). Used by the automatic
-// apply path — the conf rewrite keeps values surviving the next start.
+// apply path: the conf rewrite keeps values surviving the next start.
 fn persist_and_push(store: &HashMap<String, f64>, content: &str) -> Result<String, String> {
     let text = persist_conf(store, content)?;
     apply_live(store)?;
@@ -1107,7 +1107,7 @@ impl Dirty {
 
 /// On T2 the built-in speakers only play through the DSP filter chain raw
 /// ALSA sink is silent. After a PipeWire/WirePlumber restart the saved
-/// default may come back as the raw sink — re-assert the DSP sink then.
+/// default may come back as the raw sink: re-assert the DSP sink then.
 /// Returns Some(true) if the DSP sink became/kept the default, Some(false)
 /// if no DSP sink appeared within the timeout, None if nothing changed.
 pub fn ensure_dsp_default() -> Option<bool> {
@@ -1142,7 +1142,7 @@ pub fn build(state: &Rc<AppState>) -> gtk::Widget {
     outer.set_margin_end(18);
 
 // live status
-// no group title — the page heading already names this page
+// no group title: the page heading already names this page
     let g_status = adw::PreferencesGroup::builder().build();
     let content = conf_path()
         .and_then(|p| std::fs::read_to_string(p).ok())
@@ -1180,7 +1180,7 @@ pub fn build(state: &Rc<AppState>) -> gtk::Widget {
         .title(tr("ad-group-switch"))
         .description(tr("ad-group-switch-body"))
         .build();
-// label, body, sink-name needle, is_dsp — needle must match the sink
+// label, body, sink-name needle, is_dsp: needle must match the sink
 // description as wpctl reports it "Apple Audio Device" is the Speakers
 // port; the Codec Output/Bridge Loopback variants are not speakers.
     for (label_key, body_key, needle, is_dsp) in [
@@ -1231,7 +1231,7 @@ pub fn build(state: &Rc<AppState>) -> gtk::Widget {
 
 // editor state
 // the band editor edits the lsp mb_compressor node NAMED "compressor"
-// with g_in/g_out/g_dry/g_wet mix stages — that is the structure of the
+// with g_in/g_out/g_dry/g_wet mix stages: that is the structure of the
 // measured 16_1 chain. Generated upstream profiles name their compressor
 // nodes differently (fwoofer_bp/rwoofer_bp...) and have no mix stages,
 // so the band editor only appears when the conf actually carries its
@@ -1462,7 +1462,7 @@ pub fn build(state: &Rc<AppState>) -> gtk::Widget {
             };
             let dst = match conf_path() { Some(p) => p, None => { st2.toast(&format!("{}: conf", tr("pw-apply-failed"))); return; } };
 // the factory snapshot of a generated profile carries @T2PCI@ and
-// @DSPDIR@ — the seeding script fills them at install time, and the
+// @DSPDIR@: the seeding script fills them at install time, and the
 // reset must fill them the same way or the restored chain targets a
 // nonexistent node. The verified 16_1 conf has no placeholders.
             let rendered = match render_factory_src(&src) {

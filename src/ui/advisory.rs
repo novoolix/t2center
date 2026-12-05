@@ -1,6 +1,6 @@
 //! Cross-module advisories: flag combinations that hurt this specific box
 //! thin 2019 chassis, fused-off undervolt, dGPU already off. Computed
-//! live user-readable state — no root needed. Rendered on the dashboard and
+//! live user-readable state, no root needed. Rendered on the dashboard and
 //! on the power/fan pages.
 use crate::sensors::{self, FanCfg, PowerState};
 use gtk::prelude::*;

@@ -1,6 +1,6 @@
 //! Touch ID module. Front-end for the t2-touchid daemon kait2en variant
 //! on this box). Everything here is user-level D-Bus (fprintd-list/-enroll/
-//! delete or plain systemctl status reads — no root, no polkit. The
+//! delete or plain systemctl status reads, no root, no polkit. The
 //! SEP-keybag caveat is
 //! surfaced as a persistent info popover, and the alternative daemon
 //! jmurth1234 research variant is detected but never auto-installed.
@@ -175,7 +175,7 @@ pub fn build(state: &Rc<AppState>) -> gtk::Widget {
     let fingers = enrolled_fingers(&user);
 
 // status
-// no group title — the page heading already names this page
+// no group title: the page heading already names this page
     let g = adw::PreferencesGroup::builder().build();
     let mk = |key: &str, val: String, warn_body: Option<&'static str>| {
         let row = adw::ActionRow::builder()
@@ -204,7 +204,7 @@ pub fn build(state: &Rc<AppState>) -> gtk::Widget {
     let finger_txt = if fingers.is_empty() { tr("ti-none") } else { fingers.join(", ") };
     g.add(&mk("fingers", finger_txt, if fingers.is_empty() { Some("ti-warn-noenroll") } else { None }));
 // T2 bridge network: without link-local IPv6 on t2_ncm the daemon cannot
-// reach the sensor — enrollment fails with a bare timeout. Repairable
+// reach the sensor: enrollment fails with a bare timeout. Repairable
 // user-level via nmcli (no root).
     let bridge = bridge_ready();
     let bridge_val = match bridge {
@@ -239,7 +239,7 @@ pub fn build(state: &Rc<AppState>) -> gtk::Widget {
     }
     g.add(&r_bridge);
 // autobind: with T2_TOUCHID_BIND_USER set the daemon binds every
-// macOS-enrolled finger itself — manual enroll is usually unnecessary.
+// macOS-enrolled finger itself: manual enroll is usually unnecessary.
     if variant == "kait2en" && autobind_for(&user) {
         let arow = adw::ActionRow::builder()
             .title(tr("ti-autobind"))
@@ -328,7 +328,7 @@ pub fn build(state: &Rc<AppState>) -> gtk::Widget {
         let st2 = state.clone();
         ebtn.connect_clicked(move |_| {
 // Guide the user before anything runs: kait2en does not do a
-// multi-scan enrollment — ONE touch of an already-enrolled
+// multi-scan enrollment. ONE touch of an already-enrolled
 // macOS finger is the whole job. Saying so is what was missing.
             let guide_key = if bridge_ready() == Some(false) {
                 "ti-enroll-guide-bridge"
