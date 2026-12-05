@@ -246,7 +246,7 @@ src/
 helpers/        privileged shell helpers + systemd units
 dsp/            upstream DSP graphs + FIR wav data (vendored, licensed)
 factory/        per-model PipeWire confs, generated from dsp/ by scripts
-locales/        de, en, es, fr, hi, it, ja, ko, nl, pl, pt, ru, tr, uk, zh-CN, zh-TW
+locales/        ar, de, en, es, fr, hi, it, ja, ko, nl, pl, pt, ru, tr, uk, zh
 ```
 
 ## Requirements
