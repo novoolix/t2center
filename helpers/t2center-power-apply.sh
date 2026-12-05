@@ -171,21 +171,30 @@ resolve() { # resolve <preset|-> <ac|bat> -> "BOOST GOV EPP MAXPCT W"
   if preset_valid "$1"; then profile "$1" "$2"; else neutral "$2"; fi
 }
 
-# Which branch is live right now: 1 = battery, 0 = grid. macsmc-ac is
-# the T2 adapter node; power_supply/mains and AC adapter nodes cover
-# machines without it. Unknown source is treated as battery (the safe
-# branch: it never programs the higher budget of the two).
+# Which branch is live right now: the function returns success (0) on
+# battery and failure otherwise, matching its name. The T2 adapter node
+# is the power_supply class device macsmc-ac (the platform device is
+# macsmc-power; no "macsmc-ac" platform path exists). For a Mains node
+# online=1 means the adapter is plugged in (grid), online=0 off grid.
+# Unknown source is treated as battery (the safe branch: it never
+# programs the higher budget of the two).
 on_battery() {
-  for n in /sys/bus/platform/devices/macsmc-ac/online \
-           /sys/class/power_supply/mains/online \
-           /sys/class/power_supply/AC/online; do
+  for n in /sys/class/power_supply/macsmc-ac/online \
+           /sys/class/power_supply/AC/online \
+           /sys/class/power_supply/mains/online; do
     if [ -r "$n" ]; then
       v=$(cat "$n" 2>/dev/null)
-      [ "$v" = "1" ] && return 0
-      [ "$v" = "0" ] && return 1
+      [ "$v" = "1" ] && return 1
+      [ "$v" = "0" ] && return 0
     fi
   done
-  return 1
+# no readable adapter node: a discharging battery is the only other
+# proof of the branch; otherwise assume battery (safe branch)
+  for s in /sys/class/power_supply/*/status; do
+    [ -r "$s" ] || continue
+    [ "$(cat "$s" 2>/dev/null)" = "Discharging" ] && return 0
+  done
+  return 0
 }
 
 WRERR=0

@@ -242,12 +242,15 @@ pub fn build(state: &Rc<AppState>) -> gtk::Widget {
     b_assign.add_css_class("suggested-action");
 // current assignment into the widgets (0 = factory "-", 1..3 presets).
 // daemon-only read: never a pkexec fallback during page build.
+// true = the daemon answered and the widgets carry the saved truth.
+    let assign_loaded: Rc<std::cell::Cell<bool>> = Rc::new(std::cell::Cell::new(false));
     let load_assignment = {
         let dd_ac = dd_ac.clone();
         let dd_bat = dd_bat.clone();
         let sw_tb = sw_tb.clone();
-        move || {
-            if let Some((ac, bat, tb)) = sensors::power_assignment() {
+        move || match sensors::power_assignment() {
+            None => false,
+            Some((ac, bat, tb)) => {
                 let slot = |v: &str| -> u32 {
                     match v {
                         "cool" => 1,
@@ -260,10 +263,12 @@ pub fn build(state: &Rc<AppState>) -> gtk::Widget {
                 dd_bat.set_selected(slot(&bat));
                 sw_tb.set_active(tb);
                 sw_tb.set_sensitive(true);
+                true
             }
         }
     };
-    load_assignment();
+    assign_loaded.set(load_assignment());
+    let load_assignment = Rc::new(load_assignment);
     let last_alert: Rc<RefCell<Option<adw::AlertDialog>>> = Rc::new(RefCell::new(None));
     {
         let st2 = state.clone();
@@ -361,9 +366,17 @@ pub fn build(state: &Rc<AppState>) -> gtk::Widget {
 
     let weak = v_turbo.downgrade();
     let st2 = state.clone();
+    let la_tick = load_assignment.clone();
+    let loaded_tick = assign_loaded.clone();
     glib::timeout_add_local(std::time::Duration::from_millis(4000), move || {
         if weak.upgrade().is_none() {
             return glib::ControlFlow::Break;
+        }
+// a daemon that was down (or not up yet) at page build stays silent
+// until it answers: retry the assignment read on every tick instead
+// of leaving the widgets frozen at their defaults forever
+        if !loaded_tick.get() && la_tick() {
+            loaded_tick.set(true);
         }
         st2.refresh_power_rows();
         adv_box.update(&crate::ui::advisory::live());
