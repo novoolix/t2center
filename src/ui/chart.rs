@@ -73,8 +73,9 @@ pub struct Chart {
     band: Rc<RefCell<Option<(f64, f64)>>>,
     band_label: Rc<RefCell<String>>,
     /// filled background up to this level on axis 0 (current battery
-    /// charge); NAN disables
-    gauge: std::cell::Cell<f64>,
+    /// charge); NAN disables. Rc: the draw closure must see updates
+    /// (a bare Cell is Copy and would be captured by value).
+    gauge: Rc<std::cell::Cell<f64>>,
 }
 
 pub const COMPACT_H: i32 = 42;
@@ -100,7 +101,7 @@ impl Chart {
             unit: Rc::new(RefCell::new(unit.to_string())),
             band: Rc::new(RefCell::new(None)),
             band_label: Rc::new(RefCell::new(String::new())),
-            gauge: std::cell::Cell::new(f64::NAN),
+            gauge: Rc::new(std::cell::Cell::new(f64::NAN)),
         }
     }
 
