@@ -327,6 +327,29 @@ pub fn build(state: &Rc<AppState>) -> adw::PreferencesDialog {
     rep_row.add_suffix(&save_btn);
     dgroup.add(&rep_row);
 
+// one-click path from "the log I just made" to the bug form: the report
+// is already on the clipboard when the browser tab opens. xdg-open only
+// hands off; waiting on it froze the UI before (see the About-page
+// launcher), so this is spawn-only with a logged failure.
+    let issue_row = adw::ActionRow::builder()
+        .title(tr("diag-issue"))
+        .subtitle(tr("diag-issue-caption"))
+        .build();
+    let issue_btn = gtk::Button::builder().label(tr("diag-issue-btn")).valign(gtk::Align::Center).build();
+    issue_btn.connect_clicked(|_| {
+        let ok = std::process::Command::new("xdg-open")
+            .arg(format!("{}/issues/new?template=bug_report.yml", crate::update::REPO))
+            .stdin(std::process::Stdio::null())
+            .spawn()
+            .is_ok();
+        if !ok {
+            crate::diag::log_error("issue opener: xdg-open could not start");
+        }
+    });
+    issue_row.add_suffix(&info::info_button("diag-issue-body", false));
+    issue_row.add_suffix(&issue_btn);
+    dgroup.add(&issue_row);
+
     let log_row = adw::ActionRow::builder()
         .title(tr("diag-logfile"))
         .subtitle(crate::diag::log_path().display().to_string())
