@@ -980,9 +980,14 @@ pub fn live_payload(store: &HashMap<String, f64>) -> String {
         .iter()
         .map(|k| {
             let full = if k.contains(':') { k.to_string() } else { format!("compressor:{k}") };
-            // quoted LADSPA names may contain characters that must be
-            // escaped before they go into the JSON payload
-            let esc = full.replace('\\', "\\\\").replace('"', "\\\"");
+            // control names flow from the conf into a JSON payload:
+            // escape the full JSON string set, not just quote+backslash
+            let esc = full
+                .replace('\\', "\\\\")
+                .replace('"', "\\\"")
+                .replace('\n', "\\n")
+                .replace('\r', "\\r")
+                .replace('\t', "\\t");
             format!("\"{esc}\", {:.6}", store[*k])
         })
         .collect();
