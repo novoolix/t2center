@@ -1369,7 +1369,14 @@ pub fn build(state: &Rc<AppState>) -> gtk::Widget {
                     r.add_suffix(&sw);
                     r
                 }
-                CtlKind::GainDb => gain_row(spec.label, body, val, gain_to_db(spec.lo).max(-60.0), gain_to_db(spec.hi).min(36.0), &store, full, &regs, &dirty),
+                CtlKind::GainDb => {
+                    // span the port's own metadata range (a makeup-gain
+                    // knob reaching +60 dB must not cap at +36); only
+                    // the extremes are fenced to keep the slider sane.
+                    let db_lo = if spec.lo > 0.0 { gain_to_db(spec.lo).max(-96.0) } else { -96.0 };
+                    let db_hi = gain_to_db(spec.hi).min(96.0);
+                    gain_row(spec.label, body, val, db_lo, db_hi, &store, full, &regs, &dirty)
+                }
                 CtlKind::Hz => log_hz_row(spec.label, body, val, spec.lo, spec.hi, &store, full, &regs, &dirty),
                 CtlKind::Ms => band_row(spec.label, body, val, Spec { lo: spec.lo, hi: spec.hi, unit: " ms" }, &store, full, &regs, &dirty),
                 CtlKind::Ratio => band_row(spec.label, body, val, Spec { lo: spec.lo, hi: spec.hi, unit: " 1:n" }, &store, full, &regs, &dirty),
