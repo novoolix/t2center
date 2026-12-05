@@ -8,9 +8,6 @@ Exits non-zero when any scenario's verdict differs from the expected one.
 import re
 import sys
 
-BUG_SECTIONS = ["What happened?", "Steps to reproduce", "What did you expect instead?", "Diagnostic report"]
-
-
 def sect(body, title):
     m = re.search(r"###\s*" + re.escape(title) + r"\s*\n([\s\S]*?)(?=\n###\s|$)", body)
     return m.group(1).strip() if m else None

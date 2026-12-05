@@ -107,7 +107,6 @@ jobs:
             const cutoff = Date.now() - 14 * 864e5;
             const closed = await github.rest.issues.listForRepo({ owner, repo, state: "closed", labels: "needs-info", per_page: 100 });
             for (const issue of closed.data) {
-              if (!issue.labels.some((l) => l.name === "needs-info")) continue;
               const comments = await github.rest.issues.listComments({ owner, repo, issue_number: issue.number, per_page: 100 });
               const mine = comments.data.filter((c) => (c.body || "").startsWith("<!-- t2c-issue-bot"));
               if (!mine.length) continue;
