@@ -1,0 +1,7 @@
+blank_issues_enabled: false
+contact_links:
+  - name: Question or something else
+    url: https://github.com/novoolix/t2center/issues?q=is%3Aissue
+    about: >-
+      Search existing issues first. New reports need the bug form (with the
+      built-in diagnostic report), ideas need the feature request form.

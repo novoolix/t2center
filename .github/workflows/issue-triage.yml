@@ -1,0 +1,101 @@
+name: issue-triage
+
+on:
+  issues:
+    types: [opened, edited]
+  schedule:
+    - cron: "30 6 * * *"
+
+permissions:
+  contents: read
+  issues: write
+
+jobs:
+  check:
+    if: github.event_name == 'issues'
+    runs-on: ubuntu-24.04
+    steps:
+      - name: Check the report against the rules
+        uses: actions/github-script@v7
+        with:
+          script: |
+            const marker = "<!-- t2c-issue-bot -->";
+            const issue = github.context.payload.issue;
+            const body = (issue.body || "");
+            const sect = (t) => {
+              const re = new RegExp("###\\s*" + t.replace(/[.*+?^${}()|[\]\\]/g, "\\$&") + "\\s*\\n([\\s\\S]*?)(?=\\n###\\s|$)");
+              const m = body.match(re);
+              return m ? m[1].trim() : null;
+            };
+            const clean = (s) => (s || "").replace(/```[\s\S]*?```/g, "").trim();
+            const isBug = body.includes("### What happened?");
+            const isFeat = body.includes("### What are you trying to do");
+            const verdict = [];
+            if (isBug) {
+              const what = clean(sect("What happened?"));
+              const steps = clean(sect("Steps to reproduce"));
+              const expected = clean(sect("What did you expect instead?"));
+              const report = body.match(/T2 Center v\d[\s\S]*?(--- app log \(tail\) ---|product[:\s])/);
+              if (!what || what.length < 40) verdict.push("`What happened?` is missing or shorter than 40 characters.");
+              if (!steps || steps.length < 20) verdict.push("`Steps to reproduce` is missing: list the exact clicks in order.");
+              if (!expected || expected.length < 10) verdict.push("`What did you expect instead?` is missing.");
+              if (!report) verdict.push('The **diagnostic report** is missing. Open Settings > Diagnostics in T2 Center, press "Create report", and paste the full text (it starts with `T2 Center v...`). Without specs and the app log the problem is not reproducible.');
+            } else if (isFeat) {
+              const problem = clean(sect("What are you trying to do, and where does T2 Center stop you?"));
+              const idea = clean(sect("Your idea"));
+              if (!problem || problem.length < 30) verdict.push("Describe the problem first: what are you trying to do and where does the app stop you?");
+              if (!idea || idea.length < 40) verdict.push("Describe your idea in a few sentences.");
+              if (/\b(crash|segfault|stack trace|error toast|doesn.?t (start|work)|broken|kaputt|abgest[üu]rzt|funktioniert nicht)\b/i.test(body)) {
+                verdict.push("This reads like something is broken. Broken current behaviour belongs in the **bug report** form, which needs the diagnostic report.");
+              }
+            } else {
+              verdict.push('Issues here must use one of the two forms (**bug report** or **feature request**): free-text issues carry neither the reproduction steps nor the built-in diagnostic report. Click "New issue" and pick the matching form.');
+            }
+
+            const pass = verdict.length === 0;
+            const number = issue.number;
+            const { owner, repo } = github.context.repo;
+            if (pass) {
+              await github.rest.issues.removeLabel({ owner, repo, issue_number: number, name: "needs-info" }).catch(() => {});
+              if (issue.state === "closed") {
+                await github.rest.issues.update({ owner, repo, issue_number: number, state: "open" });
+                await github.rest.issues.createComment({ owner, repo, issue_number: number,
+                  body: marker + " Thanks, the edited report now meets the rules. Reopened." });
+              } else if (!body.includes(marker)) {
+                await github.rest.issues.addLabels({ owner, repo, issue_number: number, labels: ["report-complete"] });
+                await github.rest.issues.createComment({ owner, repo, issue_number: number,
+                  body: marker + " Report checked: it contains the required parts (description, steps, diagnostic report). A maintainer will pick it up." });
+              }
+            } else {
+              await github.rest.issues.addLabels({ owner, repo, issue_number: number, labels: ["needs-info", "not_planned"] });
+              const list = verdict.map((v) => "- " + v).join("\n");
+              await github.rest.issues.createComment({ owner, repo, issue_number: number,
+                body: marker + "\nThis issue does not follow the report rules, so it was closed (not as a rejection: the fix is one edit away).\n\n"
+                  + list
+                  + "\n\nThe rules exist for one reason: this project supports many T2 models, and only the built-in diagnostic report (Settings > Diagnostics > Create report) shows which model, kernel and log line the problem comes from. Reports without it cannot be reproduced and are impossible to prioritise.\n\n"
+                  + "**What to do:** edit your issue (or open a new one via the proper form) so every point above is covered, then comment here. This bot reopens it automatically once it passes." });
+              if (issue.state === "open") {
+                await github.rest.issues.update({ owner, repo, issue_number: number, state: "closed", state_reason: "not_planned" });
+              }
+            }
+
+  lock-stale:
+    if: github.event_name == 'schedule'
+    runs-on: ubuntu-24.04
+    steps:
+      - name: Lock rule-closed issues after two weeks
+        uses: actions/github-script@v7
+        with:
+          script: |
+            const { owner, repo } = github.context.repo;
+            const cutoff = Date.now() - 14 * 864e5;
+            const closed = await github.rest.issues.listForRepo({ owner, repo, state: "closed", labels: "needs-info", per_page: 100 });
+            for (const issue of closed.data) {
+              if (!issue.labels.some((l) => l.name === "needs-info")) continue;
+              const comments = await github.rest.issues.listComments({ owner, repo, issue_number: issue.number, per_page: 100 });
+              const mine = comments.data.filter((c) => (c.body || "").includes("<!-- t2c-issue-bot -->"));
+              if (!mine.length) continue;
+              const last = mine[mine.length - 1];
+              if (new Date(last.created_at).getTime() > cutoff) continue;
+              await github.rest.issues.lock({ owner, repo, issue_number: issue.number, lock_reason: "off-topic" }).catch(() => {});
+            }

@@ -1,0 +1,68 @@
+name: Bug report
+description: Something is broken. Requires the built-in diagnostic report (Settings > Diagnostics > Create report).
+labels: ["bug"]
+body:
+  - type: markdown
+    attributes:
+      value: >-
+        **Rules (a bot enforces them):** a bug report needs a short
+        description, steps to reproduce, and the **diagnostic report** from
+        the app. Go to **Settings > Diagnostics**, set the level to Errors
+        (or Verbose while reproducing), reproduce the problem, press
+        **Create report**, paste the text below. Reports without it are
+        closed automatically: without specs + app log the problem is not
+        reproducible. The report contains only what you paste; nothing is
+        uploaded by the app itself.
+  - type: textarea
+    id: what-happened
+    attributes:
+      label: What happened?
+      description: What broke, on which page/action, when did it start?
+      placeholder: >-
+        Example: on the Power page, pressing "Balanced" shows an error toast
+        since the update to 0.14.1. Fan page works fine.
+    validations:
+      required: true
+  - type: textarea
+    id: steps
+    attributes:
+      label: Steps to reproduce
+      description: Exact clicks in order, so anyone can trigger it.
+      placeholder: |
+        1. Open T2 Center
+        2. Go to Power
+        3. Press "Balanced"
+    validations:
+      required: true
+  - type: textarea
+    id: expected
+    attributes:
+      label: What did you expect instead?
+    validations:
+      required: true
+  - type: textarea
+    id: diagnostic-report
+    attributes:
+      label: Diagnostic report
+      description: >-
+        Settings > Diagnostics > Create report. The text starts with
+        "T2 Center v..." and contains the hardware specs plus the app log.
+        Paste it here as-is.
+      render: text
+      placeholder: |
+        T2 Center v0.14.1
+        product: MacBookPro16,1
+        ...
+        --- app log (tail) ---
+    validations:
+      required: true
+  - type: checkboxes
+    attributes:
+      label: Before you post
+      options:
+        - label: I searched open AND closed issues for this problem
+          required: true
+        - label: I run a T2-patched kernel (uname -a shows "-t2")
+          required: true
+        - label: I pasted the full diagnostic report (specs + log)
+          required: true
