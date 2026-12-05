@@ -108,6 +108,8 @@ install -m 755 helpers/t2center-setup-apply.sh /usr/local/lib/t2center/helpers/
 install -m 755 helpers/t2center-audio-seed.sh /usr/local/lib/t2center/helpers/
 install -m 755 helpers/t2center-touchbar-init.sh /usr/local/lib/t2center/helpers/
 install -m 755 helpers/t2center-backlight-apply.sh /usr/local/lib/t2center/helpers/
+install -Dm 644 helpers/99-t2center-power.rules /usr/lib/udev/rules.d/99-t2center-power.rules
+udevadm control --reload-rules || true
 # the enable decision below queried is-enabled
 # AFTER this line placed the unit file: a brand-new unit then reports
 # "disabled", never "not-found", so the else-branch first-install

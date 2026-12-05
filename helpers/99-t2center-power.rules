@@ -1,0 +1,8 @@
+# Power-source hook for the per-source CPU profile assignment.
+# A power_supply device of type Mains with an "online" attribute is a
+# source switch (AC adapter plug/unplug), never a battery capacity
+# update. The helper takes the branch verb without an argument and
+# reads the adapter state from sysfs itself, so the rule line needs no
+# shell quoting at all. Only the t2center adapter nodes match, so an
+# unrelated power_supply device on another machine never runs it.
+ENV{POWER_SUPPLY_NAME}=="macsmc-ac|AC|mains", ENV{POWER_SUPPLY_TYPE}=="Mains", ENV{POWER_SUPPLY_ONLINE}=="?*", RUN+="/usr/local/lib/t2center/helpers/t2center-power-apply.sh branch"
