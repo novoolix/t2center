@@ -165,6 +165,11 @@ impl Tile {
     fn push(&self, i: usize, v: f64) {
         if let Some(h) = self.s.get(i) {
             self.chart.push(h, v);
+            // the history grew: repaint on the next frame. Without this
+            // the chart only refreshed when something else invalidated
+            // the card (hover, resize), so an expanded chart looked
+            // frozen at whatever it last drew.
+            self.chart.area.queue_draw();
         }
     }
 
@@ -365,6 +370,10 @@ pub fn build(nav: Box<dyn Fn(&str)>) -> gtk::Widget {
             b.set_icon_name(if on { "pan-up-symbolic" } else { "pan-down-symbolic" });
             chart.queue_draw();
         });
+        // expanded charts grow one tile only: without this the FlowBox
+        // stretches every child in the row to the tallest one (user:
+        // "andere graphen in der gleichen reihe auch vergrössert")
+        t.flow.set_valign(gtk::Align::Start);
         let ov = gtk::Overlay::new();
         ov.set_child(Some(&t.root));
         ov.add_overlay(&chev);
@@ -702,8 +711,13 @@ fn refresh_tick(t: &Tiles, first: bool) {
                 };
                 // big value = percent; subtitle = the NOT-shown extras
                 // (capacity, wear grade, runtime), no doubled value.
-                let pct = b
-                    .energy_full_wh
+                // percent is relative to the DESIGN capacity: the chart
+                // then holds the current charge, the line at the level
+                // that is still reachable, and the red band of what the
+                // pack has permanently lost (user: original max level
+                // vs today's max, loss in %).
+                let design = b.design_wh;
+                let pct = design
                     .filter(|f| *f > 0.0)
                     .map(|f| (b.energy_now_wh / f * 100.0).clamp(0.0, 100.0));
                 let est = b
@@ -732,9 +746,19 @@ fn refresh_tick(t: &Tiles, first: bool) {
                         tile.push(0, p);
                         tile.push(1, b.power_w.abs());
                         tile.chart.set_fixed_scale(1, 0.0, (b.power_w.abs() * 1.5).max(30.0));
+                        // capacity band: current max .. design max shaded
+                        // red, loss labelled; gone when SoH is unknown
+                        match (design, b.energy_full_wh, b.soh_pct) {
+                            (Some(d), Some(f), Some(soh)) if d > 0.0 && f > 0.0 && soh < 99.5 => {
+                                let top = (f / d * 100.0).clamp(0.0, 100.0);
+                                tile.chart.set_band(top, 100.0, &format!("-{:.0} %", 100.0 - soh));
+                            }
+                            _ => tile.chart.clear_band(),
+                        }
                         tile.set(&format!("{p:.0}"), "%", pk, cls);
                     }
                     None => {
+                        tile.chart.clear_band();
                         tile.push(0, b.energy_now_wh);
                         tile.set(&format!("{:.1}", b.energy_now_wh), "Wh", pk, cls);
                     }
@@ -742,6 +766,7 @@ fn refresh_tick(t: &Tiles, first: bool) {
             }
             None => {
                 tile.subtitle.set_text("");
+                tile.chart.clear_band();
                 tile.set_na("%");
             }
         }

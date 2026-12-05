@@ -63,6 +63,10 @@ pub struct Chart {
     window: usize,
     /// expanded mode paints axis value labels (needs a unit text)
     unit: Rc<RefCell<String>>,
+    /// red capacity band on axis 0 (lo..hi) with a label, battery tiles:
+    /// current max vs design max, the unusable range shaded red
+    band: Rc<RefCell<Option<(f64, f64)>>>,
+    band_label: Rc<RefCell<String>>,
 }
 
 pub const COMPACT_H: i32 = 42;
@@ -86,6 +90,8 @@ impl Chart {
             dim: Rc::new(Cell::new(false)),
             window,
             unit: Rc::new(RefCell::new(unit.to_string())),
+            band: Rc::new(RefCell::new(None)),
+            band_label: Rc::new(RefCell::new(String::new())),
         }
     }
 
@@ -119,6 +125,8 @@ impl Chart {
         let expanded = self.expanded.clone();
         let dim = self.dim.clone();
         let unit = self.unit.clone();
+        let band = self.band.clone();
+        let band_label = self.band_label.clone();
         self.area.set_draw_func(move |wgt, cr: &cairo::Context, w, h| {
             let full = expanded.get();
             // StyleContext sampling is deprecated in 4.10 but there is no
@@ -169,7 +177,7 @@ impl Chart {
                     continue;
                 }
                 let (mut lo, mut hi) = (f64::INFINITY, f64::NEG_INFINITY);
-                for s in series.iter().filter(|s| s.axis == ax) {
+                for s in series.iter().filter(|s| s.axis == ax && (full || s.role == Role::Main)) {
                     let hst = s.hist.borrow();
                     for v in hst.iter().skip(skip) {
                         if v.is_finite() {
@@ -243,9 +251,33 @@ impl Chart {
                 }
             }
 
+            // capacity band (battery): unusable range shaded red with
+            // edge lines at current max and design max, label = loss
+            if let Some((bl, bh)) = *band.borrow() {
+                let y0 = py(bh, 0).clamp(pad_t, pad_t + plot_h);
+                let y1 = py(bl, 0).clamp(pad_t, pad_t + plot_h);
+                cr.set_source_rgba(0.88, 0.11, 0.14, 0.16 * fade);
+                let _ = cr.rectangle(2.0, y0, w as f64 - 4.0, (y1 - y0).max(1.0));
+                cr.fill();
+                cr.set_source_rgba(0.88, 0.11, 0.14, 0.8 * fade);
+                cr.set_line_width(1.2);
+                cr.move_to(2.0, y0);
+                let _ = cr.line_to(w as f64 - 2.0, y0);
+                cr.move_to(2.0, y1);
+                let _ = cr.line_to(w as f64 - 2.0, y1);
+                cr.stroke();
+                let lbl = band_label.borrow();
+                if !lbl.is_empty() {
+                    cr.set_font_size(10.0);
+                    let x = (w as f64 - 6.0 - lbl.len() as f64 * 6.0).max(8.0);
+                    cr.move_to(x, (y0 + y1) / 2.0 + 3.0);
+                    let _ = cr.show_text(&lbl);
+                }
+            }
+
             // horizontal reference line (PL1) on axis 0
             let hl = hline.get();
-            if hl.is_finite() {
+            if full && hl.is_finite() {
                 cr.set_source_rgba(r, g, b, 0.4 * fade);
                 cr.set_line_width(1.0);
                 cr.set_dash(&[4.0, 4.0], 0.0);
@@ -273,6 +305,11 @@ impl Chart {
 
             // the series themselves: colour = slot, dash/width = role
             for s in series.iter() {
+                // compact strip: exactly the headline value the tile
+                // shows as its big number (user: no other lines there)
+                if !full && s.role != Role::Main {
+                    continue;
+                }
                 let hst = s.hist.borrow();
                 let n = hst.len().saturating_sub(skip);
                 if n < 2 {
@@ -315,6 +352,18 @@ impl Chart {
             s.resize(axis + 1, None);
         }
         s[axis] = Some((lo, hi));
+    }
+
+    /// shade lo..hi on axis 0 red (None clears); label drawn inside band
+    pub fn set_band(&self, lo: f64, hi: f64, label: &str) {
+        *self.band.borrow_mut() = Some((lo, hi));
+        *self.band_label.borrow_mut() = label.to_string();
+        self.area.queue_draw();
+    }
+
+    pub fn clear_band(&self) {
+        *self.band.borrow_mut() = None;
+        self.area.queue_draw();
     }
 
     pub fn set_hline(&self, w: f64) {
