@@ -81,6 +81,7 @@ jobs:
                   body: mAck + " Report checked: it contains the required parts (description, steps, diagnostic report). A maintainer will pick it up." });
               }
             } else {
+              await github.rest.issues.removeLabel({ owner, repo, issue_number: number, name: "report-complete" }).catch(() => {});
               await github.rest.issues.addLabels({ owner, repo, issue_number: number, labels: ["needs-info", "not_planned"] }).catch(() => {});
               if (!seen(mClosed)) {
                 const list = verdict.map((v) => "- " + v).join("\n");
