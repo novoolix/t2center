@@ -7,6 +7,18 @@ use crate::i18n::tr;
 use gtk::glib;
 use std::rc::Rc;
 
+/// File name suggestion for the report save dialog: stamp with local
+/// time so multiple reports from one machine stay distinguishable.
+fn report_file_name() -> String {
+    match glib::DateTime::now_local() {
+        Ok(dt) => match dt.format("%Y%m%d-%H%M") {
+            Ok(st) => format!("t2center-report-{st}.txt"),
+            Err(_) => "t2center-report.txt".to_string(),
+        },
+        Err(_) => "t2center-report.txt".to_string(),
+    }
+}
+
 /// Accent swatches offered in Settings. Name key is i18n-safe (color words kept).
 pub const ACCENT_PRESETS: [(&str, &str); 7] = [
     ("GNOME Blue", "#3584e4"),
@@ -280,19 +292,39 @@ pub fn build(state: &Rc<AppState>) -> adw::PreferencesDialog {
         let st = state.clone();
         rep_btn.connect_clicked(move |btn| {
             let text = crate::diag::build_report();
-// always keep a file copy so the user can attach it anywhere
-            let path = crate::diag::log_path().with_file_name("report.txt");
-            let saved = std::fs::write(&path, &text).is_ok();
             crate::diag::clipboard_copy(btn, &text);
-            if saved {
-                st.toast(&format!("{} · {}", tr("diag-report-copied"), path.display()));
-            } else {
-                st.toast(&tr("pw-apply-failed"));
-            }
+            st.toast(&tr("diag-report-copied"));
+        });
+    }
+// save to a file the user picks: a toast naming a fixed path is gone
+// before it can be read, and a hidden path is useless in a bug report.
+    let save_btn = gtk::Button::builder().label(tr("diag-report-save-btn")).valign(gtk::Align::Center).build();
+    {
+        let st = state.clone();
+        save_btn.connect_clicked(move |btn| {
+            let text = crate::diag::build_report();
+            let dlg = gtk::FileDialog::new();
+            dlg.set_title(&tr("diag-report-save-btn"));
+            dlg.set_initial_name(Some(&report_file_name()));
+            dlg.set_modal(true);
+            let parent = btn.root().and_downcast::<gtk::Window>();
+            let st2 = st.clone();
+            dlg.save(parent.as_ref(), gtk::gio::Cancellable::NONE, move |res| match res {
+                Ok(f) => {
+                    let path = f.path().unwrap_or_default();
+                    if std::fs::write(&path, &text).is_ok() {
+                        st2.toast(&format!("{} · {}", tr("diag-report-saved"), path.display()));
+                    } else {
+                        st2.toast(&tr("diag-report-save-failed"));
+                    }
+                }
+                Err(_) => {}
+            });
         });
     }
     rep_row.add_suffix(&info::info_button("diag-report-body", false));
     rep_row.add_suffix(&rep_btn);
+    rep_row.add_suffix(&save_btn);
     dgroup.add(&rep_row);
 
     let log_row = adw::ActionRow::builder()
