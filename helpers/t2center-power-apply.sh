@@ -79,8 +79,12 @@ share_pct() { # share_pct <pct> -> that share of max, "" = skip RAPL
   # silently rounded DOWN by the kernel (measured on both T2 kernels:
   # 19800000 -> 19750000, 12320000 -> 12250000), which would fail the
   # strict readback below and report an applied preset as broken.
-  # Program the grid value directly so write and readback agree.
-  echo $(( v / 125000 * 125000 ))
+  # Program the grid value directly so write and readback agree — but
+  # never floor a nonzero budget down to 0 (= uncapped): clamp to one
+  # grid step instead.
+  a=$(( v / 125000 * 125000 ))
+  [ "$a" -gt 0 ] || a=125000
+  echo "$a"
 }
 
 # the
@@ -173,8 +177,16 @@ PSTAT
       PL1=$(cat "$RAPL/constraint_0_max_power_uw" 2>/dev/null || true)
       case "$PL1" in ''|*[!0-9]*) echo "note: unreadable RAPL max_power_uw — performance preset leaves PL uncapped" >&2; PL1=0 ;; esac
       # same 1/8 W grid rule as share_pct: an off-grid max would be
-      # rounded down by the kernel and fail the strict readback
-      case "$PL1" in 0|"") ;; *) PL1=$(( PL1 / 125000 * 125000 )) ;; esac
+      # rounded down by the kernel and fail the strict readback.
+      # 125000 uW is the smallest representable cap, so a tiny nonzero
+      # max clamps up to it rather than collapsing to 0 (= uncapped).
+      case "$PL1" in
+        0|"") ;;
+        *)
+          PL1=$(( PL1 / 125000 * 125000 ))
+          [ "$PL1" -gt 0 ] || PL1=125000
+          ;;
+      esac
     else
       PL1=0
     fi
