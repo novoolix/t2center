@@ -376,7 +376,7 @@ case "$PRESET" in
     la_try=0
     until helper_apply_lock power; do
       la_try=$((la_try + 1))
-      if [ "$la_try" -ge 8 ]; then
+      if [ "$la_try" -ge 9 ]; then
         echo "note: branch $BR lock stayed busy for 4 s: left to the next event" >&2
         exit 0
       fi
