@@ -396,6 +396,24 @@ pub fn ctl_spec(plugin: Option<&str>, key: &str) -> Option<CtlSpec> {
     None
 }
 
+/// keys the band editor owns on its node: same parameter under two
+/// store keys (bare vs scoped) would mean two sliders fighting, a
+/// duplicated param in the live payload and a double write in the conf.
+/// Everything else on that node (at_0, rt_0, kn_0, sla_0, ce_0, cbe_1)
+/// stays available through the generic editor.
+fn band_editor_bare_keys() -> Vec<&'static str> {
+    let mut v = vec!["g_in", "g_out", "g_dry", "g_wet"];
+    for (b, has_f) in BANDS {
+        v.push(Box::leak(format!("al_{b}").into_boxed_str()) as &'static str);
+        v.push(Box::leak(format!("cr_{b}").into_boxed_str()) as &'static str);
+        v.push(Box::leak(format!("bm_{b}").into_boxed_str()) as &'static str);
+        if has_f {
+            v.push(Box::leak(format!("sf_{b}").into_boxed_str()) as &'static str);
+        }
+    }
+    v
+}
+
 /// nodes the generic editor owns: every node with a control block except
 /// the lsp mb_compressor named "compressor", which the band editor owns
 /// (when present) — two sliders for one parameter would fight each
@@ -1245,11 +1263,24 @@ pub fn build(state: &Rc<AppState>) -> gtk::Widget {
 // editor above only covers its own node; every other node of every
 // profile (bankstown, loud_comp, per-woofer compressors, calf bass,
 // limiter...) is edited here, node-scoped so identical control names
-// in different nodes never collide.
+// in different nodes never collide. Bare keys on the band editor's
+    // node are excluded too: band sliders already own them, a second
+    // scoped slider would double the param in the payload and fight.
+    let band_node: Option<String> = if tunable {
+        graph_nodes(&bands_snapshot)
+            .into_iter()
+            .find(|n| band_editor_owns(n))
+            .map(|n| n.name.clone())
+    } else {
+        None
+    };
+    let owned = band_editor_bare_keys();
     for n in generic_nodes(&bands_snapshot) {
+        let is_band = band_node.as_deref() == Some(n.name.as_str());
         let rows: Vec<(String, CtlSpec, f64)> = n
             .ctls
             .iter()
+            .filter(|c| !(is_band && owned.contains(&c.key.as_str())))
             .filter_map(|c| ctl_spec(n.plugin.as_deref(), &c.key).map(|s| (c.key.clone(), s, c.val)))
             .collect();
         if rows.is_empty() {
@@ -1552,6 +1583,36 @@ mod tests {
 // unknown node or key: hard failure, no partial write
         assert!(!set_control_in_node(&mut c, "nope", "al_0", "1"));
         assert!(!set_control_in_node(&mut c, "fwoofer_bp", "nope", "1"));
+    }
+
+    #[test]
+    fn band_editor_node_does_not_get_duplicate_sliders() {
+// the band editor writes bare keys (al_0) while the generic editor
+// writes scoped keys (compressor:al_0). Both targeting one parameter
+// would put it in the live payload twice and write the conf twice.
+        let c = repo_file("factory/16_1/10-t2_161_speakers.conf");
+        assert!(band_editor_fits(&c));
+        let owned = band_editor_bare_keys();
+        for n in generic_nodes(&c) {
+            for ctl in &n.ctls {
+                if ctl_spec(n.plugin.as_deref(), &ctl.key).is_some() {
+                    assert!(
+                        !(n.name == "compressor" && owned.contains(&ctl.key.as_str())),
+                        "duplicate slider on band node: {}:{}",
+                        n.name,
+                        ctl.key
+                    );
+                }
+            }
+        }
+// non-band controls on that node stay editable (attack, knee, ...)
+        let comp = graph_nodes(&c).into_iter().find(|n| n.name == "compressor").unwrap();
+        assert!(comp.ctls.iter().any(|x| ctl_spec(comp.plugin.as_deref(), &x.key).is_some()
+            && !owned.contains(&x.key.as_str())));
+// the mic-chain sc4 node named compressor stays fully generic
+        let m = repo_file("factory/16_1/11-t2_161_mic.conf");
+        let sc = generic_nodes(&m).into_iter().find(|n| n.name == "compressor").unwrap();
+        assert!(sc.ctls.iter().any(|x| x.key == "Ratio (1:n)"));
     }
 
     #[test]
