@@ -87,6 +87,25 @@ pub const MINUTE_S: usize = 60;
 /// minute, two thirds for the four older minutes compressed
 const RECENT_SHARE: f64 = 1.0 / 3.0;
 
+/// horizontal position of sample i as a fraction of the plot width
+/// (0 left, 1 right): linear while the window holds <= one minute,
+/// then the fisheye split (older minutes in the first 1-RECENT_SHARE,
+/// the newest minute stretching over RECENT_SHARE)
+pub fn fisheye_frac(i: usize, n_vis: usize) -> f64 {
+    let n = n_vis.max(2);
+    let old_n = n.saturating_sub(MINUTE_S);
+    if old_n == 0 {
+        return i as f64 / (n - 1) as f64;
+    }
+    let w_old = 1.0 - RECENT_SHARE;
+    if i < old_n {
+        i as f64 / old_n as f64 * w_old
+    } else {
+        let denom = (n - old_n - 1).max(1) as f64;
+        w_old + ((i - old_n) as f64 / denom) * RECENT_SHARE
+    }
+}
+
 impl Chart {
     pub fn new(window: usize) -> Self {
         let area = gtk::DrawingArea::new();
@@ -218,21 +237,12 @@ impl Chart {
             let (pad_t, pad_b) = if full { (16.0, 20.0) } else { (4.0, 4.0) };
             let plot_h = (h as f64 - pad_t - pad_b).max(4.0);
             let plot_w = (w as f64 - 4.0).max(4.0);
-            // fisheye time axis: the newest minute always occupies
-            // RECENT_SHARE of the width, the older minutes share the
-            // rest. With <= one minute of samples the map is linear.
-            let old_n = n_vis.saturating_sub(MINUTE_S);
-            let w_old = if old_n > 0 { plot_w * (1.0 - RECENT_SHARE) } else { plot_w };
-            let w_new = plot_w - w_old;
-            let px = |i: usize| -> f64 {
-                if i < old_n {
-                    2.0 + (i as f64 / old_n as f64) * w_old
-                } else {
-                    let j = i - old_n;
-                    let denom = (n_vis - old_n).saturating_sub(1).max(1) as f64;
-                    2.0 + w_old + (j as f64 / denom) * w_new
-                }
-            };
+            // fisheye time axis (fraction per sample index, unit test
+            // below): the newest minute occupies RECENT_SHARE of the
+            // width, older minutes share the rest; while fewer than a
+            // minute of samples exists the map is plain linear
+            let fx = |i: usize| fisheye_frac(i, n_vis);
+            let px = |i: usize| -> f64 { 2.0 + fx(i) * plot_w };
             let win_lbl = wlabel.borrow().clone();
             let py = |v: f64, ax: usize| {
                 let (lo, hi) = ranges[ax];

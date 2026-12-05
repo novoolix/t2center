@@ -44,6 +44,8 @@ struct Tile {
     last_cls: RefCell<String>,
 /// per-tick throttled milliseconds, ring of the visible minute
     throttle_ms: RefCell<VecDeque<u64>>,
+    /// current fixed ceiling of the battery power axis (30 W steps)
+    power_ref: std::cell::Cell<f64>,
 }
 
 impl Tile {
@@ -113,6 +115,7 @@ impl Tile {
             last_text: RefCell::new(String::new()),
             last_cls: RefCell::new(String::new()),
             throttle_ms: RefCell::new(VecDeque::with_capacity(60)),
+            power_ref: std::cell::Cell::new(30.0),
         }
     }
 
@@ -482,6 +485,9 @@ pub fn build(nav: Box<dyn Fn(&str)>) -> gtk::Widget {
     // The tile body itself stays a link to the module page.
     let mut chevs: Vec<(String, gtk::Button, crate::ui::chart::Chart)> = Vec::new();
     for t in tiles.iter() {
+        // the window never changes: both modes show the full five
+        // minutes, only the time axis is fisheye-scaled
+        t.chart.set_window_label(&tr("dash-window-5m"));
         let chev = gtk::Button::builder()
             .icon_name("pan-down-symbolic")
             .css_classes(["flat", "t2-chart-expand"])
@@ -496,7 +502,6 @@ pub fn build(nav: Box<dyn Fn(&str)>) -> gtk::Widget {
             } else {
                 crate::ui::chart::COMPACT_H
             });
-            chart.set_window_label(&tr(if on { "dash-window-5m" } else { "dash-window-1m" }));
             b.set_icon_name(if on { "pan-up-symbolic" } else { "pan-down-symbolic" });
             chart.area.queue_draw();
         });
@@ -1020,7 +1025,15 @@ fn refresh_tick(t: &Tiles, first: bool) {
                         tile.chart.set_gauge(p);
                         tile.push(0, p);
                         tile.push(1, b.power_w.abs());
-                        tile.chart.set_fixed_scale(1, 0.0, 60.0);
+                        // fixed reference axis in 30 W steps: stable
+                        // between steps (no per-sample jumping) but it
+                        // still grows past 60 W on a heavy discharge
+                        let need = b.power_w.abs().max(30.0);
+                        let hi = (need / 30.0).ceil() * 30.0;
+                        if tile.power_ref.get() != hi {
+                            tile.power_ref.set(hi);
+                        }
+                        tile.chart.set_fixed_scale(1, 0.0, tile.power_ref.get());
                         // capacity band: current max .. design max shaded
                         // red, loss labelled; gone when SoH is unknown
                         match (design, b.energy_full_wh, b.soh_pct) {
