@@ -66,8 +66,6 @@ pub struct Chart {
     dim: Rc<Cell<bool>>,
     /// max samples kept/visible in expanded mode
     window: usize,
-    /// expanded mode paints axis value labels (needs a unit text)
-    unit: Rc<RefCell<String>>,
     /// red capacity band on axis 0 (lo..hi) with a label, battery tiles:
     /// current max vs design max, the unusable range shaded red
     band: Rc<RefCell<Option<(f64, f64)>>>,
@@ -76,15 +74,20 @@ pub struct Chart {
     /// charge); NAN disables. Rc: the draw closure must see updates
     /// (a bare Cell is Copy and would be captured by value).
     gauge: Rc<std::cell::Cell<f64>>,
+    /// time-window caption painted at the top of the expanded chart
+    wlabel: Rc<RefCell<String>>,
 }
 
 pub const COMPACT_H: i32 = 42;
 pub const EXPANDED_H: i32 = 210;
-/// samples shown in the compact strip (60 s, the established sparkline)
-const COMPACT_N: usize = 60;
+/// one sample per second: a full minute of samples, and the width unit
+/// of the fisheye axis (the newest minute gets the larger slice)
+pub const MINUTE_S: usize = 60;
+/// width share the newest minute always gets, compact and expanded
+const RECENT_SHARE: f64 = 0.55;
 
 impl Chart {
-    pub fn new(window: usize, unit: &str) -> Self {
+    pub fn new(window: usize) -> Self {
         let area = gtk::DrawingArea::new();
         area.set_content_height(COMPACT_H);
         area.set_hexpand(true);
@@ -98,10 +101,10 @@ impl Chart {
             expanded: Rc::new(Cell::new(false)),
             dim: Rc::new(Cell::new(false)),
             window,
-            unit: Rc::new(RefCell::new(unit.to_string())),
             band: Rc::new(RefCell::new(None)),
             band_label: Rc::new(RefCell::new(String::new())),
             gauge: Rc::new(std::cell::Cell::new(f64::NAN)),
+            wlabel: Rc::new(RefCell::new(String::new())),
         }
     }
 
@@ -136,10 +139,10 @@ impl Chart {
         let marks_on = self.marks_on.clone();
         let expanded = self.expanded.clone();
         let dim = self.dim.clone();
-        let unit = self.unit.clone();
         let band = self.band.clone();
         let band_label = self.band_label.clone();
         let self_gauge = self.gauge.clone();
+        let wlabel = self.wlabel.clone();
         self.area.set_draw_func(move |wgt, cr: &cairo::Context, w, h| {
             let full = expanded.get();
             // StyleContext sampling is deprecated in 4.10 but there is no
@@ -173,12 +176,14 @@ impl Chart {
                 }
             };
 
-            // visible slice: compact shows the last COMPACT_N samples
             let maxlen = series.iter().map(|s| s.hist.borrow().len()).max().unwrap_or(0);
             if maxlen < 2 {
                 return;
             }
-            let n_vis = if full { maxlen } else { maxlen.min(COMPACT_N) };
+            // always the full 5-minute window, compact strip included:
+            // the fisheye axis keeps the newest minute readable even
+            // in the small height
+            let n_vis = maxlen;
             let skip = maxlen - n_vis;
 
             // per-axis auto range over the visible window (fixed wins)
@@ -212,7 +217,22 @@ impl Chart {
             let (pad_t, pad_b) = if full { (16.0, 20.0) } else { (4.0, 4.0) };
             let plot_h = (h as f64 - pad_t - pad_b).max(4.0);
             let plot_w = (w as f64 - 4.0).max(4.0);
-            let px = |i: usize| 2.0 + (i as f64 / (n_vis as f64 - 1.0)) * plot_w;
+            // fisheye time axis: the newest minute always occupies
+            // RECENT_SHARE of the width, the older minutes share the
+            // rest. With <= one minute of samples the map is linear.
+            let old_n = n_vis.saturating_sub(MINUTE_S);
+            let w_old = if old_n > 0 { plot_w * (1.0 - RECENT_SHARE) } else { plot_w };
+            let w_new = plot_w - w_old;
+            let px = |i: usize| -> f64 {
+                if i < old_n {
+                    2.0 + (i as f64 / old_n as f64) * w_old
+                } else {
+                    let j = i - old_n;
+                    let denom = (n_vis - old_n).saturating_sub(1).max(1) as f64;
+                    2.0 + w_old + (j as f64 / denom) * w_new
+                }
+            };
+            let win_lbl = wlabel.borrow().clone();
             let py = |v: f64, ax: usize| {
                 let (lo, hi) = ranges[ax];
                 let t = ((v - lo) / (hi - lo)).clamp(0.0, 1.0);
@@ -237,6 +257,28 @@ impl Chart {
             }
 
             if full {
+                // minute boundaries: one faint vertical line per elapsed
+                // minute mark of the 5-minute window, so the fisheye
+                // widths can be read against the clock
+                cr.set_source_rgba(r, g, b, 0.14 * fade);
+                cr.set_line_width(1.0);
+                let mut m = MINUTE_S;
+                while m < n_vis {
+                    if let Ok(x) = usize::try_from(px(m) as i64) {
+                        cr.move_to(x as f64 + 0.5, pad_t);
+                        let _ = cr.line_to(x as f64 + 0.5, pad_t + plot_h);
+                    }
+                    m += MINUTE_S;
+                }
+                cr.stroke();
+                // time-window caption, left above the plot
+                if !win_lbl.is_empty() {
+                    cr.set_source_rgba(r, g, b, 0.5 * fade);
+                    cr.set_font_size(9.0);
+                    cr.move_to(2.0, (pad_t - 6.0).max(8.0));
+                    let _ = cr.show_text(&win_lbl);
+                    cr.set_font_size(10.0);
+                }
                 // faint baseline + top grid for the primary axis, value labels
                 cr.set_source_rgba(r, g, b, 0.12 * fade);
                 cr.set_line_width(1.0);
@@ -244,14 +286,31 @@ impl Chart {
                 let _ = cr.line_to(w as f64 - 2.0, pad_t + plot_h);
                 cr.move_to(2.0, pad_t);
                 let _ = cr.line_to(w as f64 - 2.0, pad_t);
-                let (lo, hi) = ranges.first().copied().unwrap_or((0.0, 1.0));
-                let u = unit.borrow();
-                cr.set_source_rgba(r, g, b, 0.55 * fade);
+                // values belong at the top next to the window caption,
+                // not at the axis edges: one colored name+value entry
+                // per series, right aligned. The Main series is what
+                // the big headline number already shows, so it is
+                // skipped here (fans: only their per-fan values).
+                cr.set_font_size(9.0);
+                let mut x = w as f64 - 4.0;
+                for s in series.iter().rev() {
+                    if s.role == Role::Main {
+                        continue;
+                    }
+                    let Some(v) = s.hist.borrow().back().copied() else { continue };
+                    let txt = format!("{} {:.*}{}", s.name, s.decimals as usize, v, s.unit);
+                    let tw = cr.text_extents(&txt).map(|e| e.width()).unwrap_or(txt.len() as f64 * 5.0);
+                    x -= tw;
+                    let (lr, lg, lb) = slot_rgb(s.slot);
+                    cr.set_source_rgba(lr, lg, lb, 0.85 * fade);
+                    cr.move_to(x, pad_t - 6.0);
+                    let _ = cr.show_text(&txt);
+                    x -= 8.0;
+                    if x < 60.0 {
+                        break;
+                    }
+                }
                 cr.set_font_size(10.0);
-                cr.move_to(2.0, pad_t - 3.0);
-                let _ = cr.show_text(&format!("{hi:.0}{u}"));
-                cr.move_to(2.0, h as f64 - 5.0);
-                let _ = cr.show_text(&format!("{lo:.0}{u}"));
                 // legend: one line per series, right aligned
                 let lx = (w as f64 - 150.0).max(60.0);
                 for (i, s) in series.iter().enumerate() {
@@ -278,20 +337,6 @@ impl Chart {
                     cr.set_dash(&[], 0.0);
                     cr.move_to(lx + 20.0, y);
                     let _ = cr.show_text(&s.name);
-                    // live value of every series the tile does NOT show
-                    // as its big number: smaller font, right after the
-                    // name (fans show their rpm while the big number
-                    // only carries fan 1)
-                    if s.role != Role::Main {
-                        if let Some(v) = s.hist.borrow().back() {
-                            let name_w = cr.text_extents(&s.name).map(|e| e.width()).unwrap_or(s.name.len() as f64 * 6.0);
-                            cr.move_to(lx + 20.0 + name_w + 6.0, y);
-                            cr.set_font_size(8.5);
-                            let txt = format!("{:.*}{}", s.decimals as usize, v, s.unit);
-                            let _ = cr.show_text(&txt);
-                            cr.set_font_size(10.0);
-                        }
-                    }
                 }
             }
 
@@ -388,6 +433,11 @@ impl Chart {
                 let _ = cr.stroke();
             }
         });
+    }
+
+    /// caption naming the visible time window, drawn in the expanded chart
+    pub fn set_window_label(&self, text: &str) {
+        *self.wlabel.borrow_mut() = text.to_string();
     }
 
     pub fn set_fixed_scale(&self, axis: usize, lo: f64, hi: f64) {

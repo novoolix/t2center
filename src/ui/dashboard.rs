@@ -88,7 +88,7 @@ impl Tile {
         subtitle.add_css_class("dim-label");
         card.append(&subtitle);
 
-        let mut chart = Chart::new(window, unit);
+        let mut chart = Chart::new(window);
         let s = Self::add_series(&mut chart, id);
         chart.finish();
         card.append(&chart.area);
@@ -128,10 +128,14 @@ impl Tile {
                 }
                 v.push(c.push_series(Role::Ref, 1, &tr("chart-leg-fan-target"), 3, " rpm", 0));
             }
-            // fan rpm(s) + target curve
+            // fan rpm(s) + target curve: the compact strip and the big
+            // number show ONE combined figure (the faster fan, which
+            // is what the machine sounds like); every fan gets its own
+            // line and value once the chart is expanded
             "fan" => {
+                v.push(c.push_series(Role::Main, 0, &tr("chart-leg-fan-total"), 1, " rpm", 0));
                 for i in 0..crate::sensors::fan_rpms().len().max(1) {
-                    v.push(c.push_series(if i == 0 { Role::Main } else { Role::Alt }, 0, &tr(&format!("fn-live-f{}", i + 1)), if i == 0 { 1 } else { 0 }, " rpm", 0));
+                    v.push(c.push_series(Role::Alt, 0, &tr(&format!("fn-live-f{}", i + 1)), if i == 0 { 0 } else { 2 }, " rpm", 0));
                 }
                 v.push(c.push_series(Role::Ref, 0, &tr("chart-leg-fan-target"), 3, " rpm", 0));
             }
@@ -507,17 +511,18 @@ pub fn build(nav: Box<dyn Fn(&str)>) -> gtk::Widget {
             .css_classes(["flat", "t2-chart-expand"])
             .build();
         let exp = t.chart.expanded_handle();
-        let chart = t.chart.area.clone();
+        let chart = t.chart.clone();
         chev.connect_clicked(move |b| {
             let on = !exp.get();
             exp.set(on);
-            chart.set_content_height(if on {
+            chart.area.set_content_height(if on {
                 crate::ui::chart::EXPANDED_H
             } else {
                 crate::ui::chart::COMPACT_H
             });
+            chart.set_window_label(&tr(if on { "dash-window-5m" } else { "dash-window-1m" }));
             b.set_icon_name(if on { "pan-up-symbolic" } else { "pan-down-symbolic" });
-            chart.queue_draw();
+            chart.area.queue_draw();
         });
         // expanded charts grow one tile only: without this the FlowBox
         // stretches every child in the row to the tallest one
@@ -542,6 +547,7 @@ pub fn build(nav: Box<dyn Fn(&str)>) -> gtk::Widget {
         glib::timeout_add_local_once(std::time::Duration::from_millis(800), move || {
             for (_id, b, chart) in snaps {
                 chart.set_expanded(true);
+                chart.set_window_label(&tr("dash-window-5m"));
                 b.set_icon_name("pan-up-symbolic");
             }
         });
@@ -921,15 +927,17 @@ fn refresh_tick(t: &Tiles, first: bool) {
 
     if let Some(tile) = t.tile("fan").filter(|_| t.on("fan")) {
         match rpms.first() {
-            Some(r) => {
-                let (pk, pc) = if *r == 0 { ("pill-off", "t2-pill-off") } else { ("pill-ok", "t2-pill-ok") };
+            Some(_) => {
+                let top = rpms.iter().copied().max().unwrap_or(0);
+                let (pk, pc) = if top == 0 { ("pill-off", "t2-pill-off") } else { ("pill-ok", "t2-pill-ok") };
+                tile.push(0, top as f64);
                 for (i, rv) in rpms.iter().enumerate() {
-                    tile.push(i, *rv as f64);
+                    tile.push(1 + i, *rv as f64);
                 }
                 if let (Some(b), Some(tv)) = (t.fan_bounds.first(), temp) {
-                    tile.push(rpms.len().max(1), fan_target_rpm(f1cfg, *b, tv));
+                    tile.push(1 + rpms.len().max(1), fan_target_rpm(f1cfg, *b, tv));
                 }
-                tile.set(&format!("{r}"), "rpm", pk, pc);
+                tile.set(&format!("{top}"), "rpm", pk, pc);
             }
             None => tile.set_na("rpm"),
         }
@@ -1046,7 +1054,7 @@ fn refresh_tick(t: &Tiles, first: bool) {
                         tile.chart.set_gauge(p);
                         tile.push(0, p);
                         tile.push(1, b.power_w.abs());
-                        tile.chart.set_fixed_scale(1, 0.0, (b.power_w.abs() * 1.5).max(30.0));
+                        tile.chart.set_fixed_scale(1, 0.0, 60.0);
                         // capacity band: current max .. design max shaded
                         // red, loss labelled; gone when SoH is unknown
                         match (design, b.energy_full_wh, b.soh_pct) {
