@@ -239,10 +239,21 @@ write_sysfs() {
 preset_valid() { case "$1" in cool|balanced|performance) return 0;; *) return 1;; esac; }
 
 STATE="/etc/t2center/power-preset"
+# which branch the kernel currently reflects: the udev hook fires many
+# change events for a power_supply device, and re-writing the whole
+# profile for an unchanged source is pure churn. lives under /run so a
+# reboot clears it: the kernel starts from defaults and the first hook
+# of a boot must always write.
+BRANCH_MARK="/run/t2center/power-branch"
 state_guard() {
-  if [ -L /etc/t2center ] || [ -L "$STATE" ]; then
-    echo "REFUSED: /etc/t2center or $STATE is a symlink" >&2; return 1
+  if [ -L /etc/t2center ] || [ -L "$STATE" ] || [ -L "$BRANCH_MARK" ]; then
+    echo "REFUSED: /etc/t2center or its files are a symlink" >&2; return 1
   fi
+}
+mark_branch() { # mark_branch <ac|bat>: best effort, never fails an apply
+  if [ -L "$BRANCH_MARK" ]; then return 0; fi
+  install -d -m 755 /run/t2center 2>/dev/null || return 0
+  printf '%s\n' "$1" >"$BRANCH_MARK" 2>/dev/null || true
 }
 save_state() { # save_state <ac> <bat> <turbo_bat>
   install -d -m 755 /etc/t2center || return 1
@@ -255,8 +266,11 @@ read_state() { # -> PS_AC PS_BAT TB
   [ -r "$STATE" ] || return 1
   set -- $(cat "$STATE" 2>/dev/null) || return 1
   [ "$#" -ge 3 ] || return 1
-  preset_valid "$1" || return 1
-  preset_valid "$2" || return 1
+# "-" is a stored value too: the standard verb records an unassigned
+# branch as "-", which resolves to the neutral (factory) profile.
+  branch_slot_ok() { case "$1" in -) return 0;; *) preset_valid "$1";; esac; }
+  branch_slot_ok "$1" || return 1
+  branch_slot_ok "$2" || return 1
   case "$3" in 0|1) ;; *) return 1;; esac
   PS_AC="$1"; PS_BAT="$2"; TB="$3"
 }
@@ -330,16 +344,32 @@ case "$PRESET" in
 # tlp auto for the same event). If a preset apply holds the lock right
 # now, that apply covers the state: exit quietly instead of racing it.
     BR="${2:-}"
-    case "$BR" in ac|bat) ;; *) echo "usage: $0 branch <ac|bat>" >&2; exit 2;; esac
+    case "$BR" in
+      ac|bat) ;;
+      "") if on_battery; then BR=bat; else BR=ac; fi ;;
+      *) echo "usage: $0 branch <ac|bat>" >&2; exit 2;;
+    esac
+# udev emits several change events per source flip: the mark holds the
+# branch the last apply programmed, so a repeat for the same source has
+# nothing left to write. Every verb that programs the live branch
+# re-writes the mark, so it can never lag behind the assignment.
+    if [ -f "$BRANCH_MARK" ] && ! [ -L "$BRANCH_MARK" ] && [ "$(cat "$BRANCH_MARK" 2>/dev/null)" = "$BR" ]; then
+      echo "BRANCH $BR unchanged"
+      exit 0
+    fi
     helper_apply_lock power || exit 0
+# nothing assigned (no state file, or an unparseable one): the hook has
+# no decision to enforce, so it must not write a neutral profile over
+# whatever the distro or TLP defaults do on this machine.
     TB=1
-    if read_state; then :; else PS_AC="-"; PS_BAT="-"; TB=1; fi
+    if ! read_state; then exit 0; fi
     if [ "$BR" = ac ]; then P="$PS_AC"; else P="$PS_BAT"; fi
     if preset_valid "$P"; then live_apply "$P" "$BR" || true; else live_apply neutral "$BR" || true; fi
     if [ "$WRERR" -gt 0 ]; then
       echo "error: branch $BR incomplete: $WRERR sysfs write(s) failed" >&2; exit 1
     fi
     echo "BRANCH $BR applied"
+    mark_branch "$BR"
     exit 0
     ;;
   status)
@@ -349,6 +379,13 @@ case "$PRESET" in
     echo "epp=$(cat /sys/devices/system/cpu/cpu0/cpufreq/energy_performance_preference 2>/dev/null)"
     echo "pl1_uw=$(cat "$RAPL/constraint_0_power_limit_uw" 2>/dev/null)"
     echo "pl2_uw=$(cat "$RAPL/constraint_1_power_limit_uw" 2>/dev/null)"
+# saved per-source assignment (state file is 0600: the app reads it
+# only through this verb, never directly). missing/invalid = unassigned.
+    ps_ac_s="-"; ps_bat_s="-"; tb_s=1
+    if read_state; then ps_ac_s="$PS_AC"; ps_bat_s="$PS_BAT"; tb_s="$TB"; fi
+    echo "ps_ac=$ps_ac_s"
+    echo "ps_bat=$ps_bat_s"
+    echo "turbo_bat=$tb_s"
     echo "tlp=$(systemctl is-active --quiet tlp && echo active || echo inactive)"
 # grep follows a planted symlink at $TLP_CONF: refuse
 # the leak instead (sysfs reads above are kernel-owned and stay).
@@ -406,7 +443,7 @@ PSTAT
 # hook must fall back to factory behaviour, not re-apply a preset the
 # user just discarded.
     state_guard || exit 4
-    rm -f "$STATE"
+    rm -f "$STATE" "$BRANCH_MARK"
 # kernel writes FIRST, drop-in removal only once they all stuck:
 # the old order rm-ed the TLP profile and restarted tlp BEFORE the
 # WRERR gate, so a rejected kernel write left the machine still capped
@@ -574,6 +611,11 @@ fi
 
 # the branch assignment survives reboot and the udev hook: store it.
 save_state "$PS_AC" "$PS_BAT" "$TB" || echo "note: preset state file not written (hook will use factory profile)" >&2
+# the apply just now programmed the branch the machine currently sits
+# on, so the hook can skip re-writing it until the source actually
+# changes: the mark names the programmed branch, a source flip gives a
+# different branch, and a fresh boot clears /run entirely.
+mark_branch "$BR"
 
 # apply TLP immediately if present
 if command -v tlp >/dev/null 2>&1; then

@@ -487,7 +487,17 @@ fn staged_payload_ok(path: &str, peer_uid: u32) -> Result<(), String> {
 pub fn args_allowed(cmd: &str, a: &[String]) -> bool {
     let s: Vec<&str> = a.iter().map(String::as_str).collect();
     match cmd {
-        "power" => s.len() == 1 && is_word(s[0], &["status", "energy", "reset", "cool", "balanced", "performance"]),
+        "power" => match s.as_slice() {
+            [v] => is_word(v, &["status", "energy", "reset", "cool", "balanced", "performance", "branch"]),
+            // branch <ac|bat>: the udev hook (and the app after an
+            // assignment) programs one power source
+            ["branch", b] => is_word(b, &["ac", "bat"]),
+            // standard <ac-preset|-> <bat-preset|-> <turbo-on-battery 0|1>
+            ["standard", a, b, t] => is_word(a, &["cool", "balanced", "performance", "-"])
+                && is_word(b, &["cool", "balanced", "performance", "-"])
+                && is_word(t, &["0", "1"]),
+            _ => false,
+        },
         "gpu" => s.len() == 1 && is_word(s[0], &["status", "repair"]),
         "fan" => match s.as_slice() {
             ["status"] | ["reset"] => true,
@@ -1754,6 +1764,16 @@ mod tests {
         assert!(!args_allowed("power", &v(&["energ"])));
         assert!(!args_allowed("power", &v(&["cool", "extra"])));
         assert!(!args_allowed("power", &v(&["; rm -rf /"])));
+        // per-source assignment verbs: exact shapes only
+        assert!(args_allowed("power", &v(&["branch", "ac"])));
+        assert!(args_allowed("power", &v(&["branch", "bat"])));
+        assert!(!args_allowed("power", &v(&["branch", "battery"])));
+        assert!(!args_allowed("power", &v(&["branch", "ac", "x"])));
+        assert!(args_allowed("power", &v(&["standard", "cool", "performance", "0"])));
+        assert!(args_allowed("power", &v(&["standard", "-", "-", "1"])));
+        assert!(!args_allowed("power", &v(&["standard", "cool", "performance"])));
+        assert!(!args_allowed("power", &v(&["standard", "cool", "performance", "2"])));
+        assert!(!args_allowed("power", &v(&["standard", "sudo", "cool", "1"])));
         assert!(args_allowed("gpu", &v(&["repair"])));
         assert!(args_allowed("gpu", &v(&["status"])));
         assert!(!args_allowed("gpu", &v(&["on"])));
