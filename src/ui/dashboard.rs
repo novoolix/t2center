@@ -120,13 +120,12 @@ impl Tile {
     fn add_series(c: &mut Chart, id: &str) -> Vec<Rc<RefCell<VecDeque<f64>>>> {
         let mut v = Vec::new();
         match id {
-            // temperature + every installed fan + the fan target curve
+            // temperature + every installed fan
             "temp" => {
                 v.push(c.push_series(Role::Main, 0, &tr("chart-leg-temp"), 1, " °C", 1));
                 for i in 0..crate::sensors::fan_rpms().len().max(1) {
                     v.push(c.push_series(Role::Alt, 1, &tr(&format!("fn-live-f{}", i + 1)), if i == 0 { 0 } else { 2 }, " rpm", 0));
                 }
-                v.push(c.push_series(Role::Ref, 1, &tr("chart-leg-fan-target"), 3, " rpm", 0));
             }
             // fan rpm(s) + target curve: the compact strip and the big
             // number show ONE combined figure (the faster fan, which
@@ -137,7 +136,6 @@ impl Tile {
                 for i in 0..crate::sensors::fan_rpms().len().max(1) {
                     v.push(c.push_series(Role::Alt, 0, &tr(&format!("fn-live-f{}", i + 1)), if i == 0 { 0 } else { 2 }, " rpm", 0));
                 }
-                v.push(c.push_series(Role::Ref, 0, &tr("chart-leg-fan-target"), 3, " rpm", 0));
             }
             // package watts + PL1 reference line
             "power" => {
@@ -271,28 +269,6 @@ fn active_tiles(cfg: &AppConfig) -> Vec<String> {
         Some(v) => v.clone(),
     };
     sel.into_iter().filter(|id| TILE_ORDER.contains(&id.as_str()) && tile_available(id)).collect()
-}
-
-/// fan target rpm for one temperature sample, using the t2fand curve
-/// the daemon actually runs (low/high temp, linear|exponential|logarithmic).
-fn fan_target_rpm(cfg: &sensors::FanCfg, (mn, mx): (u32, u32), temp: f64) -> f64 {
-    if cfg.always_full_speed {
-        return mx as f64;
-    }
-    let (lo, hi) = (cfg.low_temp as f64, cfg.high_temp as f64);
-    if temp <= lo {
-        return mn as f64;
-    }
-    if temp >= hi {
-        return mx as f64;
-    }
-    let frac = match cfg.speed_curve.as_str() {
-        "linear" => (temp - lo) / (hi - lo),
-        "exponential" => ((temp - lo) / (hi - lo)).powi(3),
-        // logarithmic: ln(t-lo)/ln(hi-lo), the daemon's shape
-        _ => ((temp - lo).ln() / (hi - lo).ln()).clamp(0.0, 1.0),
-    };
-    mn as f64 + frac * (mx as f64 - mn as f64)
 }
 
 // ---- edit-mode mouse reorder (drag and drop) ---------------------------
@@ -826,7 +802,7 @@ pub fn build(nav: Box<dyn Fn(&str)>) -> gtk::Widget {
 
     // refresh: every active tile, one sample per second. Inactive tiles
     // cost nothing. Charts pause while the page is not visible: a hidden page must not sample, store or repaint.
-    let tick = Tiles { tiles: tiles.clone(), active: active.clone(), last_energy: Cell::new(None), prev_throttle: Cell::new(None), fan_conf: sensors::fan_conf(), fan_bounds: sensors::fan_bounds() };
+    let tick = Tiles { tiles: tiles.clone(), active: active.clone(), last_energy: Cell::new(None), prev_throttle: Cell::new(None) };
     refresh_tick(&tick, true);
     let weak = outer.downgrade();
     let was_hidden = Cell::new(false);
@@ -866,8 +842,6 @@ struct Tiles {
     last_energy: Cell<Option<(u64, std::time::Instant)>>,
     /// last cumulative throttle counters (count, ms)
     prev_throttle: Cell<Option<(u64, u64)>>,
-    fan_conf: Option<(sensors::FanCfg, sensors::FanCfg)>,
-    fan_bounds: Vec<(u32, u32)>,
 }
 
 impl Tiles {
@@ -884,8 +858,6 @@ fn refresh_tick(t: &Tiles, first: bool) {
     let temp = sensors::cpu_package_temp();
 
     // fan target curve needs the daemon's config + the rpm bounds
-    let no_fan_cfg = sensors::FanCfg::default();
-    let f1cfg = t.fan_conf.as_ref().map(|(a, _)| a).unwrap_or(&no_fan_cfg);
 
     if let Some(tile) = t.tile("temp").filter(|_| t.on("temp")) {
         match temp {
@@ -916,9 +888,6 @@ fn refresh_tick(t: &Tiles, first: bool) {
                 for (i, r) in rpms.iter().enumerate() {
                     tile.push(1 + i, *r as f64);
                 }
-                if let (Some(b), Some(tv2)) = (t.fan_bounds.first(), temp) {
-                    tile.push(1 + rpms.len().max(1), fan_target_rpm(f1cfg, *b, tv2));
-                }
                 tile.set(&format!("{tv:.0}"), "°C", pk, pc);
             }
             None => tile.set_na("°C"),
@@ -933,9 +902,6 @@ fn refresh_tick(t: &Tiles, first: bool) {
                 tile.push(0, top as f64);
                 for (i, rv) in rpms.iter().enumerate() {
                     tile.push(1 + i, *rv as f64);
-                }
-                if let (Some(b), Some(tv)) = (t.fan_bounds.first(), temp) {
-                    tile.push(1 + rpms.len().max(1), fan_target_rpm(f1cfg, *b, tv));
                 }
                 tile.set(&format!("{top}"), "rpm", pk, pc);
             }
@@ -1179,25 +1145,6 @@ mod tests {
         // no saved order: the catalogue order verbatim
         assert_eq!(merged_order(None), TILE_ORDER.to_vec());
         assert_eq!(merged_order(Some(&Vec::new())), TILE_ORDER.to_vec());
-    }
-
-    #[test]
-    fn fan_target_curve_matches_daemon_shapes() {
-        let (mn, mx) = (2000u32, 6000u32);
-        let cfg = sensors::FanCfg { low_temp: 50, high_temp: 80, speed_curve: "linear".into(), always_full_speed: false };
-        assert_eq!(fan_target_rpm(&cfg, (mn, mx), 40.0), 2000.0);
-        assert_eq!(fan_target_rpm(&cfg, (mn, mx), 90.0), 6000.0);
-        assert_eq!(fan_target_rpm(&cfg, (mn, mx), 65.0), 4000.0);
-        // exponential: (1/2)^3 = 1/8 of the span
-        let cfg2 = sensors::FanCfg { speed_curve: "exponential".into(), ..cfg.clone() };
-        assert_eq!(fan_target_rpm(&cfg2, (mn, mx), 65.0), 2500.0);
-        // logarithmic: ln(t-lo)/ln(hi-lo) = ln(15)/ln(30) = 0.796 of the span
-        let cfg3 = sensors::FanCfg { speed_curve: "logarithmic".into(), ..cfg.clone() };
-        let v = fan_target_rpm(&cfg3, (mn, mx), 65.0);
-        assert!((v - 2000.0 - 0.7962 * 4000.0).abs() < 5.0, "log curve {v}");
-        // full-speed override beats everything
-        let cfg4 = sensors::FanCfg { always_full_speed: true, ..cfg.clone() };
-        assert_eq!(fan_target_rpm(&cfg4, (mn, mx), 10.0), 6000.0);
     }
 
     #[test]
