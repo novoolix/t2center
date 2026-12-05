@@ -172,6 +172,9 @@ PSTAT
     if [ -f "$RAPL/constraint_0_max_power_uw" ]; then
       PL1=$(cat "$RAPL/constraint_0_max_power_uw" 2>/dev/null || true)
       case "$PL1" in ''|*[!0-9]*) echo "note: unreadable RAPL max_power_uw — performance preset leaves PL uncapped" >&2; PL1=0 ;; esac
+      # same 1/8 W grid rule as share_pct: an off-grid max would be
+      # rounded down by the kernel and fail the strict readback
+      case "$PL1" in 0|"") ;; *) PL1=$(( PL1 / 125000 * 125000 )) ;; esac
     else
       PL1=0
     fi
