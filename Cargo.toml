@@ -2,7 +2,7 @@
 name = "t2center"
 version = "0.14.1"
 edition = "2021"
-description = "T2 Center :  control center for Linux on Apple T2 Macs"
+description = "T2 Center : control center for Linux on Apple T2 Macs"
 license = "MIT"
 
 [dependencies]
@@ -16,7 +16,7 @@ libc = "0.2"
 
 [features]
 # QA env hooks (T2CENTER_TEST_*) are gated on THIS feature
-# or debug_assertions ,  not solely on a profile line a later edit could flip.
+# or debug_assertions , not solely on a profile line a later edit could flip.
 qa-hooks = []
 
 [profile.release]
@@ -24,7 +24,7 @@ lto = true
 strip = true
 # the explicit pin stays as defense it alone was
 # rewritable; the primary QA-hook gate is now the
-# qa-hooks feature in lib.rs::qa_hook :  a release build only gets hooks if
+# qa-hooks feature in lib.rs::qa_hook : a release build only gets hooks if
 # someone passes --features qa-hooks on purpose AND sets the runtime master
 # switch T2CENTER_QA_ENABLE=1, never by profile drift or one stray cargo
 # flag (an all-features packaging build still ships inert hooks).

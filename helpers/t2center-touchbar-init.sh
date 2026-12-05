@@ -89,7 +89,7 @@ revert_dead_bus() {
             echo "touchbar-init: reverted bus to config 1 so the bar keeps its keyboard function" >&2
         elif [ "$back" = "?" ]; then
 # device left the bus during the revert: USB applies the default
-# configuration on re-enumeration, so it cannot stay on config 2 : 
+# configuration on re-enumeration, so it cannot stay on config 2:
 # a transitional state, not a stranded bar
             echo "touchbar-init: device left the bus during revert; config 1 applies on reconnect" >&2
         else
@@ -117,7 +117,7 @@ abort_handler() {
 # EXIT covers a normal exit or a set -e abort. A shell killed by an
 # UNHANDLED signal does NOT run its EXIT trap (documented the same way
 # for the mux helper in DECISIONS.md), so the signals that can end this
-# run from outside: the setup helper's `timeout`, an operator Ctrl-C : 
+# run from outside: the setup helper's `timeout`, an operator Ctrl-C:
 # get their own handler running the identical revert+report path.
 trap 'abort_handler' INT TERM HUP
 trap 'if [ -z "$reported" ]; then
@@ -148,7 +148,7 @@ fi
 # both streams, and keep the rc out of set -e via the if.
 unit_state=""
 if unit_state=$(systemctl is-enabled tiny-dfr 2>&1); then
-    :
+:
 fi
 [ -n "$unit_state" ] || unit_state=unknown
 if [ "$unit_state" = masked ]; then
@@ -285,7 +285,7 @@ done
 # Bring the service up unless it is already healthy. A healthy bar is left
 # alone: postinst runs on every apt upgrade and must not flicker the panel.
 if [ "$swatched" = 1 ] && systemctl is-active --quiet tiny-dfr; then
-    :
+:
 elif [ "$swatched" = 1 ]; then
 # The start must land AFTER appletbdrm rebound on config 2: the
 # re-enumeration is asynchronous and an early start dies on the

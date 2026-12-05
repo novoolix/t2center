@@ -111,7 +111,7 @@ pub fn t2_sound_card() -> bool {
 /// True when the whole audio DSP chain is in place. This mirrors the seed
 /// script's plugin gate EXACTLY (drift here means the row shows Ok while
 /// the filter-chain would abort at load): an LV2-capable PipeWire (stock
-/// Ubuntu 24.04 pipewire 1.0.5 ships NO filter-chain-lv2 module at all : 
+/// Ubuntu 24.04 pipewire 1.0.5 ships NO filter-chain-lv2 module at all:
 /// verified against the 1.0.5 .deb contents: the conf's lv2 nodes then
 /// abort the chain), the LV2 bundles the profile's conf names, the FIR
 /// impulse set the confs convolve through, the swh LADSPA plugins the mic
@@ -853,7 +853,7 @@ mod tests {
 
     #[test]
     fn dsp_row_only_shows_on_profiled_models() {
-// models without a measured profile must not see the row at all : 
+// models without a measured profile must not see the row at all:
 // a green Ok on an unusable row reads as a lie.
         let with = components_for(true);
         let without = components_for(false);

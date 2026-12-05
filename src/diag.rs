@@ -284,7 +284,7 @@ pub fn log(kind: &str, msg: &str) {
             // the announcement for the next one AND drain the outbox
             // back into the main log. Without a drain the outbox sits
             // at its cap forever after the first big outage and every
-            // LATER outage loses its records with no evidence at all : 
+            // LATER outage loses its records with no evidence at all:
             // the exact failure the outbox exists to prevent. Under
             // the lock this is safe: the drain is the only moment both
             // files are touched together, and a rename-into-place

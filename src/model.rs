@@ -2,7 +2,7 @@
 //! where its audio silicon sits. Model identity is a DMI fact; the DSP
 //! table mirrors the profile set shipped under /usr/local/share/t2center/
 //! dsp (upstream t2-apple-audio-dsp FIRs) plus the measured 16_1 chain.
-//! Every UI gate (Setup row, audio page, conf names) asks THIS module : 
+//! Every UI gate (Setup row, audio page, conf names) asks THIS module:
 //! scattered product-string comparisons are what made model support
 //! untraceable.
 use std::fs;
@@ -167,7 +167,7 @@ pub fn alsa_pci_tag() -> Option<String> {
 fn pci_audio_function() -> Option<String> {
 // sorted like the seeder's python scan: if a machine ever shows more
 // than one Apple multimedia function, both routes must settle on the
-// same one. An unreadable vendor/class belongs to some other device : 
+// same one. An unreadable vendor/class belongs to some other device:
 // skip it, never abort the whole scan over it.
     let mut names: Vec<String> = match fs::read_dir("/sys/bus/pci/devices") {
         Ok(rd) => rd.flatten().map(|e| e.file_name().to_string_lossy().into_owned()).collect(),

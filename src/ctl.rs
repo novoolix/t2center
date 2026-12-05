@@ -27,7 +27,7 @@ pub struct CtlReply {
 pub fn set_sock_timeout(fd: i32, opt: i32, d: Duration) -> std::io::Result<()> {
     // {0,0} means NO TIMEOUT in timeval terms. A nonzero duration below
     // one microsecond (the tail of a re-armed aggregate budget) renders
-    // as secs=0/usec=0 and would silently turn the read unbounded : 
+    // as secs=0/usec=0 and would silently turn the read unbounded:
     // exactly at the point the structural client deadline matters.
     // Clamp the whole duration to >=1us and derive both fields from the
     // same microsecond count so no sub-us value can vanish.
@@ -396,7 +396,7 @@ pub const DRAIN_GRACE: Duration = Duration::from_secs(5);
 
 /// Staged-payload naming: ONE definition shared by the GUI stagers
 /// (lighting, touchbar) and the daemon's flat_tmp_shape whitelist. The
-/// two ends previously hard-coded the same format string separately : 
+/// two ends previously hard-coded the same format string separately:
 /// a silent drift would reject every `set` at the whitelist and fall
 /// back (or fail) with no obvious cause. The daemon-side test pins
 /// names produced HERE through args_allowed.

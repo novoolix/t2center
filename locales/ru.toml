@@ -174,7 +174,7 @@ tb-layer-group-body = "У Touch Bar два слоя: основной (без Fn
 tb-media-default = "Показывать медиа-слой по умолчанию"
 tb-media-default-body = "Включено: медиа-кнопки без Fn; клавиши F тогда требуют Fn."
 tb-double-press = "Быстрое двойное нажатие Fn переключает слои"
-tb-double-press-body = "0 отключает; значение: временное окно в мс (200: хороший старт)."
+tb-double-press-body = "0 отключает; значение: временное окно в мс (200 как хороший старт)."
 tb-primary-group = "Основной слой (без Fn)"
 tb-primary-body = "Одна строка = одна кнопка: слева то, что показывает Touch Bar, справа действие (код клавиши). Допустимые действия: F1-F12, PlayPause, NextSong, PreviousSong, VolumeUp/-Down, Mute, MicMute, BrightnessUp/-Down, IllumUp/-Down, Search, Print, Sleep, Time, Battery: также комбинации вроде LeftCtrl+LeftAlt+F1. Один тип на кнопку (Текст, Значок, Время или Батарея). Более 24 кнопок ломают отрисовку."
 tb-media-group = "Медиа-слой (с Fn)"

@@ -168,7 +168,7 @@ install -Dm 755 "$BLD" /usr/local/bin/t2center-backlightd
 install -Dm 644 helpers/t2centerd.service /etc/systemd/system/t2centerd.service
 # install -Dm unlinked the operator's persistent mask: re-arm it HERE,
 # immediately, before the stop/kill/poll block below. The blob between
-# this write and the full re-arm is guarded but not interrupt-proof : 
+# this write and the full re-arm is guarded but not interrupt-proof:
 # a Ctrl-C or set -e abort in that window used to leave a real unit
 # where a mask stood (opt-out silently destroyed, daemon enabled at
 # next boot). The re-arm branch below repeats this idempotently.
@@ -603,7 +603,7 @@ elif [ "$CTL_RUNTIME_MASK" = 1 ]; then
 # design: so leave a tmpfiles rule that restores the unit file at the
 # next boot, before units are resolved: the daemon comes back exactly
 # when the operator asked for it, no reinstall needed.
-# A daemon that is RUNNING right now keeps serving until it dies : 
+# A daemon that is RUNNING right now keeps serving until it dies:
 # masking on disk does not stop a live process, and once the unit file
 # is moved out neither Restart=always nor a manual systemctl stop can
 # reach it anymore. Stop it first (best effort: it may not be running).
@@ -859,7 +859,7 @@ else
         # comma-decimal locale silently truncated it to 2): digits
         # divided by a power of ten give the same value everywhere.
         if (un ~ /^\.[0-9]/) {
-          # digits only up to the first non-digit after the dot : 
+          # digits only up to the first non-digit after the dot:
           # ".5min" is NOT the digit string "5min"
           f = substr(un, 2); dl = 0
           while (dl < length(f) && substr(f, dl + 1, 1) ~ /[0-9]/) dl++
@@ -896,7 +896,7 @@ else
           # guess as an unparseable one: degrade, marker stays out.
           echo "warning: t2centerd RestartSec could not be read: the rest-proof window cannot be trusted; the daemon stays UNROUTED until it is" >&2
           CTL_RESTART_SEC_BAD=1;;
-      x) # UNPARSEABLE span: trusting the 4 s window would be a guess : 
+      x) # UNPARSEABLE span: trusting the 4 s window would be a guess:
          # an interval above it is entirely possible (e.g. a unit set to
          # respawn every hour), and then a pong inside one serving window
          # proves nothing. Degrade like the explicit >= 4 s case.
@@ -1111,7 +1111,7 @@ gtk-update-icon-cache -q /usr/share/icons/hicolor 2>/dev/null || true
 # here): a source install on a box that already has tiny-dfr must place
 # the boot drop-in too, or the bar dies on the next reboot. The script
 # itself no-ops (TOUCHBAR_SKIPPED) when tiny-dfr is absent or masked.
-# stdout carries only the marker contract, stderr carries the reason : 
+# stdout carries only the marker contract, stderr carries the reason:
 # keep stdout quiet, surface stderr so a source-install failure is
 # diagnosable from the install log.
 tb_helper=/usr/local/lib/t2center/helpers/t2center-touchbar-init.sh

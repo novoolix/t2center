@@ -851,7 +851,7 @@ fn reap_bounded(child: &mut std::process::Child) -> bool {
                         // _guard drop and admitting a concurrent run.
                         cmd_poisoned(&req.cmd).store(true, Ordering::SeqCst);
                     }
-                    // the group is killed, so the pipes close promptly : 
+                    // the group is killed, so the pipes close promptly:
                     // unless a grandchild escaped the group; cap the
                     // drain grace at 2 s like the success path instead of
                     // waiting out the original budget+5 s deadline
@@ -1007,7 +1007,7 @@ fn read_capped<R: std::io::Read + std::os::unix::io::AsRawFd>(
 }
 
 /// Create the socket dir and clear a stale socket from a crashed start.
-/// A foreign-owned or link/dir leftover at the socket path is refused : 
+/// A foreign-owned or link/dir leftover at the socket path is refused:
 /// binding through someone else's inode would hijack the bus.
 pub fn prepare_socket() -> std::io::Result<()> {
     // look BEFORE creating: create_dir_all follows a planted symlink
@@ -1303,7 +1303,7 @@ pub fn handle_conn(mut stream: UnixStream) {
                 if let Some(pos) = raw.iter().position(|b| *b == b'\n') {
                     // the cap is a contract on the COMPLETE line, newline
                     // included: an over-cap line that arrives inside one
-                    // chunk must reject here, not reach the executor : 
+                    // chunk must reject here, not reach the executor:
                     // the top-of-loop guard only bounds between reads
                     if pos + 1 > LINE_CAP as usize {
                         break reply_err(6, "request line too long");
