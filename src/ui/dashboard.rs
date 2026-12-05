@@ -96,7 +96,9 @@ impl Tile {
         let root = card;
         let flow = gtk::FlowBoxChild::new();
         flow.add_css_class("activatable");
-        flow.set_child(Some(&root));
+        // NOTE: the flow child gets its child only after the overlay
+        // wrap exists (a parented root adopted by an Overlay trips
+        // gtk_overlay_set_child assertions).
         Tile {
             id,
             root,
