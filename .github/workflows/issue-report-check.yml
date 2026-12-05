@@ -69,6 +69,7 @@ jobs:
             if (pass) {
               await github.rest.issues.removeLabel({ owner, repo, issue_number: number, name: "needs-info" }).catch(() => {});
               await github.rest.issues.removeLabel({ owner, repo, issue_number: number, name: "not_planned" }).catch(() => {});
+              await github.rest.issues.addLabels({ owner, repo, issue_number: number, labels: ["report-complete"] }).catch(() => {});
               if (issue.state === "closed") {
                 await github.rest.issues.update({ owner, repo, issue_number: number, state: "open" });
                 if (!seen(mReopened)) {
@@ -76,7 +77,6 @@ jobs:
                     body: mReopened + " Thanks, the edited report now meets the rules. Reopened." });
                 }
               } else if (!seen(mAck)) {
-                await github.rest.issues.addLabels({ owner, repo, issue_number: number, labels: ["report-complete"] }).catch(() => {});
                 await github.rest.issues.createComment({ owner, repo, issue_number: number,
                   body: mAck + " Report checked: it contains the required parts (description, steps, diagnostic report). A maintainer will pick it up." });
               }
