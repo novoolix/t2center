@@ -23,5 +23,10 @@ fn main() {
     bench("power_state(sysctl!)", || format!("{}", t2center::sensors::power_state().max_perf_pct), 50);
     bench("advisory::live(sysctl!)", || format!("{:?}", t2center::ui::advisory::live()), 50);
     bench("fan_conf", || format!("{:?}", t2center::sensors::fan_conf()), 200);
-    bench("package_power_w(sleep!)", || format!("{:?}", t2center::sensors::package_power_w()), 10);
+    bench("package_power_w(delta!)", || {
+        // the delta path needs >0.25 s between samples, same cadence
+        // as the real 4 s refresh, just shorter
+        std::thread::sleep(std::time::Duration::from_millis(300));
+        format!("{:?}", t2center::sensors::package_power_w())
+    }, 10);
 }

@@ -420,21 +420,66 @@ pub fn power_state() -> PowerState {
     }
 }
 
-/// Live package power draw in watts (needs read access to energy_uj; None if denied).
-pub fn package_power_w() -> Option<f64> {
-    use std::thread;
-    use std::time::Instant;
-    let path = "/sys/class/powercap/intel-rapl:0/energy_uj";
-    let e0 = read_i64(path)?;
-    let t0 = Instant::now();
-    thread::sleep(std::time::Duration::from_millis(300));
-    let e1 = read_i64(path)?;
-    let dt = t0.elapsed().as_secs_f64();
-    let mut de = (e1 - e0) as f64;
-    if de < 0.0 {
-        de = 0.0; // counter wrap / max_energy_range reset
+/// The saved per-source assignment (grid profile, battery profile,
+/// battery turbo switch). The state file is root-only, so the answer
+/// comes from the control daemon's status verb. Deliberately NOT
+/// privexec::run_helper: that route falls back to a pkexec spawn when
+/// the daemon is unavailable, which would block the page build and pop
+/// an unattended polkit prompt. A daemon-only read fails fast instead.
+pub fn power_assignment() -> Option<(String, String, bool)> {
+// dev builds must not talk to the INSTALLED daemon (it may predate the
+// fields this parser reads: same staleness rule as package_energy_uj).
+    if crate::privexec::exe_is_dev_build() && crate::test_hook("T2CENTER_TEST_SOCKET").is_err() {
+        return None;
     }
-    Some(de / 1e6 / dt)
+    let reply = crate::ctl::request(
+        &crate::ctl::CtlReq {
+            cmd: "power".to_string(),
+            args: vec!["status".to_string()],
+        },
+        std::time::Duration::from_millis(800),
+    )
+    .ok()?;
+    if !reply.ok {
+        return None;
+    }
+    let field = |k: &str| -> Option<String> {
+        reply
+            .stdout
+            .lines()
+            .find_map(|l| l.strip_prefix(k).map(|v| v.trim().to_string()))
+    };
+    let ps_ac = field("ps_ac=")?;
+    let ps_bat = field("ps_bat=")?;
+    let preset = |v: &str| v == "-" || matches!(v, "cool" | "balanced" | "performance");
+    if !preset(&ps_ac) || !preset(&ps_bat) {
+        return None;
+    }
+    // only an explicit 0/1 counts; anything else means the read is not
+    // trustworthy and the switch stays insensitive
+    let turbo_bat = match field("turbo_bat=").as_deref() {
+        Some("0") => false,
+        Some("1") => true,
+        _ => return None,
+    };
+    Some((ps_ac, ps_bat, turbo_bat))
+}
+
+/// Watts drawn by the package. The energy counter is a cumulative
+/// reading: the previous sample plus its timestamp are kept here, so
+/// every call costs one counter read and no sleep. The first sample has
+/// no delta yet and returns None; the caller shows "-" until then.
+/// Wraps in the counter are handled by watts_between.
+pub fn package_power_w() -> Option<f64> {
+    static PREV: std::sync::Mutex<Option<(u64, std::time::Instant)>> =
+        std::sync::Mutex::new(None);
+    let now_uj = package_energy_uj()?;
+    let now = std::time::Instant::now();
+    let mut prev = PREV.lock().ok()?;
+    let last = *prev;
+    *prev = Some((now_uj, now));
+    let (prev_uj, prev_t) = last?;
+    watts_between(prev_uj, now_uj, now.duration_since(prev_t).as_secs_f64())
 }
 
 /// Long-term power cap (PL1) in watts, world-readable RAPL constraint 0.
@@ -619,7 +664,9 @@ pub fn package_energy_uj() -> Option<u64> {
 /// max_energy_range_uj (world-readable), roughly every 2.5 h at full
 /// load: a decreasing pair is one wrap, not a broken sample.
 pub fn watts_between(prev_uj: u64, now_uj: u64, dt_s: f64) -> Option<f64> {
-    if dt_s <= 0.0 {
+    // Two RAPL counters read microseconds apart give a meaningless quotient;
+    // the smallest honest window is well below any refresh tick.
+    if dt_s < 0.25 {
         return None;
     }
     let range = read_i64("/sys/class/powercap/intel-rapl:0/max_energy_range_uj")
