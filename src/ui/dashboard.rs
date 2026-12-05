@@ -477,9 +477,14 @@ pub fn build(nav: Box<dyn Fn(&str)>) -> gtk::Widget {
     // read a single value off it
     grid.set_max_children_per_line(3);
     grid.set_min_children_per_line(1);
-    grid.set_homogeneous(true);
+    // NOT homogeneous: homogeneous cells share one height across ALL
+    // rows, so expanding the chart in row 2 punched the same hole into
+    // row 1. Equal width comes from a width SizeGroup over the children
+    // instead; each row then only grows as tall as its own content.
+    grid.set_homogeneous(false);
     grid.set_column_spacing(12);
     grid.set_row_spacing(12);
+    let tile_widths = gtk::SizeGroup::new(gtk::SizeGroupMode::Horizontal);
 
     let cfg = AppConfig::load();
     let mut tiles: Vec<Rc<Tile>> = Vec::new();
@@ -488,6 +493,7 @@ pub fn build(nav: Box<dyn Fn(&str)>) -> gtk::Widget {
             continue;
         }
         let t = Rc::new(Tile::new(id, tile_title(id), "", tile_page(id), WIN));
+        tile_widths.add_widget(&t.flow);
         grid.append(&t.flow);
         tiles.push(t);
     }
