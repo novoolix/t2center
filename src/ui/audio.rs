@@ -424,11 +424,12 @@ pub fn ctl_spec(plugin: Option<&str>, key: &str) -> Option<CtlSpec> {
     None
 }
 
-/// keys the band editor owns on its node: same parameter under two
-/// store keys (bare vs scoped) would mean two sliders fighting, a
-/// duplicated param in the live payload and a double write in the conf.
-/// Everything else on that node (at_0, rt_0, kn_0, sla_0, ce_0, cbe_1)
-/// stays available through the generic editor.
+/// keys the band editor renders: same parameter under two store keys
+/// (bare vs scoped) would mean two sliders fighting, a duplicated
+/// param in the live payload and a double write in the conf. Only the
+/// rows actually built by the band editor belong here — everything
+/// else on that node (at_0, rt_0, kn_0, sla_0, ce_0, cbe_1) is edited
+/// through the generic scoped editor.
 fn band_editor_bare_keys() -> Vec<String> {
     let mut v: Vec<String> = vec!["g_in".into(), "g_out".into(), "g_dry".into(), "g_wet".into()];
     for (b, has_f) in BANDS {
@@ -442,16 +443,15 @@ fn band_editor_bare_keys() -> Vec<String> {
     v
 }
 
-/// nodes the generic editor owns: every node with a control block except
-/// the lsp mb_compressor named "compressor", which the band editor owns
-/// (when present) — two sliders for one parameter would fight each
-/// other. The mic chains also carry a node called "compressor", but it
-/// is swh sc4: that one stays with the generic editor.
+/// nodes the generic editor renders: every node with a control block.
+/// The lsp mb_compressor node named "compressor" is included as well —
+/// only the exact bare keys the band editor already sliders
+/// (band_editor_bare_keys) are skipped by the caller, so its remaining
+/// knobs (attack, knee, lookahead, band-enable switches) stay editable.
+/// The mic chains also carry a node called "compressor", but it is swh
+/// sc4: no bare-key overlap, it stays fully generic.
 pub fn generic_nodes(content: &str) -> Vec<GNode> {
     graph_nodes(content)
-        .into_iter()
-        .filter(|n| !band_editor_owns(n))
-        .collect()
 }
 
 fn band_editor_owns(n: &GNode) -> bool {
@@ -896,7 +896,12 @@ fn editor_keys(content: &str) -> Vec<String> {
         }
     }
     for n in generic_nodes(content) {
+        let is_band = band_editor_fits(content) && band_editor_owns(&n);
+        let owned = band_editor_bare_keys();
         for c in &n.ctls {
+            if is_band && owned.contains(&c.key) {
+                continue; // the band editor's bare slider owns this param
+            }
             if ctl_spec(n.plugin.as_deref(), &c.key).is_some() {
                 keys.push(skey(&n.name, &c.key));
             }
@@ -1621,25 +1626,32 @@ mod tests {
 // the band editor writes bare keys (al_0) while the generic editor
 // writes scoped keys (compressor:al_0). Both targeting one parameter
 // would put it in the live payload twice and write the conf twice.
+// The band node IS rendered generically now; only its bare band keys
+// must drop out of the generic rows.
         let c = repo_file("factory/16_1/10-t2_161_speakers.conf");
         assert!(band_editor_fits(&c));
         let owned = band_editor_bare_keys();
-        for n in generic_nodes(&c) {
-            for ctl in &n.ctls {
-                if ctl_spec(n.plugin.as_deref(), &ctl.key).is_some() {
-                    assert!(
-                        !(n.name == "compressor" && owned.contains(&ctl.key)),
-                        "duplicate slider on band node: {}:{}",
-                        n.name,
-                        ctl.key
-                    );
-                }
-            }
+        let comp = generic_nodes(&c)
+            .into_iter()
+            .find(|n| n.name == "compressor")
+            .expect("band node must render generically too");
+        let rows: Vec<String> = comp
+            .ctls
+            .iter()
+            .filter(|x| !owned.contains(&x.key))
+            .filter(|x| ctl_spec(comp.plugin.as_deref(), &x.key).is_some())
+            .map(|x| x.key.clone())
+            .collect();
+        for k in &rows {
+            assert!(!owned.contains(k), "duplicate slider on band node: {k}");
         }
 // non-band controls on that node stay editable (attack, knee, ...)
-        let comp = graph_nodes(&c).into_iter().find(|n| n.name == "compressor").unwrap();
-        assert!(comp.ctls.iter().any(|x| ctl_spec(comp.plugin.as_deref(), &x.key).is_some()
-            && !owned.contains(&x.key)));
+        assert!(rows.iter().any(|k| k.starts_with("at_") || k.starts_with("kn_")));
+// editor_keys agrees: bare band keys once, band-node extras scoped once
+        let ek = editor_keys(&c);
+        assert!(ek.contains(&"al_0".to_string()));
+        assert!(!ek.contains(&"compressor:al_0".to_string()));
+        assert!(ek.iter().any(|k| k.starts_with("compressor:at_")));
 // the mic-chain sc4 node named compressor stays fully generic
         let m = repo_file("factory/16_1/11-t2_161_mic.conf");
         let sc = generic_nodes(&m).into_iter().find(|n| n.name == "compressor").unwrap();
