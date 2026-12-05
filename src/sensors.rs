@@ -389,6 +389,9 @@ pub struct PowerState {
     pub epp_ac: String,
     pub pl1_w: f64,
     pub pl2_w: f64,
+    /// package power the chip itself declares as its ceiling
+    /// (constraint_0_max_power_uw); 0 = firmware reports none/unknown.
+    pub pl_max_w: f64,
     pub tlp_active: bool,
 }
 
@@ -400,6 +403,7 @@ pub fn power_state() -> PowerState {
         .unwrap_or_default();
     let pl1_uw = read_i64("/sys/class/powercap/intel-rapl:0/constraint_0_power_limit_uw").unwrap_or(0);
     let pl2_uw = read_i64("/sys/class/powercap/intel-rapl:0/constraint_1_power_limit_uw").unwrap_or(0);
+    let pl_max_uw = read_i64("/sys/class/powercap/intel-rapl:0/constraint_0_max_power_uw").unwrap_or(0);
     let tlp_active = std::process::Command::new("systemctl")
         .args(["is-active", "--quiet", "tlp"])
         .output()
@@ -411,6 +415,7 @@ pub fn power_state() -> PowerState {
         epp_ac,
         pl1_w: if pl1_uw == 0 { f64::MAX } else { pl1_uw as f64 / 1e6 },
         pl2_w: if pl2_uw == 0 { f64::MAX } else { pl2_uw as f64 / 1e6 },
+        pl_max_w: pl_max_uw as f64 / 1e6,
         tlp_active,
     }
 }
