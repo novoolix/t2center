@@ -145,7 +145,7 @@ mod tests {
 
     #[test]
     fn full_speed_fan_on_uncapped_cpu_only_warns_about_fan() {
-// user scenario: turbo on, 100%, PL1/PL2=45W + full-speed fan.
+// example scenario: turbo on, 100%, PL1/PL2=45W + full-speed fan.
 // must NOT claim the CPU is capped (pl1 45W > 20W hard-cap rule)
         let a = compute(&ps(100, false, 45.0), &fan(65, 85, true), &fan(65, 85, false));
         assert!(a.iter().any(|x| x.key == "adv-fullspeed"));

@@ -1496,7 +1496,7 @@ fn apply_tb_level(
         }
     }
 // hard throttle: never restart the bar twice within 60 s TV/light
-// flicker must not machine-gun tiny-dfr, finding.
+// flicker must not machine-gun tiny-dfr.
 // a permanently broken tiny-dfr unit made that 60 s
 // floor an UNBOUNDED root-restart loop one systemctl restart
 // minute, forever. Every consecutive failure doubles the floor

@@ -71,7 +71,7 @@ fn fan_editor(ed: &Editor, label_key: &str) -> adw::PreferencesGroup {
     r_low.add_suffix(&low_info_btn);
     r_low.add_suffix(&low_val);
     r_low.add_suffix(&ed.low);
-    if crate::qa_hook("T2CENTER_TEST_OPEN_POPOVER").is_ok() {
+    if crate::test_hook("T2CENTER_TEST_OPEN_POPOVER").is_ok() {
         let roww = r_low.clone();
         glib::timeout_add_local(std::time::Duration::from_millis(1500), move || {
             if let Some(root) = roww.root() {
@@ -173,7 +173,7 @@ fn args_for(f1: &FanCfg, f2: &FanCfg) -> Vec<String> {
     ]
 }
 
-/// QA: answer an AlertDialog programmatically via its "dialog.response"
+/// Answer an AlertDialog programmatically via its "dialog.response"
 /// window action (the AlertDialog API has no respond method).
 pub(crate) fn respond_alert(alert: &adw::AlertDialog, response: &str) -> bool {
     use gtk::glib::prelude::*;
@@ -262,7 +262,7 @@ pub fn build(state: &Rc<AppState>) -> gtk::Widget {
         .description(tr("fn-actions-group-body"))
         .build();
 
-// last confirmation dialog, so the QA hook can walk it
+// last confirmation dialog, so the test hook can walk it
     let last_alert: Rc<RefCell<Option<adw::AlertDialog>>> = Rc::new(RefCell::new(None));
 
     let mk_action_row = |title_key: &str,
@@ -319,7 +319,7 @@ pub fn build(state: &Rc<AppState>) -> gtk::Widget {
                         let refs: Vec<&str> = args.iter().map(String::as_str).collect();
                         let res = privexec::run_helper("t2center-fan-apply.sh", &refs);
                         if res.ok {
-// user report 01.12 (ALL pages): after a
+// ALL pages: after a
 // preset/set lands, the sliders/switches must
 // show the APPLIED values immediately. Rebuild
 // re-reads /etc/t2fand.conf from disk fan
@@ -349,7 +349,7 @@ pub fn build(state: &Rc<AppState>) -> gtk::Widget {
         (row, btn)
     };
 
-// QA hook: keep refs to the standard-preset and reset buttons
+// test hook: keep refs to the standard-preset and reset buttons
     let mut btn_preset_std: Option<gtk::Button> = None;
     for (key, suggested) in [("quiet", true), ("standard", false), ("full", false)] {
         let (row, b) = mk_action_row(
@@ -412,7 +412,7 @@ pub fn build(state: &Rc<AppState>) -> gtk::Widget {
             if let Some(win) = st.window.borrow().as_ref() {
                 alert.present(Some(win));
             }
-// QA hook (fan-reset mode) needs the reset dialog too
+// test hook (fan-reset mode) needs the reset dialog too
             *la2.borrow_mut() = Some(alert);
         });
         r_reset.add_suffix(&info::info_button("pw-reset-body", true));
@@ -444,15 +444,15 @@ pub fn build(state: &Rc<AppState>) -> gtk::Widget {
         glib::ControlFlow::Continue
     });
 
-// QA hook: click the custom-Apply button, then confirm the dialog
+// test hook: click the custom-Apply button, then confirm the dialog
 // clicking its suggested response button (AlertDialog has no respond).
 // T2CENTER_TEST_APPLY=fan -> custom Apply; fan-reset -> factory Reset
 // button; fan-preset -> "standard" preset row. All three walk the real
-// button -> alert -> helper -> rebuild route (user report 01.12 QA).
+// button -> alert -> helper -> rebuild route .
     {
-        let mode = crate::qa_hook("T2CENTER_TEST_APPLY").unwrap_or_default();
+        let mode = crate::test_hook("T2CENTER_TEST_APPLY").unwrap_or_default();
         if mode == "fan" || mode == "fan-reset" || mode == "fan-preset" {
-            eprintln!("QA: fan apply hook armed ({mode})");
+            eprintln!("fan apply test hook armed ({mode})");
             let b = if mode == "fan" {
                 btn_apply.clone()
             } else if mode == "fan-reset" {

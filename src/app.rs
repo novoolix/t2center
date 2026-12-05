@@ -25,7 +25,7 @@ pub struct AppState {
 /// Stack id of the page the user is currently on. rebuild_ui re-enters
 /// build_content after every Apply/Reset: without this the fresh stack
 /// always lands on "overview" and the user never sees the refreshed
-/// sliders on the page they just reset user report 01.12: fan values only
+/// sliders on the page they just reset  fan values only
 /// visible after app restart.
     pub current_page: RefCell<String>,
 }
@@ -324,15 +324,15 @@ fn build_content(state: &Rc<AppState>, win: &Window) {
         sidebar_list.append(&row);
     }
     let stack_names: Vec<String> = stack_pages.iter().map(|(n, _, _)| n.clone()).collect();
-// dev/QA hook: T2CENTER_PAGE=<stack-id> opens that page directly
+// dev/test hook: T2CENTER_PAGE=<stack-id> opens that page directly
 // so single pages can be screenshot-verified without GUI clicking.
-// compile-gated to debug. QA drives DEBUG builds; the
+// compile-gated to debug. tests drive DEBUG builds; the
 // release artifact must not carry a debug navigation behaviour at all.
-// routed through qa_hook like every other T2CENTER_* read
+// routed through test_hook like every other T2CENTER_* read
 // the release binary must not consult ANY T2CENTER_* env name the
-// cfg attribute and qa_hook's gate are the same fact, but one
+// cfg attribute and test_hook's gate are the same fact, but one
 // greppable choke point is the invariant this must stay enforceable by.
-    if let Ok(pg) = crate::qa_hook("T2CENTER_PAGE") {
+    if let Ok(pg) = crate::test_hook("T2CENTER_PAGE") {
         if let Some(i) = stack_names.iter().position(|n| n == &pg) {
 // select the NAV ROW, not just the stack child: the initial
 // row-selected event fires after build and would flip a bare
@@ -375,7 +375,7 @@ fn build_content(state: &Rc<AppState>, win: &Window) {
         let st_cp = state.clone();
         stack.connect_visible_child_notify(move |st| {
             let cur = st.visible_child_name().unwrap_or_default();
-// user report 01.12: remember where the user was: rebuild_ui
+//  remember where the user was: rebuild_ui
 // re-enters build_content after every Apply/Reset and a fresh
 // stack would otherwise land on "overview", hiding the very
 // refreshed sliders/inputs the user clicked Reset to see.
@@ -398,7 +398,7 @@ fn build_content(state: &Rc<AppState>, win: &Window) {
     let scroller = gtk::ScrolledWindow::new();
     scroller.set_policy(gtk::PolicyType::Never, gtk::PolicyType::Automatic);
     scroller.set_child(Some(&sidebar_list));
-// user report 01.12: after an Apply/Reset triggered rebuild_ui, jump
+//  after an Apply/Reset triggered rebuild_ui, jump
 // the fresh stack back to the page the user was on: select the NAV ROW
 // not just the stack child: the initial row-selected event fires after
 // build and would flip a bare stack switch back to overview, same lesson
@@ -480,11 +480,11 @@ fn build_content(state: &Rc<AppState>, win: &Window) {
 // journal fix: an empty NavigationPage title warns on every start
     split.set_content(Some(&adw::NavigationPage::new(&content_toolbar, tr("app-title").as_str())));
 // Sidebar hugs its content: widest nav label + icon + chrome. No fixed
-// 220 px reservation user: wasted space, esp. German; long languages
+// 220 px reservation: wasted space, especially for long locales; long
 // ellipsize instead of stretching the rail.
 // label.measure returns LOGICAL px GtkSnapshot measures without
 // device scale; the old division by scale_factor halved German labels
-// and clipped them: user report 2026-11-28 20:00. CHROME covers
+// and clipped them. CHROME covers
 // row margins 4+4, box spacing 10, icon 16, listbox/page padding.
     const CHROME: i32 = 64;
     let natural = nav_widgets
@@ -493,7 +493,7 @@ fn build_content(state: &Rc<AppState>, win: &Window) {
         .max()
         .unwrap_or(120)
         + CHROME;
-    if crate::qa_hook("T2CENTER_SIDEBAR_DEBUG").is_ok() {
+    if crate::test_hook("T2CENTER_SIDEBAR_DEBUG").is_ok() {
         let per: Vec<i32> = nav_widgets
             .iter()
             .map(|(lbl, _)| lbl.measure(gtk::Orientation::Horizontal, -1).1)
@@ -1035,7 +1035,7 @@ fn load_styles_css() {
     }
 }
 
-// QA-only handle to the live AppState (main thread). Set once in
+// test-only handle to the live AppState (main thread). Set once in
 // build_shell; read by the T2CENTER_TEST_REBUILD_MS timer.
 thread_local! {
     static LAST_STATE: std::cell::RefCell<Option<Rc<AppState>>> = const { std::cell::RefCell::new(None) };
@@ -1046,14 +1046,14 @@ pub fn build_shell(app: &adw::Application, fullscreen: bool) {
         config: RefCell::new(AppConfig::load()),
         ..Default::default()
     });
-// QA hook (user report 01.12): a single handle so the test timer can
+// test hook: a single handle so the test timer can
 // fire rebuild_ui exactly like an Apply/Reset would. Harmless in prod.
     LAST_STATE.with(|s| *s.borrow_mut() = Some(state.clone()));
 
     let win = Window::builder().application(app).build();
     win.set_icon_name(Some("de.t2center.App"));
-// QA hook: T2CENTER_TEST_SIZE=700x600 exercises narrow layouts (icon rail)
-    let (dw, dh) = crate::qa_hook("T2CENTER_TEST_SIZE")
+// test hook: T2CENTER_TEST_SIZE=700x600 exercises narrow layouts (icon rail)
+    let (dw, dh) = crate::test_hook("T2CENTER_TEST_SIZE")
         .ok()
         .and_then(|s| {
             let mut it = s.split('x');
@@ -1074,36 +1074,36 @@ pub fn build_shell(app: &adw::Application, fullscreen: bool) {
 }
 
 pub fn run() {
-// a QA instance must not hand off to a live GUI holding the real
-// app id: with the QA master switch set in a build that has QA
+// a test instance must not hand off to a live GUI holding the real
+// app id: with the test master switch set in a build that has test
 // hooks at all, claim a separate id so screenshot runs open their
-// own window. The gate must mirror lib.rs::qa_hook exactly: hooks
-// are also live in `--features qa-hooks` release builds, and a QA
+// own window. The gate must mirror lib.rs::test_hook exactly: hooks
+// are also live in `--features test-hooks` release builds, and a test
 // run there must not share the real id either.
-    #[cfg(any(debug_assertions, feature = "qa-hooks"))]
-    let qa = std::env::var("T2CENTER_QA_ENABLE")
+    #[cfg(any(debug_assertions, feature = "test-hooks"))]
+    let test_mode = std::env::var("T2CENTER_TEST_ENABLE")
         .map(|v| v == "1")
         .unwrap_or(false);
-    #[cfg(not(any(debug_assertions, feature = "qa-hooks")))]
-    let qa = false;
+    #[cfg(not(any(debug_assertions, feature = "test-hooks")))]
+    let test_mode = false;
     let app = adw::Application::builder()
-        .application_id(if qa { "de.t2center.App.qa" } else { "de.t2center.App" })
+        .application_id(if test_mode { "de.t2center.App.test" } else { "de.t2center.App" })
         .build();
     app.connect_activate(|app| {
         let mut cfg = AppConfig::load();
-// Test hooks for screenshot QA (env-only; never touch user config).
-        if let Ok(t) = crate::qa_hook("T2CENTER_TEST_THEME") {
+// Test hooks for screenshot tests (env-only; never touch user config).
+        if let Ok(t) = crate::test_hook("T2CENTER_TEST_THEME") {
             cfg.theme = t;
         }
-        if let Ok(l) = crate::qa_hook("T2CENTER_TEST_LANG") {
+        if let Ok(l) = crate::test_hook("T2CENTER_TEST_LANG") {
             cfg.language = l;
         }
-        let fullscreen = crate::qa_hook("T2CENTER_TEST_FULLSCREEN").is_ok();
-        let test_accent = crate::qa_hook("T2CENTER_TEST_ACCENT").ok();
-        let open_settings = crate::qa_hook("T2CENTER_TEST_OPEN_SETTINGS").is_ok();
+        let fullscreen = crate::test_hook("T2CENTER_TEST_FULLSCREEN").is_ok();
+        let test_accent = crate::test_hook("T2CENTER_TEST_ACCENT").ok();
+        let open_settings = crate::test_hook("T2CENTER_TEST_OPEN_SETTINGS").is_ok();
         let lang = crate::i18n::detect_language(&cfg.language);
         rust_i18n::set_locale(lang);
-        let test_page = crate::qa_hook("T2CENTER_TEST_PAGE").ok();
+        let test_page = crate::test_hook("T2CENTER_TEST_PAGE").ok();
         crate::diag::set_level(crate::diag::level_from_str(&cfg.log_level));
         crate::diag::install_gtk_capture();
         crate::theme::apply_scheme(&cfg);
@@ -1112,7 +1112,7 @@ pub fn run() {
         register_icon_theme();
         build_shell(app, fullscreen);
         if let Some(page) = test_page {
-// QA hook: switch the stack to a named page shortly after show.
+// test hook: switch the stack to a named page shortly after show.
             let app3 = app.clone();
             gtk::glib::timeout_add_local_once(std::time::Duration::from_millis(700), move || {
                 for w in app3.windows() {
@@ -1139,11 +1139,11 @@ pub fn run() {
             let cfg2 = AppConfig { accent: hex, ..Default::default() };
             crate::theme::apply_accent(&cfg2);
         }
-// QA hook (v0.8.5 accent-Reset bug,): re-apply the DEFAULT accent
+// test hook (v0.8.5 accent-Reset bug): re-apply the DEFAULT accent
 // after a delay through the very same apply_accent the Settings
 // button calls, so a screenshot pair can pixel-prove that a reset
 // actually removes the previously registered provider. Test-only.
-        if let Some(ms) = crate::qa_hook("T2CENTER_TEST_ACCENT_RESET_MS")
+        if let Some(ms) = crate::test_hook("T2CENTER_TEST_ACCENT_RESET_MS")
             .ok()
             .and_then(|s| s.parse::<u64>().ok())
         {
@@ -1151,10 +1151,10 @@ pub fn run() {
                 crate::theme::apply_accent(&AppConfig::default());
             });
         }
-// QA hook (user report 01.12): fire the exact rebuild_ui an Apply/
+// test hook (user report 01.12): fire the exact rebuild_ui an Apply/
 // Reset triggers, after a delay, so a screenshot pair can prove the
 // user STAYS on the page whose sliders were refreshed. Test-only.
-        if let Some(ms) = crate::qa_hook("T2CENTER_TEST_REBUILD_MS")
+        if let Some(ms) = crate::test_hook("T2CENTER_TEST_REBUILD_MS")
             .ok()
             .and_then(|s| s.parse::<u64>().ok())
         {
@@ -1177,7 +1177,7 @@ pub fn run() {
                             ..Default::default()
                         });
                         let dlg = crate::ui::settings::build(&st);
-                        if let Ok(p) = crate::qa_hook("T2CENTER_TEST_SETTINGS_PAGE") {
+                        if let Ok(p) = crate::test_hook("T2CENTER_TEST_SETTINGS_PAGE") {
                             dlg.set_visible_page_name(&p);
                         }
                         dlg.present(Some(win));

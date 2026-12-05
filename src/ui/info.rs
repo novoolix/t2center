@@ -70,7 +70,7 @@ pub fn caption(text_key: &str) -> gtk::Label {
     lbl
 }
 
-/// QA helper: depth-first search for a button with the given CSS class and
+/// Test helper: depth-first search for a button with the given CSS class and
 /// emit a click on it (used by the headless apply-path hooks).
 pub fn click_button_by_class(root: &gtk::Widget, cls: &str) -> bool {
     if let Some(b) = root.downcast_ref::<gtk::Button>() {

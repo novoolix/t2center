@@ -1,6 +1,6 @@
 //! Control-daemon end-to-end: client half (src/ctl.rs) against the server
 //! half (src/ctld.rs) over a real unix socket in the target tmpdir, then
-//! the real power helper spawned through the daemon's exec path. QA hooks
+//! the real power helper spawned through the daemon's exec path. test hooks
 //! are armed here (debug build + master switch) so the socket and the
 //! rollout file never touch system paths during the test.
 use std::os::unix::fs::PermissionsExt;
@@ -16,7 +16,7 @@ fn daemon_roundtrip_through_the_whole_chain() {
     let _ = std::fs::remove_file(&sock);
     let rollout = dir.join("rollout");
     // master switch plus the two dev hooks: socket path and rollout path
-    std::env::set_var("T2CENTER_QA_ENABLE", "1");
+    std::env::set_var("T2CENTER_TEST_ENABLE", "1");
     std::env::set_var("T2CENTER_TEST_SOCKET", &sock);
     std::env::set_var("T2CENTER_TEST_ROLLOUT", &rollout);
 
@@ -1211,7 +1211,7 @@ fn dribbling_peer_hits_the_total_framing_window() {
     let listener = UnixListener::bind(&sock).unwrap();
     // window 200 ms (per-read 40 ms) via the dev hook, armed before the
     // handler thread starts
-    std::env::set_var("T2CENTER_QA_ENABLE", "1");
+    std::env::set_var("T2CENTER_TEST_ENABLE", "1");
     std::env::set_var("T2CENTER_TEST_FRAMING_MS", "200");
     std::thread::spawn(move || {
         for stream in listener.incoming().flatten() {

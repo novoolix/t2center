@@ -68,7 +68,7 @@ pub fn set_sock_timeout(fd: i32, opt: i32, d: Duration) -> std::io::Result<()> {
 /// the rollout file (one verb per line, # comments allowed). Missing or
 /// unreadable file = nothing migrated (safe default: pkexec route).
 pub fn rollout_lists(cmd: &str) -> bool {
-    let path = match crate::qa_hook("T2CENTER_TEST_ROLLOUT") {
+    let path = match crate::test_hook("T2CENTER_TEST_ROLLOUT") {
         Ok(p) => p,
         Err(_) => "/etc/t2center/daemon-rollout".to_string(),
     };
@@ -266,7 +266,7 @@ fn connect_bounded(path: &str, timeout: Duration) -> std::io::Result<std::os::un
 }
 
 pub fn request(req: &CtlReq, timeout: Duration) -> Result<CtlReply, CtlError> {
-    let path = match crate::qa_hook("T2CENTER_TEST_SOCKET") {
+    let path = match crate::test_hook("T2CENTER_TEST_SOCKET") {
         Ok(p) => p,
         Err(_) => SOCKET_PATH.to_string(),
     };
@@ -426,14 +426,14 @@ pub fn staged_tmp_name(base: &str, ext: &str) -> std::path::PathBuf {
 /// None = daemon unreachable (dev tree, daemon down): caller falls back
 /// to the pkexec route. Some = the command-level answer.
 pub fn try_daemon(name: &str, args: &[&str]) -> Option<PrivResult> {
-    if crate::qa_hook("T2CENTER_TEST_NO_DAEMON").is_ok() {
+    if crate::test_hook("T2CENTER_TEST_NO_DAEMON").is_ok() {
         return None;
     }
     // a dev build (cargo run / cargo test under target/) must never talk to
     // the INSTALLED daemon: it may predate the feature under test, exactly
     // the staleness rule helper_path encodes for repo vs installed helpers.
     if crate::privexec::exe_is_dev_build()
-        && crate::qa_hook("T2CENTER_TEST_SOCKET").is_err()
+        && crate::test_hook("T2CENTER_TEST_SOCKET").is_err()
     {
         return None;
     }
@@ -559,15 +559,15 @@ mod tests {
             .join(format!("target/missing-socket-{}.sock", std::process::id()));
         let _ = std::fs::remove_file(&sock);
         // env is process-global and tests run as threads: arm the hooks
-        // only for this test and put the previous values back, or the QA
+        // only for this test and put the previous values back, or the test
         // master switch leaks into every later test in this binary.
         // The RAII guard narrows the window but cannot close it while a
         // SECOND test arms different values concurrently: so the
         // invariant is one env-arming test per binary, held by a
-        // process-wide lock: any future test that needs QA env hooks
+        // process-wide lock: any future test that needs test env hooks
         // shares THIS lock instead of racing the env.
-        static QA_ENV_LOCK: std::sync::Mutex<()> = std::sync::Mutex::new(());
-        let _env_guard = QA_ENV_LOCK.lock().unwrap_or_else(|p| p.into_inner());
+        static TEST_ENV_LOCK: std::sync::Mutex<()> = std::sync::Mutex::new(());
+        let _env_guard = TEST_ENV_LOCK.lock().unwrap_or_else(|p| p.into_inner());
         struct EnvRestore {
             saved: Vec<(&'static str, Option<String>)>,
         }
@@ -583,11 +583,11 @@ mod tests {
         }
         let _guard = EnvRestore {
             saved: vec![
-                ("T2CENTER_QA_ENABLE", std::env::var("T2CENTER_QA_ENABLE").ok()),
+                ("T2CENTER_TEST_ENABLE", std::env::var("T2CENTER_TEST_ENABLE").ok()),
                 ("T2CENTER_TEST_SOCKET", std::env::var("T2CENTER_TEST_SOCKET").ok()),
             ],
         };
-        std::env::set_var("T2CENTER_QA_ENABLE", "1");
+        std::env::set_var("T2CENTER_TEST_ENABLE", "1");
         std::env::set_var("T2CENTER_TEST_SOCKET", &sock);
         let r = request(
             &CtlReq {

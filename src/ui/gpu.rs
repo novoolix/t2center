@@ -201,7 +201,7 @@ fn repair_row(state: &Rc<AppState>) -> adw::ActionRow {
             return;
         };
         alert.present(Some(win));
-        if crate::qa_hook("T2CENTER_TEST_APPLY").is_ok() {
+        if crate::test_hook("T2CENTER_TEST_APPLY").is_ok() {
             let a2 = alert.clone();
             let attempts = Rc::new(std::cell::Cell::new(0u32));
             glib::timeout_add_local(

@@ -1,4 +1,4 @@
-// QA bin: print the specs rows (i18n resolved) without opening a window.
+// test bin: print the specs rows (i18n resolved) without opening a window.
 fn main() {
     rust_i18n::set_locale("de");
     for (k, v, _) in t2center::ui::specs::gather() {

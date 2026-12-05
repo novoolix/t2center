@@ -1,5 +1,5 @@
 #!/bin/bash
-# T2 Center. Touch Bar (tiny-dfr) helper. Run via pkexec (or sudo -n in QA).
+# T2 Center. Touch Bar (tiny-dfr) helper. Run via pkexec (or sudo -n in test runs).
 # status: key=value summary of /etc/tiny-dfr/config.toml + service state
 # set: $1=src file world-readable tmp file streamed by the app holding the
 # full new config.toml. Backs up the old conf, installs, restarts.

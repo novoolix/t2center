@@ -15,17 +15,17 @@ dirs = "5"
 libc = "0.2"
 
 [features]
-# QA env hooks (T2CENTER_TEST_*) are gated on THIS feature
+# test env hooks (T2CENTER_TEST_*) are gated on THIS feature
 # or debug_assertions , not solely on a profile line a later edit could flip.
-qa-hooks = []
+test-hooks = []
 
 [profile.release]
 lto = true
 strip = true
 # the explicit pin stays as defense it alone was
-# rewritable; the primary QA-hook gate is now the
-# qa-hooks feature in lib.rs::qa_hook : a release build only gets hooks if
-# someone passes --features qa-hooks on purpose AND sets the runtime master
-# switch T2CENTER_QA_ENABLE=1, never by profile drift or one stray cargo
+# rewritable; the primary test-hook gate is now the
+# test-hooks feature in lib.rs::test_hook : a release build only gets hooks if
+# someone passes --features test-hooks on purpose AND sets the runtime master
+# switch T2CENTER_TEST_ENABLE=1, never by profile drift or one stray cargo
 # flag (an all-features packaging build still ships inert hooks).
 debug-assertions = false

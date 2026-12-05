@@ -86,7 +86,7 @@ pub fn build(state: &Rc<AppState>) -> gtk::Widget {
     };
 
     let st_for_reset = st.clone();
-// user report 01.12: the "defaults" button reset gsettings but the
+//  the "defaults" button reset gsettings but the
 // sliders/switches kept showing the old positions values only correct
 // after an app restart. The reset now snaps every widget; this flag
 // suppresses the write-back handlers while we sync widgets from conf
@@ -131,11 +131,11 @@ pub fn build(state: &Rc<AppState>) -> gtk::Widget {
         r.add_suffix(&speed);
         r
     };
-    if crate::qa_hook("T2CENTER_TEST_OPEN_POPOVER").is_ok() {
+    if crate::test_hook("T2CENTER_TEST_OPEN_POPOVER").is_ok() {
         let w_ref = speed_row.clone();
         gtk::glib::timeout_add_local_once(std::time::Duration::from_millis(2500), move || {
 // bring the window on top first; Wayland only maps grabbing
-// popups for the topmost window (QA hook only).
+// popups for the topmost window (test hook only).
             if let Some(root) = w_ref.root() {
                 if let Some(win) = root.downcast_ref::<adw::Window>() {
                     win.present();
@@ -265,7 +265,7 @@ pub fn build(state: &Rc<AppState>) -> gtk::Widget {
         st_for_reset.reset("natural-scroll");
         st_for_reset.reset("tap-to-click");
         st_for_reset.reset("disable-while-typing");
-// user report 01.12: snap the visible controls to the freshly
+//  snap the visible controls to the freshly
 // reset gsettings values so the user SEES the defaults loaded
 // read-back after reset = schema defaults; the sync flag keeps
 // the write-back handlers from re-writing or toast-spamming.
@@ -288,9 +288,9 @@ pub fn build(state: &Rc<AppState>) -> gtk::Widget {
     defaults_group.add(&def_row);
     outer.append(&defaults_group);
 
-// QA hook: press the Reset button a moment after show to prove the
+// test hook: press the Reset button a moment after show to prove the
 // apply -> gsettings write -> toast path end to end (env-only).
-    if crate::qa_hook("T2CENTER_TEST_APPLY").as_deref() == Ok("touchpad") {
+    if crate::test_hook("T2CENTER_TEST_APPLY").as_deref() == Ok("touchpad") {
         let btn = def_btn.clone();
         gtk::glib::timeout_add_local_once(std::time::Duration::from_millis(1200), move || {
             btn.emit_clicked();
