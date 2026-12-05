@@ -9,6 +9,7 @@ use crate::sensors;
 use crate::ui::info;
 use adw::prelude::*;
 use gtk::glib;
+use std::cell::RefCell;
 use std::rc::Rc;
 
 fn kv_row(title_key: &str, caption_key: &str) -> (adw::ActionRow, gtk::Label) {
@@ -201,6 +202,155 @@ pub fn build(state: &Rc<AppState>) -> gtk::Widget {
         });
     }
 
+// per-source assignment: which profile the machine runs on the grid
+// and which on battery, plus the battery turbo switch. The state file
+// is root-only, so the current choice comes back through the status
+// verb (a read the daemon answers without a prompt).
+    let assign = adw::PreferencesGroup::builder()
+        .title(tr("pw-assign-group"))
+        .description(tr("pw-assign-group-body"))
+        .build();
+    let slot_names = gtk::StringList::new(&[
+        &tr("pw-slot-factory"),
+        &tr("pw-preset-cool"),
+        &tr("pw-preset-balanced"),
+        &tr("pw-preset-performance"),
+    ]);
+    let mk_slot = |key: &str| {
+        let row = adw::ActionRow::builder().title(tr(key)).build();
+        let dd = gtk::DropDown::builder().model(&slot_names).build();
+        dd.set_selected(0);
+        dd.set_valign(gtk::Align::Center);
+        row.add_suffix(&dd);
+        (row, dd)
+    };
+    let (r_ac, dd_ac) = mk_slot("pw-assign-ac");
+    let (r_bat, dd_bat) = mk_slot("pw-assign-bat");
+    let r_tb = adw::ActionRow::builder()
+        .title(tr("pw-turbo-bat"))
+        .subtitle(tr("pw-turbo-bat-caption"))
+        .build();
+// the real switch state lives in the root-only state file: the switch
+// stays insensitive until the status read confirms it, so the widget
+// never shows a guessed truth
+    let sw_tb = gtk::Switch::builder().valign(gtk::Align::Center).sensitive(false).build();
+    r_tb.add_suffix(&sw_tb);
+    assign.add(&r_ac);
+    assign.add(&r_bat);
+    assign.add(&r_tb);
+    let b_assign = gtk::Button::builder().label(tr("pw-assign-apply")).halign(gtk::Align::End).build();
+    b_assign.add_css_class("suggested-action");
+// current assignment into the widgets (0 = factory "-", 1..3 presets).
+// daemon-only read: never a pkexec fallback during page build.
+    let load_assignment = {
+        let dd_ac = dd_ac.clone();
+        let dd_bat = dd_bat.clone();
+        let sw_tb = sw_tb.clone();
+        move || {
+            if let Some((ac, bat, tb)) = sensors::power_assignment() {
+                let slot = |v: &str| -> u32 {
+                    match v {
+                        "cool" => 1,
+                        "balanced" => 2,
+                        "performance" => 3,
+                        _ => 0,
+                    }
+                };
+                dd_ac.set_selected(slot(&ac));
+                dd_bat.set_selected(slot(&bat));
+                sw_tb.set_active(tb);
+                sw_tb.set_sensitive(true);
+            }
+        }
+    };
+    load_assignment();
+    let last_alert: Rc<RefCell<Option<adw::AlertDialog>>> = Rc::new(RefCell::new(None));
+    {
+        let st2 = state.clone();
+        let dd_ac = dd_ac.clone();
+        let dd_bat = dd_bat.clone();
+        let la2 = last_alert.clone();
+        let la4 = last_alert.clone();
+        b_assign.connect_clicked(move |_| {
+            let ac = match dd_ac.selected() {
+                1 => "cool",
+                2 => "balanced",
+                3 => "performance",
+                _ => "-",
+            };
+            let bat = match dd_bat.selected() {
+                1 => "cool",
+                2 => "balanced",
+                3 => "performance",
+                _ => "-",
+            };
+            let tb = if sw_tb.is_active() { "1" } else { "0" };
+            let st3 = st2.clone();
+            let la4 = la4.clone();
+            let alert = adw::AlertDialog::builder()
+                .title(tr("pw-confirm-title"))
+                .body(tr("pw-assign-confirm"))
+                .build();
+            alert.add_response("cancel", tr("pw-cancel").as_str());
+            alert.add_response("apply", tr("pw-confirm-apply").as_str());
+            alert.set_response_appearance("apply", adw::ResponseAppearance::Suggested);
+            alert.set_default_response(Some("apply"));
+            alert.set_close_response("cancel");
+            alert.connect_response(None, move |_, resp| {
+                // answered: drop the reference so the closed dialog is
+                // not retained for the rest of the page's life. Before
+                // any early return: cancel and Escape take this path too.
+                *la4.borrow_mut() = None;
+                if resp != "apply" {
+                    return;
+                }
+                let res = privexec::run_helper(
+                    "t2center-power-apply.sh",
+                    &["standard", ac, bat, tb],
+                );
+                if res.ok {
+                    st3.toast(&tr("pw-assign-applied"));
+                } else {
+                    let detail = res.error.unwrap_or_else(|| res.stderr.trim().to_string());
+                    st3.toast(&format!("{}: {}", tr("pw-apply-failed"), detail));
+                }
+                st3.refresh_power_rows();
+            });
+            if let Some(win) = st2.window.borrow().as_ref() {
+                alert.present(Some(win));
+            }
+            *la2.borrow_mut() = Some(alert);
+        });
+    }
+    assign.add(&b_assign);
+    outer.append(&assign);
+// test hook: open the assignment alert after show and click its Apply
+// response (same respond_alert retry loop as the fan hook)
+    if crate::test_hook("T2CENTER_TEST_ASSIGN").is_ok() {
+        let btn = b_assign.clone();
+        glib::timeout_add_local_once(std::time::Duration::from_millis(2200), move || {
+            btn.emit_clicked();
+        });
+        let la = last_alert.clone();
+        let attempts = std::rc::Rc::new(std::cell::Cell::new(0u32));
+        glib::timeout_add_local(std::time::Duration::from_millis(300), move || {
+            let n = attempts.get();
+            attempts.set(n + 1);
+            // clone then drop the borrow: clicking the dialog button runs
+            // the response handler synchronously, which takes the cell
+            // mutably, and a held shared borrow there aborts the process
+            let alert = la.borrow().clone();
+            let hit = alert
+                .as_ref()
+                .map(|a| crate::ui::fan::respond_alert(a, "apply"))
+                .unwrap_or(false);
+            if hit || n > 12 {
+                return glib::ControlFlow::Break;
+            }
+            glib::ControlFlow::Continue
+        });
+    }
+
 // live package power draw row (helper-readable; energy_uj is root-only)
     let (r_draw, v_draw) = kv_row("pw-draw", "pw-draw-caption");
     let draw_group = adw::PreferencesGroup::new();
@@ -260,9 +410,10 @@ fn refresh_into(
     };
     v_pl1.set_text(&fmt_pl(ps.pl1_w));
     v_pl2.set_text(&fmt_pl(ps.pl2_w));
-// package draw requires reading root-only energy_uj -> helper status
-// energy_uj is root-readable only; NEVER shell out to a helper from the
-// refresh loop (it would block the UI / pop a polkit dialog unattended).
+// package draw: one daemon counter read per tick (energy_uj is
+// root-only; NEVER shell out to a helper from the refresh loop, it
+// would block the UI / pop a polkit dialog unattended). The delta
+// against the previous sample lives in sensors, so this never sleeps.
     match sensors::package_power_w() {
         Some(w) => v_draw.set_text(&format!("{w:.1} W")),
         None => v_draw.set_text(&tr("pw-draw-na")),

@@ -99,6 +99,14 @@ fn live_daemon_answers_power_status() {
     )
     .expect("power status transport failed");
     assert!(st.ok && st.stdout.contains("no_turbo="), "stderr: {}", st.stderr);
+    // the draw row depends on this: the root-only energy counter served
+    // inline by the daemon (admin gate), no helper spawn per tick
+    let en = t2center::ctl::request(
+        &t2center::ctl::CtlReq { cmd: "power".into(), args: vec!["energy".into()] },
+        std::time::Duration::from_secs(10),
+    )
+    .expect("power energy transport failed");
+    assert!(en.ok && en.stdout.contains("energy_uj="), "reply: {en:?}");
 }
 
 /// Invariant: the daemon's staged-payload pre-check is only a filter: the

@@ -173,9 +173,36 @@ fn args_for(f1: &FanCfg, f2: &FanCfg) -> Vec<String> {
     ]
 }
 
-/// Answer an AlertDialog programmatically via its "dialog.response"
-/// window action (the AlertDialog API has no respond method).
+/// Answer an AlertDialog programmatically. libadwaita 1.5 exposes no
+/// respond() and installs no widget-level response action (verified
+/// against 1.5.0: both "dialog.response" and "alertdialog.response"
+/// report Action does not exist), so the reliable route is clicking
+/// the response's own button. The walk MUST start at the alert widget:
+/// starting at the window root also matches unrelated buttons (the
+/// power page's preset rows carry the same "Apply" label) and clicks
+/// those instead. Falls back to the action name for older builds.
 pub(crate) fn respond_alert(alert: &adw::AlertDialog, response: &str) -> bool {
+    use gtk::prelude::WidgetExt;
+    fn walk(w: gtk::Widget, out: &mut Vec<gtk::Widget>) {
+        out.push(w.clone());
+        if let Some(c) = w.first_child() {
+            walk(c, out);
+        }
+        if let Some(s) = w.next_sibling() {
+            walk(s, out);
+        }
+    }
+    let label = alert.response_label(response);
+    let mut all = Vec::new();
+    walk(alert.clone().upcast(), &mut all);
+    for w in &all {
+        if let Some(b) = w.downcast_ref::<gtk::Button>() {
+            if b.label().as_deref() == Some(label.as_str()) {
+                b.emit_clicked();
+                return true;
+            }
+        }
+    }
     use gtk::glib::prelude::*;
     alert
         .activate_action("dialog.response", Some(&response.to_variant()))
