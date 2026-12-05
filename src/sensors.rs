@@ -522,16 +522,18 @@ pub fn fan_bounds() -> Vec<(u32, u32)> {
         .collect()
 }
 
+thread_local! {
+    /// /proc/stat baseline for cpu_load_pct: the dashboard calls it once
+    /// per tick from the UI thread; a fresh thread simply returns None
+    /// on its first call.
+    static CPU_LOAD_LAST: std::cell::RefCell<Option<(u64, u64)>> = const { std::cell::RefCell::new(None) };
+}
+
 /// Whole-CPU busy percent from /proc/stat, delta between calls (the
-/// kernel counters are cumulative). thread_local state: the dashboard
-/// calls this once per tick from the UI thread; a fresh process simply
-/// returns None on its first call.
+/// kernel counters are cumulative).
 pub fn cpu_load_pct() -> Option<f64> {
-    std::thread_local! {
-        static LAST: std::cell::RefCell<Option<(u64, u64)>> = const { std::cell::RefCell::new(None) };
-    }
     let cur = proc_stat_totals()?;
-    let prev = LAST.with(|c| c.replace(Some(cur)));
+    let prev = CPU_LOAD_LAST.with(|c| c.replace(Some(cur)));
     match prev {
         Some((pi, pt)) if cur.1 > pt => {
             let dt = cur.1 - pt;
@@ -540,6 +542,13 @@ pub fn cpu_load_pct() -> Option<f64> {
         }
         _ => None,
     }
+}
+
+/// Drop the /proc/stat baseline (call when the dashboard reappears after
+/// being hidden): the next cpu_load_pct re-seeds instead of averaging
+/// load across the hidden gap.
+pub fn cpu_load_rebaseline() {
+    CPU_LOAD_LAST.with(|c| c.replace(None));
 }
 
 /// (idle+jiffies, total jiffies) from the aggregate cpu line.
