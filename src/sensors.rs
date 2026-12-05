@@ -601,7 +601,7 @@ pub fn gpu_busy_percent() -> Option<u32> {
 pub fn package_energy_uj() -> Option<u64> {
 // dev builds (cargo run/test in the repo) must not talk to the
 // INSTALLED daemon: it may predate this verb (same rule as try_daemon).
-    if crate::privexec::exe_is_dev_build() && crate::qa_hook("T2CENTER_TEST_SOCKET").is_err() {
+    if crate::privexec::exe_is_dev_build() && crate::test_hook("T2CENTER_TEST_SOCKET").is_err() {
         return None;
     }
     let reply = crate::ctl::request(

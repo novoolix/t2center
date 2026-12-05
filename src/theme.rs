@@ -66,7 +66,7 @@ pub fn apply_scheme(cfg: &AppConfig) {
 
 /// Install/replace the app-wide accent CSS provider.
 pub fn apply_accent(cfg: &AppConfig) {
-// v0.8.5 user report,: Settings -> accent reset
+// v0.8.5  Settings -> accent reset
 // did nothing. Every call STACKED a new CssProvider on the display and
 // never removed the previous one, so the previous accent's
 // @define-color block stayed registered at APPLICATION priority; an

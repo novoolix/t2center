@@ -1,4 +1,4 @@
-// QA/debug binary: measures the per-tick cost of every sensor call the
+// test/debug binary: measures the per-tick cost of every sensor call the
 // dashboard hot loop performs. Run: cargo run --bin perfprobe
 use std::time::Instant;
 

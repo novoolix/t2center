@@ -512,7 +512,7 @@ fn prof_json(c: &Config) -> String {
 
 pub fn build(state: &Rc<AppState>) -> gtk::Widget {
     let outer = gtk::Box::new(gtk::Orientation::Vertical, 18);
-// user report: lighting was the ONLY page without the
+//  lighting was the ONLY page without the
 // 18px frame: content glued to the sidebar and window edges.
     outer.set_margin_top(18);
     outer.set_margin_bottom(18);

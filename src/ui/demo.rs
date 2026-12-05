@@ -18,7 +18,7 @@ fn demo_card(state: &Rc<AppState>, title_key: &str, value: &str, unit: &str, pil
     let card = gtk::Box::new(gtk::Orientation::Vertical, 6);
     card.add_css_class("t2-card");
     card.add_css_class("card");
-    if crate::qa_hook("T2CENTER_TEST_FORCE_HOVER").is_ok() {
+    if crate::test_hook("T2CENTER_TEST_FORCE_HOVER").is_ok() {
         card.add_css_class("t2-card-force-hover");
     }
     card.set_size_request(220, -1);
@@ -155,8 +155,8 @@ pub fn build(state: &Rc<AppState>) -> gtk::Widget {
     let (info_btn, info_pop) = info::info_button_ex("demo-switch-body", false);
     switch_row.add_suffix(&info_btn);
     switch_row.add_suffix(&sw);
-// test hook: pop the info popover open shortly after show (screenshot QA)
-    if crate::qa_hook("T2CENTER_TEST_OPEN_POPOVER").is_ok() {
+// test hook: pop the info popover open shortly after show (screenshot tests)
+    if crate::test_hook("T2CENTER_TEST_OPEN_POPOVER").is_ok() {
         gtk::glib::timeout_add_local_once(std::time::Duration::from_millis(900), move || {
             info_pop.popup();
         });

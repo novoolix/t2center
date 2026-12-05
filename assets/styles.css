@@ -209,7 +209,7 @@ dropdown.tb-col-str > button {
 }
 
 /* tile chart expand button: a real visible badge (plain symbolic at
-low opacity was unreadable on the dark card, user report). */
+low opacity was unreadable on the dark card). */
 button.t2-chart-expand {
     min-width: 24px;
     min-height: 24px;

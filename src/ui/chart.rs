@@ -33,11 +33,16 @@ pub struct Series {
     pub name: String,
     /// resolved at finish(): 0=foreground, 1=accent, 2=success, 3=warning
     pub slot: u8,
+    /// unit suffix for the small print value in the legend
+    pub unit: String,
+    /// decimals for that value
+    pub decimals: u8,
 }
 
 impl Clone for Series {
     fn clone(&self) -> Self {
-        Series { hist: self.hist.clone(), role: self.role, axis: self.axis, name: self.name.clone(), slot: self.slot }
+        Series { hist: self.hist.clone(), role: self.role, axis: self.axis,
+            name: self.name.clone(), slot: self.slot, unit: self.unit.clone(), decimals: self.decimals }
     }
 }
 
@@ -67,6 +72,9 @@ pub struct Chart {
     /// current max vs design max, the unusable range shaded red
     band: Rc<RefCell<Option<(f64, f64)>>>,
     band_label: Rc<RefCell<String>>,
+    /// filled background up to this level on axis 0 (current battery
+    /// charge); NAN disables
+    gauge: std::cell::Cell<f64>,
 }
 
 pub const COMPACT_H: i32 = 42;
@@ -92,16 +100,17 @@ impl Chart {
             unit: Rc::new(RefCell::new(unit.to_string())),
             band: Rc::new(RefCell::new(None)),
             band_label: Rc::new(RefCell::new(String::new())),
+            gauge: std::cell::Cell::new(f64::NAN),
         }
     }
 
     /// Add a series; returns a clone of the history handle for pushing.
     /// slot picks the colour: 0 = foreground, 1 = accent, 2 = success,
     /// 3 = warning: several series in one tile must be told apart at a
-    /// glance, not by dash pattern alone (user feedback).
-    pub fn push_series(&mut self, role: Role, axis: usize, name: &str, slot: u8) -> Rc<RefCell<VecDeque<f64>>> {
+    /// glance, not by dash pattern alone.
+    pub fn push_series(&mut self, role: Role, axis: usize, name: &str, slot: u8, unit: &str, decimals: u8) -> Rc<RefCell<VecDeque<f64>>> {
         let hist = Rc::new(RefCell::new(VecDeque::with_capacity(self.window)));
-        self.series.push(Series { hist: hist.clone(), role, axis, name: name.to_string(), slot });
+        self.series.push(Series { hist: hist.clone(), role, axis, name: name.to_string(), slot, unit: unit.to_string(), decimals });
         if axis + 1 > self.scales.borrow().len() {
             self.scales.borrow_mut().resize(axis + 1, None);
         }
@@ -117,6 +126,8 @@ impl Chart {
             axis: s.axis,
             name: s.name.clone(),
             slot: s.slot,
+            unit: s.unit.clone(),
+            decimals: s.decimals,
         }).collect();
         let scales = self.scales.clone();
         let hline = self.hline.clone();
@@ -127,6 +138,7 @@ impl Chart {
         let unit = self.unit.clone();
         let band = self.band.clone();
         let band_label = self.band_label.clone();
+        let self_gauge = self.gauge.clone();
         self.area.set_draw_func(move |wgt, cr: &cairo::Context, w, h| {
             let full = expanded.get();
             // StyleContext sampling is deprecated in 4.10 but there is no
@@ -206,6 +218,23 @@ impl Chart {
                 pad_t + (1.0 - t) * plot_h
             };
 
+            // current-level fill (battery): green background from the
+            // baseline up to the latest charge level, expanded view only
+            let gv = self_gauge.get();
+            if full && gv.is_finite() {
+                let (gr, gg, gb) = slot_rgb(2);
+                let y_level = py(gv, 0);
+                let y_base = py(ranges.first().map(|r| r.0).unwrap_or(0.0), 0);
+                cr.set_source_rgba(gr, gg, gb, 0.22 * fade);
+                let _ = cr.rectangle(2.0, y_level, w as f64 - 4.0, (y_base - y_level).max(0.0));
+                cr.fill();
+                cr.set_source_rgba(gr, gg, gb, 0.75 * fade);
+                cr.set_line_width(1.2);
+                cr.move_to(2.0, y_level);
+                let _ = cr.line_to(w as f64 - 2.0, y_level);
+                cr.stroke();
+            }
+
             if full {
                 // faint baseline + top grid for the primary axis, value labels
                 cr.set_source_rgba(r, g, b, 0.12 * fade);
@@ -248,6 +277,20 @@ impl Chart {
                     cr.set_dash(&[], 0.0);
                     cr.move_to(lx + 20.0, y);
                     let _ = cr.show_text(&s.name);
+                    // live value of every series the tile does NOT show
+                    // as its big number: smaller font, right after the
+                    // name (fans show their rpm while the big number
+                    // only carries fan 1)
+                    if s.role != Role::Main {
+                        if let Some(v) = s.hist.borrow().back() {
+                            let name_w = cr.text_extents(&s.name).map(|e| e.width()).unwrap_or(s.name.len() as f64 * 6.0);
+                            cr.move_to(lx + 20.0 + name_w + 6.0, y);
+                            cr.set_font_size(8.5);
+                            let txt = format!("{:.*}{}", s.decimals as usize, v, s.unit);
+                            let _ = cr.show_text(&txt);
+                            cr.set_font_size(10.0);
+                        }
+                    }
                 }
             }
 
@@ -306,7 +349,7 @@ impl Chart {
             // the series themselves: colour = slot, dash/width = role
             for s in series.iter() {
                 // compact strip: exactly the headline value the tile
-                // shows as its big number (user: no other lines there)
+                // shows as its big number; other lines only in the expanded view
                 if !full && s.role != Role::Main {
                     continue;
                 }
@@ -358,6 +401,12 @@ impl Chart {
     pub fn set_band(&self, lo: f64, hi: f64, label: &str) {
         *self.band.borrow_mut() = Some((lo, hi));
         *self.band_label.borrow_mut() = label.to_string();
+        self.area.queue_draw();
+    }
+
+    /// fill the chart background up to level v on axis 0 (NAN clears)
+    pub fn set_gauge(&self, v: f64) {
+        self.gauge.set(v);
         self.area.queue_draw();
     }
 

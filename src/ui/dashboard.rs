@@ -81,7 +81,7 @@ impl Tile {
         let subtitle = gtk::Label::builder().label("").halign(gtk::Align::Start).wrap(true).xalign(0.0).build();
         // HARD cap: an uncapped wrap-label (battery: capacity + wear +
         // grade + runtime) blows the card's natural width so the FlowBox
-        // fits only ONE card per line (user: "riesig, einer pro zeile").
+        // fits only ONE card per line.
         subtitle.set_max_width_chars(22);
         subtitle.set_width_chars(-1);
         subtitle.add_css_class("caption");
@@ -122,40 +122,40 @@ impl Tile {
         match id {
             // temperature + every installed fan + the fan target curve
             "temp" => {
-                v.push(c.push_series(Role::Main, 0, &tr("chart-leg-temp"), 1));
+                v.push(c.push_series(Role::Main, 0, &tr("chart-leg-temp"), 1, " °C", 1));
                 for i in 0..crate::sensors::fan_rpms().len().max(1) {
-                    v.push(c.push_series(Role::Alt, 1, &tr(&format!("fn-live-f{}", i + 1)), if i == 0 { 0 } else { 2 }));
+                    v.push(c.push_series(Role::Alt, 1, &tr(&format!("fn-live-f{}", i + 1)), if i == 0 { 0 } else { 2 }, " rpm", 0));
                 }
-                v.push(c.push_series(Role::Ref, 1, &tr("chart-leg-fan-target"), 3));
+                v.push(c.push_series(Role::Ref, 1, &tr("chart-leg-fan-target"), 3, " rpm", 0));
             }
             // fan rpm(s) + target curve
             "fan" => {
                 for i in 0..crate::sensors::fan_rpms().len().max(1) {
-                    v.push(c.push_series(if i == 0 { Role::Main } else { Role::Alt }, 0, &tr(&format!("fn-live-f{}", i + 1)), if i == 0 { 1 } else { 0 }));
+                    v.push(c.push_series(if i == 0 { Role::Main } else { Role::Alt }, 0, &tr(&format!("fn-live-f{}", i + 1)), if i == 0 { 1 } else { 0 }, " rpm", 0));
                 }
-                v.push(c.push_series(Role::Ref, 0, &tr("chart-leg-fan-target"), 3));
+                v.push(c.push_series(Role::Ref, 0, &tr("chart-leg-fan-target"), 3, " rpm", 0));
             }
             // package watts + PL1 reference line
             "power" => {
-                v.push(c.push_series(Role::Main, 0, &tr("chart-leg-watts"), 1));
+                v.push(c.push_series(Role::Main, 0, &tr("chart-leg-watts"), 1, " W", 1));
             }
             // clock (main) + whole-cpu load (alt)
             "cpu" => {
-                v.push(c.push_series(Role::Main, 0, &tr("chart-leg-clock"), 1));
-                v.push(c.push_series(Role::Alt, 1, &tr("chart-leg-load"), 0));
+                v.push(c.push_series(Role::Main, 0, &tr("chart-leg-clock"), 1, " MHz", 0));
+                v.push(c.push_series(Role::Alt, 1, &tr("chart-leg-load"), 0, " %", 0));
             }
             // battery percent + discharge watts
             "batt" => {
-                v.push(c.push_series(Role::Main, 0, &tr("chart-leg-battery"), 2));
-                v.push(c.push_series(Role::Alt, 1, &tr("chart-leg-discharge"), 3));
+                v.push(c.push_series(Role::Main, 0, &tr("chart-leg-battery"), 2, " %", 0));
+                v.push(c.push_series(Role::Alt, 1, &tr("chart-leg-discharge"), 3, " W", 1));
             }
             // temperature with throttle event markers
             "throttle" => {
-                v.push(c.push_series(Role::Main, 0, &tr("chart-leg-temp"), 1));
+                v.push(c.push_series(Role::Main, 0, &tr("chart-leg-temp"), 1, " °C", 1));
             }
             // dGPU busy percent
             "gpu" => {
-                v.push(c.push_series(Role::Main, 0, &tr("chart-leg-busy"), 1));
+                v.push(c.push_series(Role::Main, 0, &tr("chart-leg-busy"), 1, " %", 0));
             }
             _ => {}
         }
@@ -350,8 +350,7 @@ pub fn build(nav: Box<dyn Fn(&str)>) -> gtk::Widget {
     }
 
     // expand chevron per tile (bottom right): toggles the big chart.
-    // The tile body itself stays a link to the module page (user:
-    // "alle graphen klickbar zum passenden menuepunkt").
+    // The tile body itself stays a link to the module page.
     for t in tiles.iter() {
         let chev = gtk::Button::builder()
             .icon_name("pan-down-symbolic")
@@ -371,8 +370,7 @@ pub fn build(nav: Box<dyn Fn(&str)>) -> gtk::Widget {
             chart.queue_draw();
         });
         // expanded charts grow one tile only: without this the FlowBox
-        // stretches every child in the row to the tallest one (user:
-        // "andere graphen in der gleichen reihe auch vergrössert")
+        // stretches every child in the row to the tallest one
         t.flow.set_valign(gtk::Align::Start);
         let ov = gtk::Overlay::new();
         ov.set_child(Some(&t.root));
@@ -430,9 +428,9 @@ pub fn build(nav: Box<dyn Fn(&str)>) -> gtk::Widget {
         })
     };
     apply(false);
-    // test hook: open the tile picker shortly after show (QA clicks
-    // the pencil blindly; the hook puts the page in edit mode directly)
-    if crate::qa_hook("T2CENTER_TEST_EDIT_OPEN").is_ok() {
+    // test hook: open the tile picker shortly after show (the hook
+    // puts the page in edit mode without a real pencil click)
+    if crate::test_hook("T2CENTER_TEST_EDIT_OPEN").is_ok() {
         let b = edit_btn.clone();
         let ap = apply.clone();
         glib::timeout_add_local_once(std::time::Duration::from_millis(700), move || {
@@ -487,8 +485,8 @@ pub fn build(nav: Box<dyn Fn(&str)>) -> gtk::Widget {
     note.append(&info::caption("dash-source-caption"));
     let (info_btn, info_pop) = info::info_button_ex("dash-source-body", false);
     note.append(&info_btn);
-    // test hook: open the popover shortly after show (screenshot QA)
-    if crate::qa_hook("T2CENTER_TEST_OPEN_POPOVER").is_ok() {
+    // test hook: open the popover shortly after show (screenshot tests)
+    if crate::test_hook("T2CENTER_TEST_OPEN_POPOVER").is_ok() {
         gtk::glib::timeout_add_local_once(std::time::Duration::from_millis(900), move || {
             info_pop.popup();
         });
@@ -532,8 +530,7 @@ pub fn build(nav: Box<dyn Fn(&str)>) -> gtk::Widget {
     }
 
     // refresh: every active tile, one sample per second. Inactive tiles
-    // cost nothing. Charts pause while the page is not visible (user:
-    // "pausieren wenn nicht sichtbar, damit kein unnötige last").
+    // cost nothing. Charts pause while the page is not visible: a hidden page must not sample, store or repaint.
     let tick = Tiles { tiles: tiles.clone(), active: active.clone(), last_energy: Cell::new(None), prev_throttle: Cell::new(None), fan_conf: sensors::fan_conf(), fan_bounds: sensors::fan_bounds() };
     refresh_tick(&tick, true);
     let weak = outer.downgrade();
@@ -542,8 +539,7 @@ pub fn build(nav: Box<dyn Fn(&str)>) -> gtk::Widget {
         let Some(outer) = weak.upgrade() else {
             return glib::ControlFlow::Break;
         };
-        // charts pause while the page is not visible (user: "pausieren
-        // wenn nicht sichtbar, damit kein unnötige last anfällt"): no
+        // charts pause while the page is not visible: no
         // sensor reads, no history growth, no redraws on a hidden page.
         if !outer.is_visible() {
             return glib::ControlFlow::Continue;
@@ -714,8 +710,7 @@ fn refresh_tick(t: &Tiles, first: bool) {
                 // percent is relative to the DESIGN capacity: the chart
                 // then holds the current charge, the line at the level
                 // that is still reachable, and the red band of what the
-                // pack has permanently lost (user: original max level
-                // vs today's max, loss in %).
+                // pack has permanently lost (original max level vs today's max, loss in %).
                 let design = b.design_wh;
                 let pct = design
                     .filter(|f| *f > 0.0)
@@ -743,6 +738,9 @@ fn refresh_tick(t: &Tiles, first: bool) {
                 match pct {
                     Some(p) => {
                         tile.chart.set_fixed_scale(0, 0.0, 100.0);
+                        // expanded view: green fill up to the current
+                        // charge, the whole 0..100 scale is the pack
+                        tile.chart.set_gauge(p);
                         tile.push(0, p);
                         tile.push(1, b.power_w.abs());
                         tile.chart.set_fixed_scale(1, 0.0, (b.power_w.abs() * 1.5).max(30.0));
@@ -753,12 +751,16 @@ fn refresh_tick(t: &Tiles, first: bool) {
                                 let top = (f / d * 100.0).clamp(0.0, 100.0);
                                 tile.chart.set_band(top, 100.0, &format!("-{:.0} %", 100.0 - soh));
                             }
-                            _ => tile.chart.clear_band(),
+                            _ => {
+                            tile.chart.clear_band();
+                            tile.chart.set_gauge(f64::NAN);
+                        }
                         }
                         tile.set(&format!("{p:.0}"), "%", pk, cls);
                     }
                     None => {
                         tile.chart.clear_band();
+                        tile.chart.set_gauge(f64::NAN);
                         tile.push(0, b.energy_now_wh);
                         tile.set(&format!("{:.1}", b.energy_now_wh), "Wh", pk, cls);
                     }
@@ -767,6 +769,7 @@ fn refresh_tick(t: &Tiles, first: bool) {
             None => {
                 tile.subtitle.set_text("");
                 tile.chart.clear_band();
+                tile.chart.set_gauge(f64::NAN);
                 tile.set_na("%");
             }
         }

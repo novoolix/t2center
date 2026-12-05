@@ -647,9 +647,9 @@ pub fn build(state: &Rc<AppState>) -> gtk::Widget {
     if media.is_empty() {
         media = parse_layer(&factory, "MediaLayerKeys");
     }
-// QA hook (env-only): patch the model before display, e.g.
+// test hook (env-only): patch the model before display, e.g.
 // T2CENTER_TB_PATCH="p:0:Text:HELLO:F1:2" (layer idx kind label action stretch)
-    if let Ok(spec) = crate::qa_hook("T2CENTER_TB_PATCH") {
+    if let Ok(spec) = crate::test_hook("T2CENTER_TB_PATCH") {
         let parts: Vec<String> = spec.split(':').map(String::from).collect();
         if parts.len() == 6 {
             let idx: usize = parts[1].parse().unwrap_or(0);
@@ -818,9 +818,9 @@ pub fn build(state: &Rc<AppState>) -> gtk::Widget {
                 return;
             }
             let cfg = build_config(mld_v, dp_v, &p, &m);
-// QA hook (env-only): dump the generated config before the helper
+// test hook (env-only): dump the generated config before the helper
 // so the model→config path is testable without root.
-            if let Ok(d) = crate::qa_hook("T2CENTER_TB_DUMP") {
+            if let Ok(d) = crate::test_hook("T2CENTER_TB_DUMP") {
                 let _ = std::fs::write(d, &cfg);
             }
 // stage owner-only (0600, O_EXCL, O_NOFOLLOW)
@@ -887,7 +887,7 @@ pub fn build(state: &Rc<AppState>) -> gtk::Widget {
         });
         if let Some(win) = stc.window.borrow().as_ref() {
             alert.present(Some(win));
-            if crate::qa_hook("T2CENTER_TEST_APPLY").as_deref() == Ok("touchbar") {
+            if crate::test_hook("T2CENTER_TEST_APPLY").as_deref() == Ok("touchbar") {
                 let a2 = alert.clone();
                 let attempts = Rc::new(std::cell::Cell::new(0u32));
                 glib::timeout_add_local(std::time::Duration::from_millis(300), move || {
@@ -973,7 +973,7 @@ pub fn build(state: &Rc<AppState>) -> gtk::Widget {
     g_ap.add(&r_rp);
     outer.append(&g_ap);
 
-    if crate::qa_hook("T2CENTER_TEST_APPLY").as_deref() == Ok("touchbar") {
+    if crate::test_hook("T2CENTER_TEST_APPLY").as_deref() == Ok("touchbar") {
         let b = apply_btn.clone();
         glib::timeout_add_local_once(std::time::Duration::from_millis(1500), move || {
             b.emit_clicked();

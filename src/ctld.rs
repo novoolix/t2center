@@ -1291,7 +1291,7 @@ pub fn handle_conn(mut stream: UnixStream) {
     // the framing bound IS the defense against a silent or dribbling
     // peer pinning a slot: if it cannot be armed, refuse the connection
     // instead of falling back to an unbounded blocking read.
-    let window = match crate::qa_hook("T2CENTER_TEST_FRAMING_MS") {
+    let window = match crate::test_hook("T2CENTER_TEST_FRAMING_MS") {
         // test hook: shrink the window so framing DoS is testable in ms
         Ok(ms) => ms.parse::<u64>().unwrap_or(crate::ctl::FRAMING_WINDOW.as_millis() as u64),
         Err(_) => crate::ctl::FRAMING_WINDOW.as_millis() as u64,

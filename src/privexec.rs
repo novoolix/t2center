@@ -1,5 +1,5 @@
 //! Privileged helper execution: production goes through pkexec + a Polkit
-//! policy; QA runs may use `sudo -n`
+//! policy; test runs may use `sudo -n`
 //! T2CENTER_TEST_SUDO=1 because an interactive polkit dialog cannot be
 //! scripted in the. The pkexec route stays the default.
 use std::process::Command;
@@ -254,7 +254,7 @@ pub fn run_helper(name: &str, args: &[&str]) -> PrivResult {
             };
         }
     }
-    let use_sudo = crate::qa_hook("T2CENTER_TEST_SUDO").is_ok();
+    let use_sudo = crate::test_hook("T2CENTER_TEST_SUDO").is_ok();
 // resolve the privilege broker ABSOLUTELY: pkexec/sudo
 // inherit the caller's PATH and this diff hardened every other call site
 // the same way (a planted ~/.local/bin/pkexec would eat the password prompt)

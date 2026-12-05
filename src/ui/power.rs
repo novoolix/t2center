@@ -63,9 +63,9 @@ fn preset_row(state: &Rc<AppState>, key: &str, preset: &'static str) -> (adw::Ac
         });
         if let Some(win) = st.window.borrow().as_ref() {
             alert.present(Some(win));
-// QA hook: confirm automatically so the dialog -> helper -> toast
+// test hook: confirm automatically so the dialog -> helper -> toast
 // route runs headless (path, no interactive polkit).
-            if crate::qa_hook("T2CENTER_TEST_APPLY").is_ok() {
+            if crate::test_hook("T2CENTER_TEST_APPLY").is_ok() {
 // AlertDialog has no programmatic respond; click the
 // suggested ("Apply") response button, retrying until the
 // dialog's native surface has mapped its buttons.
@@ -188,8 +188,8 @@ pub fn build(state: &Rc<AppState>) -> gtk::Widget {
     presets.add(&r_reset);
     outer.append(&presets);
 
-// QA hook: click the requested preset's Apply button after show.
-    if let Ok(preset) = crate::qa_hook("T2CENTER_TEST_APPLY") {
+// test hook: click the requested preset's Apply button after show.
+    if let Ok(preset) = crate::test_hook("T2CENTER_TEST_APPLY") {
         let btn = match preset.as_str() {
             "cool" => b_cool.clone(),
             "balanced" => b_bal.clone(),

@@ -1,4 +1,4 @@
-// QA bin: render the battery card texts offline.
+// test bin: render the battery card texts offline.
 fn main() {
     rust_i18n::set_locale("de");
     let Some(b) = t2center::sensors::battery_info() else {
