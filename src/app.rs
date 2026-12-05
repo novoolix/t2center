@@ -108,9 +108,13 @@ impl AppState {
 }
 
 /// Embed a widget into a scrollable page.
+/// horizontal scrolling is AUTOMATIC, never forced off: below the
+/// narrowest layout the content column has a hard minimum (cards,
+/// long words) and clipping it mid-widget cut titles and window
+/// buttons off; a scrollbar keeps everything reachable instead.
 fn page_wrap(child: &impl IsA<gtk::Widget>) -> gtk::ScrolledWindow {
     let sc = gtk::ScrolledWindow::new();
-    sc.set_policy(gtk::PolicyType::Never, gtk::PolicyType::Automatic);
+    sc.set_policy(gtk::PolicyType::Automatic, gtk::PolicyType::Automatic);
     sc.set_child(Some(child));
     sc
 }
@@ -156,6 +160,12 @@ fn build_content(state: &Rc<AppState>, win: &Window) {
     head_icon.set_valign(gtk::Align::Center);
     let page_title_lbl = gtk::Label::builder().label(tr("nav-overview")).build();
     page_title_lbl.add_css_class("title-4");
+// ellipsis, not clipping: a non-ellipsizing title holds the header's
+// minimum width up (icon + longest word), and below that width the
+// packed buttons and the CSD close/min/max controls fell off the edge
+// instead of the title shrinking.
+    page_title_lbl.set_ellipsize(gtk::pango::EllipsizeMode::End);
+    page_title_lbl.set_max_width_chars(10);
     head_box.append(&head_icon);
     head_box.append(&page_title_lbl);
     header.pack_start(&head_box);
@@ -518,6 +528,9 @@ fn build_content(state: &Rc<AppState>, win: &Window) {
 // T2C size is right, only the full wordmark grows
     bp_rail.add_setter(&brand_lbl, "visible", Some(&false.to_value()));
     bp_rail.add_setter(&t2c_lbl, "visible", Some(&true.to_value()));
+// the content-page title steps aside first: icon + two buttons +
+// window controls always fit, the title name can live in the sidebar
+    bp_rail.add_setter(&page_title_lbl, "visible", Some(&false.to_value()));
     bpbin.add_breakpoint(bp_rail);
 
 // low window height: drop the logo image, keep logo box (version line)

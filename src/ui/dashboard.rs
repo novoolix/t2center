@@ -262,7 +262,14 @@ pub fn build(nav: Box<dyn Fn(&str)>) -> gtk::Widget {
 // zu dem passenden menuepunkt verlinken"): temp->specs (sensors live in
 // the specs detail, cpu/batt->power, gpu->gpu, fan cards->fan.
     let mut dests: Vec<(&Rc<LiveCard>, &'static str)> =
-        vec![(&temp, "specs"), (&cpu, "power"), (&batt, "power"), (&gpu, "gpu")];
+        vec![(&temp, "specs"), (&cpu, "power"), (&batt, "power")];
+// the gpu card follows the hardware: 13"/mini models ship no discrete
+// GPU, their page is hidden by the same Feature::Dgpu gate the sidebar
+// uses — a card that navigates nowhere (or worse, claims a device the
+// machine lacks) must not appear at all
+    if crate::hwprobe::probe().has(crate::hwprobe::Feature::Dgpu) {
+        dests.push((&gpu, "gpu"));
+    }
     for c in fan_cards.iter() {
         dests.push((c, "fan"));
     }

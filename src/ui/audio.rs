@@ -34,6 +34,431 @@ const CONF_DIR: &str = ".config/pipewire/pipewire.conf.d";
 /// band index, has split frequency
 const BANDS: [(u32, bool); 4] = [(0, false), (1, true), (2, true), (7, true)];
 
+// ---- generic graph-node controls -------------------------------------
+// The band editor below only fits the measured 16_1 chain (one lsp
+// mb_compressor named "compressor" with mix stages). Generated upstream
+// profiles run a different chain per model — bankstown bass extender,
+// lsp loudness compressors, FIR convolvers, lsp per-woofer band
+// compressors/limiters. Every chain node exposes its controls in the
+// conf, so the editor derives nodes + controls from the conf itself and
+// keys every value as "<node>:<control>": nodes that share control
+// names (fwoofer_bp/rwoofer_bp both carry al_0) never collide, in the
+// conf, in the store, and in the live push (filter-chain addresses
+// params as node:control — verified against the running chains on both
+// models, quoted LADSPA names included).
+
+/// one parsed `control = { key = value }` entry (quoted LADSPA names kept)
+#[derive(Debug, Clone, PartialEq)]
+pub struct Ctl {
+    pub key: String,
+    pub val: f64,
+}
+
+/// one filter-chain node that carries a control block
+#[derive(Debug, Clone, PartialEq)]
+pub struct GNode {
+    pub name: String,
+    pub plugin: Option<String>,
+    pub ctls: Vec<Ctl>,
+}
+
+fn unq(s: &str) -> String {
+    let t = s.trim();
+    t.strip_prefix('"').and_then(|x| x.strip_suffix('"')).unwrap_or(t).to_string()
+}
+
+/// Byte offset at which `tok` starts in `block` followed (after any
+/// whitespace) by `next`. The generator emits both tight (`name = x`)
+/// and padded (`name   = x`) forms, so exact "name = " searches miss
+/// the mic-chain layout.
+fn find_assign(block: &str, tok: &str, next: char) -> Option<usize> {
+    let b = block.as_bytes();
+    let mut from = 0usize;
+    while let Some(rel) = block[from..].find(tok) {
+        let p = from + rel;
+        let before_ok = p == 0 || !(b[p - 1] as char).is_alphanumeric() && (b[p - 1] as char) != '_';
+        let after_ok = match block[p + tok.len()..].trim_start().chars().next() {
+            Some(c) => c == next,
+            None => false,
+        };
+        // trim_start may span the gap; the token itself must be followed
+        // by whitespace or the delimiter, never more identifier chars
+        let tail = b.get(p + tok.len()).copied().map(|c| (c as char)).unwrap_or(' ');
+        let tok_end_ok = tail.is_whitespace() || tail == next;
+        if before_ok && after_ok && tok_end_ok {
+            return Some(p);
+        }
+        from = p + tok.len();
+    }
+    None
+}
+
+/// value after `tok =` starting at the given offset: quoted or bare word
+fn value_after(block: &str, tok_off: usize) -> Option<String> {
+    let rest = &block[tok_off..];
+    let eq = rest.find('=')?;
+    let s = rest[eq + 1..].trim_start();
+    if let Some(q) = s.strip_prefix('"') {
+        let e = q.find('"')?;
+        return Some(q[..e].to_string());
+    }
+    Some(
+        s.chars()
+            .take_while(|c| c.is_alphanumeric() || matches!(c, '_' | '-' | '.' | '/'))
+            .collect(),
+    )
+}
+
+/// Walk a control block ("key = value" pairs, one or many per line,
+/// quoted LADSPA names allowed). Callback gets (key, value byte offsets).
+fn scan_ctls(block: &str, mut f: impl FnMut(&str, usize, usize)) {
+    let b = block.as_bytes();
+    let mut i = 0usize;
+    while i < b.len() {
+        while i < b.len() && (b[i] as char).is_whitespace() {
+            i += 1;
+        }
+        if i >= b.len() {
+            break;
+        }
+        if b[i] == b'#' {
+            while i < b.len() && b[i] != b'\n' {
+                i += 1;
+            }
+            continue;
+        }
+        let key = if b[i] == b'"' {
+            i += 1;
+            let s = i;
+            while i < b.len() && b[i] != b'"' {
+                i += 1;
+            }
+            let k = block[s..i].to_string();
+            if i < b.len() {
+                i += 1;
+            }
+            k
+        } else {
+            let s = i;
+            while i < b.len() && b[i] != b'=' && !(b[i] as char).is_whitespace() {
+                i += 1;
+            }
+            block[s..i].to_string()
+        };
+        while i < b.len() && (b[i] as char).is_whitespace() {
+            i += 1;
+        }
+        if i >= b.len() || b[i] != b'=' {
+            break;
+        }
+        i += 1;
+        while i < b.len() && (b[i] as char).is_whitespace() {
+            i += 1;
+        }
+        let vs = i;
+        while i < b.len() && !(b[i] as char).is_whitespace() && b[i] != b'}' {
+            i += 1;
+        }
+        if i > vs {
+            f(&key, vs, i);
+        }
+    }
+}
+
+/// per node: name, plugin URI/label, absolute byte range of the INSIDE
+/// of its `control = { ... }` block. Node blocks are delimited by brace
+/// matching inside `nodes = [ ... ]`, so builtin nodes between plugin
+/// nodes can never steal the next node's control block.
+fn node_ctls(content: &str) -> Vec<(String, Option<String>, usize, usize)> {
+    let mut out = Vec::new();
+    let Some(anchor) = content.find("nodes = [") else {
+        return out;
+    };
+    let bytes = &content[anchor..];
+    let b = bytes.as_bytes();
+    let mut i = 0usize;
+    let mut depth = 0usize;
+    while i < b.len() {
+        match b[i] {
+            b'{' => depth += 1,
+            b'}' => {
+                // a '}' at depth 0 closes the block AROUND nodes = [ ... ];
+                // the node array is done — stop before underflowing depth
+                if depth == 0 {
+                    break;
+                }
+                depth -= 1;
+            }
+            _ => {}
+        }
+        if b[i] == b'{' && depth == 1 {
+            let start = i;
+            let mut d = 1usize;
+            let mut j = i + 1;
+            while j < b.len() && d > 0 {
+                match b[j] {
+                    b'{' => d += 1,
+                    b'}' => d -= 1,
+                    _ => {}
+                }
+                if d > 0 {
+                    j += 1;
+                }
+            }
+            let block = &bytes[start..=j.min(b.len() - 1)];
+            let name = match find_assign(block, "name", '=') {
+                Some(o) => value_after(block, o).unwrap_or_default(),
+                None => String::new(),
+            };
+            let plugin = find_assign(block, "plugin", '=').and_then(|o| value_after(block, o));
+            if let Some(cp) = find_assign(block, "control", '=') {
+                // cp is BLOCK-relative: walk "<ws>=" then the brace inside the block
+                let mut k = cp + "control".len();
+                let bb = block.as_bytes();
+                while k < bb.len() && (bb[k] as char).is_whitespace() {
+                    k += 1;
+                }
+                if k < bb.len() && bb[k] == b'=' {
+                    k += 1;
+                    while k < bb.len() && (bb[k] as char).is_whitespace() {
+                        k += 1;
+                    }
+                }
+                if k < bb.len() && bb[k] == b'{' {
+                    k += 1;
+                    // convert to a content-absolute offset ONCE, then scan
+                    // the matching closing brace in the full byte slice
+                    let abs_cs = anchor + start + k;
+                    let mut d = 1usize;
+                    let mut p = abs_cs;
+                    while p < b.len() && d > 0 {
+                        match b[p] {
+                            b'{' => d += 1,
+                            b'}' => d -= 1,
+                            _ => {}
+                        }
+                        if d > 0 {
+                            p += 1;
+                        }
+                    }
+                    if !name.is_empty() {
+                        out.push((name, plugin, abs_cs, p));
+                    }
+                }
+            }
+            i = j;
+            depth = 0;
+        }
+        i += 1;
+    }
+    out
+}
+
+/// Parse every node of a filter-chain conf: name, plugin URI and numeric
+/// controls (booleans as 0/1). Handles both generator styles and both
+/// brace layouts, and the quoted LADSPA control names of the mic chain.
+pub fn graph_nodes(content: &str) -> Vec<GNode> {
+    node_ctls(content)
+        .into_iter()
+        .map(|(name, plugin, s, e)| {
+            let mut ctls = Vec::new();
+            scan_ctls(&content[s..e], |k, vs, ve| {
+                if let Ok(x) = content[s + vs..s + ve].parse::<f64>() {
+                    ctls.push(Ctl { key: unq(k), val: x });
+                }
+            });
+            GNode { name, plugin, ctls }
+        })
+        .filter(|n| !n.ctls.is_empty())
+        .collect()
+}
+
+/// which visual kind a control gets
+#[derive(Debug, Clone, Copy, PartialEq)]
+pub enum CtlKind {
+    Bool,
+    Lin,
+    /// linear gain 0..~1.5 shown as dB
+    GainDb,
+    Hz,
+    /// milliseconds
+    Ms,
+    Ratio,
+}
+
+#[derive(Debug, Clone, PartialEq)]
+pub struct CtlSpec {
+    /// locale key for the control's label
+    pub label: &'static str,
+    pub kind: CtlKind,
+    pub lo: f64,
+    pub hi: f64,
+}
+
+fn sp(label: &'static str, kind: CtlKind, lo: f64, hi: f64) -> CtlSpec {
+    CtlSpec { label, kind, lo, hi }
+}
+
+/// Control metadata per plugin URI (and LADSPA label). A control with no
+/// spec stays unexposed: guessing ranges for a foreign or builtin knob
+/// risks writing nonsense values into the conf. Every range below is
+/// taken from the installed LV2/LADSPA port metadata (lsp-plugins.lv2,
+/// bankstown.lv2, calf.lv2, *-swh.lv2 TTLs on the target systems).
+pub fn ctl_spec(plugin: Option<&str>, key: &str) -> Option<CtlSpec> {
+    let p = plugin.unwrap_or("");
+    // lsp plugins share the multi-band and single compressor knob names
+    if p.ends_with("mb_compressor_stereo") {
+        return Some(match key {
+            "ce_0" => sp("ad-ctl-band-enable", CtlKind::Bool, 0.0, 1.0),
+            "cbe_1" => sp("ad-ctl-xover-enable", CtlKind::Bool, 0.0, 1.0),
+            "sf_1" => sp("ad-ctl-crossover", CtlKind::Hz, 10.0, 20000.0),
+            "al_0" => sp("ad-ctl-threshold", CtlKind::GainDb, 0.001, 1.0),
+            "cr_0" => sp("ad-ctl-ratio", CtlKind::Ratio, 1.0, 100.0),
+            "at_0" => sp("ad-ctl-attack", CtlKind::Ms, 0.0, 2000.0),
+            "rt_0" => sp("ad-ctl-release", CtlKind::Ms, 0.0, 5000.0),
+            "kn_0" => sp("ad-ctl-knee", CtlKind::Lin, 0.0631, 1.0),
+            "sla_0" => sp("ad-ctl-sc-lowcut", CtlKind::Hz, 0.0, 20.0),
+            _ => return None,
+        });
+    }
+    if p.ends_with("compressor_stereo") {
+        return Some(match key {
+            "al" => sp("ad-ctl-threshold", CtlKind::GainDb, 0.001, 1.0),
+            "cr" => sp("ad-ctl-ratio", CtlKind::Ratio, 1.0, 100.0),
+            "at" => sp("ad-ctl-attack", CtlKind::Ms, 0.0, 2000.0),
+            "rt" => sp("ad-ctl-release", CtlKind::Ms, 0.0, 5000.0),
+            "kn" => sp("ad-ctl-knee", CtlKind::Lin, 0.0631, 1.0),
+            "sla" => sp("ad-ctl-sc-lowcut", CtlKind::Hz, 0.0, 20.0),
+            _ => return None,
+        });
+    }
+    if p.ends_with("loud_comp_mono") {
+        return Some(match key {
+            "enabled" => sp("ad-ctl-enabled", CtlKind::Bool, 0.0, 1.0),
+            "input" => sp("ad-ctl-input-level", CtlKind::GainDb, 0.0, 3981.07),
+            "fft" => sp("ad-ctl-smoothing", CtlKind::Lin, 0.0, 6.0),
+            _ => return None,
+        });
+    }
+    if p.contains("chadmed.au/bankstown") {
+        return Some(match key {
+            "bypass" => sp("ad-ctl-bypass", CtlKind::Bool, 0.0, 1.0),
+            "amt" => sp("ad-ctl-bass-amount", CtlKind::Lin, 0.0, 15.0),
+            "sat_second" => sp("ad-ctl-sat-2nd", CtlKind::Lin, 0.0, 15.0),
+            "sat_third" => sp("ad-ctl-sat-3rd", CtlKind::Lin, 0.0, 15.0),
+            "blend" => sp("ad-ctl-blend", CtlKind::Lin, 0.0, 1.0),
+            "ceil" => sp("ad-ctl-upper-limit", CtlKind::Hz, 10.0, 250.0),
+            "floor" => sp("ad-ctl-lower-limit", CtlKind::Hz, 10.0, 250.0),
+            _ => return None,
+        });
+    }
+    if p.contains("calf.sourceforge.net/plugins/BassEnhancer") {
+        return Some(match key {
+            "bypass" => sp("ad-ctl-bypass", CtlKind::Bool, 0.0, 1.0),
+            "level_in" => sp("ad-ctl-input-level", CtlKind::GainDb, 0.015625, 64.0),
+            "level_out" => sp("ad-ctl-output-level", CtlKind::GainDb, 0.015625, 64.0),
+            "amount" => sp("ad-ctl-bass-amount", CtlKind::Lin, 0.0, 64.0),
+            "drive" => sp("ad-ctl-gain", CtlKind::Lin, 0.1, 10.0),
+            "blend" => sp("ad-ctl-blend", CtlKind::Lin, -10.0, 10.0),
+            "freq" => sp("ad-ctl-centre-freq", CtlKind::Hz, 10.0, 250.0),
+            "floor_active" => sp("ad-ctl-floor-active", CtlKind::Bool, 0.0, 1.0),
+            "floor" => sp("ad-ctl-floor-freq", CtlKind::Hz, 10.0, 120.0),
+            _ => return None,
+        });
+    }
+    // swh LADSPA chains (mic chains on every model, by label)
+    if p == "amp_1181" {
+        return Some(match key {
+            "Amps gain (dB)" => sp("ad-ctl-gain", CtlKind::Lin, -70.0, 70.0),
+            _ => return None,
+        });
+    }
+    if p == "sc4_1882" {
+        return Some(match key {
+            "RMS/peak" => sp("ad-ctl-rms-peak", CtlKind::Lin, 0.0, 1.0),
+            "Attack time (ms)" => sp("ad-ctl-attack", CtlKind::Ms, 1.5, 400.0),
+            "Release time (ms)" => sp("ad-ctl-release", CtlKind::Ms, 2.0, 800.0),
+            "Threshold level (dB)" => sp("ad-ctl-threshold-db", CtlKind::Lin, -30.0, 0.0),
+            "Ratio (1:n)" => sp("ad-ctl-ratio", CtlKind::Ratio, 1.0, 20.0),
+            "Knee radius (dB)" => sp("ad-ctl-knee", CtlKind::Lin, 1.0, 10.0),
+            "Makeup gain (dB)" => sp("ad-ctl-makeup", CtlKind::Lin, 0.0, 24.0),
+            _ => return None,
+        });
+    }
+    if p == "fast_lookahead_limiter_1913" {
+        return Some(match key {
+            "Input gain (dB)" => sp("ad-ctl-input-gain", CtlKind::Lin, -20.0, 20.0),
+            "Limit (dB)" => sp("ad-ctl-limit-db", CtlKind::Lin, -20.0, 0.0),
+            "Release time (s)" => sp("ad-ctl-release-s", CtlKind::Lin, 0.01, 2.0),
+            _ => return None,
+        });
+    }
+    None
+}
+
+/// nodes the generic editor owns: every node with a control block except
+/// the lsp mb_compressor named "compressor", which the band editor owns
+/// (when present) — two sliders for one parameter would fight each
+/// other. The mic chains also carry a node called "compressor", but it
+/// is swh sc4: that one stays with the generic editor.
+pub fn generic_nodes(content: &str) -> Vec<GNode> {
+    graph_nodes(content)
+        .into_iter()
+        .filter(|n| !band_editor_owns(n))
+        .collect()
+}
+
+fn band_editor_owns(n: &GNode) -> bool {
+    n.name == "compressor"
+        && n.plugin.as_deref().unwrap_or("").ends_with("mb_compressor_stereo")
+}
+
+/// True when the band editor fits this conf: an lsp mb_compressor node
+/// named "compressor" (the measured 16_1 speaker structure).
+pub fn band_editor_fits(content: &str) -> bool {
+    graph_nodes(content).iter().any(band_editor_owns)
+}
+
+/// Replace the numeric value of `key = value` INSIDE one node's control
+/// block only. fwoofer_bp and rwoofer_bp both carry al_0: a global
+/// first-match write would patch the wrong node.
+pub fn set_control_in_node(content: &mut String, node: &str, key: &str, value: &str) -> bool {
+    for (n, _, s, e) in node_ctls(content) {
+        if n != node {
+            continue;
+        }
+        let mut hit: Option<(usize, usize)> = None;
+        scan_ctls(&content[s..e], |k, vs, ve| {
+            if hit.is_none() && unq(k) == key {
+                hit = Some((s + vs, s + ve));
+            }
+        });
+        if let Some((vs, ve)) = hit {
+            *content = format!("{}{}{}", &content[..vs], value, &content[ve..]);
+            return true;
+        }
+    }
+    false
+}
+
+/// store key: "<node>:<control>" for generic controls, bare for the
+/// band editor (which owns the single "compressor" node)
+fn skey(node: &str, key: &str) -> String {
+    format!("{node}:{key}")
+}
+
+/// Parse one store key's value out of the conf: scoped keys look inside
+/// their node, band keys use the global first match.
+fn parse_store_key(content: &str, full: &str) -> Option<f64> {
+    if let Some((node, key)) = full.split_once(':') {
+        let nodes = graph_nodes(content);
+        let gn = nodes.iter().find(|n| n.name == node)?;
+        gn.ctls.iter().find(|c| c.key == key).map(|c| c.val)
+    } else {
+        parse_control(content, full)
+    }
+}
+
 pub fn conf_path() -> Option<PathBuf> {
     let home = dirs::home_dir()?;
     let p = home.join(CONF_DIR).join(conf_name()?);
@@ -404,17 +829,31 @@ fn band_row(
     row
 }
 
-/// All editor keys the sliders/switches own, in one place so the store
-/// builder and the factory-reset live-push agree.
-fn editor_keys() -> Vec<String> {
-    let mut keys: Vec<String> = ["g_in", "g_out", "g_dry", "g_wet"]
-        .iter().map(|k| k.to_string()).collect();
-    for (b, has_f) in BANDS {
-        keys.push(format!("al_{b}"));
-        keys.push(format!("cr_{b}"));
-        keys.push(format!("bm_{b}"));
-        if has_f {
-            keys.push(format!("sf_{b}"));
+/// All editor keys the sliders/switches own, derived from THIS conf:
+/// the band editor's keys (when its node exists) plus every
+/// spec-covered control of every other chain node, scoped as
+/// "<node>:<control>". The store builder and the factory-reset
+/// live-push both go through here, so they can never disagree.
+fn editor_keys(content: &str) -> Vec<String> {
+    let mut keys: Vec<String> = Vec::new();
+    if band_editor_fits(content) {
+        for k in ["g_in", "g_out", "g_dry", "g_wet"] {
+            keys.push(k.to_string());
+        }
+        for (b, has_f) in BANDS {
+            keys.push(format!("al_{b}"));
+            keys.push(format!("cr_{b}"));
+            keys.push(format!("bm_{b}"));
+            if has_f {
+                keys.push(format!("sf_{b}"));
+            }
+        }
+    }
+    for n in generic_nodes(content) {
+        for c in &n.ctls {
+            if ctl_spec(n.plugin.as_deref(), &c.key).is_some() {
+                keys.push(skey(&n.name, &c.key));
+            }
         }
     }
     keys
@@ -423,16 +862,29 @@ fn editor_keys() -> Vec<String> {
 /// Parse every editor key out of conf text (fallbacks like the UI defaults).
 fn collect_store(content: &str) -> HashMap<String, f64> {
     let mut m = HashMap::new();
-    for k in editor_keys() {
+    for k in editor_keys(content) {
         let d = match k.as_str() {
             "g_in" | "g_out" | "g_wet" => 1.0,
             "g_dry" => 0.0,
+            _ if k.ends_with(":enabled") || k.ends_with(":bypass") => 0.0,
             _ if k.starts_with("al_") => 0.25,
             _ if k.starts_with("cr_") => 2.0,
             _ if k.starts_with("bm_") => 0.0,
-            _ => 100.0, // sf_*
+            _ if k.starts_with("sf_") => 100.0,
+            _ => match parse_store_key(content, &k) {
+                // absent spec key: fall back to the low end of its range
+                None => match k.split_once(':').and_then(|(n, c)| {
+                    let nodes = graph_nodes(content);
+                    let g = nodes.iter().find(|x| x.name == n)?;
+                    ctl_spec(g.plugin.as_deref(), c).map(|s| s.lo)
+                }) {
+                    Some(lo) => lo,
+                    None => 1.0,
+                },
+                Some(v) => v,
+            },
         };
-        m.insert(k.clone(), parse_control(content, &k).unwrap_or(d));
+        m.insert(k.clone(), parse_store_key(content, &k).unwrap_or(d));
     }
     m
 }
@@ -454,15 +906,19 @@ pub fn dsp_node_id() -> Option<u32> {
     })
 }
 
-/// Props payload for the live push. Every editor key lives on the
-/// filter-chain graph node named "compressor", hence the prefix — verified
-/// against module-filter-chain 1.0.7 (`params` = name/value pairs).
+/// Props payload for the live push. Band keys live on the graph node
+/// named "compressor"; generic keys are already stored as
+/// "<node>:<control>", which is exactly the prefix filter-chain expects
+/// (verified live on both models, quoted LADSPA names included).
 pub fn live_payload(store: &HashMap<String, f64>) -> String {
     let mut keys: Vec<&String> = store.keys().collect();
     keys.sort();
     let pairs: Vec<String> = keys
         .iter()
-        .map(|k| format!("\"compressor:{k}\", {:.6}", store[*k]))
+        .map(|k| {
+            let full = if k.contains(':') { k.to_string() } else { format!("compressor:{k}") };
+            format!("\"{full}\", {:.6}", store[*k])
+        })
         .collect();
     format!("{{ \"params\": [ {} ] }}", pairs.join(", "))
 }
@@ -482,18 +938,40 @@ pub fn apply_live(store: &HashMap<String, f64>) -> Result<(), String> {
 }
 
 /// Persist the store into the conf text (returning the updated text) without
-/// touching the running server.
+/// touching the running server. Band keys write globally (their node is the
+/// only mb_compressor); generic keys are scoped and must land inside their
+/// own node's control block.
 fn persist_conf(store: &HashMap<String, f64>, content: &str) -> Result<String, String> {
     let path = conf_path().ok_or_else(|| "conf not found".to_string())?;
+    let nodes = graph_nodes(content);
     let mut text = content.to_string();
     for (k, v) in store {
-// bm_* are booleans written as 0/1
-        let s = if k.starts_with("bm_") {
+// the spec says how a value is written: booleans stay clean 0/1,
+// everything else keeps full precision
+        let is_bool = match k.split_once(':') {
+            Some((node, key)) => nodes
+                .iter()
+                .find(|n| n.name == node)
+                .and_then(|n| ctl_spec(n.plugin.as_deref(), key))
+                .map(|s| s.kind == CtlKind::Bool)
+                .unwrap_or(false),
+            None => k.starts_with("bm_"),
+        };
+        let s = if is_bool {
             if *v >= 0.5 { "1".to_string() } else { "0".to_string() }
         } else {
             format!("{v:.6}")
         };
-        set_control(&mut text, k, &s);
+        match k.split_once(':') {
+            Some((node, key)) => {
+                if !set_control_in_node(&mut text, node, key, &s) {
+                    return Err(format!("control '{k}' not found in conf"));
+                }
+            }
+            None => {
+                set_control(&mut text, k, &s);
+            }
+        }
     }
 // backup once per session pattern like other helpers
     if let Err(e) = std::fs::copy(&path, path.with_file_name(format!("{}.t2center-bak", path.file_name().map(|s| s.to_string_lossy().into_owned()).unwrap_or_default()))) {
@@ -504,7 +982,7 @@ fn persist_conf(store: &HashMap<String, f64>, content: &str) -> Result<String, S
 }
 
 /// Persist + push into the running chain (no restart). Used by the automatic
-/// apply path — the conf rewrite keeps values surviving the next start.
+// apply path — the conf rewrite keeps values surviving the next start.
 fn persist_and_push(store: &HashMap<String, f64>, content: &str) -> Result<String, String> {
     let text = persist_conf(store, content)?;
     apply_live(store)?;
@@ -684,10 +1162,11 @@ pub fn build(state: &Rc<AppState>) -> gtk::Widget {
 // the band editor edits the lsp mb_compressor node NAMED "compressor"
 // with g_in/g_out/g_dry/g_wet mix stages — that is the structure of the
 // measured 16_1 chain. Generated upstream profiles name their compressor
-// nodes differently (fwoofer_bp/rwoofer_bp...) and have no mix stages:
-// pushing editor keys there would fail and fall back to a full PipeWire
-// restart, so the editor is only built for confs that carry its node.
-    let tunable = content.contains("name = compressor");
+// nodes differently (fwoofer_bp/rwoofer_bp...) and have no mix stages,
+// so the band editor only appears when the conf actually carries its
+// node; every other node of any chain gets its own generic group with
+// spec-covered controls (see generic_nodes/ctl_spec).
+    let tunable = band_editor_fits(&content);
     let get = |k: &str, d: f64| parse_control(&content, k).unwrap_or(d);
     let store: Rc<RefCell<HashMap<String, f64>>> = Rc::new(RefCell::new(collect_store(&content)));
     let content_cell: Rc<RefCell<String>> = Rc::new(RefCell::new(content.clone()));
@@ -758,6 +1237,59 @@ pub fn build(state: &Rc<AppState>) -> gtk::Widget {
         mrow.add_suffix(&info::info_button("ad-band-mute-body", false));
         mrow.add_suffix(&sw);
         g.add(&mrow);
+        outer.append(&g);
+    }
+
+// generic per-node controls: every chain node with spec-covered
+// controls gets its own group, regardless of model. The 16,1 band
+// editor above only covers its own node; every other node of every
+// profile (bankstown, loud_comp, per-woofer compressors, calf bass,
+// limiter...) is edited here, node-scoped so identical control names
+// in different nodes never collide.
+    for n in generic_nodes(&bands_snapshot) {
+        let rows: Vec<(String, CtlSpec, f64)> = n
+            .ctls
+            .iter()
+            .filter_map(|c| ctl_spec(n.plugin.as_deref(), &c.key).map(|s| (c.key.clone(), s, c.val)))
+            .collect();
+        if rows.is_empty() {
+            continue;
+        }
+        let g = adw::PreferencesGroup::builder().title(n.name.clone()).build();
+        for (key, spec, val) in rows {
+            let full = Box::leak(format!("{}:{}", n.name, key).into_boxed_str()) as &'static str;
+            let body = "ad-ctl-body";
+            let row: adw::ActionRow = match spec.kind {
+                CtlKind::Bool => {
+                    let r = adw::ActionRow::builder().title(tr(spec.label)).build();
+                    let sw = gtk::Switch::builder().active(val >= 0.5).valign(gtk::Align::Center).build();
+                    {
+                        let st = store.clone();
+                        let dirty = dirty.clone();
+                        sw.connect_state_set(move |_, on| {
+                            st.borrow_mut().insert(full.to_string(), if on { 1.0 } else { 0.0 });
+                            dirty.touch();
+                            glib::Propagation::Proceed
+                        });
+                        let sw2 = sw.clone();
+                        let st2 = store.clone();
+                        regs.borrow_mut().insert(full.to_string(), Rc::new(move |x: f64| {
+                            sw2.set_active(x >= 0.5);
+                            st2.borrow_mut().insert(full.to_string(), x);
+                        }));
+                    }
+                    r.add_suffix(&info::info_button(body, false));
+                    r.add_suffix(&sw);
+                    r
+                }
+                CtlKind::GainDb => gain_row(spec.label, body, val, gain_to_db(spec.lo).max(-60.0), gain_to_db(spec.hi).min(36.0), &store, full, &regs, &dirty),
+                CtlKind::Hz => log_hz_row(spec.label, body, val, &store, full, &regs, &dirty),
+                CtlKind::Ms => band_row(spec.label, body, val, Spec { lo: spec.lo, hi: spec.hi, unit: " ms" }, &store, full, &regs, &dirty),
+                CtlKind::Ratio => band_row(spec.label, body, val, Spec { lo: spec.lo, hi: spec.hi, unit: " 1:n" }, &store, full, &regs, &dirty),
+                CtlKind::Lin => band_row(spec.label, body, val, Spec { lo: spec.lo, hi: spec.hi, unit: "" }, &store, full, &regs, &dirty),
+            };
+            g.add(&row);
+        }
         outer.append(&g);
     }
 
@@ -852,7 +1384,7 @@ pub fn build(state: &Rc<AppState>) -> gtk::Widget {
             if let Ok(txt) = std::fs::read_to_string(&dst) {
                 let updaters = regs2.borrow().clone();
                 for (key, upd) in updaters {
-                    match parse_control(&txt, &key) {
+                    match parse_store_key(&txt, &key) {
                         Some(x) => upd(x),
 // absent keys mean the factory default; band mutes
 // are not in the stock conf at all -> off
@@ -902,7 +1434,7 @@ pub fn build(state: &Rc<AppState>) -> gtk::Widget {
 mod tests {
     use super::*;
 
-    const SAMPLE: &str = "                        control = {\n                            g_in = 1.0\n                            g_dry = 0.0\n                            al_1 = 0.251189 #-12 db\n                            cr_1 = 2.0 # Ratio 0: 1..100\n                            bm_1 = 0 # Mute band 1 [boolean]\n                        }\n";
+    const SAMPLE: &str = "                nodes = [\n                    { type = lv2\n                      plugin = \"http://lsp-plug.in/plugins/lv2/mb_compressor_stereo\"\n                      name = compressor\n                      control = {\n                            g_in = 1.0\n                            g_dry = 0.0\n                            al_1 = 0.251189 #-12 db\n                            cr_1 = 2.0 # Ratio 0: 1..100\n                            bm_1 = 0 # Mute band 1 [boolean]\n                        }\n                    }\n                ]\n";
 
     #[test]
     fn parse_roundtrip() {
@@ -970,5 +1502,131 @@ mod tests {
 // absent keys get UI defaults
         assert_eq!(m.get("al_0"), Some(&0.25));
         assert_eq!(m.get("sf_1"), Some(&100.0));
+    }
+
+    fn repo_file(rel: &str) -> String {
+        std::fs::read_to_string(PathBuf::from(env!("CARGO_MANIFEST_DIR")).join(rel))
+            .unwrap_or_else(|e| panic!("{rel}: {e}"))
+    }
+
+    #[test]
+    fn parser_reads_both_generated_styles() {
+// 16_2: one-line control blocks, quoted plugin URIs
+        let c = repo_file("factory/16_2/10-t2_16_2_speakers.conf");
+        let ns = graph_nodes(&c);
+        let names: Vec<&str> = ns.iter().map(|n| n.name.as_str()).collect();
+        assert!(names.contains(&"bassex"), "{names:?}");
+        assert!(names.contains(&"fwoofer_bp") && names.contains(&"rwoofer_bp"));
+// builtin convolvers carry config = {...}, not control = {...}: none of them
+// may show up as control nodes, and none may steal a neighbouring block.
+        assert!(!names.iter().any(|n| n.starts_with("conv")), "{names:?}");
+        let b = ns.iter().find(|n| n.name == "bassex").unwrap();
+        assert_eq!(b.ctls.iter().find(|x| x.key == "amt").unwrap().val, 1.4);
+// the mic chain: quoted LADSPA names on ONE line (preamp)
+        let m = repo_file("factory/16_2/11-t2_16_2_mic.conf");
+        let ns = graph_nodes(&m);
+        let p = ns.iter().find(|n| n.name == "preamp").unwrap();
+        assert_eq!(p.plugin.as_deref(), Some("amp_1181"));
+        assert_eq!(p.ctls.iter().find(|x| x.key == "Amps gain (dB)").unwrap().val, 35.0);
+        let l = ns.iter().find(|n| n.name == "limiter").unwrap();
+        assert_eq!(l.ctls.iter().find(|x| x.key == "Limit (dB)").unwrap().val, -1.0);
+    }
+
+    #[test]
+    fn scoped_write_hits_only_the_named_node() {
+// fwoofer_bp and rwoofer_bp both carry al_0: a global first-match write
+// would patch the wrong node. The offset write must be exact.
+        let mut c = repo_file("factory/16_2/10-t2_16_2_speakers.conf");
+        assert!(set_control_in_node(&mut c, "rwoofer_bp", "al_0", "0.300000"));
+        let ns = graph_nodes(&c);
+        assert_eq!(
+            ns.iter().find(|n| n.name == "rwoofer_bp").unwrap().ctls
+                .iter().find(|x| x.key == "al_0").unwrap().val,
+            0.3
+        );
+        assert_eq!(
+            ns.iter().find(|n| n.name == "fwoofer_bp").unwrap().ctls
+                .iter().find(|x| x.key == "al_0").unwrap().val,
+            0.625
+        );
+// unknown node or key: hard failure, no partial write
+        assert!(!set_control_in_node(&mut c, "nope", "al_0", "1"));
+        assert!(!set_control_in_node(&mut c, "fwoofer_bp", "nope", "1"));
+    }
+
+    #[test]
+    fn every_factory_profile_exposes_editable_controls() {
+// the core promise: each supported profile's speaker and mic conf yields
+// at least one spec-covered control (that is what makes the editor
+// visible on every model, not just the 16,1).
+        for d in ["8_1", "8_2", "9_1", "15_1", "15_2", "15_4", "16_1", "16_2", "16_3", "16_4"] {
+            for side in ["speakers", "mic"] {
+                let name = if d == "16_1" {
+                    format!("factory/16_1/1{}-t2_161_{side}.conf", if side == "speakers" { 0 } else { 1 })
+                } else {
+                    format!("factory/{d}/1{}-t2_{d}_{side}.conf", if side == "speakers" { 0 } else { 1 })
+                };
+                let c = repo_file(&name);
+                let n_spec = generic_nodes(&c)
+                    .iter()
+                    .map(|n| n.ctls.iter().filter(|x| ctl_spec(n.plugin.as_deref(), &x.key).is_some()).count())
+                    .sum::<usize>();
+                assert!(n_spec > 0, "{name}: no editable controls");
+            }
+        }
+    }
+
+    #[test]
+    fn band_editor_only_for_the_measured_16_1_node() {
+        let spk = repo_file("factory/16_1/10-t2_161_speakers.conf");
+        assert!(band_editor_fits(&spk));
+// the mic chain also has a node called "compressor" but it is swh sc4:
+// the band editor must NOT claim it, and its sc4 controls must stay in
+// the generic editor.
+        let mic = repo_file("factory/16_1/11-t2_161_mic.conf");
+        assert!(!band_editor_fits(&mic));
+        let n = generic_nodes(&mic).into_iter().find(|n| n.name == "compressor").unwrap();
+        assert!(n.ctls.iter().any(|c| c.key == "Threshold level (dB)"));
+        assert!(ctl_spec(n.plugin.as_deref(), "Threshold level (dB)").is_some());
+// generated profiles: no lsp mb_compressor named compressor
+        assert!(!band_editor_fits(&repo_file("factory/16_2/10-t2_16_2_speakers.conf")));
+    }
+
+    #[test]
+    fn persist_roundtrip_scoped_and_bool() {
+        let c = repo_file("factory/16_2/10-t2_16_2_speakers.conf");
+// persist_conf writes through the filesystem-bound path, so exercise the
+// pure core here instead: bool clean, float 6dp, scoped node targeting.
+        let mut text = c.clone();
+        assert!(set_control_in_node(&mut text, "bassex", "bypass", "1"));
+        assert!(set_control_in_node(&mut text, "bassex", "amt", "2.500000"));
+        assert!(set_control_in_node(&mut text, "fwoofer_bp", "sf_1", "300.000000"));
+        let ns = graph_nodes(&text);
+        let b = ns.iter().find(|n| n.name == "bassex").unwrap();
+        assert_eq!(b.ctls.iter().find(|x| x.key == "bypass").unwrap().val, 1.0);
+        assert_eq!(b.ctls.iter().find(|x| x.key == "amt").unwrap().val, 2.5);
+        assert_eq!(
+            ns.iter().find(|n| n.name == "fwoofer_bp").unwrap().ctls
+                .iter().find(|x| x.key == "sf_1").unwrap().val,
+            300.0
+        );
+// rwoofer_bp keeps its old crossover
+        assert_eq!(
+            ns.iter().find(|n| n.name == "rwoofer_bp").unwrap().ctls
+                .iter().find(|x| x.key == "sf_1").unwrap().val,
+            250.0
+        );
+    }
+
+    #[test]
+    fn live_payload_keeps_scoped_and_band_keys_apart() {
+        let mut s = HashMap::new();
+        s.insert("g_in".to_string(), 1.2);
+        s.insert("fwoofer_bp:al_0".to_string(), 0.5);
+        s.insert("bassex:amt".to_string(), 3.0);
+        let p = live_payload(&s);
+        assert!(p.contains("\"bassex:amt\", 3.000000"));
+        assert!(p.contains("\"compressor:g_in\", 1.200000"));
+        assert!(p.contains("\"fwoofer_bp:al_0\", 0.500000"));
     }
 }
