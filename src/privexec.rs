@@ -9,7 +9,7 @@ use std::process::Command;
 /// group/world-writable, and no component may be a symlink (lstat semantics).
 /// A writable helpers dir or a planted link there is direct root code exec.
 /// The complete exec-time invariant: a trusted file, a REGULAR file
-/// (file_trusted's lstat gate only rejects symlinks — a helper swapped
+/// (file_trusted's lstat gate only rejects symlinks: a helper swapped
 /// to a FIFO or directory between resolution and exec must also fail),
 /// and a trusted parent chain. Both root spawn routes (pkexec re-check
 /// and the daemon's pre-spawn re-check) call this ONE definition so the
@@ -59,7 +59,7 @@ fn chain_trusted(dir: &std::path::Path) -> bool {
 /// True when the running executable lives under a Cargo target/<profile>/
 /// tree (direct build or cargo test's deps/ binary). Production installs
 /// never match. pub: the daemon client must NOT route a dev build to an
-/// installed daemon — the daemon on the box may predate the feature the
+/// installed daemon: the daemon on the box may predate the feature the
 /// dev tree is testing, the same staleness rule helper_path encodes.
 pub fn exe_is_dev_build() -> bool {
     std::env::current_exe()
@@ -81,7 +81,7 @@ pub fn exe_is_dev_build() -> bool {
 
 /// Module-level so run_helper can re-verify the SAME directory it is
 /// about to pkexec from helper_path checked trust, then the
-/// path travelled as a string to a later exec — a swap in between is root
+/// path travelled as a string to a later exec: a swap in between is root
 /// code exec; re-checking shrinks the window from UI-build to microseconds.
 pub const INSTALLED_HELPERS: &str = "/usr/local/lib/t2center/helpers";
 
@@ -94,16 +94,16 @@ pub fn helper_path(name: &str) -> Option<String> {
         .ok()
         .and_then(|exe| exe.parent().and_then(|p| p.parent()).and_then(|p| p.parent()).map(|d| d.join("helpers").join(name)));
 // this gate tested the DERIVED helpers dir for
-// target/ — <repo>/helpers never contains it, so on a dev machine that
+// target/: <repo>/helpers never contains it, so on a dev machine that
 // once ran install.sh the INSTALLED (possibly stale) helper shadowed the
 // repo copy, contradicting the doc above. Test the EXECUTABLE path.
 // substring `contains("/target/debug/")` was a
-// weak oracle — a path merely CONTAINING that substring anywhere
+// weak oracle: a path merely CONTAINING that substring anywhere
 // including .. traversal: /repo/target/debug/../../evil/bin
 // classified as dev. Canonicalize first (kills.. tricks), then check
 // the exact Cargo SHAPE at component boundaries: a "target" dir at
 // distance 2 target/<profile>/exe or distance 3 the test binary
-// under target/<profile>/deps/exe — must keep preferring the
+// under target/<profile>/deps/exe: must keep preferring the
 // repo helpers for cargo test.
     let exe_is_dev = exe_is_dev_build();
     if let Some(dev) = from_exe.as_ref().filter(|p| p.exists()) {
@@ -122,21 +122,21 @@ pub fn helper_path(name: &str) -> Option<String> {
     let p = std::path::Path::new(INSTALLED).join(name);
     if p.exists() {
 // every /etc target enforces "root-owned AND
-// not group/world-writable" — but the pkexec-executed helper itself
+// not group/world-writable": but the pkexec-executed helper itself
 // was only p.exists. A writable helpers dir or a planted symlink
 // there = instant root code execution. Apply the same invariant to
 // the component chain and the file (lstat: never follow the link).
 // chain_trusted(INSTALLED) walked the chain of
-// the helpers DIR — a name like "sub/evil.sh" joined an unchecked
+// the helpers DIR: a name like "sub/evil.sh" joined an unchecked
 // intermediate dir. Verify the file's REAL parent identical for a
 // bare name, covers sub-dir joins too.
         if chain_trusted(p.parent().unwrap_or_else(|| std::path::Path::new(INSTALLED))) && file_trusted(&p)
-// file_trusted's lstat gate only excludes symlinks — a planted
+// file_trusted's lstat gate only excludes symlinks: a planted
 // DIRECTORY or FIFO at the helper path passed it. The helper is invoked
 // through its shebang interpreter: sh happily OPENs a FIFO and executes
 // whatever bytes the planting process feeds it = root code execution.
 // Require a REAL regular file at the resolved path, not just "not a
-// symlink" — and via symlink_metadata: the plain metadata() FOLLOWED
+// symlink": and via symlink_metadata: the plain metadata() FOLLOWED
 // links, so a final-component symlink to a regular file passed is_file
 // and the guard contradicted the lstat discipline one line above.
 && p.symlink_metadata().map(|m| m.is_file()).unwrap_or(false) {
@@ -145,12 +145,12 @@ pub fn helper_path(name: &str) -> Option<String> {
         eprintln!("t2center: refusing untrusted helper at {} (chain or file not root-owned / writable by group or other)", p.display());
     }
 // this CWD fallback used to be LIVE in installed production
-// exe-relative paths never resolve for /usr/local/bin — a missing
+// exe-relative paths never resolve for /usr/local/bin: a missing
 // installed helper dir plus an attacker-placed./helpers/<name> in the
 // admin's CWD fed arbitrary code to pkexec. Only trust CWD when the
 // executable itself demonstrably lives under a /target/ dev build.
 // this re-derived the dev-build flag
-// current_exe a SECOND time — byte-identical predicate, two copies
+// current_exe a SECOND time: byte-identical predicate, two copies
 // that could drift. exe_is_dev above tested against the EXECUTABLE
 // path is the single source of truth.
     let dev_build = exe_is_dev;
@@ -158,7 +158,7 @@ pub fn helper_path(name: &str) -> Option<String> {
 // resolve the dev helpers from the EXECUTABLE path
 // repo root = ancestor before /target/<profile>/, never from the
 // CWD. The dev_build gate makes CWD exploitation hard, but the
-// CWD dependence itself is the smell — the intended directory was
+// CWD dependence itself is the smell: the intended directory was
 // always the repo one next to target/ anyway.
         let repo = std::env::current_exe().ok().and_then(|exe| {
             let s = exe.to_string_lossy().into_owned();
@@ -181,7 +181,7 @@ pub fn helper_path(name: &str) -> Option<String> {
     }
 // "path leakage": the ungated from_exe
 // tail here duplicated the /target/-gated branch at the top of this
-// function — removed, production now resolves ONLY the INSTALLED path.
+// function: removed, production now resolves ONLY the INSTALLED path.
     None
 }
 
@@ -204,14 +204,14 @@ fn truncate_one_line(s: &str, max_chars: usize) -> String {
 }
 
 /// Distinguish "helper missing" from "helper refused by the trust gate"
-/// a helper — foreign owner, group/world-writable chain
-/// planted symlink — surfaced to the user as plain "helper not found", the
+/// a helper: foreign owner, group/world-writable chain
+/// planted symlink: surfaced to the user as plain "helper not found", the
 /// worst possible diagnosis for a possibly compromised install.
 fn helper_missing_error(name: &str) -> String {
     let installed = std::path::Path::new(INSTALLED_HELPERS).join(name);
 // exists follows a symlink; lstat covers the planted-link case too.
     if std::fs::symlink_metadata(&installed).is_ok() {
-        format!("helper REFUSED by the trust gate: {name} — check /usr/local/lib/t2center/helpers ownership/perms (possible tampering)")
+        format!("helper REFUSED by the trust gate: {name}: check /usr/local/lib/t2center/helpers ownership/perms (possible tampering)")
     } else {
         format!("helper not found: {name}")
     }
@@ -235,9 +235,9 @@ pub fn run_helper(name: &str, args: &[&str]) -> PrivResult {
         };
     };
 // trust is re-asserted at exec time for the
-// production path dev/repo paths are user-owned by design — that trust
+// production path dev/repo paths are user-owned by design: that trust
 // boundary is the developer's build tree, see helper_path above.
-// this was a raw STRING prefix test — it would
+// this was a raw STRING prefix test: it would
 // also accept a sibling like <helpers>_evil/x.sh and skip the
 // re-check. Path::starts_with compares whole components.
     if std::path::Path::new(&path).starts_with(INSTALLED_HELPERS) {
@@ -255,7 +255,7 @@ pub fn run_helper(name: &str, args: &[&str]) -> PrivResult {
         }
     }
     let use_sudo = crate::qa_hook("T2CENTER_TEST_SUDO").is_ok();
-// resolve the privilege broker ABSOLUTELY — pkexec/sudo
+// resolve the privilege broker ABSOLUTELY: pkexec/sudo
 // inherit the caller's PATH and this diff hardened every other call site
 // the same way (a planted ~/.local/bin/pkexec would eat the password prompt)
     let (prog, mut argv) = if use_sudo {

@@ -3,7 +3,7 @@
 # Usage: t2center-power-apply.sh <cool|balanced|performance>
 # Writes: TLP drop-in keys, intel_pstate no_turbo/max_perf_pct, RAPL PL1/PL2.
 set -eu
-# pkexec inherits the caller's env incl. PATH — as root
+# pkexec inherits the caller's env incl. PATH: as root
 # here, never resolve commands through it
 PATH=/usr/sbin:/usr/bin:/sbin:/bin
 
@@ -13,19 +13,19 @@ TLP_CONF="/etc/tlp.d/99-t2-mac.conf"
 # writes /etc/tlp.d via cp -a backups and mv, so it needs it too.
 dirs_root_owned() {
 # etc above the leaf was the unguarded link of
-# the chain — include it (fan/gpu already guard /etc itself).
+# the chain: include it (fan/gpu already guard /etc itself).
   for d in /etc /etc/tlp.d; do
 # a DEAD symlink fails -e (it follows) so the -L gate
-# below never saw it — the dir slipped through the invariant. Catch
+# below never saw it: the dir slipped through the invariant. Catch
 # every symlink BEFORE the existence skip.
-    if [ -L "$d" ]; then echo "reject: $d is a symlink — remove it before applying" >&2; return 1; fi
+    if [ -L "$d" ]; then echo "reject: $d is a symlink: remove it before applying" >&2; return 1; fi
     [ -e "$d" ] || continue
 # the old duplicate -L block lived here
 # unreachable behind the gate above; removed as dead code.
     u=$(stat -c '%u' "$d" 2>/dev/null)
     [ "$u" = "0" ] || { echo "reject: $d not root-owned (uid=$u)" >&2; return 1; }
     if find "$d" -maxdepth 0 -perm /g+w,o+w 2>/dev/null | grep -Fxq "$d"; then
-      echo "reject: $d mode $(stat -c '%a' "$d") is group/world-writable — chmod go-w $d" >&2
+      echo "reject: $d mode $(stat -c '%a' "$d") is group/world-writable: chmod go-w $d" >&2
       return 1
     fi
   done
@@ -39,14 +39,14 @@ dirs_root_owned() {
 # set -eu a missing library would abort with the bare shell error;
 # name the cause and use the lock's own refusal code instead.
 LOCK_LIB="$(dirname "$0")/t2center-apply-lock.sh"
-[ -r "$LOCK_LIB" ] || { echo "fatal: apply-lock library $LOCK_LIB is missing or unreadable — refusing to apply unlocked" >&2; exit 5; }
+[ -r "$LOCK_LIB" ] || { echo "fatal: apply-lock library $LOCK_LIB is missing or unreadable: refusing to apply unlocked" >&2; exit 5; }
 . "$LOCK_LIB"
 
 bak_guard() {
 # class: cp -a writes THROUGH a planted symlink at the backup
 # name, and [ ! -e ] follows links, silently losing the pristine file.
   if [ -L "$1" ]; then
-    echo "REFUSED: $1 is a symlink — remove it before applying" >&2; exit 4
+    echo "REFUSED: $1 is a symlink: remove it before applying" >&2; exit 4
   fi
 }
 RAPL="/sys/class/powercap/intel-rapl:0"
@@ -86,7 +86,7 @@ rapl_max_uw_val=$(rapl_max_uw)
 share_pct() { # share_pct <pct> -> that share of max, "" = skip RAPL
   [ "$rapl_max_uw_val" -gt 0 ] || { echo ""; return; }
   # a chip declaring less than one grid step cannot represent any cap
-  # at all: any value we could write would be >= its max — skip.
+  # at all: any value we could write would be >= its max: skip.
   [ "$rapl_max_uw_val" -ge "$GRID_UW" ] || { echo ""; return; }
   v=$(( rapl_max_uw_val * $1 / 100 ))
   # a share above 100 % can only come from a bug at the call site;
@@ -100,7 +100,7 @@ share_pct() { # share_pct <pct> -> that share of max, "" = skip RAPL
 }
 
 # the
-# form `[ -w X ] && echo v >X || true` swallowed EVERYTHING — as root
+# form `[ -w X ] && echo v >X || true` swallowed EVERYTHING: as root
 # w is almost always true, the kernel write then fails EINVAL/EROFS/
 # firmware, and the script still printed APPLIED. The client's success
 # toast comes from rc=0 alone (ui/power.rs), so a masked write error =
@@ -113,7 +113,7 @@ WRERR=0
 write_sysfs() {
   ws_node="$1"; ws_want="$2"
   if [ ! -e "$ws_node" ]; then
-    echo "note: $ws_node absent (driver inactive?) — skipped" >&2
+    echo "note: $ws_node absent (driver inactive?): skipped" >&2
     return 0
   fi
   if ! echo "$ws_want" >"$ws_node" 2>/dev/null; then
@@ -137,10 +137,10 @@ case "$PRESET" in
     echo "pl1_uw=$(cat "$RAPL/constraint_0_power_limit_uw" 2>/dev/null)"
     echo "pl2_uw=$(cat "$RAPL/constraint_1_power_limit_uw" 2>/dev/null)"
     echo "tlp=$(systemctl is-active --quiet tlp && echo active || echo inactive)"
-# grep follows a planted symlink at $TLP_CONF — refuse
+# grep follows a planted symlink at $TLP_CONF: refuse
 # the leak instead (sysfs reads above are kernel-owned and stay).
 # the test -L and the grep were two separate
-# opens — swapping the file between them swapped contents. One open with
+# opens: swapping the file between them swapped contents. One open with
 # O_NOFOLLOW (fan/backlight pattern); symlink still reports the stdout
 # marker (status is parsed from stdout).
     if ! command -v python3 >/dev/null 2>&1; then
@@ -188,7 +188,7 @@ PSTAT
 # A 0 there means no readable max: leave the PL uncapped explicitly,
 # which is performance's intent and matches the readback.
     if [ "$rapl_max_uw_val" -eq 0 ]; then
-      echo "note: no readable RAPL max_power_uw — performance preset leaves PL uncapped" >&2
+      echo "note: no readable RAPL max_power_uw: performance preset leaves PL uncapped" >&2
       PL1=0
     else
       PL1=$(grid_floor "$rapl_max_uw_val")
@@ -200,7 +200,7 @@ PSTAT
     MAXPCT=100
     ;;
   reset)
-# guards FIRST — a later REFUSED exit used to leave
+# guards FIRST: a later REFUSED exit used to leave
 # the kernel factory-reset while the TLP drop-in stayed (half state).
     helper_apply_lock power || exit 5
     dirs_root_owned || exit 3
@@ -223,14 +223,14 @@ PSTAT
 # kernel writes FIRST, drop-in removal only once they all stuck:
 # the old order rm-ed the TLP profile and restarted tlp BEFORE the
 # WRERR gate, so a rejected kernel write left the machine still capped
-# with its persistent profile gone — a worse state than before the click.
+# with its persistent profile gone: a worse state than before the click.
     if [ "$WRERR" -gt 0 ]; then
-      echo "error: factory reset incomplete — $WRERR sysfs write(s) failed (see above); TLP drop-in kept" >&2
+      echo "error: factory reset incomplete: $WRERR sysfs write(s) failed (see above); TLP drop-in kept" >&2
       exit 1
     fi
     if [ -f "$TLP_CONF" ]; then
 # unconditional cp -a overwrote the pristine backup with the
-# already-tuned state on every apply — same drift the
+# already-tuned state on every apply: same drift the
 # backlight/touchbar backups avoid. First-touch semantics.
 # guard set hoisted to the top of reset
       if [ ! -e "$TLP_CONF.t2center-bak" ]; then
@@ -268,7 +268,7 @@ if [ -f "$TLP_CONF" ]; then
   fi
 # the guard comment promised temp+rename but set_key still wrote
 # in place (sed -i / >>) with a check-vs-use gap. Operate on a temp copy
-# atomic rename at the end — same pattern as gpu/backlight/touchbar.
+# atomic rename at the end: same pattern as gpu/backlight/touchbar.
 # power was the LAST writer on a PID-predictable
 # temp + check-then-rm (squat window) while gpu/fan/backlight/touchbar all
 # temp files here use mktemp (atomic O_EXCL, unpredictable name).
@@ -283,14 +283,14 @@ elif command -v tlp >/dev/null 2>&1; then
 # set_key tail below appends all keys to the empty temp.
   dirs_root_owned || exit 3
 # TLP does NOT ship
-# etc/tlp.d by default — mktemp died with "temp create failed" in
+# etc/tlp.d by default: mktemp died with "temp create failed" in
 # exactly this branch's common case (tlp installed, no drop-in dir).
 # Create it explicitly (755 root, same pattern as the other helpers).
   install -d -m 755 /etc/tlp.d
   TLPTMP=$(mktemp "$TLP_CONF.t2c.XXXXXX") || { echo "temp create failed" >&2; exit 4; }
 else
-# no TLP on the box — kernel/RAPL is the honest limit.
-  echo "note: TLP not installed — preset applied to kernel/RAPL only (resets on reboot; install tlp for persistence)" >&2
+# no TLP on the box: kernel/RAPL is the honest limit.
+  echo "note: TLP not installed: preset applied to kernel/RAPL only (resets on reboot; install tlp for persistence)" >&2
 fi
 if [ -n "$TLPTMP" ]; then
   set_key() {
@@ -340,7 +340,7 @@ if [ "$WRERR" -gt 0 ]; then
 # tlp start then re-applied that phantom profile on reboot. Stage,
 # verify, then commit.
   if [ -n "$TLPTMP" ]; then rm -f "$TLPTMP"; fi
-  echo "error: preset NOT fully applied — $WRERR sysfs write(s) failed (see above); TLP drop-in left unchanged" >&2
+  echo "error: preset NOT fully applied: $WRERR sysfs write(s) failed (see above); TLP drop-in left unchanged" >&2
   exit 1
 fi
 

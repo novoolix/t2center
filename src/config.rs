@@ -27,7 +27,7 @@ fn default_ambient_pref() -> bool {
 }
 
 // with #[derive(Default)] the Rust default said false while serde
-// said true — the oversized/Err load paths (Self::default) silently lost
+// said true: the oversized/Err load paths (Self::default) silently lost
 // the ambient pref. Hand-written Default: ONE default everywhere.
 impl Default for AppConfig {
     fn default() -> Self {
@@ -73,7 +73,7 @@ impl AppConfig {
                 if let Err(e) = std::fs::rename(&p, &bak) {
                     eprintln!("t2center: {reason}-config backup failed: {e}");
 // copy FOLLOWS a planted symlink at the
-// predictable backup name — rename would atomically
+// predictable backup name: rename would atomically
 // replace the link itself, copy writes THROUGH it. Only
 // fall back to copy when the target is absent or a
 // regular file we own (same invariant as everywhere).
@@ -99,7 +99,7 @@ impl AppConfig {
                       Err(e) => eprintln!("t2center: forensic copy open failed: {e}"),
                       Ok(mut dst) => {
 // this arm left the just-created
-// 0-byte bak file behind on src-open failure — the
+// 0-byte bak file behind on src-open failure: the
 // park-slot twin already drop+remove_file'd; burned a
 // rotation name with an empty forensic file.
 // forensic copy open src: plain File::open BLOCKED forever on a
@@ -126,7 +126,7 @@ impl AppConfig {
                                 let _ = std::fs::remove_file(&bak);
                                 eprintln!("t2center: forensic copy open src failed: {e}");
 // `continue` retried the SAME
-// slot forever — remove_file made bak absent
+// slot forever: remove_file made bak absent
 // again, rename failed the same way, src-open
 // failed the same way = startup spin loop.
 // Give up: the config stays where it is.
@@ -140,7 +140,7 @@ impl AppConfig {
                             }
 // this path left a 0-byte park file at
 // the timestamped name the adjacent src-open arm
-// already remove_file'd — empty forensic files
+// already remove_file'd: empty forensic files
 // accumulated and burned a name. Drop + unlink on
 // copy failure so only a real copy survives.
                             Err(e2) => {
@@ -186,7 +186,7 @@ impl AppConfig {
 // same copy-fallback rule as the primary slot.
 // the primary slot got the atomic
 // create_new(O_EXCL)+O_NOFOLLOW fix in, this branch
-// was still symlink_metadata + separate copy — the
+// was still symlink_metadata + separate copy: the
 // exact check-then-act the comment calls a bug.
 // and a failed SRC open must not
 // leave an empty park that wedges the name forever.
@@ -219,7 +219,7 @@ impl AppConfig {
                                 Err(e2) => {
 // a failed copy left the
 // 0-byte park behind and burned the stamp
-// name — mirror the src-open arm's cleanup.
+// name: mirror the src-open arm's cleanup.
                                     eprintln!("t2center: {reason} config, no free backup slot and park failed: {e} / copy: {e2}");
                                     drop(dst);
                                     let _ = std::fs::remove_file(&park);
@@ -243,7 +243,7 @@ impl AppConfig {
 // a >2 MiB config.json is junk.
 // Treat it exactly like a parse failure: PARK it forensics kept
 // next save cannot clobber it, then use the single Default.
-// metadata FOLLOWED a planted symlink — a link to
+// metadata FOLLOWED a planted symlink: a link to
 // dev/zero or a fifo passed the size gate (stat size 0) and then
 // read_to_string blocked/looped. symlink_metadata + require a
 // regular file: a non-regular entry is treated exactly like an
@@ -254,7 +254,7 @@ impl AppConfig {
             .unwrap_or(false)
         {
 // if NOTHING was kept, the next save clobbers
-// the original in place — that must not pass silently.
+// the original in place: that must not pass silently.
             if !Self::park_broken_config("oversized") {
                 eprintln!("t2center: WARNING: oversized config could NOT be backed up; the next save will overwrite it in place");
             }

@@ -13,7 +13,7 @@
 # other profile renders from upstream FIRs under
 # /usr/local/share/t2center/dsp/<dir> and is labelled unmeasured in the UI.
 #
-# Hard precondition — the FULL filter-chain plugin set the profile's confs
+# Hard precondition: the FULL filter-chain plugin set the profile's confs
 # instantiate must be present. Each half was measured on a fresh install and
 # each one alone is fatal:
 #  - pipewire built without LV2 support (stock Ubuntu 24.04 1.0.5, built with
@@ -71,8 +71,8 @@ done
 [ -n "$lv2found" ] || reason="pipewire has no LV2 filter-chain module (needs the pipewire-upstream PPA)"
 # gate on EXACTLY what this profile's confs reference, read from the
 # per-profile requirements.txt the generator writes (and the 16_1 measured
-# conf carries by hand). The plugin set differs per profile — e.g. the swh
-# LV2 limiter only appears in 15_1/16_4 — so a fixed table would either
+# conf carries by hand). The plugin set differs per profile: e.g. the swh
+# LV2 limiter only appears in 15_1/16_4: so a fixed table would either
 # over-block (skip a profile that does not need a bundle) or under-check.
 reqf="$FACTORY/$dir/requirements.txt"
 if [ -z "$reason" ] && [ ! -f "$reqf" ]; then
@@ -98,7 +98,7 @@ if [ -z "$reason" ]; then
                 ls $arg >/dev/null 2>&1 \
                   || { reason="FIR impulse files missing ($arg)"; break; } ;;
             *)
-                # a kind this script does not know must fail the gate —
+                # a kind this script does not know must fail the gate : 
                 # silently skipping it would seed against unmet prerequisites
                 reason="unknown requirement kind '$kind' in $reqf"; break ;;
         esac
@@ -115,7 +115,7 @@ fi
 spk=$dir/$spk; micc=$dir/$micc
 
 # The generated confs carry @T2PCI@ (ALSA node name tag) and @DSPDIR@ (FIR
-# wav directory) — the same facts the app probes: the 16,1 card sits on PCI
+# wav directory): the same facts the app probes: the 16,1 card sits on PCI
 # 04:00.3, the 16,2 on e6:00.3, and PipeWire names every ALSA node after the
 # function hosting it. A hardcoded tag matches nothing on the other model.
 tag=""
@@ -152,15 +152,15 @@ while IFS=: read -r sname _ suid sgid _ shome _; do
     touched=1
     c=$shome/.config
     if [ -L "$c" ] || [ -L "$c/pipewire" ] || [ -L "$c/pipewire/pipewire.conf.d" ]; then
-        echo "note: symlinked pipewire conf path under $shome — seeding skipped for $sname" >&2
+        echo "note: symlinked pipewire conf path under $shome: seeding skipped for $sname" >&2
         continue
     fi
     for part in "$c" "$c/pipewire" "$c/pipewire/pipewire.conf.d"; do
         # a component that exists but is not a real directory (planted
-        # symlink, device, fifo) stops this user — never resolve through
+        # symlink, device, fifo) stops this user, never resolve through
         # it. A missing component is fine: the mkdir below creates it.
         if [ -L "$part" ] || { [ -e "$part" ] && [ ! -d "$part" ]; }; then
-            echo "note: $part is not a real directory — seeding skipped for $sname" >&2
+            echo "note: $part is not a real directory: seeding skipped for $sname" >&2
             fail=1
             continue 2
         fi
@@ -184,7 +184,7 @@ while IFS=: read -r sname _ suid sgid _ shome _; do
         if [ -f "$t" ]; then ok=1; continue; fi
 # atomic placement: install follows a destination symlink planted after
 # the check above, so write a temp file in the SAME directory and mv it
-# into place — rename replaces a planted link instead of writing through
+# into place: rename replaces a planted link instead of writing through
 # it. Same hardening the add-repo verb applies to /etc/apt.
         tmpf=$(mktemp "$d/.t2c-seed.XXXXXX") || { fail=1; continue; }
         if sed -e "s|@T2PCI@|$tag|g" -e "s|@DSPDIR@|$DSPDATA/$dir|g" "$FACTORY/$f" > "$tmpf" 2>/dev/null; then

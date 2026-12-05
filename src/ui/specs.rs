@@ -181,7 +181,7 @@ pub fn gather() -> Vec<(&'static str, String, &'static str)> {
     let (dgpu_present, _dgpu_power, dgpu_off) = crate::sensors::dgpu_state();
 // resolve the AMD dGPU's real name via lspci (sensors only gives power state)
 // class-filtered (display controllers only) so other AMD chips can't match
-// NO fallback to dgpu_power — a power state ("D0") is not a product name.
+// NO fallback to dgpu_power: a power state ("D0") is not a product name.
     let dgpu_name = lspci_all
         .lines()
         .filter(|l| l.contains("[0300]") || l.contains("VGA") || l.contains("Display controller"))
@@ -250,7 +250,7 @@ pub fn gather() -> Vec<(&'static str, String, &'static str)> {
         .unwrap_or_default();
     let link = read(&format!("/sys/bus/pci/devices/{nvme_bdf}/current_link_speed"))
         .map(|s| {
-// sysfs already spells "8.0 GT/s PCIe" on this kernel — don't double it
+// sysfs already spells "8.0 GT/s PCIe" on this kernel: don't double it
             if s.contains("PCIe") {
                 format!(" · {s}")
             } else {
@@ -287,7 +287,7 @@ pub fn gather() -> Vec<(&'static str, String, &'static str)> {
                 };
                 format!(" · {} {} h {:02} min", lbl, m / 60, m % 60)
             })
-// status label already says "voll" — no second one here
+// status label already says "voll", no second one here
             .unwrap_or_default();
         let status_lbl = match b.status.as_str() {
             "Charging" => tr("pill-charging"),
@@ -302,7 +302,7 @@ pub fn gather() -> Vec<(&'static str, String, &'static str)> {
                 "{}{}{} · {} · {}{}{}",
                 match b.energy_full_wh {
                     Some(f) => format!("{f:.1} Wh"),
-                    None => "–".to_string(),
+                    None => "-".to_string(),
                 },
                 match (b.energy_full_wh, b.design_wh) {
                     (Some(_), Some(d)) => format!(" / {:.1} Wh {}", d, tr("sp-batt-original")),
@@ -394,7 +394,7 @@ mod tests {
     fn gather_has_all_rows() {
         let g = gather();
         assert!(g.len() >= 7);
-// count is battery-conditional — assert the rows that MUST exist
+// count is battery-conditional: assert the rows that MUST exist
 // (the dGPU row only exists on models that HAVE a discrete GPU).
         for key in ["sp-cpu", "sp-ram", "sp-igpu", "sp-ssd", "sp-wifi", "sp-machine"] {
             assert!(g.iter().any(|(k, _, _)| *k == key), "missing row {key}");
@@ -411,7 +411,7 @@ mod tests {
     fn every_gather_row_key_has_en_locale() {
 // "sp-tested-env" rendered as a raw key in the Specs
 // page because NO locale defined it. locales_are_key_complete only
-// cross-checks locales against en.toml — code keys were unchecked.
+// cross-checks locales against en.toml: code keys were unchecked.
         let en = std::fs::read_to_string(concat!(
             env!("CARGO_MANIFEST_DIR"),
             "/locales/en.toml"

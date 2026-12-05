@@ -1,5 +1,5 @@
 [Unit]
-Description=T2 Center — privileged control daemon (apply verbs for the GUI)
+Description=T2 Center: privileged control daemon (apply verbs for the GUI)
 After=systemd-user-sessions.service
 # same flap ceiling as the backlight daemon: 10 starts in 300 s then the
 # unit stays failed until an explicit reset-failed clears it.
@@ -13,7 +13,7 @@ StartLimitBurst=10
 # would only break those verbs, not shrink a real attack surface (the
 # daemon never execs anything but the fixed helper chain). Kernel-module
 # syscalls stay denied (ProtectKernelModules): no routed helper loads a
-# module — the gpu verb only edits /etc/modprobe.d and regenerates the
+# module: the gpu verb only edits /etc/modprobe.d and regenerates the
 # initrd and grub config, which needs no module access.
 NoNewPrivileges=true
 # NO PrivateTmp here on purpose: the GUI stages its 0600 config payloads
@@ -30,7 +30,7 @@ LockPersonality=true
 MemoryDenyWriteExecute=true
 RestrictRealtime=true
 ProtectProc=invisible
-# helper spawns exec from /usr/local/lib — that chain must stay
+# helper spawns exec from /usr/local/lib: that chain must stay
 # executable (ProtectSystem=strict keeps it read-only but not noexec).
 ProtectSystem=strict
 # run is tmpfs: systemd creates the dir before ExecStart so the socket
@@ -43,7 +43,7 @@ RuntimeDirectoryMode=0755
 # (created before ExecStart, writable via ReadWritePaths below).
 StateDirectory=t2center
 Environment=XDG_STATE_HOME=/var/lib/t2center
-# strict covers the whole hierarchy except /dev /proc /sys — the sysfs
+# strict covers the whole hierarchy except /dev /proc /sys: the sysfs
 # writes the helpers perform stay open by design. The rw list is exactly
 # what the routed helpers touch: their config dirs and backups under /etc,
 # initrd+grub targets under /boot (gpu verb), and the log state dir.
@@ -53,22 +53,22 @@ Environment=XDG_STATE_HOME=/var/lib/t2center
 # symlink-refusal gates remain the real defense there.
 # /var/tmp is NOT spare: the gpu verb runs update-initramfs with a cleared
 # environment, and mkinitramfs stages its cpio trees under
-# ${TMPDIR:-/var/tmp} — without this entry every gpu on/off dies at
+# ${TMPDIR:-/var/tmp}: without this entry every gpu on/off dies at
 # mktemp. No PrivateTmp either (see above): same staging requirement.
 # /run/lock is NOT spare: every mutating helper takes its per-verb apply
 # lock under /run/lock/t2center (mkdir + flock there), and under strict
-# that path is read-only without this entry — the daemon route then dies
+# that path is read-only without this entry: the daemon route then dies
 # at the FIRST lock line with "reject: /run/lock/t2center missing, not
 # root-owned, or a symlink" for every apply verb. The lock dir must stay
 # OUTSIDE any RuntimeDirectory: systemd deletes those on stop/restart and
 # a helper holding the lock across a restart would flock a fresh inode
-# while the next run takes the new one — mutual exclusion breaks (the
+# while the next run takes the new one: mutual exclusion breaks (the
 # exact failure class documented in the backlightd unit).
 ReadWritePaths=/etc /boot /var/tmp /var/lib/t2center /run/lock
 # no network path at all; the bus is a unix socket
 RestrictAddressFamilies=AF_UNIX
 IPAddressDeny=any
-# helpers run python3 validators — no W^X violation, but seccomp stays
+# helpers run python3 validators, no W^X violation, but seccomp stays
 # off here because the spawned children need the full syscall set of
 # cp/sed/systemctl (a filter inherited into children breaks verbs).
 ExecStart=/usr/local/bin/t2centerd

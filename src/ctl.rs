@@ -27,7 +27,7 @@ pub struct CtlReply {
 pub fn set_sock_timeout(fd: i32, opt: i32, d: Duration) -> std::io::Result<()> {
     // {0,0} means NO TIMEOUT in timeval terms. A nonzero duration below
     // one microsecond (the tail of a re-armed aggregate budget) renders
-    // as secs=0/usec=0 and would silently turn the read unbounded —
+    // as secs=0/usec=0 and would silently turn the read unbounded : 
     // exactly at the point the structural client deadline matters.
     // Clamp the whole duration to >=1us and derive both fields from the
     // same microsecond count so no sub-us value can vanish.
@@ -56,7 +56,7 @@ pub fn set_sock_timeout(fd: i32, opt: i32, d: Duration) -> std::io::Result<()> {
     // the timeout IS part of the transport contract: both ends only make
     // their fallback/rejection decisions under the assumption that no
     // socket op blocks forever. A silently missing timeout turns a stuck
-    // peer into a permanently wedged thread — so a failed setsockopt must
+    // peer into a permanently wedged thread: so a failed setsockopt must
     // be visible, never swallowed.
     if rc != 0 {
         return Err(std::io::Error::last_os_error());
@@ -86,7 +86,7 @@ pub fn rollout_lists(cmd: &str) -> bool {
         Err(e) if e.kind() == std::io::ErrorKind::NotFound => false,
         Err(e) => {
             crate::diag::log_error(&format!(
-                "rollout marker {path} unreadable ({e}) — verbs stay on polkit"
+                "rollout marker {path} unreadable ({e}): verbs stay on polkit"
             ));
             false
         }
@@ -94,11 +94,11 @@ pub fn rollout_lists(cmd: &str) -> bool {
 }
 
 /// Send one request and read the reply. Err only for transport problems
-/// (no socket, timeout, unparsable reply) — command-level failures come
+/// (no socket, timeout, unparsable reply): command-level failures come
 /// back as ok=false with the reason in stderr.
 /// Map a transport failure to the two classes the fallback decision needs:
-/// pre-send (nothing was ever written — pkexec fallback is safe) vs
-/// post-send (the daemon may be executing right now — NO second run).
+/// pre-send (nothing was ever written: pkexec fallback is safe) vs
+/// post-send (the daemon may be executing right now, NO second run).
 /// Classification is structural (which phase produced the error), never
 /// derived from the shape of the error string.
 pub struct CtlError {
@@ -131,7 +131,7 @@ fn post_send(e: impl std::fmt::Display) -> CtlError {
 
 /// Bounded connect: on a unix socket a blocking connect() sleeps while
 /// the listener's accept backlog is full, and no SO_RCVTIMEO armed
-/// afterwards can bound THAT wait — the GUI thread would hang past
+/// afterwards can bound THAT wait: the GUI thread would hang past
 /// CLIENT_TIMEOUT with nothing written. Connect non-blocking, poll for
 /// writability with the caller's own deadline, read back SO_ERROR for
 /// the real verdict, then restore blocking mode for the framed
@@ -182,7 +182,7 @@ fn connect_bounded(path: &str, timeout: Duration) -> std::io::Result<std::os::un
         // EINTR is NOT synonymous with EINPROGRESS: connect() may fail
         // EINTR BEFORE the attempt started (connect(7) leaves it
         // driver-dependent whether one is running). A never-started
-        // socket reports POLLOUT writable with SO_ERROR 0 — the poll
+        // socket reports POLLOUT writable with SO_ERROR 0: the poll
         // below would then claim "connected", the write would die
         // ENOTCONN AFTER the request left the process, and the safety
         // classification would flip to post-send: exactly the case
@@ -218,7 +218,7 @@ fn connect_bounded(path: &str, timeout: Duration) -> std::io::Result<std::os::un
                 // (SO_ERROR then reads back 0). Accepting that as
                 // "connected" would let the write die ENOTCONN AFTER
                 // the request left this process and flip the safety
-                // verdict to post-send — the one case where a pkexec
+                // verdict to post-send: the one case where a pkexec
                 // fallback is safe but the caller is told it is not.
                 if pfd.revents & (libc::POLLERR | libc::POLLHUP | libc::POLLNVAL) != 0 {
                     return Err(std::io::Error::from_raw_os_error(libc::ENOTCONN));
@@ -238,7 +238,7 @@ fn connect_bounded(path: &str, timeout: Duration) -> std::io::Result<std::os::un
             }
         }
         // poll reports writability for BOTH success and deferred
-        // connect failure — SO_ERROR carries the distinction.
+        // connect failure. SO_ERROR carries the distinction.
         let mut err: libc::c_int = 0;
         let mut len = std::mem::size_of::<libc::c_int>() as libc::socklen_t;
         // SAFETY: err/len are live aligned locals; getsockopt writes
@@ -295,7 +295,7 @@ pub fn request(req: &CtlReq, timeout: Duration) -> Result<CtlReply, CtlError> {
             // the WRITE budget is short on purpose: a daemon whose
             // worker never reads (wedged accept thread, exhausted
             // framing window) would otherwise hold this thread for a
-            // full timeout in the write and another in the read — up
+            // full timeout in the write and another in the read: up
             // to 2x the advertised CLIENT_TIMEOUT. A few seconds
             // matches the connect cap; the reply keeps the full
             // aggregate budget below.
@@ -386,7 +386,7 @@ pub const FRAMING_WINDOW: Duration = Duration::from_secs(10);
 
 /// the minimum helper runtime the daemon will accept when starting a
 /// run: if the pre-spawn gates (admin/NSS lookups, staging, trust
-/// checks — all INSIDE the budget clock) left less than this, the
+/// checks: all INSIDE the budget clock) left less than this, the
 /// daemon refuses before spawning rather than killing a healthy
 /// helper on its first poll. Must stay far below the client margin
 /// (CLIENT_TIMEOUT - budget - FRAMING - DRAIN) so the refusal itself
@@ -396,7 +396,7 @@ pub const DRAIN_GRACE: Duration = Duration::from_secs(5);
 
 /// Staged-payload naming: ONE definition shared by the GUI stagers
 /// (lighting, touchbar) and the daemon's flat_tmp_shape whitelist. The
-/// two ends previously hard-coded the same format string separately —
+/// two ends previously hard-coded the same format string separately : 
 /// a silent drift would reject every `set` at the whitelist and fall
 /// back (or fail) with no obvious cause. The daemon-side test pins
 /// names produced HERE through args_allowed.
@@ -423,7 +423,7 @@ pub fn staged_tmp_name(base: &str, ext: &str) -> std::path::PathBuf {
 }
 
 /// Ask the daemon to run what the helper would have run.
-/// None = daemon unreachable (dev tree, daemon down) — caller falls back
+/// None = daemon unreachable (dev tree, daemon down): caller falls back
 /// to the pkexec route. Some = the command-level answer.
 pub fn try_daemon(name: &str, args: &[&str]) -> Option<PrivResult> {
     if crate::qa_hook("T2CENTER_TEST_NO_DAEMON").is_ok() {
@@ -441,7 +441,7 @@ pub fn try_daemon(name: &str, args: &[&str]) -> Option<PrivResult> {
     // staged rollout switch: install.sh drops /etc/t2center/daemon-rollout
     // with one verb per line while the daemon migration proceeds. A verb
     // that is not listed (file absent = dev tree or pre-0.9 install) keeps
-    // the proven pkexec route — the daemon upgrade can be reverted per
+    // the proven pkexec route: the daemon upgrade can be reverted per
     // verb without touching the binary.
     if !rollout_lists(cmd) {
         return None;
@@ -456,14 +456,14 @@ pub fn try_daemon(name: &str, args: &[&str]) -> Option<PrivResult> {
     match request(&req, timeout) {
         // the daemon answered "this verb is not daemon-routed": it
         // EXECUTED NOTHING (the rollout gate sits before any spawn), so
-        // the pkexec route is fully safe — only a marker/version skew
+        // the pkexec route is fully safe: only a marker/version skew
         // between installed daemon and this binary, or a direct wire
         // caller, can land here past the client-side pre-check. Treat
         // it like "daemon not available" instead of a hard failure.
         // ONLY reject[12] falls back, deliberately. The other
         // pre-spawn refusals are not routing skew: reject[7] means the
         // SAME verb is already running (or a previous run was poisoned)
-        // — answering that by running the verb through pkexec would
+        //: answering that by running the verb through pkexec would
         // execute it a SECOND time at root, the one double-mutation
         // this whole design forbids. reject[3]/[9]/[10] (busy, worker,
         // per-uid share) and reject[13]/[14] (gates ate the window,
@@ -473,7 +473,7 @@ pub fn try_daemon(name: &str, args: &[&str]) -> Option<PrivResult> {
         // honest answer for all of those.
         Ok(r) if !r.ok && r.stderr.starts_with("reject[12]:") => {
             crate::diag::log_error(&format!(
-                "daemon refuses {cmd} (rollout marker skew) — falling back to direct helper spawn"
+                "daemon refuses {cmd} (rollout marker skew): falling back to direct helper spawn"
             ));
             None
         }
@@ -485,10 +485,10 @@ pub fn try_daemon(name: &str, args: &[&str]) -> Option<PrivResult> {
         }),
         Err(e) if e.pre_send => {
             // connect phase: nothing was ever sent, the daemon cannot be
-            // mid-command — the pkexec fallback below stays safe (dev
+            // mid-command: the pkexec fallback below stays safe (dev
             // tree, daemon disabled or socket gone).
             crate::diag::log_error(&format!(
-                "control daemon unreachable ({e}) — falling back to direct helper spawn"
+                "control daemon unreachable ({e}): falling back to direct helper spawn"
             ));
             None
         }
@@ -499,7 +499,7 @@ pub fn try_daemon(name: &str, args: &[&str]) -> Option<PrivResult> {
             // root-side change a SECOND time and toast a bogus failure, so
             // this surfaces as an explicit failure instead of a fallback.
             crate::diag::log_error(&format!(
-                "control daemon transport failed after send ({e}) — NOT re-running via polkit"
+                "control daemon transport failed after send ({e}), NOT re-running via polkit"
             ));
             Some(PrivResult {
                 ok: false,
@@ -562,7 +562,7 @@ mod tests {
         // only for this test and put the previous values back, or the QA
         // master switch leaks into every later test in this binary.
         // The RAII guard narrows the window but cannot close it while a
-        // SECOND test arms different values concurrently — so the
+        // SECOND test arms different values concurrently: so the
         // invariant is one env-arming test per binary, held by a
         // process-wide lock: any future test that needs QA env hooks
         // shares THIS lock instead of racing the env.
@@ -618,7 +618,7 @@ mod tests {
         // THREE copies of that path exist (this constant, the unit file,
         // the installer fallback); a silent drift only ever shows up as a
         // healthy daemon reported down (marker withdrawn, verbs back on
-        // polkit) — fail LOUD in CI instead.
+        // polkit): fail LOUD in CI instead.
         let unit = include_str!("../helpers/t2centerd.service");
         let installer = include_str!("../install.sh");
         let unit_dir = unit

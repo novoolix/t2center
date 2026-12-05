@@ -4,7 +4,7 @@
 //! restore the Intel-first display routing when firmware reset the mux
 //! back to the AMD card, restore the dGPU driver config from the
 //! pre-tweak backups and regenerate the boot menu when it is damaged.
-//! The old on/off toggle is gone — an interrupted initramfs rebuild from
+//! The old on/off toggle is gone: an interrupted initramfs rebuild from
 //! it bricked this machine, and with the panel on the dGPU the
 //! "disable" lever never saved power anyway; it blacked the screen or
 //! left the card in D0.
@@ -29,7 +29,7 @@ fn kv_row(title_key: &str, caption_key: &str) -> (adw::ActionRow, gtk::Label) {
         .title(tr(title_key))
         .subtitle(tr(caption_key))
         .build();
-    let v = gtk::Label::builder().label("–").build();
+    let v = gtk::Label::builder().label("-").build();
     v.add_css_class("t2-value-sm");
     v.set_valign(gtk::Align::Center);
     row.add_suffix(&v);
@@ -58,19 +58,19 @@ fn refresh(l: &Live) {
         Some("i915") => l.panel.set_text(&tr("gpu-val-panel-intel")),
         Some("amdgpu") => l.panel.set_text(&tr("gpu-val-panel-amd")),
         Some(other) => l.panel.set_text(other),
-        None => l.panel.set_text("–"),
+        None => l.panel.set_text("-"),
     }
     match sensors::gpu_mux() {
         Some(1) => l.mux.set_text(&tr("gpu-val-mux-intel")),
         Some(7) => l.mux.set_text(&tr("gpu-val-mux-amd")),
         Some(v) => l.mux.set_text(&format!("0x{v:02X}")),
-        None => l.mux.set_text("–"),
+        None => l.mux.set_text("-"),
     }
 }
 
 /// After a successful apply: modal "reboot now?" dialog user explicitly
 /// asked for a real window, not a toast. "Jetzt neu starten" goes through
-/// systemd-logind over D-Bus with interactive auth — GNOME shows its native
+/// systemd-logind over D-Bus with interactive auth. GNOME shows its native
 /// polkit prompt; no helper script or custom policy file needed.
 fn offer_reboot(state: &Rc<AppState>) {
     let st = state.clone();
@@ -130,7 +130,7 @@ fn reboot_via_logind(st: &Rc<AppState>) {
 /// initrd carries the nvme storage driver), restore the dGPU driver
 /// config from the pre-tweak backups, regenerate the boot menu when it
 /// is damaged, and rebuild any initrd that lacks the driver. This is
-/// the escape hatch for a GPU setup broken by an earlier change — the
+/// the escape hatch for a GPU setup broken by an earlier change: the
 /// state where the machine drops to an initramfs shell with
 /// "ALERT! UUID=... does not exist" after a half-written initrd.
 fn repair_row(state: &Rc<AppState>) -> adw::ActionRow {
@@ -165,7 +165,7 @@ fn repair_row(state: &Rc<AppState>) -> adw::ActionRow {
             // The helper does the whole repair: grub recovery, backup
             // restore, update-grub (snapshot-guarded) and a verified
             // per-kernel initrd rebuild. Worst case is a minute of
-            // rebuild work — the same budget the daemon grants gpu.
+            // rebuild work: the same budget the daemon grants gpu.
             // The button stays dead across the run: a second click
             // mid-repair would only queue a duplicate apply behind the
             // flock and flash two verdicts for one operation.

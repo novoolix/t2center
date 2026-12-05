@@ -357,7 +357,7 @@ pub fn build(state: &Rc<AppState>) -> adw::PreferencesDialog {
 
     let agroup = adw::PreferencesGroup::new();
     agroup.set_title(&tr("about-group"));
-// one in-flight xdg-open per About page — a new click destroys
+// one in-flight xdg-open per About page: a new click destroys
 // the old poll timer and reaps the old launcher instead of stacking
 // children+timers until each 2-min cap expires.
     let xdg_slot: std::rc::Rc<std::cell::RefCell<
@@ -373,25 +373,25 @@ pub fn build(state: &Rc<AppState>) -> adw::PreferencesDialog {
         b.connect_clicked(move |_| {
 // absolute path + a failed spawn must not be silent
 // a spawn that SUCCEEDS but exits non-zero no
-// handler for the URL was still silent. status waits — xdg-open
+// handler for the URL was still silent. status waits: xdg-open
 // returns after handing off, so this never blocks the UI thread
 // beyond the handoff.
 // status BLOCKS the GTK main thread until the
-// child exits — true hand-off only for DES handlers; browser or
+// child exits: true hand-off only for DES handlers; browser or
 // terminal handlers keep xdg-open alive and froze the whole UI.
 // spawn + a non-blocking reap: failure only if the SPAWN itself
 // fails; a slow handler must never freeze the page.
 // teardown of the PREVIOUS in-flight launch.
 // the "SourceId::destroy is not
-// available" claim below was wrong — glib's SourceId::remove
+// available" claim below was wrong: glib's SourceId::remove
 // is used right here in audio.rs:514. Destroy the old timer
 // EXPLICITLY instead of waiting for its next cooperative check.
-// The launcher child is only a starter — killing it never closes
+// The launcher child is only a starter: killing it never closes
 // the browser/terminal window it opened.
             if let Some((prev_id, prev_rx)) = slot.borrow_mut().take() {
                 let _ = prev_id.remove(); // hard-cancel, no idle poll
                 if let Some(mut c) = prev_rx.take() {
-// wait BLOCKS the GTK thread — never block.
+// wait BLOCKS the GTK thread, never block.
 // kill could terminate a browser/
 // terminal window the user is actively using handlers
 // that exec the app in-place. Reap-if-already-dead only
@@ -424,7 +424,7 @@ pub fn build(state: &Rc<AppState>) -> adw::PreferencesDialog {
 // superseded by a newer click? stop quietly.
 // distinguish "slot emptied" dialog
 // torn down / no owner from "slot holds another
-// run" — both stop, but the comment documents why
+// run": both stop, but the comment documents why
 // the teardown case must not idle on budget.
                             if group_weak.upgrade().is_none() {
                                 return gtk::glib::ControlFlow::Break;

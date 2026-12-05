@@ -5,7 +5,7 @@ use std::process::Command;
 
 pub const REPO: &str = "https://github.com/novoolix/t2center";
 pub const AUTHOR_URL: &str = "https://github.com/novoolix";
-/// Release page — the place to grab the packaged .deb for Ubuntu.
+/// Release page: the place to grab the packaged .deb for Ubuntu.
 pub const RELEASES_URL: &str = "https://github.com/novoolix/t2center/releases";
 pub const VERSION_URL: &str = "https://raw.githubusercontent.com/novoolix/t2center/main/VERSION";
 
@@ -50,7 +50,7 @@ pub fn is_update(cur: &str, latest: &str) -> Option<bool> {
         (true, false) => Some(false), // never "update" into an rc
         (true, true) => Some(false), // same stable triple = current
 // a bare lexicographic tag compare broke semver
-// precedence for multi-digit tags — rc10 vs rc9 compared "1" < "9"
+// precedence for multi-digit tags: rc10 vs rc9 compared "1" < "9"
 // and hid a NEWER release. semver splits pre-release tags on '.' and
 // compares identifiers numerically where numeric, lexically otherwise.
         (false, false) => Some(pre_ident_gt(&pl, &pc)),
@@ -63,7 +63,7 @@ pub fn is_update(cur: &str, latest: &str) -> Option<bool> {
 /// shared identifiers are equal..
 /// Pragmatic extension: an alphanumeric identifier is split into its
 /// letter prefix + trailing digit run (rc10 vs rc9 -> ("rc",10) vs ("rc",9))
-/// so the "beta2 < beta11" class of tags compares numerically too — the
+/// so the "beta2 < beta11" class of tags compares numerically too: the
 /// exact case 's rc10-vs-rc9 example demands.
 fn pre_ident_gt(a: &str, b: &str) -> bool {
     let ia: Vec<Ident<'_>> = a.split('.').map(classify).collect();
@@ -122,7 +122,7 @@ fn ident_cmp(x: &Ident<'_>, y: &Ident<'_>) -> std::cmp::Ordering {
 // (prefix, numeric-part-or-None). Lexicographic key comparison is a
 // total order, which kills the old mixing: Tag-vs-Tag ranked by
 // number while Tag-vs-Alpha ranked by whole string, so
-// a10>a2 and a2>a1b yet a10<a1b — non-transitive, shape-dependent
+// a10>a2 and a2>a1b yet a10<a1b: non-transitive, shape-dependent
 // "newer" answers. Now: a bare alpha ranks below every numbered tag
 // of its prefix, alphas compare lexically among themselves.
         (Ident::Tag(pa, na), Ident::Tag(pb, nb)) => pa.cmp(pb).then(na.cmp(nb)),
@@ -179,7 +179,7 @@ pub fn fetch_latest() -> Option<String> {
     let s = String::from_utf8_lossy(&out.stdout).trim().to_string();
     let (a, b, c) = parse(&s)?;
 // parse validated only the core but Some(s) returned the
-// RAW fetched string — a mirror could smuggle 4 KiB of junk into the
+// RAW fetched string: a mirror could smuggle 4 KiB of junk into the
 // toast behind a valid "0.9.0" prefix. Rebuild canonically; a
 // pre-release tag is kept only sanitized and short.
     let pre = s.split_once('-').map(|(_, t)| sanitize_pre(t)).unwrap_or_default();
@@ -197,7 +197,7 @@ mod tests {
     #[test]
     fn version_marker_matches_package() {
 // VERSION (the update source) must never drift
-// Cargo.toml — cargo test runs with the crate root as cwd
+// Cargo.toml: cargo test runs with the crate root as cwd
         let v = std::fs::read_to_string(concat!(env!("CARGO_MANIFEST_DIR"), "/VERSION"))
             .unwrap_or_default();
         assert_eq!(v.trim(), env!("CARGO_PKG_VERSION"));
@@ -230,11 +230,11 @@ mod tests {
         assert!(!pre_ident_gt("rc.1", "rc.1.1"));
         assert!(!pre_ident_gt("rc1", "rc1"));
 // non-canonical identifiers
-// with an INTERIOR digit must not collapse to their prefix — strict
+// with an INTERIOR digit must not collapse to their prefix: strict
 // semver lexical over the whole identifier keeps them apart.
         assert!(pre_ident_gt("a2b", "a1b"));
         assert!(!pre_ident_gt("a1b", "a2b"));
-// bare prefix vs pref+digits — semver lexical
+// bare prefix vs pref+digits: semver lexical
 // "rc2" > "rc" (NOT inverted by the old (None, Some) arm).
         assert!(pre_ident_gt("rc2", "rc"));
         assert!(!pre_ident_gt("rc", "rc2"));
@@ -279,7 +279,7 @@ mod tests {
             }
         }
 // the concrete mixing case the old compare cycled on: rc10>rc2,
-// rc2>rc1b (lexical), yet rc10<rc1b — three pairwise answers, no
+// rc2>rc1b (lexical), yet rc10<rc1b: three pairwise answers, no
 // chain. Under the single sort key the same inputs form ONE chain:
 // rc2 < rc10 < rc1b, matching the loop-proved total order.
         assert_eq!(ident_cmp(&classify("rc2"), &classify("rc10")), Less);

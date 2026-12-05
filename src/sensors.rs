@@ -96,7 +96,7 @@ pub fn cpu_package_temp() -> Option<f64> {
 }
 
 /// Fan tachometer values from macsmc_hwmon, one entry per fan the hardware
-/// actually exposes fan1..fanN_input — discovered, not hardcoded: 16" models
+/// actually exposes fan1..fanN_input: discovered, not hardcoded: 16" models
 /// have two fans, 13"/mini have one, iMacs up to three.
 pub fn fan_rpms() -> Vec<u32> {
     let Some(dir) = hwmon_by_name("macsmc_hwmon") else {
@@ -124,7 +124,7 @@ fn fan_indices(dir: &str) -> Vec<u32> {
     idx
 }
 
-/// capacity %, status string — None if no battery iMac/MP.
+/// capacity %, status string, None if no battery iMac/MP.
 pub fn battery() -> Option<(u32, String)> {
     let cap = read_i64("/sys/class/power_supply/macsmc-battery/capacity")?;
     let status = read_trimmed("/sys/class/power_supply/macsmc-battery/status")
@@ -143,7 +143,7 @@ pub struct BattInfo {
     pub status: String,
     pub energy_now_wh: f64,
     pub energy_full_wh: Option<f64>,
-/// None when energy_full_design is unavailable — never fake a design figure.
+/// None when energy_full_design is unavailable, never fake a design figure.
     pub design_wh: Option<f64>,
     pub power_w: f64,
     pub cycles: Option<i64>,
@@ -152,7 +152,7 @@ pub struct BattInfo {
 /// Estimated minutes to empty (discharging) or to full (charging).
     pub minutes_left: Option<i64>,
 /// State of health in percent (energy_full / energy_full_design).
-/// None when design capacity is unknown — never fake 100 %/0 % wear.
+/// None when design capacity is unknown, never fake 100 %/0 % wear.
     pub soh_pct: Option<f64>,
 }
 
@@ -207,7 +207,7 @@ pub fn battery_info() -> Option<BattInfo> {
         if ttf > 0 {
             Some(ttf / 60)
         } else if power_w.abs() > 0.1 {
-// battery-reported charge watt only — the AC adapter reading
+// battery-reported charge watt only: the AC adapter reading
 // includes system draw and would fake a too-short time.
 // NO `?` here: it would poison the whole battery_info card
 // vanishes just because the time ESTIMATE lacks a capacity.

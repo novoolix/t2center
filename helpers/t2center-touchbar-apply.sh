@@ -1,10 +1,10 @@
 #!/bin/bash
-# T2 Center — Touch Bar (tiny-dfr) helper. Run via pkexec (or sudo -n in QA).
+# T2 Center. Touch Bar (tiny-dfr) helper. Run via pkexec (or sudo -n in QA).
 # status: key=value summary of /etc/tiny-dfr/config.toml + service state
 # set: $1=src file world-readable tmp file streamed by the app holding the
 # full new config.toml. Backs up the old conf, installs, restarts.
 # tiny-dfr's unit is STATIC: restart, never enable.
-# pkexec inherits the caller's env incl. PATH — as root
+# pkexec inherits the caller's env incl. PATH: as root
 # here, never resolve commands through it
 set -u
 # A synchronous restart job can still leave a unit briefly "activating"
@@ -83,35 +83,35 @@ CONF=/etc/tiny-dfr/config.toml
 # the apply lock is not optional: without the library every verb of
 # this helper runs UNLOCKED and reopens the cross-route race the lock
 # closes. This helper has no 'set -e', so a missing '.' would fail
-# silently — fail closed and loud with the lock's own refusal code.
+# silently: fail closed and loud with the lock's own refusal code.
 LOCK_LIB="$(dirname "$0")/t2center-apply-lock.sh"
-[ -r "$LOCK_LIB" ] || { echo "fatal: apply-lock library $LOCK_LIB is missing or unreadable — refusing to apply unlocked" >&2; exit 5; }
+[ -r "$LOCK_LIB" ] || { echo "fatal: apply-lock library $LOCK_LIB is missing or unreadable: refusing to apply unlocked" >&2; exit 5; }
 . "$LOCK_LIB"
 
 dirs_root_owned() {
   local d u m
 # set/reset write the tiny-dfr lock under
-# var/lib/t2center, but only the LEAF was guarded — a symlinked or
+# var/lib/t2center, but only the LEAF was guarded: a symlinked or
 # world-writable /var or /var/lib re-opens the plant path one level up
 # same chain walk the backlight dir_lock_ok gained in.
 # var/lib/t2center stays unconditional here unlike backlight where it
-# is guarded only where its lock opens — this list was already
+# is guarded only where its lock opens: this list was already
 # verb-wide since, the chain just closes the gap above the leaf.
   for d in /etc /var /var/lib /etc/tiny-dfr /var/lib/t2center; do
 # a DEAD symlink fails -e (it follows) so the -L gate
-# below never saw it — the dir slipped through the invariant. Catch
+# below never saw it: the dir slipped through the invariant. Catch
 # every symlink BEFORE the existence skip.
-    if [ -L "$d" ]; then echo "reject: $d is a symlink — remove it before applying" >&2; return 1; fi
+    if [ -L "$d" ]; then echo "reject: $d is a symlink: remove it before applying" >&2; return 1; fi
     [ -e "$d" ] || continue
 # the old duplicate -L block lived here
 # unreachable behind the gate above; removed as dead code.
     u=$(stat -c '%u' "$d" 2>/dev/null)
     if [ "$u" != "0" ]; then
-      echo "reject: $d is not root-owned (uid=$u) — fix ownership (chown root:root $d) before applying" >&2
+      echo "reject: $d is not root-owned (uid=$u): fix ownership (chown root:root $d) before applying" >&2
       return 1
     fi
 # the old *2|*3|*6|*7 case
-# matched only the LAST octal digit — a group-writable 775/757 slipped
+# matched only the LAST octal digit: a group-writable 775/757 slipped
 # through. Check the group AND world digits explicitly owner bits like
 # 711 stay legal.
 # the gate used ${m: -2} (bash) in
@@ -120,7 +120,7 @@ dirs_root_owned() {
 # bits directly; shell-independent and cannot misread a mode string.
     if find "$d" -maxdepth 0 -perm /g+w,o+w 2>/dev/null | grep -Fxq "$d"; then
       m=$(stat -c '%a' "$d" 2>/dev/null)
-      echo "reject: $d mode $m is group/world-writable — chmod go-w $d before applying" >&2
+      echo "reject: $d mode $m is group/world-writable: chmod go-w $d before applying" >&2
       return 1
     fi
   done
@@ -134,7 +134,7 @@ dirs_root_owned() {
 # writes - same contract as the backup itself.
 tb_rollback() {
 # a LATER apply that
-# failed restart used to restore the PRISTINE first-touch copy — silently
+# failed restart used to restore the PRISTINE first-touch copy: silently
 # destroying every layout the user built since first contact. Both verbs
 # now snapshot the pre-apply config; prefer that, keep first-touch only as
 # the fallback for the very first apply.
@@ -178,7 +178,7 @@ with os.fdopen(os.open(dst, os.O_WRONLY | os.O_TRUNC | os.O_NOFOLLOW), 'wb') as 
     if systemctl is-active --quiet tiny-dfr; then
       echo "rollback: previous config restored from $RB_SRC (tiny-dfr active)" >&2
     else
-      echo "rollback: config restored from $RB_SRC BUT tiny-dfr is not active — inspect the unit before retrying" >&2
+      echo "rollback: config restored from $RB_SRC BUT tiny-dfr is not active: inspect the unit before retrying" >&2
     fi
     return 0
   fi
@@ -191,22 +191,22 @@ case "${1:-}" in
   status)
     echo "service=$(systemctl is-active tiny-dfr 2>/dev/null)"
 # status was the one verb reading $CONF through plain
-# grep/awk — a symlinked config would dump an arbitrary root-readable
+# grep/awk: a symlinked config would dump an arbitrary root-readable
 # file into the GUI. set/reset already refuse symlinks; status now does
 # too (dumps nothing, keeps the GUI side safe rather than pretty).
     if [ -L "$CONF" ]; then
       echo "conf=symlink_rejected"
     elif [ -f "$CONF" ]; then
-# grep/awk each re-open $CONF after the -L gate — TOCTOU
+# grep/awk each re-open $CONF after the -L gate. TOCTOU
 # window x3. Read exactly once via O_NOFOLLOW, parse the bytes.
 # single O_NOFOLLOW read; capture rc the elif compound is
-# not guarded by set -e — an unchecked python failure must be visible.
+# not guarded by set -e: an unchecked python failure must be visible.
       CONF_DATA=$(python3 -I -c "
 import os,stat,sys
 try:
     fd=os.open(sys.argv[1],os.O_RDONLY|os.O_NOFOLLOW)
     if not stat.S_ISREG(os.fstat(fd).st_mode): sys.exit(4)
-# parity with the set-cap — a 262145-byte file was
+# parity with the set-cap: a 262145-byte file was
 # never installable; report it instead of claiming conf=found.
 # loop the read; a short read truncated the profile the GUI shows.
     d=b''
@@ -218,7 +218,7 @@ try:
     sys.stdout.buffer.write(d)
 except OSError as e:
 # exit 0 on ENOENT/EACCES printed conf=found with
-# an empty body — "found" must only fire when bytes were read.
+# an empty body: "found" must only fire when bytes were read.
     if e.errno==40: print("unreadable",file=sys.stderr); sys.exit(4)
     print("unreadable",file=sys.stderr); sys.exit(3)
 " "$CONF"); rc=$?
@@ -243,14 +243,14 @@ except OSError as e:
     helper_apply_lock touchbar || exit 5
     dirs_root_owned || exit 3
     SRC="${2:?missing src file}"
-# root must not copy arbitrary files — same hardening
+# root must not copy arbitrary files: same hardening
 # as the backlight helper: fixed staging shape, no symlink, owner check
 # fd-based copy (no path re-resolution between check and install)
     case "$SRC" in
       /tmp/t2center-touchbar-[-0-9]*.toml) ;;
       *) echo "reject: unexpected source path" >&2; exit 2 ;;
     esac
-# bash case '*' matches '/' — basename alone must be flat
+# bash case '*' matches '/': basename alone must be flat
     case "$(basename -- "$SRC")" in
       t2center-touchbar-[-0-9]*.toml) ;;
       *) echo "reject: path traversal in source name" >&2; exit 2 ;;
@@ -264,16 +264,16 @@ except OSError as e:
 # minor: '<>' never blocks on an attacker-held FIFO the -p
 # check only ran AFTER the open, which hangs pkexec forever
 # switched this to 9< and REINTRODUCED the FIFO
-# hang — a read-only open blocks forever when the (authorising user's own)
+# hang: a read-only open blocks forever when the (authorising user's own)
 # staged file is a FIFO. '9<>' (O_RDWR) never blocks on FIFOs; keep it and
 # reject FIFOs up front instead. the fd/9 dance below was
-# replaced by an O_CREAT-free python open — see the note there.
+# replaced by an O_CREAT-free python open: see the note there.
     [ -p "$SRC" ] && { echo "reject: source is a FIFO" >&2; exit 2; }
 # bash
 # `exec 9<>` forces O_CREAT, which fs.protected_regular=2 denies for
 # root on foreign /tmp files. Open moved into the validator: O_RDONLY
 # without O_CREAT, O_NOFOLLOW, O_NONBLOCK; checks on the opened fd.
-# content validation is the real boundary here — a
+# content validation is the real boundary here: a
 # malformed TOML bricks tiny-dfr for every later start
 # validate AND install from ONE read see backlight
 # helper: the old split validate-then-install let the owner swap bytes
@@ -289,7 +289,7 @@ tmp, src, uid = sys.argv[1], sys.argv[2], int(sys.argv[3])
 
 def _legal_cont(s):
 # continuation lines are only legal in their exact TOML
-# shapes — quoted string, (negative) number, balanced "[..]," nested
+# shapes: quoted string, (negative) number, balanced "[..]," nested
 # array, or "{..}," inline table. "-o flag" style garbage stays.
     if s[0] in ('"', "'"):
         return True
@@ -341,10 +341,10 @@ if tomllib is not None:
 else:
 # structural fallback 22.04 has neither tomllib nor
 # tomli: reject anything that is not a comment, a section header or a
-# key = value line — enough to stop gross corruption bricking tiny-dfr
+# key = value line: enough to stop gross corruption bricking tiny-dfr
     try:
 # 'replace' let invalid UTF-8 pass validation while tiny-dfr
-# strict parser then fails to load it — exactly the brick we screen
+# strict parser then fails to load it: exactly the brick we screen
         text = data.decode("utf-8")
     except UnicodeDecodeError as e:
         sys.exit("invalid utf-8: %s" % e)
@@ -426,7 +426,7 @@ except FileExistsError:
 with os.fdopen(fd, "wb") as f:
     f.write(data)
 TOMCHK
-# lock FIRST, backup INSIDE it — before the lock the daemon can
+# lock FIRST, backup INSIDE it: before the lock the daemon can
 # rewrite the file and the backup would not match what mv replaces
 # lock moved out of RuntimeDirectory /run/t2center is
 # deleted on every daemon stop/restart -> fresh inode -> broken mutex.
@@ -435,19 +435,19 @@ TOMCHK
     chmod 600 /var/lib/t2center/tinydfr.lock 2>/dev/null || true # tighten stale 0644
     exec 8>/var/lib/t2center/tinydfr.lock
     flock -w 10 8 || { rm -f "$CONF.$$.t2center.tmp" 2>/dev/null || true; echo "reject: tiny-dfr writer lock busy" >&2; exit 5; }
-# this cp used to run on EVERY apply — once a bad
+# this cp used to run on EVERY apply: once a bad
 # layout was installed, the only undo copy held exactly that bad state.
 # Keep the first-touch backup (same rule as the daemon's tb-kernel.bak)
 # undo always reaches a state that predates writes.
 # if the daemon already keeps an OLDER first-touch copy
-# t2center-daemon-bak, seed undo from IT — an editor backup made
+# t2center-daemon-bak, seed undo from IT: an editor backup made
 # after the daemon wrote AdaptiveBrightness=false into the config would
 # otherwise hand back the daemon-modified state, not the user's layout.
 # fan/gpu/power refuse a symlink at the backup
 # name before the first-touch copy class - [ ! -f ] follows
 # links AND cp writes THROUGH a planted target. touchbar had neither.
 # TOMCHK already created
-# $CONF.$$.t2center.tmp by here — these exits left that root-owned temp
+# $CONF.$$.t2center.tmp by here: these exits left that root-owned temp
 # orphaned in /etc/tiny-dfr (the flock path cleans up; symmetry now).
     if [ -L "$CONF.t2center-bak" ]; then
         echo "REFUSED: $CONF.t2center-bak is a symlink - remove it before applying" >&2; rm -f "$CONF.$$.t2center.tmp"; exit 4
@@ -464,18 +464,18 @@ TOMCHK
     fi
 # rolling pre-apply snapshot this verb's undo point; the
 # first-touch backup below stays the explicit-undo anchor untouched.
-# the SOURCE was guarded, the TARGET was not — cp writes
+# the SOURCE was guarded, the TARGET was not: cp writes
 # THROUGH a symlink planted at the rollback-bak name (root write-through)
 # and tb_rollback's own -L guard then refuses the restore it just poisoned.
 # Guard both ends; a planted link skips the snapshot, never a blind write.
 # rolling pre-apply snapshot this verb's undo point; the
 # first-touch backup below stays the explicit-undo anchor untouched.
-# the SOURCE was guarded, the TARGET was not — cp writes
+# the SOURCE was guarded, the TARGET was not: cp writes
 # THROUGH a symlink planted at the rollback-bak name (root write-through)
 # A FAILED SNAPSHOT MUST ABORT THE APPLY: tb_rollback falls back to the
 # pristine first-touch copy when the snapshot is absent, so a swallowed
 # cp failure (|| true) meant a later failed restart reverted EVERY
-# layout the user built since first contact — the exact data loss the
+# layout the user built since first contact: the exact data loss the
 # snapshot mechanism exists to prevent. CONF present = not first
 # contact = snapshot mandatory.
     if [ -f "$CONF" ] && [ ! -L "$CONF" ]; then
@@ -521,16 +521,16 @@ while data:
 os.chmod(fd,0o644)
 os.close(fd)
 os.replace(tmp,dst)
-" "$CONF" "$CONF.t2center-rollback-bak" "$CONF.t2center-rollback-bak.$$.snap" || { echo "REFUSED: cannot snapshot pre-apply config — refusing to install (rollback would restore the pristine first-touch copy)" >&2; rm -f "$CONF.t2center-rollback-bak.$$.snap" "$CONF.$$.t2center.tmp"; exit 4; }
+" "$CONF" "$CONF.t2center-rollback-bak" "$CONF.t2center-rollback-bak.$$.snap" || { echo "REFUSED: cannot snapshot pre-apply config: refusing to install (rollback would restore the pristine first-touch copy)" >&2; rm -f "$CONF.t2center-rollback-bak.$$.snap" "$CONF.$$.t2center.tmp"; exit 4; }
     fi
     chmod 644 "$TTMP" && mv -f "$TTMP" "$CONF" || { rm -f "$TTMP"; echo "install failed" >&2; exit 1; }
-# never report success when the restart failed — the config
+# never report success when the restart failed: the config
 # would sit applied but inert
 # fan restores its backup on restart
 # failure; touchbar used to leave the just-installed config in place
 # over a dead tiny-dfr. Roll back to the first-touch backup.
     ( 9<&-; systemctl restart tiny-dfr ) || { echo "config installed, but tiny-dfr restart failed (service=$(systemctl is-active tiny-dfr 2>/dev/null))" >&2; tb_rollback; exit 1; }
-# exit 0 from a systemd job is NOT proof — the
+# exit 0 from a systemd job is NOT proof: the
 # is-active readback is the authority.
     unit_active tiny-dfr || { echo "error: tiny-dfr not active after restart (service=$(systemctl is-active tiny-dfr 2>/dev/null))" >&2; tb_rollback; exit 7; }
     echo "APPLIED service=$(systemctl is-active tiny-dfr 2>/dev/null)"
@@ -540,7 +540,7 @@ os.replace(tmp,dst)
     dirs_root_owned || exit 3
 # Reset = load the FULL T2 Center default layout into /etc copy, never
 # delete). factory/touchbar.toml has the complete set (F1-F12 + Print +
-# Sleep + clock + battery; 11 media icons + clock — the distro template
+# Sleep + clock + battery; 11 media icons + clock: the distro template
 # alone (bare F-keys) reads as "incomplete" to users.
     FACTORY=/usr/local/lib/t2center/factory/touchbar.toml
     [ -f "$FACTORY" ] || FACTORY=/usr/share/tiny-dfr/config.toml
@@ -552,7 +552,7 @@ os.replace(tmp,dst)
     chmod 600 /var/lib/t2center/tinydfr.lock 2>/dev/null || true # tighten stale 0644
     exec 8>/var/lib/t2center/tinydfr.lock
     flock -w 10 8 || { rm -f "$CONF.$$.t2center.tmp" 2>/dev/null || true; echo "reject: tiny-dfr writer lock busy" >&2; exit 5; }
-# this cp used to run on EVERY apply — once a bad
+# this cp used to run on EVERY apply: once a bad
 # layout was installed, the only undo copy held exactly that bad state.
 # Keep the first-touch backup (same rule as the daemon's tb-kernel.bak)
 # undo always reaches a state that predates writes.
@@ -560,7 +560,7 @@ os.replace(tmp,dst)
 # name before the first-touch copy class - [ ! -f ] follows
 # links AND cp writes THROUGH a planted target. touchbar had neither.
 # TOMCHK already created
-# $CONF.$$.t2center.tmp by here — these exits left that root-owned temp
+# $CONF.$$.t2center.tmp by here: these exits left that root-owned temp
 # orphaned in /etc/tiny-dfr (the flock path cleans up; symmetry now).
     if [ -L "$CONF.t2center-bak" ]; then
         echo "REFUSED: $CONF.t2center-bak is a symlink - remove it before applying" >&2; rm -f "$CONF.$$.t2center.tmp"; exit 4
@@ -576,7 +576,7 @@ os.replace(tmp,dst)
         fi
     fi
 # the factory file is a distro-owned root input we mv onto the
-# live config — run the same owner/size/TOML gate `set` applies.
+# live config: run the same owner/size/TOML gate `set` applies.
     [ -L "$FACTORY" ] && { echo "reject: factory is a symlink" >&2; exit 2; }
     [ "$(stat -L -c %U "$FACTORY" 2>/dev/null)" = "root" ] || { echo "reject: factory not root-owned" >&2; exit 2; }
     [ "$(stat -L -c %s "$FACTORY" 2>/dev/null)" -le 262144 ] || { echo "reject: factory too large" >&2; exit 2; }
@@ -590,7 +590,7 @@ tmp, src = sys.argv[1], sys.argv[2]
 
 def _legal_cont(s):
 # continuation lines are only legal in their exact TOML
-# shapes — quoted string, (negative) number, balanced "[..]," nested
+# shapes: quoted string, (negative) number, balanced "[..]," nested
 # array, or "{..}," inline table. "-o flag" style garbage stays.
     if s[0] in ('"', "'"):
         return True
@@ -605,7 +605,7 @@ def _legal_cont(s):
     return False
 
 # touchbar:202: reset validated $FACTORY by path, then `install`
-# RE-RESOLVED the same path — the two steps could disagree. Single open
+# RE-RESOLVED the same path: the two steps could disagree. Single open
 # validated bytes == installed bytes.
 try:
     fd = os.open(src, os.O_RDONLY | os.O_NOFOLLOW | os.O_NONBLOCK)
@@ -613,7 +613,7 @@ except OSError as e:
     sys.stderr.write("open: %s\n" % e)
     sys.exit(2)
 try:
-# the -L/-U/-s shell prechecks are a separate stat — verify on
+# the -L/-U/-s shell prechecks are a separate stat: verify on
 # the OPENED inode (the established invariant), factory must be regular
 # and root-owned.
     st = os.fstat(fd)
@@ -660,7 +660,7 @@ else:
                 sys.exit("line %d: unbalanced section header" % ln)
             continue
 # validator divergence / parity: same grammar as
-# the set-path validator — bare quoted/numeric/array continuation
+# the set-path validator: bare quoted/numeric/array continuation
 # lines are legal multi-line value syntax, not corruption.
         if "=" not in s and s not in ("]", "}") \
                 and not _legal_cont(s):
@@ -727,18 +727,18 @@ FACTCHK
 # os.open mode is umask-clamped (pkexec root shell can run 0077)
 # make the 0644 design explicit like `set` does.
 # same rolling snapshot before `reset` overwrites the live layout.
-# the SOURCE was guarded, the TARGET was not — cp writes
+# the SOURCE was guarded, the TARGET was not: cp writes
 # THROUGH a symlink planted at the rollback-bak name (root write-through)
 # and tb_rollback's own -L guard then refuses the restore it just poisoned.
 # Guard both ends; a planted link skips the snapshot, never a blind write.
 # rolling pre-apply snapshot this verb's undo point; the
 # first-touch backup below stays the explicit-undo anchor untouched.
-# the SOURCE was guarded, the TARGET was not — cp writes
+# the SOURCE was guarded, the TARGET was not: cp writes
 # THROUGH a symlink planted at the rollback-bak name (root write-through)
 # A FAILED SNAPSHOT MUST ABORT THE APPLY: tb_rollback falls back to the
 # pristine first-touch copy when the snapshot is absent, so a swallowed
 # cp failure (|| true) meant a later failed restart reverted EVERY
-# layout the user built since first contact — the exact data loss the
+# layout the user built since first contact: the exact data loss the
 # snapshot mechanism exists to prevent. CONF present = not first
 # contact = snapshot mandatory.
     if [ -f "$CONF" ] && [ ! -L "$CONF" ]; then
@@ -784,7 +784,7 @@ while data:
 os.chmod(fd,0o644)
 os.close(fd)
 os.replace(tmp,dst)
-" "$CONF" "$CONF.t2center-rollback-bak" "$CONF.t2center-rollback-bak.$$.snap" || { echo "REFUSED: cannot snapshot pre-apply config — refusing to install (rollback would restore the pristine first-touch copy)" >&2; rm -f "$CONF.t2center-rollback-bak.$$.snap" "$CONF.$$.t2center.tmp"; exit 4; }
+" "$CONF" "$CONF.t2center-rollback-bak" "$CONF.t2center-rollback-bak.$$.snap" || { echo "REFUSED: cannot snapshot pre-apply config: refusing to install (rollback would restore the pristine first-touch copy)" >&2; rm -f "$CONF.t2center-rollback-bak.$$.snap" "$CONF.$$.t2center.tmp"; exit 4; }
     fi
     chmod 644 "$CONF.$$.t2center.tmp" && mv -f "$CONF.$$.t2center.tmp" "$CONF" || { rm -f "$CONF.$$.t2center.tmp"; echo "reject: factory install failed" >&2; exit 1; }
 # reset was the last success-lying path under pkexec
@@ -824,7 +824,7 @@ os.replace(tmp,dst)
     sleep 1
     echo 2 > "$DEV/bConfigurationValue" || exit 4
     sleep 2
-# NOTE: on this driver bl_power uses VESA semantics (0=ON, 1=OFF) — writing
+# NOTE: on this driver bl_power uses VESA semantics (0=ON, 1=OFF): writing
 # 1 there KILLS the bar. Only raise brightness (0..max), never bl_power.
     BL=/sys/class/backlight/appletb_backlight
     if [ -f "$BL/brightness" ] && [ -f "$BL/max_brightness" ]; then

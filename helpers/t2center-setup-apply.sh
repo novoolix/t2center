@@ -1,9 +1,9 @@
 #!/bin/sh
 # t2center setup-assistant helper (pkexec). Installs missing T2 components
 # from the t2-ubuntu-repo and starts their services. Only allowlisted
-# package/service names pass — never arbitrary apt/systemd argv.
+# package/service names pass, never arbitrary apt/systemd argv.
 set -eu
-# pkexec inherits the caller's env incl. PATH — as root
+# pkexec inherits the caller's env incl. PATH: as root
 # here, never resolve commands through it
 PATH=/usr/sbin:/usr/bin:/sbin:/bin
 
@@ -18,23 +18,23 @@ usage() { echo "usage: $0 <add-repo|install <pkg...>|enable <service...>|audio-d
 TB_RC=0
 # bring_up_tiny_dfr reports through the TB_RC global and returns 0 on
 # every path (the marker case owns the verdict): callers MUST consult
-# TB_RC after each call — never test the shell return of this function.
+# TB_RC after each call, never test the shell return of this function.
 bring_up_tiny_dfr() {
 # each call reflects its own attempt: bring-up is idempotent and
 # self-retrying, so with a repeated tiny-dfr argument the LAST call's
-# state is the real one — a stale failure from an earlier attempt must
+# state is the real one: a stale failure from an earlier attempt must
 # not outlive a later success (or vice versa).
   TB_RC=0
   ti=/usr/local/lib/t2center/helpers/t2center-touchbar-init.sh
   if [ ! -x "$ti" ] || [ -L "$ti" ]; then
-    echo "warning: $ti missing — run install.sh or reinstall the package first" >&2
+    echo "warning: $ti missing: run install.sh or reinstall the package first" >&2
     TB_RC=5
     return 0
   fi
   out=$(timeout -k 10 150 "$ti" || true)
 # 150s is generous over the script's own worst case (~60s of bounded
 # retries) and still hard-bounds a wedged systemctl under pkexec. The
-# child handles TERM itself (revert + report in its own trap) — an
+# child handles TERM itself (revert + report in its own trap): an
 # unhandled-signal kill would NOT run a shell's EXIT trap; -k escalates
 # to KILL at 160s as the last resort if even that handler stalls.
 # the marker is matched as a substring: systemctl's own chatter
@@ -50,7 +50,7 @@ bring_up_tiny_dfr() {
                       else
                         echo "note: touchbar bring-up skipped (tiny-dfr absent or masked)" >&2
                       fi ;;
-    *)                  echo "error: touchbar bring-up failed — the bar stays keyboard-only" >&2
+    *)                  echo "error: touchbar bring-up failed: the bar stays keyboard-only" >&2
                         TB_RC=5 ;;
   esac
 }
@@ -102,7 +102,7 @@ case "$CMD" in
     fi
     rm -f "$KTMP"
 # the old gate checked only the FIRST
-# fingerprint, then installed the WHOLE keyring — a mirror prefixing the
+# fingerprint, then installed the WHOLE keyring: a mirror prefixing the
 # genuine key with one attacker key passed the gate and got that key
 # into APT's trust store (apt honours every key in a.gpg file). Now
 # EVERY fingerprint in the file must be one of the two pinned upstream
@@ -114,7 +114,7 @@ case "$CMD" in
       END{printf "%d,%d", n+0, c+0}')
     if [ "${kf%%,*}" = "0" ] || [ "${kf##*,}" != "0" ]; then
       rm -f "$DRTMP"
-      echo "REFUSED: repo keyring fingerprints unexpected ($kf = total,unpinned) — key rotation upstream needs an explicit update" >&2
+      echo "REFUSED: repo keyring fingerprints unexpected ($kf = total,unpinned): key rotation upstream needs an explicit update" >&2
       exit 4
     fi
 # every other helper got
@@ -123,23 +123,23 @@ case "$CMD" in
 # destination = attacker-supplied key signs future apt packages.
     for d in /etc/apt/trusted.gpg.d /etc/apt/sources.list.d; do
 # stat -c %u FOLLOWS a directory symlink and the
-# per-target check only sees the final file — a symlinked trust dir
+# per-target check only sees the final file: a symlinked trust dir
 # would carry the install -m 644 write through the link.
-      if [ -L "$d" ]; then rm -f "$DRTMP"; echo "reject: $d is a symlink — remove it before adding the repo" >&2; exit 4; fi
+      if [ -L "$d" ]; then rm -f "$DRTMP"; echo "reject: $d is a symlink: remove it before adding the repo" >&2; exit 4; fi
       u=$(stat -c '%u' "$d" 2>/dev/null)
       [ "$u" = "0" ] || { rm -f "$DRTMP"; echo "reject: $d not root-owned (uid=$u)" >&2; exit 3; }
       if find "$d" -maxdepth 0 -perm /g+w,o+w 2>/dev/null | grep -Fxq "$d"; then
         rm -f "$DRTMP"
-        echo "reject: $d mode $(stat -c '%a' "$d") is group/world-writable — chmod go-w $d" >&2; exit 3
+        echo "reject: $d mode $(stat -c '%a' "$d") is group/world-writable: chmod go-w $d" >&2; exit 3
       fi
     done
     for t_ in /etc/apt/trusted.gpg.d/t2-ubuntu-repo.gpg /etc/apt/sources.list.d/t2.list; do
       [ -L "$t_" ] || continue
       rm -f "$DRTMP"
-      echo "REFUSED: $t_ is a symlink — remove it before adding the repo" >&2; exit 4
+      echo "REFUSED: $t_ is a symlink: remove it before adding the repo" >&2; exit 4
     done
 # install re-resolves the DESTINATION at write
-# time — a symlink planted after the sweep above is written THROUGH.
+# time: a symlink planted after the sweep above is written THROUGH.
 # Same temp + atomic rename the t2.list got in mv unlinks a planted
 # link instead of following it.
     KEYTMP=$(mktemp /etc/apt/trusted.gpg.d/t2-ubuntu-repo.gpg.t2c.XXXXXX) || { rm -f "$DRTMP"; echo "temp create failed" >&2; exit 4; }
@@ -147,27 +147,27 @@ case "$CMD" in
     chmod 644 "$KEYTMP" && mv -f "$KEYTMP" /etc/apt/trusted.gpg.d/t2-ubuntu-repo.gpg || { rm -f "$KEYTMP"; echo "keyring install failed" >&2; exit 4; }
     rm -f "$DRTMP"
 # `> t2.list` re-resolves the destination at write
-# time — a symlink planted AFTER the sweep above sends root's write to an
+# time: a symlink planted AFTER the sweep above sends root's write to an
 # arbitrary file. Temp + atomic rename (the established pattern); mv -f
 # unlinks a planted link instead of writing through it.
 # LSTTMP was created BEFORE
 # the dearmor, fingerprint and directory guards and every rejection path
-# only reaped KTMP/DRTMP — each refusal leaked a root-owned temp file
+# only reaped KTMP/DRTMP: each refusal leaked a root-owned temp file
 # into /etc/apt/sources.list.d. Create it once all earlier guards passed.
     LSTTMP=$(mktemp /etc/apt/sources.list.d/t2.list.t2c.XXXXXX) || { echo "temp create failed" >&2; exit 4; }
     {
       echo "deb [signed-by=/etc/apt/trusted.gpg.d/t2-ubuntu-repo.gpg] https://adityagarg8.github.io/t2-ubuntu-repo ./"
       echo "deb [signed-by=/etc/apt/trusted.gpg.d/t2-ubuntu-repo.gpg] https://github.com/AdityaGarg8/t2-ubuntu-repo/releases/download/$codename ./"
     } > "$LSTTMP"
-    # mktemp creates 0600 and mv keeps it — same _apt readability trap as
+    # mktemp creates 0600 and mv keeps it: same _apt readability trap as
     # the key file above; sources must be world-readable.
     chmod 644 "$LSTTMP"
     mv -f "$LSTTMP" /etc/apt/sources.list.d/t2.list || { rm -f "$LSTTMP"; echo "t2.list install failed" >&2; exit 4; }
 # under set -eu a failing apt-get update offline, DNS
 # another apt lock holder aborted with apt's raw stderr but no
-# t2center context — the operator could not tell repo-add failure
+# t2center context: the operator could not tell repo-add failure
 # "helper broken". Explicit diagnostic + rc=4.
-    apt-get update -qq || { echo "error: apt-get update failed after adding the t2 repo — network or apt lock? (repo file installed; retry later)" >&2; exit 4; }
+    apt-get update -qq || { echo "error: apt-get update failed after adding the t2 repo: network or apt lock? (repo file installed; retry later)" >&2; exit 4; }
     echo "REPO-ADDED $codename"
     ;;
   install)
@@ -182,7 +182,7 @@ case "$CMD" in
     for p in "$@"; do
       [ "$p" = tiny-dfr ] || continue
 # the marker echo belongs to the init script's own stdout contract;
-# the install verb's contract is INSTALLED only — notes and errors
+# the install verb's contract is INSTALLED only: notes and errors
 # from bring-up go to stderr and survive this redirect
       bring_up_tiny_dfr >/dev/null
     done
@@ -198,14 +198,14 @@ case "$CMD" in
 # tiny-dfr ships STATIC (postinst only starts it once, no [Install]
 # section): plain systemctl enable is a no-op and the bar dies after
 # every reboot. The shared bring-up script places the drop-in, enables
-# and (re)starts it with re-enumeration retries — same code path as
+# and (re)starts it with re-enumeration retries: same code path as
 # install. It already fully owns tiny-dfr, so the generic enable below
 # must NOT touch it a second time (a second start races the script's
 # own retry against the BindsTo= device).
     for s in "$@"; do
       [ "$s" = tiny-dfr ] || continue
 # same stdout contract as the install verb: this verb's stdout carries
-# ENABLED only — bring-up notes and errors live on stderr
+# ENABLED only: bring-up notes and errors live on stderr
       bring_up_tiny_dfr >/dev/null
     done
     rest=""
@@ -241,7 +241,7 @@ case "$CMD" in
 #     what the upstream t2 audio docs use and what this project verified.
 #  2. calf-plugins + lsp-plugins-lv2 (the two lv2 bundles the conf names)
 #  3. t2-apple-audio-dsp-speakers161 (the FIR impulse wavs under
-#     /usr/share/pipewire/devices/apple — without them the DSP node loads
+#     /usr/share/pipewire/devices/apple: without them the DSP node loads
 #     but dies at start: "start node error -2")
 #  4. swh-plugins (LADSPA amp_1181/sc4_1882/fast_lookahead_limiter_1913)
 # The PPA write goes through the SAME key hardening as add-repo: fetch
@@ -257,7 +257,7 @@ case "$CMD" in
     esac
     product=$(cat /sys/devices/virtual/dmi/id/product_name 2>/dev/null \
       || cat /sys/class/dmi/id/product_name 2>/dev/null || true)
-# DSP profile per model — the table the seed script and src/model.rs use.
+# DSP profile per model: the table the seed script and src/model.rs use.
 # MacBookPro16,1 runs the measured confs and the speakers161 wav package;
 # every other profile model runs the generated confs against the FIR wavs
 # this deb ships under /usr/local/share/t2center/dsp. No row = no DSP:
@@ -298,7 +298,7 @@ case "$CMD" in
         END{printf "%d,%d", n+0, c+0}')
       if [ "${kf%%,*}" = "0" ] || [ "${kf##*,}" != "0" ]; then
         rm -f "$DRTMP"
-        echo "REFUSED: pipewire PPA keyring fingerprints unexpected ($kf = total,unpinned) — key rotation upstream needs an explicit update" >&2
+        echo "REFUSED: pipewire PPA keyring fingerprints unexpected ($kf = total,unpinned): key rotation upstream needs an explicit update" >&2
         exit 4
       fi
       for d in /etc/apt/trusted.gpg.d /etc/apt/sources.list.d; do
@@ -312,7 +312,7 @@ case "$CMD" in
       t_=/etc/apt/trusted.gpg.d/pipewire-debian-ubuntu-pipewire-upstream.gpg
       [ -L "$t_" ] && { rm -f "$DRTMP"; echo "REFUSED: $t_ is a symlink" >&2; exit 4; }
 # same placement as add-repo's key: temp INSIDE the target dir (atomic
-# rename, no cross-filesystem mv) and chmod 644 — a 0600 key would make
+# rename, no cross-filesystem mv) and chmod 644: a 0600 key would make
 # apt's _apt-signed gpgv unread it and every update fails.
       PKTMP=$(mktemp /etc/apt/trusted.gpg.d/pipewire-debian-ubuntu-pipewire-upstream.gpg.t2c.XXXXXX) \
         || { rm -f "$DRTMP"; echo "temp create failed" >&2; exit 4; }
@@ -337,13 +337,13 @@ case "$CMD" in
 # without add-repo would fail the second install AFTER the pipewire
 # upgrade already landed. Ensure the repo here, same verb the UI uses.
     if [ ! -e /etc/apt/sources.list.d/t2.list ]; then
-        "$0" add-repo || { echo "error: t2 repo add failed — audio DSP packages come from it" >&2; exit 4; }
+        "$0" add-repo || { echo "error: t2 repo add failed: audio DSP packages come from it" >&2; exit 4; }
         apt-get update -qq || { echo "error: apt-get update failed after adding the t2 repo" >&2; exit 4; }
     fi
 # ordered: the pipewire upgrade first so a later package failure never
 # leaves confs seeded against an lv2-incapable pipewire
 # no libpipewire-0.3-0t64 in the list: the t64 name only exists from
-# noble on — focal/jammy spell it libpipewire-0.3-0. apt pulls the right
+# noble on: focal/jammy spell it libpipewire-0.3-0. apt pulls the right
 # one transitively from pipewire/pipewire-bin either way.
     DEBIAN_FRONTEND=noninteractive apt-get install -y -- \
       pipewire pipewire-bin pipewire-pulse pipewire-alsa pipewire-audio \
@@ -364,7 +364,7 @@ case "$CMD" in
 # gate passes because every prerequisite was just proven by apt.
     as=/usr/local/lib/t2center/helpers/t2center-audio-seed.sh
     if [ ! -x "$as" ] || [ -L "$as" ]; then
-      echo "error: $as missing — reinstall t2center first" >&2; exit 5
+      echo "error: $as missing: reinstall t2center first" >&2; exit 5
     fi
     seedout=$(timeout -k 10 60 "$as" || true)
     case "$seedout" in
@@ -378,7 +378,7 @@ case "$CMD" in
 # permitted", measured). The app performs the restart in the user's own
 # session right after this verb returns; a CLI/pkexec caller gets the
 # honest fallback.
-    echo "note: user pipewire services restart with your session — log out and in to activate the DSP chain" >&2
+    echo "note: user pipewire services restart with your session: log out and in to activate the DSP chain" >&2
     echo "AUDIO-DSP-READY"
     ;;
   *)

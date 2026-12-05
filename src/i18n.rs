@@ -5,7 +5,7 @@ pub fn tr(key: &str) -> String {
 }
 
 /// Pick the language: explicit config override, else system locale, else "en".
-// hoisted out of detect_language — the completeness test below
+// hoisted out of detect_language: the completeness test below
 // iterates THE SAME list, so a 17th language cannot silently skip its
 // key-parity check (the gettext-fallback bug guard was locale-list local).
 pub(crate) const SUPPORTED: [&str; 16] = [
@@ -38,14 +38,14 @@ mod tests {
 
     #[test]
     fn locales_are_key_complete() {
-// rust-i18n falls back to EN SILENTLY — a missing key in
+// rust-i18n falls back to EN SILENTLY: a missing key in
 // one of 16 languages is invisible until a user hits the code path.
 // Pin completeness against en.toml instead.
         let read = |l: &str| -> Vec<(String, String)> {
 // unwrap_or_default made a DELETED locale file look
 // like an empty-but-complete one in some failure modes.
 // CWD is not guaranteed cargo test --manifest-path
-// CI wrappers — resolve exactly like the rust-i18n macro does.
+// CI wrappers: resolve exactly like the rust-i18n macro does.
             std::fs::read_to_string(format!("{}/locales/{l}.toml", env!("CARGO_MANIFEST_DIR")))
                 .unwrap_or_else(|e| panic!("locale file locales/{l}.toml unreadable: {e}"))
                 .lines()
@@ -68,7 +68,7 @@ mod tests {
             assert!(missing.is_empty(), "{loc} missing {} keys: {:?}", missing.len(), &missing[..missing.len().min(8)]);
 // direction 2: a key that exists ONLY here is dead weight rust-i18n
 // never looks up (callers reference EN keys); it also hides a typo in
-// the shared key name — the pair then silently falls back to EN.
+// the shared key name: the pair then silently falls back to EN.
             let extra: Vec<&String> = rows.iter().map(|(k, _)| k).filter(|k| !en_keys.contains(*k)).collect();
             assert!(extra.is_empty(), "{loc} has {} keys EN does not (typo or dead entry): {:?}", extra.len(), &extra[..extra.len().min(8)]);
 // an empty value PARITIES the key list but renders nothing

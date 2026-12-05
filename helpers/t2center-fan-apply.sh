@@ -68,14 +68,14 @@ unit_active() {
   done
   return 1
 }
-# pkexec inherits the caller's env incl. PATH — as root
+# pkexec inherits the caller's env incl. PATH: as root
 # here, never resolve commands through it
 PATH=/usr/sbin:/usr/bin:/sbin:/bin
 CONF=/etc/t2fand.conf
 CMD="${1:-}"
 
 # consistency: fan was the last writer without the project
-# dir-integrity gate — if /etc or the conf itself got a foreign owner or a
+# dir-integrity gate: if /etc or the conf itself got a foreign owner or a
 # group/world-writable mode, every ownership assumption below collapses.
 # one shared apply lock for every route (daemon, pkexec, manual root):
 # the daemon's per-command mutex only serialises daemon requests, so a
@@ -86,22 +86,22 @@ CMD="${1:-}"
 # set -eu a missing library would abort with the bare shell error;
 # name the cause and use the lock's own refusal code instead.
 LOCK_LIB="$(dirname "$0")/t2center-apply-lock.sh"
-[ -r "$LOCK_LIB" ] || { echo "fatal: apply-lock library $LOCK_LIB is missing or unreadable — refusing to apply unlocked" >&2; exit 5; }
+[ -r "$LOCK_LIB" ] || { echo "fatal: apply-lock library $LOCK_LIB is missing or unreadable: refusing to apply unlocked" >&2; exit 5; }
 . "$LOCK_LIB"
 
 dirs_root_owned() {
   local d u m
   for d in /etc; do
 # a DEAD symlink fails -e (it follows) so the -L gate
-# below never saw it — the dir slipped through the invariant. Catch
+# below never saw it: the dir slipped through the invariant. Catch
 # every symlink BEFORE the existence skip.
-    if [ -L "$d" ]; then echo "reject: $d is a symlink — remove it before applying" >&2; return 1; fi
+    if [ -L "$d" ]; then echo "reject: $d is a symlink: remove it before applying" >&2; return 1; fi
     [ -e "$d" ] || continue
 # the old duplicate -L block lived here
 # unreachable behind the gate above; removed as dead code.
     u=$(stat -c '%u' "$d" 2>/dev/null)
     if [ "$u" != "0" ]; then
-      echo "reject: $d is not root-owned (uid=$u) — fix ownership before applying" >&2
+      echo "reject: $d is not root-owned (uid=$u): fix ownership before applying" >&2
       return 1
     fi
 # the gate used ${m: -2} (bash) in
@@ -110,7 +110,7 @@ dirs_root_owned() {
 # bits directly; shell-independent and cannot misread a mode string.
     if find "$d" -maxdepth 0 -perm /g+w,o+w 2>/dev/null | grep -Fxq "$d"; then
       m=$(stat -c '%a' "$d" 2>/dev/null)
-      echo "reject: $d mode $m is group/world-writable — chmod go-w $d before applying" >&2
+      echo "reject: $d mode $m is group/world-writable: chmod go-w $d before applying" >&2
       return 1
     fi
   done
@@ -132,11 +132,11 @@ write_conf() {
     return 4
   fi
 # the bak -L check used to sit INSIDE the
-# `[ ! -e bak ]` gate — a live symlink passes -e (it follows), so the
+# `[ ! -e bak ]` gate: a live symlink passes -e (it follows), so the
 # gate closed, the guard never ran, and the pristine backup was silently
 # skipped. Guard BEFORE the gate, exactly like the gpu helper's fix.
   if [ -L "$CONF.t2center-bak" ]; then
-    echo "REFUSED: $CONF.t2center-bak is a symlink — remove it before applying" >&2
+    echo "REFUSED: $CONF.t2center-bak is a symlink: remove it before applying" >&2
     return 4
   fi
   if [ -f "$CONF" ] && [ ! -e "$CONF.t2center-bak" ]; then
@@ -144,7 +144,7 @@ write_conf() {
   fi
 # [ -L "$CONF" ] + cat > in place still leaves a plant
 # window between guard and write. Write to a random-name mktemp atomic
-# O_EXCL and rename — same discipline as every other writer here.
+# O_EXCL and rename: same discipline as every other writer here.
   FTMP=$(mktemp "$CONF.t2c.XXXXXX") || { echo "temp create failed" >&2; return 4; }
   cat > "$FTMP" <<EOF
 [Fan1]
@@ -161,18 +161,18 @@ always_full_speed=$8
 EOF
   chmod 644 "$FTMP" && mv -f "$FTMP" "$CONF" || { rm -f "$FTMP"; echo "write failed" >&2; return 4; }
 # under set -e a failed restart used to abort AFTER the
-# new config was already written — the caller saw a bare exit and the
+# new config was already written: the caller saw a bare exit and the
 # fan ran with an unverified profile. Restore the previous file on
 # restart failure so the reported failure matches the actual state.
   if ! ( 9<&-; systemctl restart t2fanrd.service ); then
     if [ -f "$CONF.t2center-bak" ] && [ ! -L "$CONF.t2center-bak" ]; then
 # the restore source got the same no-symlink guard
-# the guard and cp were decoupled — cp -a COPIES a link
+# the guard and cp were decoupled: cp -a COPIES a link
 # planted in between (as a link) onto $CONF. Single O_NOFOLLOW read into
 # a temp, atomic rename: a swapped link dies with ELOOP, never lands.
       RTMP_OK=0
       if ! RTMP=$(mktemp "$CONF.t2c.restore.XXXXXX"); then
-        echo "error: restore temp create failed — config stays as written" >&2
+        echo "error: restore temp create failed: config stays as written" >&2
       elif ! python3 -I -c "
 import os,sys,stat
 src,dst = sys.argv[1], sys.argv[2]
@@ -193,44 +193,44 @@ with os.fdopen(os.open(dst, os.O_WRONLY | os.O_TRUNC | os.O_NOFOLLOW), 'wb') as 
     f.write(data)
 " "$CONF.t2center-bak" "$RTMP"; then
         rm -f "$RTMP"
-        echo "error: restore refused (symlink swapped in at backup name) — config stays as written" >&2
+        echo "error: restore refused (symlink swapped in at backup name): config stays as written" >&2
       elif chmod 644 "$RTMP" && mv -f "$RTMP" "$CONF"; then
         RTMP_OK=1
       else
         rm -f "$RTMP"
-        echo "error: restore rename failed — config stays as written" >&2
+        echo "error: restore rename failed: config stays as written" >&2
       fi
       ( 9<&-; systemctl restart t2fanrd.service ) || true
       RT_OK=1
       unit_active t2fanrd.service || RT_OK=0
 # $CONF.t2center-bak is FIRST-TOUCH never
 # refreshed, so this restores the PRISTINE pre-t2center config, not
-# the last working profile — say exactly that.
-# this echo ran UNCONDITIONALLY — the restore
+# the last working profile: say exactly that.
+# this echo ran UNCONDITIONALLY: the restore
 # branches above can all fail ("config stays as written") yet the
 # message still claimed the pristine backup was restored. Report the
 # actual on-disk AND daemon outcome, not the intended one:
 # the restart above was retried AFTER the restore and its active state
 # read back, so "restored" never masks a daemon that stayed down.
       if [ "$RTMP_OK" = 1 ] && [ "$RT_OK" = 1 ]; then
-        echo "note: t2fanrd restart failed with the new profile — pristine (first-touch) backup restored, daemon active again; earlier applied profiles are gone from the config" >&2
+        echo "note: t2fanrd restart failed with the new profile: pristine (first-touch) backup restored, daemon active again; earlier applied profiles are gone from the config" >&2
       elif [ "$RTMP_OK" = 1 ]; then
-        echo "error: pristine (first-touch) backup restored BUT t2fanrd still not active — fan control is at kernel defaults, investigate" >&2
+        echo "error: pristine (first-touch) backup restored BUT t2fanrd still not active: fan control is at kernel defaults, investigate" >&2
       else
         if [ "$RT_OK" = 1 ]; then
-          echo "error: restore incomplete — config left as written, t2fanrd active again with that unverified profile, investigate" >&2
+          echo "error: restore incomplete: config left as written, t2fanrd active again with that unverified profile, investigate" >&2
         else
-          echo "error: t2fanrd restart failed AND restore incomplete — config left as written, investigate" >&2
+          echo "error: t2fanrd restart failed AND restore incomplete: config left as written, investigate" >&2
         fi
       fi
     elif [ ! -f "$CONF.t2center-bak" ]; then
-# first-ever apply has no backup — then the honest
+# first-ever apply has no backup: then the honest
 # rollback is removing OUR config entirely (t2fand defaults return).
       rm -f "$CONF"
       ( 9<&-; systemctl restart t2fanrd.service ) || true
-      echo "error: t2fanrd restart failed — config removed, defaults active" >&2
+      echo "error: t2fanrd restart failed: config removed, defaults active" >&2
     else
-      echo "error: t2fanrd restart failed AND backup unusable — config left as-is, investigate" >&2
+      echo "error: t2fanrd restart failed AND backup unusable: config left as-is, investigate" >&2
     fi
     return 1
   fi
@@ -240,20 +240,20 @@ with os.fdopen(os.open(dst, os.O_WRONLY | os.O_TRUNC | os.O_NOFOLLOW), 'wb') as 
 case "$CMD" in
   status)
 # every other verb gates the dir invariant, but the
-# status read opened $CONF with O_NOFOLLOW alone — the parent dir
+# status read opened $CONF with O_NOFOLLOW alone: the parent dir
 # etc was never checked, so a world-writable /etc with a planted
 # chain still streamed its content into the GUI. Same rc=3 refusal as
 # the write verbs (/etc non-root-owned is system breakage anyway).
     dirs_root_owned || exit 3
 # plain cat follows a planted symlink at $CONF and
-# streams any root-readable file into the GUI — same guard as the
+# streams any root-readable file into the GUI: same guard as the
 # backlight/touchbar status verbs.
-# [ -L ] test then cat re-resolves the path — a symlink
+# [ -L ] test then cat re-resolves the path: a symlink
 # planted between test and open still leaks. One open, O_NOFOLLOW
 # ELOOP = the planted-link refusal, same rc=4 contract as before.
 # path via argv, never
 # interpolated into the -c payload.: cap parity with the
-# set verbs — over-262144 streams nothing, reports honestly on stderr.
+# set verbs: over-262144 streams nothing, reports honestly on stderr.
     python3 -I -c "
 import os,stat,sys
 try:
@@ -267,16 +267,16 @@ try:
         if not c: break
         d+=c
         if len(d)>262144:
-            print('[config over 262144 bytes — refusing to stream]',file=sys.stderr); sys.exit(5)
+            print('[config over 262144 bytes: refusing to stream]',file=sys.stderr); sys.exit(5)
     os.close(fd)
     sys.stdout.buffer.write(d)
 except OSError as e:
-    if e.errno==40: print('[symlink %s — fix before reading]' % sys.argv[1],file=sys.stderr); sys.exit(4)
+    if e.errno==40: print('[symlink %s: fix before reading]' % sys.argv[1],file=sys.stderr); sys.exit(4)
 # EACCES/other errno
-# claimed '[missing]' — an unreadable profile reads as absent in the
+# claimed '[missing]': an unreadable profile reads as absent in the
 # status output. Absent stays on stdout, unreadable on stderr.
     if e.errno==2: print('[missing %s]' % sys.argv[1])
-    else: print('[unreadable %s (errno %d) — fix perms before reading]' % (sys.argv[1], e.errno), file=sys.stderr); sys.exit(6)
+    else: print('[unreadable %s (errno %d): fix perms before reading]' % (sys.argv[1], e.errno), file=sys.stderr); sys.exit(6)
 " "$CONF" || exit $?
     echo "t2fanrd=$(systemctl is-active --quiet t2fanrd && echo active || echo inactive)"
     exit 0

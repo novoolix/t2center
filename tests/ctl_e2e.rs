@@ -101,7 +101,7 @@ fn live_daemon_answers_power_status() {
     assert!(st.ok && st.stdout.contains("no_turbo="), "stderr: {}", st.stderr);
 }
 
-/// Invariant: the daemon's staged-payload pre-check is only a filter — the
+/// Invariant: the daemon's staged-payload pre-check is only a filter: the
 /// real trust boundary is each staged-file helper opening the payload ONCE
 /// through a fd and re-checking owner/regular/size ON that fd (O_NOFOLLOW +
 /// fstat + size cap). If a helper ever regresses to path-based reading, a
@@ -164,7 +164,7 @@ fn helpers_never_detach_from_the_process_group() {
 /// creep back through the helper while the daemon whitelist and the UI
 /// both refuse those verbs (the toggle bricked a real machine when its
 /// initramfs rebuild was interrupted, so the surface stays closed).
-/// And the repair route must end in the nvme verification — an initrd
+/// And the repair route must end in the nvme verification: an initrd
 /// that builds empty is only caught by checking the finished file.
 #[test]
 fn gpu_helper_verbs_are_status_and_repair_only() {
@@ -188,7 +188,7 @@ fn gpu_helper_verbs_are_status_and_repair_only() {
         .filter_map(|l| {
             let t = l.trim_end();
             // a real branch label is an indent followed by one bare
-            // word (or '*') and ')' — code that merely ends in ')'
+            // word (or '*') and ')': code that merely ends in ')'
             // (a $(( )) or $() line) is not one
             let indented = t.strip_prefix("  ")?;
             let name = indented.strip_suffix(')')?;
@@ -216,7 +216,7 @@ fn gpu_helper_verbs_are_status_and_repair_only() {
         "no on/off branch may exist on the gpu route"
     );
     // repair's core: a rebuilt initrd is verified to carry the live
-    // root device's storage driver — trusting update-initramfs' exit
+    // root device's storage driver: trusting update-initramfs' exit
     // code alone let a module-free initrd ship and brick the boot chain.
     assert!(
         src.contains("lsinitramfs") && src.contains("nvme"),
@@ -225,7 +225,7 @@ fn gpu_helper_verbs_are_status_and_repair_only() {
     // repair also owns the display routing: this hardware's firmware
     // default puts the panel on the AMD card after every macOS boot,
     // and the panel then pins the dGPU at full power. The repair route
-    // must therefore restore the Intel-first gpu-power-prefs — but only
+    // must therefore restore the Intel-first gpu-power-prefs: but only
     // behind a CONFIRMED non-Intel read, never on an unreadable efivar.
     assert!(
         src.contains("mux_restore() {") && src.contains("mux_restore || _mrc=$?"),
@@ -243,7 +243,7 @@ fn gpu_helper_verbs_are_status_and_repair_only() {
 /// The mux probe decides every gpu-power-prefs decision in the helper:
 /// value byte 1 = Intel-first (rc 0), any other readable value = a
 /// confirmed foreign routing (rc 1), nothing readable = proves nothing
-/// (rc 2 — never act on it). Run the extracted probe against fake
+/// (rc 2, never act on it). Run the extracted probe against fake
 /// efivar files (4-byte attribute header + value) instead of trusting
 /// grep on the helper source.
 #[test]
@@ -408,7 +408,7 @@ fn gpu_helper_mux_restore_behaviour_fixtures() {
 
     // hostile header bytes (0xFF 0x80 0x0F 0x01): the copy path feeds
     // them through od's fixed-width octal tokens, so the write must
-    // reproduce them verbatim and keep value 01 — not mangle them into
+    // reproduce them verbatim and keep value 01, not mangle them into
     // garbage and not fall back to the default header.
     fresh(Some(&[0xFF, 0x80, 0x0F, 0x01, 0x07, 0, 0, 0]));
     assert_eq!(run("mux_restore"), 0);
@@ -440,7 +440,7 @@ fn gpu_helper_mux_restore_behaviour_fixtures() {
     assert_eq!(run("mux_restore"), 2);
     assert!(!bak.exists(), "a truncated source must never become the undo copy");
 
-    // a short 5-byte attribute: not the known 8-byte shape — the whole
+    // a short 5-byte attribute: not the known 8-byte shape: the whole
     // operation is refused before the variable is ever unlocked.
     fresh(Some(&[0x07, 0, 0, 0, 0x07]));
     assert_eq!(run("mux_restore"), 2);
@@ -466,7 +466,7 @@ fn gpu_helper_mux_restore_behaviour_fixtures() {
 
     // efivarfs refuses the write (read-only file): the variable must be
     // pinned immutable again on this path too, and the full-byte
-    // comparison against the backup must CONFIRM the value unchanged —
+    // comparison against the backup must CONFIRM the value unchanged : 
     // no boot-check note for a provably clean refusal.
     fresh(Some(&amd));
     std::fs::set_permissions(&efivar, std::fs::Permissions::from_mode(0o444)).unwrap();
@@ -492,7 +492,7 @@ fn gpu_helper_mux_restore_behaviour_fixtures() {
     );
 
     // refused write whose read-back differs from this run's pre-write
-    // bytes (the 3rd non-j od call — the post-write read — reports a
+    // bytes (the 3rd non-j od call: the post-write read: reports a
     // different value): the boot check must be demanded right here.
     fresh(Some(&amd));
     std::fs::set_permissions(&efivar, std::fs::Permissions::from_mode(0o444)).unwrap();
@@ -543,7 +543,7 @@ fn gpu_helper_mux_restore_behaviour_fixtures() {
     );
     // the PRE-write read (2nd non-j od call) fails while the variable
     // is fully writable: the before/after verification has no baseline,
-    // so NOTHING may be written — the run aborts before the write with
+    // so NOTHING may be written: the run aborts before the write with
     // its own note and re-pins on the way out.
     fresh(Some(&amd));
     let body_preunreadable = body.replace(
@@ -566,7 +566,7 @@ fn gpu_helper_mux_restore_behaviour_fixtures() {
     );
     let err = String::from_utf8_lossy(&out.stderr).to_string();
     assert!(
-        err.contains("could not be read before writing — no write was attempted"),
+        err.contains("could not be read before writing, no write was attempted"),
         "an aborted pre-read must say no write was attempted: {err}"
     );
     let l = std::fs::read_to_string(&log).unwrap();
@@ -608,7 +608,7 @@ fn gpu_helper_mux_restore_behaviour_fixtures() {
     );
 
     // same abort shape but the EXIT guard's retry SUCCEEDS (first +i
-    // fails, second passes): the window must close silently — exactly
+    // fails, second passes): the window must close silently: exactly
     // one stated pin failure, no guard voice, both attempts logged.
     fresh(Some(&amd));
     let body_pre_retry_ok = body_preunreadable.replace(
@@ -648,7 +648,7 @@ fn gpu_helper_mux_restore_behaviour_fixtures() {
     );
 
     // the unlock itself fails (chattr -i refused): the attribute never
-    // came off, the window must close on the spot — the EXIT guard may
+    // came off, the window must close on the spot: the EXIT guard may
     // not fire for a state this run never opened.
     fresh(Some(&amd));
     let body_nolock = body.replace(
@@ -767,7 +767,7 @@ fn gpu_helper_mux_restore_behaviour_fixtures() {
     // SIGTERM while the helper is parked between write and read-back
     // (here: a slow od probe): the handler must re-pin the variable
     // and exit 143, not die silently with the firmware unlocked. The
-    // value written before the signal stays — it is the target value,
+    // value written before the signal stays: it is the target value,
     // and the next repair run verifies it idempotently.
     // The od stub marks the park BEFORE sleeping so the signal is only
     // delivered once the helper is demonstrably inside the read-back
@@ -805,7 +805,7 @@ fn gpu_helper_mux_restore_behaviour_fixtures() {
     assert!(l.contains("+i"), "a signalled helper must not leave the variable unpinned: {l}");
 
     // the re-pin itself failing inside the signal handler: the operator
-    // must get the explicit 'could not be re-pinned' warning — this is
+    // must get the explicit 'could not be re-pinned' warning: this is
     // the message that says a firmware variable is live-unpinned.
     fresh(Some(&amd));
     let body_fail = body.replace(
@@ -885,7 +885,7 @@ fn gpu_helper_mux_restore_behaviour_fixtures() {
     assert!(l.contains("+i"), "USR1 must re-pin as well: {l}");
 
     // success path whose final re-pin fails: this is a completed repair,
-    // not an abnormal exit — the operator must hear about the pin
+    // not an abnormal exit: the operator must hear about the pin
     // failure exactly ONCE, and the EXIT guard must retry the pin yet
     // stay silent.
     fresh(Some(&amd));
@@ -916,7 +916,7 @@ fn gpu_helper_mux_restore_behaviour_fixtures() {
 
     // a signal whose handler ALSO cannot read the routing byte (od -j
     // fails there too): the operator must still be told the write may
-    // have landed — a silent boot-file change is not acceptable.
+    // have landed: a silent boot-file change is not acceptable.
     fresh(Some(&amd));
     let parked4 = root.join("parked");
     let child = std::process::Command::new("bash")
@@ -949,7 +949,7 @@ fn gpu_helper_mux_restore_behaviour_fixtures() {
     // a signal arriving while the READ-BACK probe is parked, with the
     // efivar meanwhile readable as a NON-Intel value (simulated by the
     // test overwriting it during the park): the handler must state
-    // that this run did NOT switch the routing — no silent verdict gap.
+    // that this run did NOT switch the routing, no silent verdict gap.
     fresh(Some(&amd));
     let parked5 = root.join("parked");
     let child = std::process::Command::new("bash")
@@ -982,7 +982,7 @@ fn gpu_helper_mux_restore_behaviour_fixtures() {
 
     // a signal BEFORE any write was started (park inside the chattr
     // unlock itself) plus a failing od: the unknown-landing note must
-    // stay silent — nothing was in flight, so no boot check to demand.
+    // stay silent: nothing was in flight, so no boot check to demand.
     fresh(Some(&amd));
     let child = std::process::Command::new("bash")
         .arg("-c")
@@ -1008,7 +1008,7 @@ fn gpu_helper_mux_restore_behaviour_fixtures() {
     let err = String::from_utf8_lossy(&out.stderr).to_string();
     assert!(
         !err.contains("could not be read whether"),
-        "no write was in flight — the unknown-landing note must not fire: {err}"
+        "no write was in flight: the unknown-landing note must not fire: {err}"
     );
 
     // structural pins for the handler shape: the traps stay ARMED while
@@ -1223,7 +1223,7 @@ fn dribbling_peer_hits_the_total_framing_window() {
     let mut c = UnixStream::connect(&sock).unwrap();
     // byte gaps of 10 ms: below every per-read bound, but no newline.
     // EPIPE mid-dribble is fine: it proves the server closed on its own
-    // total deadline — then the reply is what matters, not the writes.
+    // total deadline: then the reply is what matters, not the writes.
     for b in b"{\"cmd\":\"ping\"" {
         if c.write_all(&[*b]).is_err() {
             break;
@@ -1246,7 +1246,7 @@ fn dribbling_peer_hits_the_total_framing_window() {
 
 /// The LINE_CAP contract covers the COMPLETE line, newline included.
 /// A line that crosses the cap inside a single read chunk must still
-/// reject with reject[6] — the top-of-loop guard between reads alone
+/// reject with reject[6]: the top-of-loop guard between reads alone
 /// would let one big chunk reach the executor past the cap.
 #[test]
 fn oversized_line_in_one_chunk_hits_the_cap() {
@@ -1263,7 +1263,7 @@ fn oversized_line_in_one_chunk_hits_the_cap() {
         }
     });
     let mut c = UnixStream::connect(&sock).unwrap();
-    // one write: pad past the cap, terminated — never reaches exec
+    // one write: pad past the cap, terminated, never reaches exec
     let mut line = b"{\"cmd\":\"ping\",\"pad\":\"".to_vec();
     line.resize(t2center::ctld::LINE_CAP as usize + 10, b'x');
     line.extend_from_slice(b"\"}\n");
@@ -1277,7 +1277,7 @@ fn oversized_line_in_one_chunk_hits_the_cap() {
 /// The grub preamble probe decides whether a boot config looks intact;
 /// run it as behavior against the shapes real grub.cfgs carry, not by
 /// grepping the helper for regexes. The stock Ubuntu 00_header template
-/// emits `set default=`/`set timeout=` INSIDE if/fi blocks — a probe
+/// emits `set default=`/`set timeout=` INSIDE if/fi blocks: a probe
 /// anchored at column 0 called every intact Ubuntu config damaged:
 /// status reported grub_recovery_pending forever and the on-route
 /// post-write verify would have rolled a successful regeneration back
@@ -1324,7 +1324,7 @@ fn grub_preamble_probe_accepts_indented_ubuntu_defaults() {
             .success()
     };
     // the Ubuntu 00_header shape: defaults live inside if/fi, indented
-    // (a real config also carries entries — the probe is
+    // (a real config also carries entries: the probe is
     // self-contained and rejects entry-less input regardless)
     assert!(
         probe("ubuntu.cfg", "if [ \"${next_entry}\" ] ; then\n   set default=\"${next_entry}\"\nelse\n   set default=\"0\"\nfi\n   set timeout=0\nmenuentry \"x\" {\n linux /vmlinuz\n initrd /initrd\n}\n"),
@@ -1352,7 +1352,7 @@ fn grub_preamble_probe_accepts_indented_ubuntu_defaults() {
         "a config missing the default line must fail the probe"
     );
     // a header truncated right after the first entry keeps the
-    // defaults lines that later fallback stanzas emit — the probe
+    // defaults lines that later fallback stanzas emit: the probe
     // only looks at the region before the first entry, so this must
     // fail even though both defaults lines are present further down
     assert!(
@@ -1360,7 +1360,7 @@ fn grub_preamble_probe_accepts_indented_ubuntu_defaults() {
         "defaults lines only AFTER the first entry must not pass a preamble probe"
     );
     // the same damage with NO comment before the entry: the first
-    // line opens a menu entry, the header is gone entirely — an
+    // line opens a menu entry, the header is gone entirely: an
     // empty preamble region is a failure, never a whole-file re-read
     assert!(
         !probe("first-line-entry.cfg", "menuentry \"x\" {\n linux /vmlinuz\n initrd /initrd\n}\n   set default=\"0\"\n   set timeout=5\n"),
@@ -1378,7 +1378,7 @@ fn grub_preamble_probe_accepts_indented_ubuntu_defaults() {
     );
     // a header truncated right BEFORE the first entry: no entry line
     // exists anywhere, so the region would silently be the whole
-    // file — the probe must reject entry-less input on its own, not
+    // file: the probe must reject entry-less input on its own, not
     // by trusting the caller to run the sanity walk first
     assert!(
         !probe("header-only.cfg", "# generated header\n   set default=\"0\"\n   set timeout=5\nif [ \"${next_entry}\" ] ; then\nfi\n"),

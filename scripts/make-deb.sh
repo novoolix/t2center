@@ -10,15 +10,15 @@ BIN=target/release/t2center
 CTL=target/release/t2centerd
 BLD=target/release/backlightd
 [ -x "$BIN" ] && [ -x "$CTL" ] && [ -x "$BLD" ] || {
-    echo "FATAL: release binaries missing — run cargo build --release first" >&2; exit 1; }
+    echo "FATAL: release binaries missing: run cargo build --release first" >&2; exit 1; }
 
 VER=$(cat VERSION)
 # the binary embeds CARGO_PKG_VERSION for the About box while the deb
 # names itself after VERSION: divergent files would ship a package and
-# an About screen that disagree — assert lock-step like the postrm
+# an About screen that disagree: assert lock-step like the postrm
 # literals above
 if ! awk -v v="$VER" '/^\[package\]/{inpkg=1;next} /^\[/{inpkg=0} inpkg && $0 == "version = \"" v "\"" {found=1} END{exit !found}' Cargo.toml; then
-    echo "FATAL: VERSION ($VER) and Cargo.toml version disagree — bump both" >&2
+    echo "FATAL: VERSION ($VER) and Cargo.toml version disagree: bump both" >&2
     exit 1
 fi
 # the staged binary embeds CARGO_PKG_VERSION at ITS compile time, so a stale
@@ -28,7 +28,7 @@ fi
 # grep WITHOUT -q reads to EOF: with pipefail a -q early exit SIGPIPEs
 # strings and the pipeline fails even when the version matched.
 if ! strings "$BIN" | grep -cE "(^|[^0-9.])${VER}([^0-9.]|$)" > /dev/null; then
-    echo "FATAL: $BIN does not embed version $VER — run cargo build --release after the bump" >&2
+    echo "FATAL: $BIN does not embed version $VER: run cargo build --release after the bump" >&2
     exit 1
 fi
 # The FIR data is not in the repo, so staging needs it on disk: fetch the
@@ -37,10 +37,10 @@ fi
 bash scripts/fetch-dsp.sh
 for d in 16_2 16_3 16_4 15_1 15_2 15_4 8_1 8_2 9_1; do
     ls dsp/$d/*.wav > /dev/null 2>&1 || {
-        echo "FATAL: dsp/$d has no FIR wav — cannot package that profile" >&2; exit 1; }
+        echo "FATAL: dsp/$d has no FIR wav: cannot package that profile" >&2; exit 1; }
 done
 [ -f dsp/LICENSE.asahi-audio ] || {
-    echo "FATAL: dsp/LICENSE.asahi-audio missing — the FIR data needs its license" >&2; exit 1; }
+    echo "FATAL: dsp/LICENSE.asahi-audio missing: the FIR data needs its license" >&2; exit 1; }
 
 ARCH=$(dpkg --print-architecture)
 STAGE=$(mktemp -d /tmp/t2center-deb.XXXXXX)
@@ -101,7 +101,7 @@ install -Dm 644 helpers/t2center-backlightd.service \
 # shipped DSP confs instantiate (calf BassEnhancer, lsp mb_compressor) are
 # Recommends too: apple-t2-audio-config only drops the confs, and without
 # the plugin binaries pipewire's filter-chain aborts ("can't load plugin
-# type 'lv2'") and pipewire.service crash-loops on status 254 — measured
+# type 'lv2'") and pipewire.service crash-loops on status 254: measured
 # live on a fresh second machine.
 cat > "$STAGE/DEBIAN/control" <<EOF
 Package: t2center
@@ -147,7 +147,7 @@ systemctl restart t2centerd || true
 # the marker every click falls back to pkexec and asks for a password
 # (measured: fresh deb installs prompted on the fan page, install.sh
 # arms the marker itself but the deb path never did). Arm it only over
-# a restart that stayed healthy across one RestartSec window — same
+# a restart that stayed healthy across one RestartSec window: same
 # intent as install.sh's proof: a crash-looping daemon must not leave
 # the GUI probing a dead socket. An existing marker (user withdrew or
 # armed it) is never overwritten.
@@ -165,23 +165,23 @@ fi
 # PipeWire only reads ~/.config/pipewire/pipewire.conf.d, so the T2 speaker/
 # mic confs have to live in every human user's home: on a machine that never
 # ran the manual t2linux audio steps the Audio page shows "conf missing"
-# (measured on a fresh deb install). One shared script seeds it — same code
+# (measured on a fresh deb install). One shared script seeds it: same code
 # path as the Setup assistant's audio-dsp verb and install.sh. It refuses to
 # seed unless the FULL filter-chain plugin set is present (LV2-capable
 # pipewire, calf + lsp bundles, the T2 FIR wavs, swh LADSPA plugins): a conf
 # without any one of them makes pipewire's filter-chain abort or the DSP node
-# fail at start ("start node error -2") — measured, no audio at all. rc=4/5
+# fail at start ("start node error -2"): measured, no audio at all. rc=4/5
 # is that refusal: informational only, the Setup page repairs and re-seeds.
 if [ -x /usr/local/lib/t2center/helpers/t2center-audio-seed.sh ] \
    && ! [ -L /usr/local/lib/t2center/helpers/t2center-audio-seed.sh ]; then
 # never exec through a planted symlink: anti-follow stance at every call site
     timeout -k 10 60 /usr/local/lib/t2center/helpers/t2center-audio-seed.sh \
-      || echo "note: audio DSP confs NOT seeded — prerequisites incomplete (reason above); the Setup page can repair this" >&2
+      || echo "note: audio DSP confs NOT seeded: prerequisites incomplete (reason above); the Setup page can repair this" >&2
 fi
 # Touch Bar: the composite USB device only exposes its DRM display on
 # configuration 2, the DRM driver is a module on kernel 6.15+, and the
 # distro's tiny-dfr unit is static. All of that is handled by exactly one
-# script — the same one the Setup helper runs — never inlined here.
+# script: the same one the Setup helper runs, never inlined here.
 if [ -x /usr/local/lib/t2center/helpers/t2center-touchbar-init.sh ] && ! [ -L /usr/local/lib/t2center/helpers/t2center-touchbar-init.sh ]; then
 # never exec through a planted symlink: mirror the helper's and
 # postrm's anti-follow stance at every call site
@@ -189,7 +189,7 @@ if [ -x /usr/local/lib/t2center/helpers/t2center-touchbar-init.sh ] && ! [ -L /u
     # not hang dpkg through the postinst; the helper's TERM handler
     # reverts the bus and exits before the KILL lands
     timeout -k 10 150 /usr/local/lib/t2center/helpers/t2center-touchbar-init.sh \
-      || echo "note: touch bar bring-up reported a problem — the bar may stay keyboard-only (reason above, also in journalctl)" >&2
+      || echo "note: touch bar bring-up reported a problem: the bar may stay keyboard-only (reason above, also in journalctl)" >&2
 fi
 update-desktop-database /usr/share/applications || true
 gtk-update-icon-cache -q /usr/share/icons/hicolor || true
@@ -215,19 +215,19 @@ HB=helpers/t2center-touchbar-init.sh
 helper_src=$(cat "$HB")
 if [[ "$helper_src" != *"DROPIN_CONTENT='[Install]
 WantedBy=multi-user.target'"* ]]; then
-    echo "FATAL: $HB DROPIN_CONTENT no longer holds the drop-in bytes postrm retires — update postrm together with the helper" >&2
+    echo "FATAL: $HB DROPIN_CONTENT no longer holds the drop-in bytes postrm retires: update postrm together with the helper" >&2
     exit 1
 fi
 if [[ "$helper_src" != *"DROPIN_CONTENT_OLD='[Unit]
 WantedBy=multi-user.target'"* ]]; then
-    echo "FATAL: $HB DROPIN_CONTENT_OLD no longer holds the legacy drop-in bytes postrm retires — update postrm together with the helper" >&2
+    echo "FATAL: $HB DROPIN_CONTENT_OLD no longer holds the legacy drop-in bytes postrm retires: update postrm together with the helper" >&2
     exit 1
 fi
 # names as well as bytes: a renamed drop-in with unchanged content
 # would pass the value checks yet orphan its boot hold on purge
 for lit in "99-t2center-boot.conf" "enable.conf"; do
     if ! grep -qF "$lit" "$HB"; then
-        echo "FATAL: $HB no longer names $lit which postrm retires — update postrm together with the helper" >&2
+        echo "FATAL: $HB no longer names $lit which postrm retires: update postrm together with the helper" >&2
         exit 1
     fi
 done
@@ -236,14 +236,14 @@ done
 # Pin the write form (the constant VALUES are asserted above; this
 # pins the newline semantics that a printf '%s' refactor would break)
 if ! grep -qF "printf '%s\\n' \"\$DROPIN_CONTENT\" > \"\$t\"" "$HB"; then
-    echo "FATAL: $HB no longer writes DROPIN_CONTENT with a trailing newline — postrm's byte-exact cmp would orphan the drop-in" >&2
+    echo "FATAL: $HB no longer writes DROPIN_CONTENT with a trailing newline: postrm's byte-exact cmp would orphan the drop-in" >&2
     exit 1
 fi
 
 # the seeding script must be shipped: the postinst above and the setup
 # helper's audio-dsp verb both exec this exact path
 if [ ! -f "$STAGE/usr/local/lib/t2center/helpers/t2center-audio-seed.sh" ]; then
-    echo "FATAL: audio seed helper not staged — postinst and setup page cannot seed the DSP confs" >&2
+    echo "FATAL: audio seed helper not staged: postinst and setup page cannot seed the DSP confs" >&2
     exit 1
 fi
 
@@ -253,7 +253,7 @@ set -e
 if [ "$1" = remove ] || [ "$1" = purge ]; then
 # undo our [Install] drop-in for the static tiny-dfr unit so removing
 # t2center leaves no boot-time hold on a foreign service. Only a
-# drop-in that is byte-for-byte ours is touched — user-edited ones stay.
+# drop-in that is byte-for-byte ours is touched: user-edited ones stay.
 # The static unit is only enable-able through that drop-in, so the
 # multi-user.target.wants symlink it produced is ours to remove too.
 # CONTRACT: the cmp literals below must stay byte-identical to what
@@ -265,7 +265,7 @@ if [ "$1" = remove ] || [ "$1" = purge ]; then
     f=$d/99-t2center-boot.conf
     # never follow symlinks: [ -f ] would let cmp read a planted
     # symlink's target and rm would delete the link while claiming the
-    # drop-in as ours — mirror the init script's anti-follow stance
+    # drop-in as ours: mirror the init script's anti-follow stance
     # (the directory itself included: a symlinked $d redirects every
     # rm/cmp/rmdir below through the link)
     if [ -L "$d" ]; then
@@ -275,7 +275,7 @@ if [ "$1" = remove ] || [ "$1" = purge ]; then
     fi
 # an older release used a plain name (and both an [Unit] and an
 # [Install] header version): each is retired byte-exactly and
-# INDEPENDENTLY of the other — a machine that only ever saw the old
+# INDEPENDENTLY of the other: a machine that only ever saw the old
 # file must not keep it behind the new one's existence check
     o=$d/enable.conf
     # [ ! -L "$d" ]: [ -f "$o" ] would traverse a symlinked drop-in DIR
@@ -288,7 +288,7 @@ if [ "$1" = remove ] || [ "$1" = purge ]; then
     fi
     if [ "$ours" = 1 ]; then
 # the wants symlink is removed only when it actually points at the
-# unit file itself — a hand-made symlink of the same name but
+# unit file itself: a hand-made symlink of the same name but
 # different target stays untouched
         w=/etc/systemd/system/multi-user.target.wants/tiny-dfr.service
         # readlink -f: a --root/chroot enable can leave a RELATIVE wants

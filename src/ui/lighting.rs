@@ -52,7 +52,7 @@ fn set_gnome_ambient(enable: bool) -> bool {
         ])
         .status();
 // a failed flip means GNOME keeps its own ambient control and
-// can fight ALS — surface it (non-GNOME sessions, locked schema)
+// can fight ALS: surface it (non-GNOME sessions, locked schema)
     let ok = matches!(r, Ok(s) if s.success());
     if !ok {
         eprintln!("t2center: gsettings ambient-enabled={enable} failed (not a GNOME session?)");
@@ -96,7 +96,7 @@ fn read_status() -> (Vec<(String, String)>, Option<(Profile, Profile)>) {
 // {"ac":{},"battery":{}} parsed to FACTORY defaults -> corrupt
 // never fired, Apply re-armed, the next write flattened the
 // user's tuned profile. Prefill must pass the daemon's own raw
-// gate (migrate + raw_profile_complete) — the same gate the
+// gate (migrate + raw_profile_complete): the same gate the
 // boot wait-loop and helper enforce.
             let parsed = serde_json::from_str::<serde_json::Value>(json)
                 .map(crate::backlightd::migrate_legacy_profile)
@@ -120,7 +120,7 @@ fn read_status() -> (Vec<(String, String)>, Option<(Profile, Profile)>) {
 }
 
 /// live value readout next to a slider every value exactly
-/// once, integer where the control is integer — no float noise, no dupes
+/// once, integer where the control is integer, no float noise, no dupes
 fn scale_readout(sc: &gtk::Scale, unit: &'static str) -> gtk::Label {
     let lbl = gtk::Label::builder().label("").build();
     lbl.add_css_class("dim-label");
@@ -195,7 +195,7 @@ struct Cap {
 
 impl Cap {
     fn snapshot(&self) -> Profile {
-// every field is read from the widgets — the old
+// every field is read from the widgets: the old
 // RefCell<Profile> base was dead weight that only looked meaningful
         let mut p = default_profile();
 // carry the calibration this page cannot edit (see Cap fields)
@@ -207,7 +207,7 @@ impl Cap {
                 self.raw_dim
             } else {
 // a hand-edited off-TIMES value gets its own
-// dropdown row (see build) — selecting that row must re-apply
+// dropdown row (see build): selecting that row must re-apply
 // the shown value, not silently 0.
                 match TIMES.get(self.dd.selected() as usize) {
                     Some((v, _)) => *v,
@@ -262,7 +262,7 @@ fn profile_group(title_key: &str, body_key: &str, p: Profile, has_tb: bool) -> (
 
     let r2 = adw::ActionRow::builder().title(tr("lig-dim-after")).build();
 // a hand-edited dim_after (45 s) used to display "1 Min"
-// while Apply wrote 45 — the page now shows exactly what it applies
+// while Apply wrote 45: the page now shows exactly what it applies
 // off-TIMES values get one extra row labelled with the raw seconds.
     let mut labels: Vec<String> = TIMES.iter().map(|(_, k)| tr(k)).collect();
     if !TIMES.iter().any(|(v, _)| *v == p.dim_after) {
@@ -298,7 +298,7 @@ fn profile_group(title_key: &str, body_key: &str, p: Profile, has_tb: bool) -> (
 // off Never; no interactive state can contradict the 60-s
 // fallback anymore.
             if on && TIMES.get(dd2.selected() as usize).map(|(v, _)| *v) == Some(0) {
-// resolve the 60 s fallback BY VALUE — a hard-wired
+// resolve the 60 s fallback BY VALUE: a hard-wired
 // index silently follows any future TIMES edit.
                 if let Some(i) = TIMES.iter().position(|(v, _)| *v == 60) {
                     dd2.set_selected(i as u32);
@@ -308,7 +308,7 @@ fn profile_group(title_key: &str, body_key: &str, p: Profile, has_tb: bool) -> (
         });
     }
 // an explicit "Never" selection now turns the auto-dim
-// switch OFF in the UI — what the page shows is what gets applied
+// switch OFF in the UI: what the page shows is what gets applied
 // dim_after=0, instead of the page showing Never while dimming at 60.
     {
         let sw = sw1.clone();
@@ -388,7 +388,7 @@ fn profile_group(title_key: &str, body_key: &str, p: Profile, has_tb: bool) -> (
     let r12 = adw::ActionRow::builder().title(tr("lig-night-window")).build();
     let dnf = hour_dd(p.night_from);
     let dnt = hour_dd(p.night_to);
-// from==to means "no window at all" — a user who
+// from==to means "no window at all": a user who
 // turned the night cap on and picked equal hours used to get silence.
 // Semantics stay, but say so instead of nothing.
 // the warning was evaluated ONCE from the page-load profile
@@ -425,7 +425,7 @@ fn profile_group(title_key: &str, body_key: &str, p: Profile, has_tb: bool) -> (
     }
 // models without a Touch Bar MacBookPro15,x, kbd LED
 // present must not get a slider that writes a non-existent appletb
-// node — same dead-widget class was built to prevent.
+// node: same dead-widget class was built to prevent.
     if has_tb {
         g.add(&r7);
     }
@@ -451,7 +451,7 @@ fn profile_group(title_key: &str, body_key: &str, p: Profile, has_tb: bool) -> (
 // what the row shows is exactly what the gate accepts.
             raw_dim: p.dim_after.min(3600),
             dd_touched,
-// last non-normalized roundtrip path — the
+// last non-normalized roundtrip path: the
 // status-JSON scalars go through the same bounds the sliders
 // enforce (daemon clamps regardless; belt and braces).
             als_dark: p.als_dark.clamp(0, 1_000_000),
@@ -477,7 +477,7 @@ fn tmp_path() -> std::path::PathBuf {
 fn write_private_json(json: &str) -> std::io::Result<std::path::PathBuf> {
     use std::fs::OpenOptions;
     use std::os::unix::fs::OpenOptionsExt;
-// no remove_file before create_new — the unlink
+// no remove_file before create_new: the unlink
 // opens a squat window and a planted name must not kill the Apply; on
 // EEXIST just draw a fresh name (bounded).
     let mut last_err = std::io::Error::other("no attempt");
@@ -513,7 +513,7 @@ fn prof_json(c: &Config) -> String {
 pub fn build(state: &Rc<AppState>) -> gtk::Widget {
     let outer = gtk::Box::new(gtk::Orientation::Vertical, 18);
 // user report: lighting was the ONLY page without the
-// 18px frame — content glued to the sidebar and window edges.
+// 18px frame: content glued to the sidebar and window edges.
     outer.set_margin_top(18);
     outer.set_margin_bottom(18);
     outer.set_margin_start(18);
@@ -521,12 +521,12 @@ pub fn build(state: &Rc<AppState>) -> gtk::Widget {
 
     let (kv, profs) = read_status();
 // showing defaults after a failed read and letting Apply write
-// them back over the real config is a data-loss path — disable Apply
+// them back over the real config is a data-loss path: disable Apply
 // absent config must stay bootstrappable (set creates it)
 // only an unparseable EXISTING config gates Apply
     let config_absent = kv.iter().any(|(k, _)| k == "config_absent");
 // config PRESENT but unparseable used to leave Apply dead
-// forever with no recovery path. The data is already unusable — let the
+// forever with no recovery path. The data is already unusable: let the
 // user overwrite it, but SAY so (subtitle swap below).
     let corrupt_config = kv.iter().any(|(k, _)| k == "config_present") && profs.is_none();
     let status_readable = profs.is_some() || config_absent || corrupt_config;
@@ -536,11 +536,11 @@ pub fn build(state: &Rc<AppState>) -> gtk::Widget {
     let g_st = adw::PreferencesGroup::builder().title(tr("lig-status-group")).build();
     let running = kv.iter().find(|(k, _)| k == "service").map(|(_, v)| v == "active").unwrap_or(false);
 // a schema- profile parks the daemon in the
-// boot wait-loop while systemctl still says active — the page showed a
+// boot wait-loop while systemctl still says active: the page showed a
 // healthy green switch for a service doing NOTHING. config_ok=1/0
 // the helper tells the two apart.
 // a helper too old to emit config_ok
-// defaulted the WARN indicator to healthy (fail-open) — a wedged daemon
+// defaulted the WARN indicator to healthy (fail-open): a wedged daemon
 // behind a version-skewed helper rendered green. Fail closed like the
 // `service` key above does config_absent keeps the legit no-profile
 // bootstrap case from warning, below.
@@ -568,7 +568,7 @@ pub fn build(state: &Rc<AppState>) -> gtk::Widget {
         })
         .build();
     pill.add_css_class("t2-pill");
-// "t2-pill-on" never existed in styles.css — the running
+// "t2-pill-on" never existed in styles.css: the running
 // pill rendered colorless on every visit. The palette name is t2-pill-ok.
     pill.add_css_class(if wedged {
         "t2-pill-warn"
@@ -580,9 +580,9 @@ pub fn build(state: &Rc<AppState>) -> gtk::Widget {
     pill.set_valign(gtk::Align::Center);
     r_st.add_suffix(&pill);
     if let Some((_, l)) = kv.iter().find(|(k, _)| k == "als") {
-// raw bridge units, NOT lux — no unit label
+// raw bridge units, NOT lux, no unit label
         if wedged {
-// pill already carries lig-service-wait — the
+// pill already carries lig-service-wait: the
 // subtitle repeats only the CAUSE (no duplicate label). A profile
 // nobody could examine must NOT be called corrupt.
             let sub = if config_untestable {
@@ -679,7 +679,7 @@ pub fn build(state: &Rc<AppState>) -> gtk::Widget {
 // a dead night window (cap>0, from==to) is rejected by the
 // helper's apply-time schema gate with an opaque "invalid json" AFTER
 // the pkexec prompt. Refuse here, before any auth: the row already
-// warns live — the button must not silently contradict that gate.
+// warns live: the button must not silently contradict that gate.
             let dead = |pr: &Profile| pr.night_cap > 0 && pr.night_from == pr.night_to;
             if dead(&cfg.ac) || dead(&cfg.battery) {
                 st2.toast(&tr("lig-night-equal-warn"));
@@ -696,7 +696,7 @@ pub fn build(state: &Rc<AppState>) -> gtk::Widget {
                 }
             };
 // capture the USER's GNOME ambient BEFORE the
-// apply — the on-disk config read below would already carry the
+// apply: the on-disk config read below would already carry the
 // NEW profile a disabling apply wrote als_display=false into
 // it, which read as "no takeover", skipped the capture and
 // lost the pref. Page-build ac/batt are the LIVE pre-apply
@@ -707,7 +707,7 @@ pub fn build(state: &Rc<AppState>) -> gtk::Widget {
 // uses a fresh is-active readback (cheap, no pkexec).
 // the ALS side must come from the SAME
 // live cfg snapshot that the apply sent and that take_over
-// below evaluates — with the page-build ac/batt, a display-ALS
+// below evaluates: with the page-build ac/batt, a display-ALS
 // toggle between page build and Apply made take_over=false while
 // pre_takeover stayed true: the USER pref was never captured and
 // a stale one got written back on disable the self-poisoning
@@ -718,7 +718,7 @@ pub fn build(state: &Rc<AppState>) -> gtk::Widget {
                 .map(|s| s.success())
                 .unwrap_or(running);
 // "is gsettings OURS right now" can only be answered from the
-// profile that was LIVE before this click (page-build ac/batt) — never
+// profile that was LIVE before this click (page-build ac/batt), never
 // from the freshly built cfg: a DISABLING apply carries als_display=false
 // in the new profile, pre_takeover would read false, and the capture
 // would store the false WE forced into gsettings as the USER pref.
@@ -750,14 +750,14 @@ pub fn build(state: &Rc<AppState>) -> gtk::Widget {
 // value is what the user lived with before this takeover
 // including deliberate manual toggles between Applies.
 // capturing on EVERY apply self-poisoned the
-// pref — after a takeover apply gsettings reads false we
+// pref: after a takeover apply gsettings reads false we
 // wrote it, so the next apply stored pref=false and Disable
 // later handed back OFF. Only capture when the CURRENT live
 // ambient state is user-controlled: the daemon is stopped
 // or the previously LIVE config the `ac`/`batt` this page
 // was built was not a full ALS takeover.
 // the pref capture now runs
-// BEFORE the privileged apply (pre_takeover above) — an
+// BEFORE the privileged apply (pre_takeover above): an
 // after-the-rename config read sees the NEW profile and
 // re-opens the poisoning hole for disabling applies.
 // the daemon only regulates the ACTIVE
@@ -765,7 +765,7 @@ pub fn build(state: &Rc<AppState>) -> gtk::Widget {
 // left the other profile with NO auto-brightness. Only take
 // over when BOTH profiles want ALS display.
 // NOT taking over must restore the USER's
-// stored preference, never force ON — the old `!(both)` wrote
+// stored preference, never force ON: the old `!(both)` wrote
 // ambient-enabled=true even for a user who had it off
 // default=true masquerading as a restore target.
                 let take_over = cfg.ac.als_display && cfg.battery.als_display;
@@ -775,13 +775,13 @@ pub fn build(state: &Rc<AppState>) -> gtk::Widget {
                     st2.config.borrow().ambient_user_pref
                 };
                 let ambient_ok = set_gnome_ambient(ambient_target);
-// rebuild first — toasts on the old overlay die
+// rebuild first: toasts on the old overlay die
                 st2.rebuild_ui();
                 // display-ALS switches are force-linked in build() (set_active mirrors
                 // both), so snapshot() can never produce ac.als_display !=
                 // battery.als_display. The mixed-state toast was unreachable dead code
                 // implying a state the page cannot create - removed.
-// a GUI has no stderr — show the failed ambient flip
+// a GUI has no stderr: show the failed ambient flip
                 if ambient_ok {
                     st2.toast(&tr("lig-applied"));
                 } else if take_over {
@@ -802,7 +802,7 @@ pub fn build(state: &Rc<AppState>) -> gtk::Widget {
     g_ap.add(&r_ap);
 
 // user request: one button that puts BOTH profile blocks
-// back to factory default_profile — widget state only; saving
+// back to factory default_profile: widget state only; saving
 // stays an explicit "Anwenden" (no hidden root write behind a label).
     let r_def = adw::ActionRow::builder()
         .title(tr("lig-reset-default"))
@@ -830,7 +830,7 @@ pub fn build(state: &Rc<AppState>) -> gtk::Widget {
 // a user who NEVER applied pref never captured
 // gsettings deliberately OFF used to get GNOME ambient forced
 // to the default pref (true) by Disable. Capture the live state
-// first whenever we are NOT in a takeover — same rule as Apply.
+// first whenever we are NOT in a takeover: same rule as Apply.
 // same live readback as Apply (see above)
             let in_takeover = std::process::Command::new("/usr/bin/systemctl")
                 .args(["is-active", "--quiet", "t2center-backlightd"])
@@ -858,9 +858,9 @@ pub fn build(state: &Rc<AppState>) -> gtk::Widget {
             } else {
                 let detail = res.error.unwrap_or_else(|| res.stderr.trim().to_string());
 // revert leg may fail AFTER the daemon was
-// stopped — then GNOME ambient must still step back in
+// stopped: then GNOME ambient must still step back in
                 if res.stdout.contains("daemon_stopped=1") {
-// partial success — the daemon IS stopped; only
+// partial success: the daemon IS stopped; only
 // a revert leg failed. Telling the user "Apply failed"
 // claims a running daemon that no longer exists.
                     let pref = st2.config.borrow().ambient_user_pref;
