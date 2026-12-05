@@ -56,7 +56,7 @@ install -m 755 helpers/t2center-backlight-apply.sh "$STAGE/usr/local/lib/t2cente
 install -m 755 helpers/t2center-fan-apply.sh       "$STAGE/usr/local/lib/t2center/helpers/"
 install -m 755 helpers/t2center-gpu-apply.sh       "$STAGE/usr/local/lib/t2center/helpers/"
 install -m 755 helpers/t2center-power-apply.sh     "$STAGE/usr/local/lib/t2center/helpers/"
-install -m 644 helpers/99-t2center-power.rules     "$STAGE/usr/lib/udev/rules.d/"
+install -Dm 644 helpers/99-t2center-power.rules    "$STAGE/usr/lib/udev/rules.d/99-t2center-power.rules"
 install -m 755 helpers/t2center-setup-apply.sh     "$STAGE/usr/local/lib/t2center/helpers/"
 install -m 755 helpers/t2center-audio-seed.sh      "$STAGE/usr/local/lib/t2center/helpers/"
 install -m 755 helpers/t2center-touchbar-init.sh   "$STAGE/usr/local/lib/t2center/helpers/"

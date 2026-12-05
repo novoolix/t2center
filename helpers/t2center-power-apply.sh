@@ -188,21 +188,20 @@ on_battery() {
       [ "$v" = "0" ] && return 0
     fi
   done
-# no readable adapter node: battery status is the next evidence. A
-# discharging battery proves the battery branch; a readable status that
-# is NOT discharging ("Full", "Charging", "Not charging") proves the
-# adapter feeds the battery: grid. If no status can be read at all the
-# source stays unknown and the safe branch wins: battery, never the
-# higher budget of the two.
-  saw_status=0
+# no readable adapter node: battery status is the next evidence, but
+# only "Discharging" proves battery and only "Charging" proves grid
+# (impossible without an adapter). "Full", "Not charging" or "Unknown"
+# are ambiguous right after a source flip: the status poll lags the
+# udev event, so a just-unplugged machine may still report Full. Any
+# ambiguity keeps the safe branch: battery, never the higher budget.
   for s in /sys/class/power_supply/*/status; do
     [ -r "$s" ] || continue
     v=$(cat "$s" 2>/dev/null)
-    [ -n "$v" ] || continue
-    saw_status=1
-    [ "$v" = "Discharging" ] && return 0
+    case "$v" in
+      Discharging) return 0 ;;
+      Charging) return 1 ;;
+    esac
   done
-  [ "$saw_status" = 1 ] && return 1
   return 0
 }
 
@@ -369,13 +368,14 @@ case "$PRESET" in
     esac
 # udev emits several change events per source flip: the mark holds the
 # branch the last apply programmed, so a repeat for the same source has
-# nothing left to write. Every verb that programs the live branch
-# re-writes the mark, so it can never lag behind the assignment.
+# nothing left to write. The check runs UNDER the apply lock: a rapid
+# unplug/replug while the unplug apply is still writing must not read
+# the stale pre-flip mark and skip the re-apply it still owes.
+    helper_apply_lock power || exit 0
     if [ -f "$BRANCH_MARK" ] && ! [ -L "$BRANCH_MARK" ] && [ "$(cat "$BRANCH_MARK" 2>/dev/null)" = "$BR" ]; then
       echo "BRANCH $BR unchanged"
       exit 0
     fi
-    helper_apply_lock power || exit 0
 # nothing assigned (no state file, or an unparseable one): the hook has
 # no decision to enforce, so it must not write a neutral profile over
 # whatever the distro or TLP defaults do on this machine.
