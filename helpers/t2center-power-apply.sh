@@ -263,12 +263,12 @@ STATE="/etc/t2center/power-preset"
 # of a boot must always write.
 BRANCH_MARK="/run/t2center/power-branch"
 state_guard() {
-  if [ -L /etc/t2center ] || [ -L "$STATE" ] || [ -L "$BRANCH_MARK" ]; then
+  if [ -L /etc/t2center ] || [ -L "$STATE" ] || [ -L /run/t2center ] || [ -L "$BRANCH_MARK" ]; then
     echo "REFUSED: /etc/t2center or its files are a symlink" >&2; return 1
   fi
 }
 mark_branch() { # mark_branch <ac|bat>: best effort, never fails an apply
-  if [ -L "$BRANCH_MARK" ]; then return 0; fi
+  if [ -L /run/t2center ] || [ -L "$BRANCH_MARK" ]; then return 0; fi
   install -d -m 755 /run/t2center 2>/dev/null || return 0
   printf '%s\n' "$1" >"$BRANCH_MARK" 2>/dev/null || true
 }
@@ -363,7 +363,7 @@ case "$PRESET" in
     BR="${2:-}"
     case "$BR" in
       ac|bat) ;;
-      "") if on_battery; then BR=bat; else BR=ac; fi ;;
+      "") ;;
       *) echo "usage: $0 branch <ac|bat>" >&2; exit 2;;
     esac
 # udev emits several change events per source flip: the mark holds the
@@ -377,11 +377,18 @@ case "$PRESET" in
     until helper_apply_lock power; do
       la_try=$((la_try + 1))
       if [ "$la_try" -ge 9 ]; then
-        echo "note: branch $BR lock stayed busy for 4 s: left to the next event" >&2
+        echo "note: branch switch lock stayed busy for 4 s: left to the next event" >&2
         exit 0
       fi
       sleep 0.5
     done
+# an unsupplied branch is resolved from sysfs only after the lock was
+# taken: while the lock was contended the source can flip again, and a
+# sample taken at event time would program the wrong profile under a
+# mark that then claims the flip was handled.
+    if [ -z "$BR" ]; then
+      if on_battery; then BR=bat; else BR=ac; fi
+    fi
     if [ -f "$BRANCH_MARK" ] && ! [ -L "$BRANCH_MARK" ] && [ "$(cat "$BRANCH_MARK" 2>/dev/null)" = "$BR" ]; then
       echo "BRANCH $BR unchanged"
       exit 0
