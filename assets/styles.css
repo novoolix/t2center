@@ -243,3 +243,12 @@ flowboxchild.activatable:hover .t2-card,
         0 8px 18px alpha(black, 0.5),
         inset 0 0 0 2px alpha(@accent_bg_color, 0.85);
 }
+/* the pressed state must win over the hover lift above (same
+specificity, later in the cascade): a held click depresses the card */
+.t2-card:hover:active,
+.t2-card:active {
+    transform: translateY(0) scale(0.99);
+    box-shadow:
+        0 1px 3px alpha(black, 0.35),
+        inset 0 0 0 1.5px alpha(@accent_bg_color, 0.35);
+}

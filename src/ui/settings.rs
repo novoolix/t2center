@@ -337,7 +337,9 @@ pub fn build(state: &Rc<AppState>) -> adw::PreferencesDialog {
         .build();
     let issue_btn = gtk::Button::builder().label(tr("diag-issue-btn")).valign(gtk::Align::Center).build();
     issue_btn.connect_clicked(|_| {
-        let ok = std::process::Command::new("xdg-open")
+        // absolute path, not PATH lookup: a planted earlier entry could
+        // shadow a bare xdg-open (same discipline as diag-open below)
+        let ok = std::process::Command::new("/usr/bin/xdg-open")
             .arg(format!("{}/issues/new?template=bug_report.yml", crate::update::REPO))
             .stdin(std::process::Stdio::null())
             .spawn()
