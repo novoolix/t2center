@@ -294,17 +294,25 @@ new string must be added to every locale file in the same change.
 
 ## Report a bug
 
+Use the [bug report form](https://github.com/novoolix/t2center/issues/new?template=bug_report.yml):
+it asks for the reproduction steps and the built-in diagnostic report, and
+a report checker verifies new issues against exactly those rules (see
+[CONTRIBUTING](CONTRIBUTING.md)). Short version:
+
 1. Open **Settings → Diagnostics** and set the log level to Errors (or
    Verbose while reproducing).
 2. Reproduce the problem, then press **Create report**. The report
    (hardware specs plus the app log) lands on the clipboard and is saved
    on disk; the toast shows the path.
-3. Open a [GitHub issue](https://github.com/novoolix/t2center/issues)
-   and paste it in, plus a sentence about what you did when it broke.
+3. Fill the form and paste the report. If something is missing, the checker
+   closes the issue with a list of what was missing, and reopens it
+   automatically once you edit it in.
 
-The report names your exact model and kernel, which is what makes other
-T2 setups supportable. Nothing leaves your machine on its own: the
-report exists only after you create it, and sending it is your step.
+Why the rules: the same symptom on a 13" and on a 16" Mac has different
+root causes, so only reports naming model, kernel and log can be
+reproduced and prioritised. Feature ideas use the separate feature request
+form. Nothing leaves your machine on its own: the report exists only after
+you create it, and sending it is your step.
 
 ## What this project adds, and whose work it builds on
 

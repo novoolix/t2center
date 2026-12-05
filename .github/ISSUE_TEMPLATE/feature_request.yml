@@ -1,0 +1,36 @@
+name: Feature request
+description: An idea for T2 Center. No diagnostic report needed here, this form is for ideas, not bugs.
+labels: ["enhancement"]
+body:
+  - type: markdown
+    attributes:
+      value: >-
+        **Rules:** describe the problem you run into first, then your idea.
+        Something broken in the current version? Use the bug report form
+        instead (it needs the diagnostic report).
+  - type: textarea
+    id: problem
+    attributes:
+      label: What are you trying to do, and where does T2 Center stop you?
+      placeholder: >-
+        Example: I want per-application volume, but the app only exposes the
+        global PipeWire sink.
+    validations:
+      required: true
+  - type: textarea
+    id: idea
+    attributes:
+      label: Your idea
+      description: What should T2 Center do, roughly? How would you use it?
+    validations:
+      required: true
+  - type: textarea
+    id: alternatives
+    attributes:
+      label: Alternatives you considered (optional)
+  - type: checkboxes
+    attributes:
+      label: Before you post
+      options:
+        - label: I searched open AND closed issues for a similar idea
+          required: true
