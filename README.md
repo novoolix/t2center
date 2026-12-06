@@ -326,7 +326,7 @@ maintainers:
 | t2 APT repo | all packages below install from it | [AdityaGarg8/t2-ubuntu-repo](https://github.com/AdityaGarg8/t2-ubuntu-repo) |
 | `t2fanrd` | fan control daemon; the Fan page writes its config | [GnomedDev/T2FanRD](https://github.com/GnomedDev/T2FanRD) |
 | `tiny-dfr` | Touch Bar renderer; the Touch Bar page edits its config | [AsahiLinux/tiny-dfr](https://github.com/AsahiLinux/tiny-dfr) |
-| `t2-touchid` | fingerprint verification via the SEP | [kaiT2en/KaiT2en-Fedora](https://github.com/kaiT2en/KaiT2en-Fedora) (André Eikmeyer) |
+| `t2-touchid` | fingerprint verification via the SEP | [kaiT2en/KaiT2en-Fedora](https://github.com/kaiT2en/KaiT2en-Fedora) |
 | `apple-t2-audio-config` | T2 audio device config | [kekrby/t2-better-audio](https://github.com/kekrby/t2-better-audio) |
 | factory DSP curves | speaker/mic filter chains per model | derived from [lemmyg/t2-apple-audio-dsp](https://github.com/lemmyg/t2-apple-audio-dsp) (T2 Linux team, MIT) |
 | `t2-ncm` | NetworkManager config for the T2 bridge network | [t2-ubuntu-repo](https://github.com/AdityaGarg8/t2-ubuntu-repo) |
