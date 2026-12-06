@@ -16,6 +16,15 @@ fn read_i64(path: &str) -> Option<i64> {
     read_trimmed(path)?.parse().ok()
 }
 
+/// Machine uptime in seconds from /proc/uptime. The first field carries a
+/// fractional part ("218575.13"), so it must go through f64, not an
+/// integer parse.
+pub fn uptime_secs() -> Option<u64> {
+    let raw = read_trimmed("/proc/uptime")?;
+    let secs: f64 = raw.split_whitespace().next()?.parse().ok()?;
+    Some(secs as u64)
+}
+
 /// Find the hwmon dir whose `name` file equals `name`.
 /// The sysfs hwmon index is stable for the machine's uptime, so the
 /// discovery scan (reads every hwmon*/name) is cached per process.
