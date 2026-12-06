@@ -203,10 +203,11 @@ impl Tile {
     }
 
     /// Power-axis ceiling in 30 W steps. It covers a new peak on the spot,
-    /// but steps down only after the window's own step stayed below the
-    /// ceiling for LOW_TICKS ticks. An axis that follows every sample
-    /// flaps across a step boundary (29.9 vs 30.1 W); an axis that only
-    /// ever grows stays pinned to a spike that already scrolled out.
+    /// but steps down (one step per settle) only after the window dropped
+    /// below the ceiling's step for LOW_TICKS consecutive ticks. An axis
+    /// that follows every sample flaps across a step boundary (29.9 vs
+    /// 30.1 W); an axis that only ever grows stays pinned to a spike that
+    /// already scrolled out.
     fn power_ceiling(prev: f64, low_ticks: u32, window_hi: f64) -> (f64, u32) {
         const STEP: f64 = 30.0;
         const LOW_TICKS: u32 = 20;
@@ -214,18 +215,20 @@ impl Tile {
         if need > prev {
             return (need, 0);
         }
-        // settle counts as long as the window no longer needs the ceiling;
-        // it resets only when the window forces a step back UP (or the
-        // ceiling actually steps down). Counting inside the current step
-        // band would make a spike stick for minutes under noisy load.
+        // Counting runs while the window no longer needs this ceiling. The
+        // window is the five minute max, so a window still filling the
+        // ceiling's own step (need == prev) means that step is genuinely
+        // correct and the settle restarts: LOW_TICKS then counts real
+        // CONSECUTIVE low seconds and noise cannot settle through a band.
         if need < prev {
             let n = low_ticks + 1;
             if n >= LOW_TICKS {
-                return (need, 0);
+                // one step per settle, never a multi-step collapse
+                return ((prev - STEP).max(STEP), 0);
             }
             return (prev, n);
         }
-        (prev, low_ticks)
+        (prev, 0)
     }
 
     /// Largest discharge watt value inside the visible window.
@@ -1332,20 +1335,33 @@ mod tests {
         }
         assert_eq!((ceil, low), (150.0, 19));
         (ceil, low) = Tile::power_ceiling(ceil, low, 5.0);
-        // settled: one move straight to the step the window needs
-        assert_eq!((ceil, low), (30.0, 0));
-        // load inside the ceiling's own step band (121..150 W under a
-        // 150 W ceiling): the ceiling is genuinely correct there, so the
-        // settle counter holds instead of being reset by noise
-        let (c2, l2) = Tile::power_ceiling(150.0, 15, 130.0);
-        assert_eq!((c2, l2), (150.0, 15));
-        // just below the band the counter keeps running to the settle
-        assert_eq!(Tile::power_ceiling(150.0, 15, 118.0), (150.0, 16));
+        // settled: exactly one step down, never a multi-step collapse
+        assert_eq!((ceil, low), (120.0, 0));
+        for _ in 0..20 {
+            (ceil, low) = Tile::power_ceiling(ceil, low, 5.0);
+        }
+        assert_eq!(ceil, 90.0);
         // the floor stays at one step
         for _ in 0..200 {
             (ceil, low) = Tile::power_ceiling(ceil, low, 0.0);
         }
         assert_eq!(ceil, 30.0);
+    }
+
+    #[test]
+    fn power_ceiling_does_not_settle_through_a_boundary_hover() {
+        // load flickering around the step boundary (118..122 W under a
+        // 150 W ceiling) must not accumulate a settle: the ticks inside
+        // the ceiling's own step reset the counter, so 20 CONSECUTIVE
+        // low seconds stay the price of a step down
+        let mut ceil = 150.0;
+        let mut low = 0;
+        for _ in 0..400 {
+            for w in [118.0, 122.0] {
+                (ceil, low) = Tile::power_ceiling(ceil, low, w);
+            }
+        }
+        assert_eq!((ceil, low), (150.0, 0));
     }
 
     #[test]
