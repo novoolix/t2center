@@ -736,4 +736,4 @@ tb-apply-more = "Escribe el diseño en /etc/tiny-dfr/config.toml y reinicia el s
 tb-restart-svc-more = "systemctl restart solo del servicio tiny-dfr. El archivo de diseño no cambia."
 tb-repair-more = "Reenumera la pantalla Touch Bar en el bus USB, enciende la retroiluminación y reinicia el servicio."
 ad-apply-more = "Escribe los ajustes DSP en la config PipeWire de este usuario y los envía a la cadena de audio activa."
-ti-reset-body = "Solo quita el vínculo del lado Linux. La huella sigue registrada en macOS."
+ti-reset-body = "Solo quita el vínculo del lado Linux. La huella sigue registrada en macOS. La eliminación no se puede deshacer desde la app: vuelve a registrar la huella después."

@@ -178,8 +178,8 @@ pub fn build(state: &Rc<AppState>) -> gtk::Widget {
     slider.set_range(0.0, 100.0);
     slider.set_value(62.0);
     slider.set_hexpand(true);
-    slider_row.add_suffix(&info::info_button("demo-slider-body", false));
     slider_row.add_suffix(&slider);
+    slider_row.add_suffix(&info::info_button("demo-slider-body", false));
     group.add(&slider_row);
 
 // Apply button -> toast (proof of Apply->Toast route).
@@ -195,8 +195,8 @@ pub fn build(state: &Rc<AppState>) -> gtk::Widget {
             st.toast(&tr("demo-applied"));
         });
     }
-    apply_row.add_suffix(&info::info_button("demo-expander-body", false));
     apply_row.add_suffix(&apply_btn);
+    apply_row.add_suffix(&info::info_button("demo-expander-body", false));
     group.add(&apply_row);
 
     let expander = adw::ExpanderRow::builder()

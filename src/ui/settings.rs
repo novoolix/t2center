@@ -260,7 +260,6 @@ pub fn build(state: &Rc<AppState>) -> adw::PreferencesDialog {
 // Reset button row with inline caption + info popover (UI rule 3).
     let reset_row = adw::ActionRow::builder()
         .title(tr("accent-reset"))
-        .subtitle(tr("accent-reset-caption"))
         .build();
     let reset_btn = gtk::Button::builder()
         .label(tr("accent-reset"))

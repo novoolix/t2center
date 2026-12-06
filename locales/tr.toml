@@ -736,4 +736,4 @@ tb-apply-more = "Yerleşimi /etc/tiny-dfr/config.toml içine yazar ve hizmeti ye
 tb-restart-svc-more = "Yalnızca tiny-dfr hizmeti için systemctl restart. Yerleşim dosyası öyle kalır."
 tb-repair-more = "Touch Bar ekranını USB veriyolunda yeniden numaralandırır, arka ışığı açar ve hizmeti yeniden başlatır."
 ad-apply-more = "DSP ayarlarını bu kullanıcının PipeWire konfigine yazar ve çalışan ses zincirine iter."
-ti-reset-body = "Yalnızca Linux tarafındaki bağı kaldırır. Parmak izi macOS'ta kayıtlı kalır."
+ti-reset-body = "Yalnızca Linux tarafındaki bağı kaldırır. Parmak izi macOS'ta kayıtlı kalır. Kaldırma uygulamadan geri alınamaz: parmak izini sonra yeniden kaydedin."

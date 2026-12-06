@@ -736,4 +736,4 @@ tb-apply-more = "把布局写入 /etc/tiny-dfr/config.toml 并重启服务（需
 tb-restart-svc-more = "只对 tiny-dfr 服务执行 systemctl restart。布局文件保持不变。"
 tb-repair-more = "在 USB 总线上重新枚举 Touch Bar 显示屏，打开背光并重启服务。"
 ad-apply-more = "把 DSP 设置写入该用户的 PipeWire 配置，并推送到正在运行的音频链。"
-ti-reset-body = "只移除 Linux 端的绑定。指纹在 macOS 中仍然登记。"
+ti-reset-body = "只移除 Linux 端的绑定。指纹在 macOS 中仍然登记。 无法在应用内撤销此移除: 之后需重新登记指纹。"

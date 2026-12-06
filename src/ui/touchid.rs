@@ -401,7 +401,6 @@ pub fn build(state: &Rc<AppState>) -> gtk::Widget {
     }
     rrow.add_suffix(&rbtn);
     rrow.add_suffix(&info::info_button("ti-reset-body", false));
-    rrow.add_suffix(&info::info_button("pw-reset-body", true));
     ga.add(&rrow);
     outer.append(&ga);
 

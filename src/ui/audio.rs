@@ -679,7 +679,6 @@ fn gain_row(
 ) -> adw::ActionRow {
     let row = adw::ActionRow::builder()
         .title(tr(title_key))
-        .subtitle(tr(body_key))
         .build();
     let db = gain_to_db(initial_gain);
     let val = value_label(&format!("{db:+.1} dB"));
@@ -726,7 +725,6 @@ fn pct_row(
 ) -> adw::ActionRow {
     let row = adw::ActionRow::builder()
         .title(tr(title_key))
-        .subtitle(tr(body_key))
         .build();
     let val = value_label(&format!("{:.0} %", initial * 100.0));
     let scale = gtk::Scale::builder().draw_value(false).hexpand(true).build();
@@ -777,7 +775,6 @@ fn log_hz_row(
 // values reach the plugin and the conf).
     let row = adw::ActionRow::builder()
         .title(tr(title_key))
-        .subtitle(tr(body_key))
         .build();
     let lo = lo_hz.max(1.0);
     let hi = hi_hz.max(lo * 10.0);
@@ -839,7 +836,6 @@ fn band_row(
     let Spec { lo, hi, unit } = spec;
     let row = adw::ActionRow::builder()
         .title(tr(title_key))
-        .subtitle(tr(body_key))
         .build();
     let shown = if unit == "dB" {
         format!("{:+.0} dB", gain_to_db(initial))
@@ -1189,9 +1185,7 @@ pub fn build(state: &Rc<AppState>) -> gtk::Widget {
     ] {
         let row = adw::ActionRow::builder()
             .title(tr(label_key))
-            .subtitle(tr(body_key))
             .build();
-        row.add_suffix(&info::info_button(body_key, false));
         let btn = gtk::Button::builder().label(tr("pw-apply")).valign(gtk::Align::Center).build();
         let st = state.clone();
         let ls = l_sink.clone();
@@ -1219,6 +1213,7 @@ pub fn build(state: &Rc<AppState>) -> gtk::Widget {
             }
         });
         row.add_suffix(&btn);
+        row.add_suffix(&info::info_button(body_key, false));
         g_sw.add(&row);
         if is_dsp && crate::test_hook("T2CENTER_TEST_APPLY").as_deref() == Ok("dsp_sink") {
             let b = btn.clone();
@@ -1283,7 +1278,6 @@ pub fn build(state: &Rc<AppState>) -> gtk::Widget {
 // mute switch
         let mrow = adw::ActionRow::builder()
             .title(tr("ad-band-mute"))
-            .subtitle(tr("ad-band-mute-body"))
             .build();
         let sw = gtk::Switch::builder()
             .active(parse_control(&bands_snapshot, &format!("bm_{b}")).unwrap_or(0.0) >= 0.5)
@@ -1393,7 +1387,7 @@ pub fn build(state: &Rc<AppState>) -> gtk::Widget {
         .build();
     let arow = adw::ActionRow::builder()
         .title(tr("ad-apply"))
-        .subtitle(tr("ad-apply-body"))
+        .subtitle(tr("ad-apply-more"))
         .build();
     let apply_btn = gtk::Button::builder()
         .label(tr("pw-apply"))
@@ -1418,7 +1412,6 @@ pub fn build(state: &Rc<AppState>) -> gtk::Widget {
         }
     });
     arow.add_suffix(&apply_btn);
-    arow.add_suffix(&info::info_button("ad-apply-more", false));
     arow.add_suffix(&info::info_button("ad-apply-body", false));
     g_apply.add(&arow);
 // factory reset: restore the shipped DSP conf (repo factory/ snapshot)

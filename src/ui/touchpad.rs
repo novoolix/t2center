@@ -42,9 +42,9 @@ fn row_with_info(title_key: &str, caption_key: &str, body_key: &str, suffix: &im
         .title(tr(title_key))
         .subtitle(tr(caption_key))
         .build();
-    row.add_suffix(&info::info_button(body_key, false));
     suffix.set_valign(gtk::Align::Center);
     row.add_suffix(suffix);
+    row.add_suffix(&info::info_button(body_key, false));
     row
 }
 

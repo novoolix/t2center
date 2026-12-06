@@ -734,4 +734,4 @@ tb-apply-more = "Writes the layout to /etc/tiny-dfr/config.toml and restarts the
 tb-restart-svc-more = "systemctl restart for the tiny-dfr service only. The layout file stays as it is."
 tb-repair-more = "Re-enumerates the Touch Bar display on the USB bus, sets the backlight and restarts the service."
 ad-apply-more = "Writes the DSP settings into the PipeWire config of this user and pushes them into the running audio chain."
-ti-reset-body = "Only removes the Linux-side binding. The fingerprint stays enrolled in macOS."
+ti-reset-body = "Only removes the Linux-side binding. The fingerprint stays enrolled in macOS. The removal cannot be undone from the app: enroll the finger again to use Touch ID on Linux."

@@ -346,14 +346,14 @@ impl LayerCtl {
             grid.attach(&l, col, 0, 1, 1);
         };
         hcell("#", 34, 0);
-        hcell("", 30, 1);
-        hcell(&tr("tb-col-type"), 86, 2);
-        hcell(&tr("tb-field-display"), 110, 3);
-        hcell(&tr("tb-col-act"), 112, 4);
-        hcell(&tr("tb-col-stretch"), 92, 5);
+        hcell(&tr("tb-col-type"), 86, 1);
+        hcell(&tr("tb-field-display"), 110, 2);
+        hcell(&tr("tb-col-act"), 112, 3);
+        hcell(&tr("tb-col-stretch"), 92, 4);
         for c in 0..4 {
-            hcell("", 24, 6 + c);
+            hcell("", 24, 5 + c);
         }
+        hcell("", 30, 9);
 
 // data rows (row 1..)
         for (i, b) in model.iter().enumerate() {
@@ -372,14 +372,15 @@ impl LayerCtl {
                 }
             });
         }
-        grid.attach(&ab, 2, y, 3, 1);
+        grid.attach(&ab, 1, y, 4, 1);
 
         self.group.add(&grid);
         self.rows.borrow_mut().push(grid.upcast());
     }
 
 /// Attach one button's cells to `grid` at row `y`. Column layout
-/// 0=# 1=ⓘ 2=kind 3=display 4=action 5=width 6..9=up/down/dup/delete.
+/// 0=# 1=kind 2=display 3=action 4=width 5..8=up/down/dup/delete 9=ⓘ.
+/// The info button sits rightmost, like on every other page.
     fn place_cells(self: &Rc<Self>, grid: &gtk::Grid, b: Btn, idx: usize, y: i32) {
         let num = gtk::Label::builder().label(format!("{}", idx + 1)).xalign(0.0).build();
         num.add_css_class("dim-label");
@@ -387,7 +388,6 @@ impl LayerCtl {
 // per-kind help popover (what this kind of button means / allows)
         let ib = info::info_button(kind_help_key(&b.kind.borrow()), false);
         ib.add_css_class("tb-col-info");
-        grid.attach(&ib, 1, y, 1, 1);
 // kind dropdown
         let kl0 = tr("tb-kind-text");
         let kl1 = tr("tb-kind-icon");
@@ -412,7 +412,7 @@ impl LayerCtl {
                 }
             });
         }
-        grid.attach(&dd, 2, y, 1, 1);
+        grid.attach(&dd, 1, y, 1, 1);
 // display widget: free label for Text buttons; fixed vocabulary for
 // Icon/Time/Battery (an entry there would invite invalid values)
         let kind_now = *b.kind.borrow();
@@ -430,7 +430,7 @@ impl LayerCtl {
                     *store.borrow_mut() = e.text().to_string();
                 });
             }
-            grid.attach(&lbl, 3, y, 1, 1);
+            grid.attach(&lbl, 2, y, 1, 1);
         } else {
             let opts = display_options(kind_now, &b.label.borrow());
             let strs: Vec<&str> = opts.iter().map(|s| s.as_str()).collect();
@@ -452,7 +452,7 @@ impl LayerCtl {
             }
             dd_disp.set_tooltip_text(Some(&tr("tb-field-display")));
             dd_disp.add_css_class("tb-col-disp");
-            grid.attach(&dd_disp, 3, y, 1, 1);
+            grid.attach(&dd_disp, 2, y, 1, 1);
         }
 // action dropdown: every key code tiny-dfr accepts (searchable)
         let aopts = action_options(&b.action.borrow());
@@ -476,7 +476,7 @@ impl LayerCtl {
         }
         dd_act.set_tooltip_text(Some(&tr("tb-field-action")));
         dd_act.add_css_class("tb-col-act");
-        grid.attach(&dd_act, 4, y, 1, 1);
+        grid.attach(&dd_act, 3, y, 1, 1);
 // stretch (button width): 1 = normal, 2 = wide, 3/4 = extra wide
         let s1 = tr("tb-stretch-1");
         let s2 = tr("tb-stretch-2");
@@ -495,7 +495,7 @@ impl LayerCtl {
                 *store.borrow_mut() = dd2.selected() as i32 + 1;
             });
         }
-        grid.attach(&dd_st, 5, y, 1, 1);
+        grid.attach(&dd_st, 4, y, 1, 1);
 // reorder + delete
         for (i_col, (icon, delta)) in [("go-up-symbolic", -1isize), ("go-down-symbolic", 1isize)]
             .into_iter()
@@ -510,7 +510,7 @@ impl LayerCtl {
                     }
                 });
             }
-            grid.attach(&mv, (6 + i_col) as i32, y, 1, 1);
+            grid.attach(&mv, (5 + i_col) as i32, y, 1, 1);
         }
         let dup = gtk::Button::builder().icon_name("edit-copy-symbolic").css_classes(["flat", "circle", "tb-col-ico"]).valign(gtk::Align::Center).build();
         dup.set_tooltip_text(Some(&tr("tb-dup-btn")));
@@ -522,7 +522,7 @@ impl LayerCtl {
                 }
             });
         }
-        grid.attach(&dup, 8, y, 1, 1);
+        grid.attach(&dup, 7, y, 1, 1);
         let del = gtk::Button::builder().icon_name("user-trash-symbolic").css_classes(["flat", "circle", "destructive", "tb-col-ico"]).valign(gtk::Align::Center).build();
         {
             let weak = Rc::downgrade(self);
@@ -532,7 +532,8 @@ impl LayerCtl {
                 }
             });
         }
-        grid.attach(&del, 9, y, 1, 1);
+        grid.attach(&del, 8, y, 1, 1);
+        grid.attach(&ib, 9, y, 1, 1);
     }
 
     fn add_btn(self: &Rc<Self>) {

@@ -29,7 +29,6 @@ fn preset_row(state: &Rc<AppState>, key: &str, preset: &'static str) -> (adw::Ac
         .title(tr(&format!("pw-preset-{key}")))
         .subtitle(tr(&format!("pw-preset-{key}-caption")))
         .build();
-    row.add_suffix(&info::info_button(&format!("pw-preset-{key}-body"), false));
     let btn = gtk::Button::builder()
         .label(tr("pw-apply"))
         .valign(gtk::Align::Center)
@@ -87,6 +86,7 @@ fn preset_row(state: &Rc<AppState>, key: &str, preset: &'static str) -> (adw::Ac
         }
     });
     row.add_suffix(&btn);
+    row.add_suffix(&info::info_button(&format!("pw-preset-{key}-body"), false));
     (row, btn)
 }
 

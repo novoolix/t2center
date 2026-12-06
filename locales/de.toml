@@ -734,4 +734,4 @@ tb-apply-more = "Schreibt das Layout nach /etc/tiny-dfr/config.toml und startet 
 tb-restart-svc-more = "systemctl restart nur für den tiny-dfr-Dienst. Die Layoutdatei bleibt unverändert."
 tb-repair-more = "Re-numeriert das Touch-Bar-Display am USB-Bus, schaltet die Hintergrundbeleuchtung an und startet den Dienst neu."
 ad-apply-more = "Schreibt die DSP-Einstellungen in die PipeWire-Konfiguration dieses Nutzers und schiebt sie in die laufende Audio-Kette."
-ti-reset-body = "Entfernt nur die Linux-seitige Bindung. Der Finger bleibt in macOS eingetragen."
+ti-reset-body = "Entfernt nur die Linux-seitige Bindung. Der Finger bleibt in macOS eingetragen. Die Entfernung ist in der App nicht umkehrbar: Finger danach neu hinterlegen."

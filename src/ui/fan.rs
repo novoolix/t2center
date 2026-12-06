@@ -307,7 +307,6 @@ pub fn build(state: &Rc<AppState>) -> gtk::Widget {
             .title(tr(title_key))
             .subtitle(tr(caption_key))
             .build();
-        row.add_suffix(&info::info_button(body_key, false));
         let btn = gtk::Button::builder()
             .label(tr(btn_label_key))
             .valign(gtk::Align::Center)
@@ -377,6 +376,7 @@ pub fn build(state: &Rc<AppState>) -> gtk::Widget {
             });
         }
         row.add_suffix(&btn);
+        row.add_suffix(&info::info_button(body_key, false));
         (row, btn)
     };
 

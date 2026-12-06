@@ -736,4 +736,4 @@ tb-apply-more = "Zapisuje układ w /etc/tiny-dfr/config.toml i restartuje usług
 tb-restart-svc-more = "systemctl restart tylko usługi tiny-dfr. Plik układu zostaje bez zmian."
 tb-repair-more = "Przelicza wyświetlacz Touch Bar na magistrali USB, włącza podświetlenie i restartuje usługę."
 ad-apply-more = "Zapisuje ustawienia DSP w konfiguracji PipeWire tego użytkownika i wypycha je do działającego toru audio."
-ti-reset-body = "Usuwa tylko powiązanie po stronie Linuksa. Odcisk pozostaje zapisany w macOS."
+ti-reset-body = "Usuwa tylko powiązanie po stronie Linuksa. Odcisk pozostaje zapisany w macOS. Usunięcia nie można cofnąć z poziomu aplikacji: zarejestruj odcisk ponownie."

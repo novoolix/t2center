@@ -736,4 +736,4 @@ tb-apply-more = "Schrijft de indeling naar /etc/tiny-dfr/config.toml en start de
 tb-restart-svc-more = "systemctl restart alleen voor de tiny-dfr-dienst. Het indelingsbestand blijft zoals het is."
 tb-repair-more = "Hernummer het Touch Bar-scherm op de USB-bus, zet de backlight aan en start de dienst opnieuw."
 ad-apply-more = "Schrijft de DSP-instellingen in de PipeWire-config van deze gebruiker en duwt ze in de draaiende audioketting."
-ti-reset-body = "Verwijdert alleen de binding aan de Linux-kant. De vingerafdruk blijft in macOS ingeschreven."
+ti-reset-body = "Verwijdert alleen de binding aan de Linux-kant. De vingerafdruk blijft in macOS ingeschreven. Het verwijderen is in de app niet ongedaan te maken: registreer de vingerafdruk daarna opnieuw."

@@ -736,4 +736,4 @@ tb-apply-more = "レイアウトを /etc/tiny-dfr/config.toml に書き、サー
 tb-restart-svc-more = "tiny-dfrサービスのみsystemctl restart。レイアウトファイルは変わりません。"
 tb-repair-more = "USBバスでTouch Barディスプレイを再列挙し、バックライトを点け、サービスを再起動します。"
 ad-apply-more = "DSP設定をこのユーザーのPipeWire設定に書き、稼働中のオーディオチェーンへ押し込みます。"
-ti-reset-body = "Linux側のバインディングのみ削除します。指紋はmacOSに登録されたままです。"
+ti-reset-body = "Linux側のバインディングのみ削除します。指紋はmacOSに登録されたままです。 削除はアプリから取り消せません: 指紋は後で再登録してください。"

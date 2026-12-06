@@ -736,4 +736,4 @@ tb-apply-more = "يكتب التخطيط في /etc/tiny-dfr/config.toml ويعي
 tb-restart-svc-more = "systemctl restart لخدمة tiny-dfr وحدها. ملف التخطيط يبقى كما هو."
 tb-repair-more = "يعيد تعداد شاشة Touch Bar على ناقل USB، يشعل الإضاءة الخلفية ويعيد تشغيل الخدمة."
 ad-apply-more = "يكتب إعدادات DSP في إعداد PipeWire لهذا المستخدم ويدفعها في سلسلة الصوت النشطة."
-ti-reset-body = "يزيل فقط الربط من جهة Linux. البصمة تبقى مسجلة في macOS."
+ti-reset-body = "يزيل فقط الربط من جهة Linux. البصمة تبقى مسجلة في macOS. لا يمكن التراجع عن الإزالة من التطبيق: سجّل البصمة من جديد بعد ذلك."

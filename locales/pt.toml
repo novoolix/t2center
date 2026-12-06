@@ -736,4 +736,4 @@ tb-apply-more = "Escreve o layout em /etc/tiny-dfr/config.toml e reinicia o serv
 tb-restart-svc-more = "systemctl restart só do serviço tiny-dfr. O ficheiro de layout fica como está."
 tb-repair-more = "Reenumera o ecrã da Touch Bar no barramento USB, acende a luz de fundo e reinicia o serviço."
 ad-apply-more = "Escreve os ajustes DSP na config PipeWire deste utilizador e envia-os para a cadeia de áudio ativa."
-ti-reset-body = "Só remove a ligação do lado Linux. A impressão fica registada no macOS."
+ti-reset-body = "Só remove a ligação do lado Linux. A impressão fica registada no macOS. A remoção não pode ser anulada pela aplicação: volte a registar a impressão depois."
