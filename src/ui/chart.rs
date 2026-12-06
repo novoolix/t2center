@@ -37,12 +37,18 @@ pub struct Series {
     pub unit: String,
     /// decimals for that value
     pub decimals: u8,
+    /// battery draws the charge curve twice: percent of today's max in
+    /// the compact strip, percent of the factory max in the expanded
+    /// chart. These flags pick which mode paints which series.
+    pub compact_only: bool,
+    pub expanded_only: bool,
 }
 
 impl Clone for Series {
     fn clone(&self) -> Self {
         Series { hist: self.hist.clone(), role: self.role, axis: self.axis,
-            name: self.name.clone(), slot: self.slot, unit: self.unit.clone(), decimals: self.decimals }
+            name: self.name.clone(), slot: self.slot, unit: self.unit.clone(), decimals: self.decimals,
+            compact_only: self.compact_only, expanded_only: self.expanded_only }
     }
 }
 
@@ -58,6 +64,8 @@ pub struct Chart {
     scales: Rc<RefCell<Vec<Option<(f64, f64)>>>>,
     /// horizontal dashed reference line on axis 0 (e.g. PL1 watts)
     hline: Cell<f64>,
+    /// legend name for the reference line
+    hline_name: Rc<RefCell<String>>,
     /// per-sample throttle marks, aligned to sample index
     marks: Rc<RefCell<VecDeque<bool>>>,
     marks_on: Cell<bool>,
@@ -76,10 +84,19 @@ pub struct Chart {
     gauge: Rc<std::cell::Cell<f64>>,
     /// time-window caption painted at the top of the expanded chart
     wlabel: Rc<RefCell<String>>,
+    /// header extras: (name, value text, colour slot) shown with the
+    /// series values at the top and repeated in the legend below the
+    /// plot (battery wear: a figure without its own history curve)
+    extras: Rc<RefCell<Vec<(String, String, u8)>>>,
+    /// legend name for the band swatch (battery: unusable capacity)
+    band_name: Rc<RefCell<String>>,
 }
 
+/// legend row height below the plot
+const LEGEND_ROW_H: f64 = 14.0;
+
 pub const COMPACT_H: i32 = 42;
-pub const EXPANDED_H: i32 = 210;
+pub const EXPANDED_H: i32 = 280;
 /// one sample per second: a full minute of samples, and the width unit
 /// of the fisheye axis (the newest minute gets the larger slice)
 pub const MINUTE_S: usize = 60;
@@ -106,6 +123,43 @@ pub fn fisheye_frac(i: usize, n_vis: usize) -> f64 {
     }
 }
 
+/// which series paints in which mode: compact strip keeps only Main
+/// lines, the expanded chart keeps everything except compact-only series
+pub fn visible_in(s: &Series, full: bool) -> bool {
+    if full {
+        !s.compact_only
+    } else {
+        !s.expanded_only && s.role == Role::Main
+    }
+}
+
+/// auto axis range is zero-based AND the ceiling snaps to a coarse step:
+/// cropping to the visible window's min..max turns per-second sensor
+/// noise into a violent zigzag, and a ceiling that moves with every
+/// rolling sample makes the curves jump. 0 is always on the axis
+/// (negative signals keep their floor) and the top snaps to a grid.
+pub fn auto_range(lo: f64, hi: f64) -> (f64, f64) {
+    let lo = if lo > 0.0 { 0.0 } else { lo };
+    let hi = if hi < 0.0 { 0.0 } else { hi };
+    if hi - lo < 1e-9 {
+        return (lo, lo + 1.0);
+    }
+    let step = if hi <= 1.0 {
+        0.5
+    } else if hi <= 10.0 {
+        1.0
+    } else if hi <= 100.0 {
+        10.0
+    } else if hi <= 1000.0 {
+        100.0
+    } else if hi <= 10000.0 {
+        500.0
+    } else {
+        1000.0
+    };
+    (lo, (hi / step).ceil() * step)
+}
+
 impl Chart {
     pub fn new(window: usize) -> Self {
         let area = gtk::DrawingArea::new();
@@ -116,6 +170,7 @@ impl Chart {
             series: Vec::new(),
             scales: Rc::new(RefCell::new(vec![None])),
             hline: Cell::new(f64::NAN),
+            hline_name: Rc::new(RefCell::new(String::new())),
             marks: Rc::new(RefCell::new(VecDeque::new())),
             marks_on: Cell::new(false),
             expanded: Rc::new(Cell::new(false)),
@@ -125,6 +180,8 @@ impl Chart {
             band_label: Rc::new(RefCell::new(String::new())),
             gauge: Rc::new(std::cell::Cell::new(f64::NAN)),
             wlabel: Rc::new(RefCell::new(String::new())),
+            extras: Rc::new(RefCell::new(Vec::new())),
+            band_name: Rc::new(RefCell::new(String::new())),
         }
     }
 
@@ -133,8 +190,13 @@ impl Chart {
     /// 3 = warning: several series in one tile must be told apart at a
     /// glance, not by dash pattern alone.
     pub fn push_series(&mut self, role: Role, axis: usize, name: &str, slot: u8, unit: &str, decimals: u8) -> Rc<RefCell<VecDeque<f64>>> {
+        self.push_series_mode(role, axis, name, slot, unit, decimals, false, false)
+    }
+
+    /// push_series with explicit compact/expanded visibility
+    pub fn push_series_mode(&mut self, role: Role, axis: usize, name: &str, slot: u8, unit: &str, decimals: u8, compact_only: bool, expanded_only: bool) -> Rc<RefCell<VecDeque<f64>>> {
         let hist = Rc::new(RefCell::new(VecDeque::with_capacity(self.window)));
-        self.series.push(Series { hist: hist.clone(), role, axis, name: name.to_string(), slot, unit: unit.to_string(), decimals });
+        self.series.push(Series { hist: hist.clone(), role, axis, name: name.to_string(), slot, unit: unit.to_string(), decimals, compact_only, expanded_only });
         if axis + 1 > self.scales.borrow().len() {
             self.scales.borrow_mut().resize(axis + 1, None);
         }
@@ -152,6 +214,8 @@ impl Chart {
             slot: s.slot,
             unit: s.unit.clone(),
             decimals: s.decimals,
+            compact_only: s.compact_only,
+            expanded_only: s.expanded_only,
         }).collect();
         let scales = self.scales.clone();
         let hline = self.hline.clone();
@@ -163,6 +227,9 @@ impl Chart {
         let band_label = self.band_label.clone();
         let self_gauge = self.gauge.clone();
         let wlabel = self.wlabel.clone();
+        let extras = self.extras.clone();
+        let band_name = self.band_name.clone();
+        let hline_name = self.hline_name.clone();
         self.area.set_draw_func(move |wgt, cr: &cairo::Context, w, h| {
             let full = expanded.get();
             // StyleContext sampling is deprecated in 4.10 but there is no
@@ -206,7 +273,11 @@ impl Chart {
             let n_vis = maxlen;
             let skip = maxlen - n_vis;
 
-            // per-axis auto range over the visible window (fixed wins)
+            // per-axis auto range over the visible window (fixed wins).
+            // Auto axes are ZERO-BASED: a window min..max crop makes
+            // per-second sensor noise look like violent zigzag and hides
+            // how much of the axis is actually in use, so 0 is always
+            // part of the range (negative signals keep their floor).
             let sc = scales.borrow();
             let mut ranges: Vec<(f64, f64)> = Vec::with_capacity(sc.len());
             for ax in 0..sc.len() {
@@ -215,7 +286,7 @@ impl Chart {
                     continue;
                 }
                 let (mut lo, mut hi) = (f64::INFINITY, f64::NEG_INFINITY);
-                for s in series.iter().filter(|s| s.axis == ax && (full || s.role == Role::Main)) {
+                for s in series.iter().filter(|s| s.axis == ax && (full || s.role == Role::Main) && visible_in(s, full)) {
                     let hst = s.hist.borrow();
                     for v in hst.iter().skip(skip) {
                         if v.is_finite() {
@@ -228,13 +299,50 @@ impl Chart {
                     lo = 0.0;
                     hi = 1.0;
                 }
-                if hi - lo < 1e-9 {
-                    hi = lo + 1.0;
-                }
-                ranges.push((lo, hi));
+                ranges.push(auto_range(lo, hi));
             }
 
-            let (pad_t, pad_b) = if full { (16.0, 20.0) } else { (4.0, 4.0) };
+            // legend rows live BELOW the plot (never over the curves):
+            // one line per expanded-visible series, one per header
+            // extra, one for the band, one for the reference line.
+            // the header readouts (expanded only) are packed into lines
+            // here too so pad_t can reserve their space before layout.
+            let mut header_lines: Vec<Vec<(String, (f64, f64, f64))>> = Vec::new();
+            if full {
+                let mut items: Vec<(String, (f64, f64, f64))> = Vec::new();
+                for s in series.iter().rev() {
+                    if s.role != Role::Alt || s.compact_only {
+                        continue;
+                    }
+                    let Some(v) = s.hist.borrow().back().copied() else { continue };
+                    let txt = format!("{} {:.*}{}", s.name, s.decimals as usize, v, s.unit);
+                    items.push((txt, slot_rgb(s.slot)));
+                }
+                for (name, val, slot) in extras.borrow().iter() {
+                    items.push((format!("{name} {val}"), slot_rgb(*slot)));
+                }
+                cr.set_font_size(11.0);
+                let mut row: Vec<(String, (f64, f64, f64))> = Vec::new();
+                let mut used = 0.0_f64;
+                for (txt, col) in items.iter().rev() {
+                    let tw = cr.text_extents(txt).map(|e| e.width()).unwrap_or(txt.len() as f64 * 6.0) + 10.0;
+                    if !row.is_empty() && used + tw > (w as f64 - 4.0) {
+                        header_lines.push(std::mem::take(&mut row));
+                        used = 0.0;
+                    }
+                    used += tw;
+                    row.push((txt.clone(), *col));
+                }
+                if !row.is_empty() {
+                    header_lines.push(row);
+                }
+            }
+            let n_leg = series.iter().filter(|s| !s.compact_only).count()
+                + extras.borrow().len()
+                + if band.borrow().is_some() { 1 } else { 0 }
+                + if full && hline.get().is_finite() { 1 } else { 0 };
+            let header_h = header_lines.len().saturating_sub(0).max(0) as f64 * 13.0;
+            let (pad_t, pad_b) = if full { (18.0 + header_h, 10.0 + n_leg as f64 * LEGEND_ROW_H) } else { (4.0, 4.0) };
             let plot_h = (h as f64 - pad_t - pad_b).max(4.0);
             let plot_w = (w as f64 - 4.0).max(4.0);
             // fisheye time axis (fraction per sample index, unit test
@@ -259,19 +367,19 @@ impl Chart {
                 let y_base = py(ranges.first().map(|r| r.0).unwrap_or(0.0), 0);
                 cr.set_source_rgba(gr, gg, gb, 0.22 * fade);
                 let _ = cr.rectangle(2.0, y_level, w as f64 - 4.0, (y_base - y_level).max(0.0));
-                cr.fill();
+                let _ = cr.fill();
                 cr.set_source_rgba(gr, gg, gb, 0.75 * fade);
                 cr.set_line_width(1.2);
                 cr.move_to(2.0, y_level);
                 let _ = cr.line_to(w as f64 - 2.0, y_level);
-                cr.stroke();
+                let _ = cr.stroke();
             }
 
             if full {
-                // minute boundaries: one faint vertical line per elapsed
-                // minute mark of the 5-minute window, so the fisheye
-                // widths can be read against the clock
-                cr.set_source_rgba(r, g, b, 0.14 * fade);
+                // minute boundaries: one faint VERTICAL grey line per
+                // elapsed minute mark of the 5-minute window, so the
+                // fisheye widths can be read against the clock
+                cr.set_source_rgba(0.55, 0.55, 0.55, 0.35 * fade);
                 cr.set_line_width(1.0);
                 let mut m = MINUTE_S;
                 while m < n_vis {
@@ -281,99 +389,66 @@ impl Chart {
                     }
                     m += MINUTE_S;
                 }
-                cr.stroke();
+                let _ = cr.stroke();
                 // time-window caption, left above the plot
                 if !win_lbl.is_empty() {
                     cr.set_source_rgba(r, g, b, 0.5 * fade);
-                    cr.set_font_size(9.0);
+                    cr.set_font_size(10.0);
                     cr.move_to(2.0, (pad_t - 6.0).max(8.0));
                     let _ = cr.show_text(&win_lbl);
-                    cr.set_font_size(10.0);
                 }
-                // faint baseline + top grid for the primary axis, value labels
-                cr.set_source_rgba(r, g, b, 0.12 * fade);
+                // baseline + top grid of the value axis in grey, not the
+                // accent/foreground color: axis lines are structure, not data
+                cr.set_source_rgba(0.55, 0.55, 0.55, 0.5 * fade);
                 cr.set_line_width(1.0);
                 cr.move_to(2.0, pad_t + plot_h);
                 let _ = cr.line_to(w as f64 - 2.0, pad_t + plot_h);
                 cr.move_to(2.0, pad_t);
                 let _ = cr.line_to(w as f64 - 2.0, pad_t);
-                // values belong at the top next to the window caption,
-                // not at the axis edges: one colored name+value entry
-                // per series, right aligned. The Main series is what
-                // the big headline number already shows, and reference
-                // curves (the fan target line) are context only: both
-                // are skipped, the header stays short (fans: only
-                // their rpm values).
-                cr.set_font_size(9.0);
-                let mut x = w as f64 - 4.0;
-                for s in series.iter().rev() {
-                    if s.role != Role::Alt {
-                        continue;
-                    }
-                    let Some(v) = s.hist.borrow().back().copied() else { continue };
-                    let txt = format!("{} {:.*}{}", s.name, s.decimals as usize, v, s.unit);
-                    let tw = cr.text_extents(&txt).map(|e| e.width()).unwrap_or(txt.len() as f64 * 5.0);
-                    x -= tw;
-                    let (lr, lg, lb) = slot_rgb(s.slot);
-                    cr.set_source_rgba(lr, lg, lb, 0.85 * fade);
-                    cr.move_to(x, pad_t - 6.0);
-                    let _ = cr.show_text(&txt);
-                    x -= 8.0;
-                    if x < 60.0 {
-                        break;
+                let _ = cr.stroke();
+                // header readouts: draw the pre-packed right-aligned rows,
+                // lowest row closest to the plot
+                cr.set_font_size(11.0);
+                for (li, line) in header_lines.iter().enumerate() {
+                    let mut x = w as f64 - 4.0;
+                    let y = pad_t - 6.0 - (header_lines.len() - 1 - li) as f64 * 13.0;
+                    for (txt, (lr, lg, lb)) in line.iter().rev() {
+                        let tw = cr.text_extents(txt).map(|e| e.width()).unwrap_or(txt.len() as f64 * 6.0);
+                        x -= tw;
+                        cr.set_source_rgba(*lr, *lg, *lb, 0.9 * fade);
+                        cr.move_to(x, y);
+                        let _ = cr.show_text(txt);
+                        x -= 10.0;
                     }
                 }
                 cr.set_font_size(10.0);
-                // legend: one line per series, right aligned
-                let lx = (w as f64 - 150.0).max(60.0);
-                for (i, s) in series.iter().enumerate() {
-                    let y = pad_t + 12.0 + i as f64 * 13.0;
-                    if y > pad_t + plot_h - 8.0 {
-                        break;
-                    }
-                    let alpha = match s.role {
-                        Role::Main => 0.9,
-                        Role::Ref => 0.5,
-                        Role::Alt => 0.8,
-                    } * fade;
-                    let (lr, lg, lb) = slot_rgb(s.slot);
-                    cr.set_source_rgba(lr, lg, lb, alpha);
-                    cr.set_line_width(2.0);
-                    if s.role == Role::Ref {
-                        cr.set_dash(&[5.0, 4.0], 0.0);
-                    } else {
-                        cr.set_dash(&[], 0.0);
-                    }
-                    cr.move_to(lx, y - 3.0);
-                    let _ = cr.line_to(lx + 14.0, y - 3.0);
-                    let _ = cr.stroke();
-                    cr.set_dash(&[], 0.0);
-                    cr.move_to(lx + 20.0, y);
-                    let _ = cr.show_text(&s.name);
-                }
             }
 
             // capacity band (battery): unusable range shaded red with
-            // edge lines at current max and design max, label = loss
-            if let Some((bl, bh)) = *band.borrow() {
+            // edge lines at current max and design max, label = loss.
+            // Design-capacity space only: the compact strip maps percent
+            // of today's reachable max, where the band would be a lie.
+            if full {
+                if let Some((bl, bh)) = *band.borrow() {
                 let y0 = py(bh, 0).clamp(pad_t, pad_t + plot_h);
                 let y1 = py(bl, 0).clamp(pad_t, pad_t + plot_h);
                 cr.set_source_rgba(0.88, 0.11, 0.14, 0.16 * fade);
                 let _ = cr.rectangle(2.0, y0, w as f64 - 4.0, (y1 - y0).max(1.0));
-                cr.fill();
+                let _ = cr.fill();
                 cr.set_source_rgba(0.88, 0.11, 0.14, 0.8 * fade);
                 cr.set_line_width(1.2);
                 cr.move_to(2.0, y0);
                 let _ = cr.line_to(w as f64 - 2.0, y0);
                 cr.move_to(2.0, y1);
                 let _ = cr.line_to(w as f64 - 2.0, y1);
-                cr.stroke();
+                let _ = cr.stroke();
                 let lbl = band_label.borrow();
                 if !lbl.is_empty() {
                     cr.set_font_size(10.0);
                     let x = (w as f64 - 6.0 - lbl.len() as f64 * 6.0).max(8.0);
                     cr.move_to(x, (y0 + y1) / 2.0 + 3.0);
                     let _ = cr.show_text(&lbl);
+                }
                 }
             }
 
@@ -409,7 +484,7 @@ impl Chart {
             for s in series.iter() {
                 // compact strip: exactly the headline value the tile
                 // shows as its big number; other lines only in the expanded view
-                if !full && s.role != Role::Main {
+                if !visible_in(s, full) {
                     continue;
                 }
                 let hst = s.hist.borrow();
@@ -445,6 +520,71 @@ impl Chart {
                 }
                 let _ = cr.stroke();
             }
+
+            // legend BELOW the plot (never over the curves): one row per
+            // visible series, one per header extra, one for the band
+            if full {
+                cr.set_font_size(9.5);
+                let mut ly = pad_t + plot_h + 10.0;
+                for s in series.iter().filter(|s| !s.compact_only) {
+                    let alpha = match s.role {
+                        Role::Main => 0.9,
+                        Role::Ref => 0.5,
+                        Role::Alt => 0.8,
+                    } * fade;
+                    let (lr, lg, lb) = slot_rgb(s.slot);
+                    cr.set_source_rgba(lr, lg, lb, alpha);
+                    cr.set_line_width(2.0);
+                    if s.role == Role::Ref {
+                        cr.set_dash(&[5.0, 4.0], 0.0);
+                    } else {
+                        cr.set_dash(&[], 0.0);
+                    }
+                    cr.move_to(2.0, ly - 3.0);
+                    let _ = cr.line_to(16.0, ly - 3.0);
+                    let _ = cr.stroke();
+                    cr.set_dash(&[], 0.0);
+                    cr.move_to(22.0, ly);
+                    let _ = cr.show_text(&s.name);
+                    ly += LEGEND_ROW_H;
+                }
+                for (name, _, slot) in extras.borrow().iter() {
+                    let (lr, lg, lb) = slot_rgb(*slot);
+                    cr.set_source_rgba(lr, lg, lb, 0.35 * fade);
+                    let _ = cr.rectangle(2.0, ly - 8.0, 14.0, 7.0);
+                    let _ = cr.fill();
+                    cr.set_source_rgba(lr, lg, lb, 0.9 * fade);
+                    cr.move_to(22.0, ly);
+                    let _ = cr.show_text(name);
+                    ly += LEGEND_ROW_H;
+                }
+                if band.borrow().is_some() {
+                    let bn = band_name.borrow();
+                    if !bn.is_empty() {
+                        cr.set_source_rgba(0.88, 0.11, 0.14, 0.35 * fade);
+                        let _ = cr.rectangle(2.0, ly - 8.0, 14.0, 7.0);
+                        let _ = cr.fill();
+                        cr.set_source_rgba(0.88, 0.11, 0.14, 0.9 * fade);
+                        cr.move_to(22.0, ly);
+                        let _ = cr.show_text(&bn);
+                        ly += LEGEND_ROW_H;
+                    }
+                }
+                if hl.is_finite() {
+                    let hn = hline_name.borrow();
+                    if !hn.is_empty() {
+                        cr.set_source_rgba(r, g, b, 0.55 * fade);
+                        cr.set_line_width(1.0);
+                        cr.set_dash(&[4.0, 4.0], 0.0);
+                        cr.move_to(2.0, ly - 3.0);
+                        let _ = cr.line_to(16.0, ly - 3.0);
+                        let _ = cr.stroke();
+                        cr.set_dash(&[], 0.0);
+                        cr.move_to(22.0, ly);
+                        let _ = cr.show_text(&hn);
+                    }
+                }
+            }
         });
     }
 
@@ -461,10 +601,19 @@ impl Chart {
         s[axis] = Some((lo, hi));
     }
 
-    /// shade lo..hi on axis 0 red (None clears); label drawn inside band
-    pub fn set_band(&self, lo: f64, hi: f64, label: &str) {
+    /// shade lo..hi on axis 0 red (None clears); label drawn inside the
+    /// band, name is the legend row below the plot
+    pub fn set_band(&self, lo: f64, hi: f64, label: &str, name: &str) {
         *self.band.borrow_mut() = Some((lo, hi));
         *self.band_label.borrow_mut() = label.to_string();
+        *self.band_name.borrow_mut() = name.to_string();
+        self.area.queue_draw();
+    }
+
+    /// header extras shown top-right of the expanded chart and as legend
+    /// rows: (name, value text, colour slot)
+    pub fn set_extras(&self, items: &[(String, String, u8)]) {
+        *self.extras.borrow_mut() = items.to_vec();
         self.area.queue_draw();
     }
 
@@ -479,8 +628,9 @@ impl Chart {
         self.area.queue_draw();
     }
 
-    pub fn set_hline(&self, w: f64) {
+    pub fn set_hline(&self, w: f64, name: &str) {
         self.hline.set(w);
+        *self.hline_name.borrow_mut() = name.to_string();
     }
 
     pub fn push_mark(&self, mark: bool) {

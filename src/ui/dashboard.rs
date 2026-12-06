@@ -149,9 +149,15 @@ impl Tile {
                 v.push(c.push_series(Role::Main, 0, &tr("chart-leg-clock"), 1, " MHz", 0));
                 v.push(c.push_series(Role::Alt, 1, &tr("chart-leg-load"), 0, " %", 0));
             }
-            // battery percent + discharge watts
+            // battery: collapsed strip = charge relative to today's
+            // reachable max; expanded = same charge curve drawn against
+            // the factory design max, so the red band (permanent loss
+            // between today's max and factory max) becomes visible.
+            // Both variants keep their own history so each mode maps its
+            // own percent space; the green gauge follows the mode.
             "batt" => {
-                v.push(c.push_series(Role::Main, 0, &tr("chart-leg-battery"), 2, " %", 0));
+                v.push(c.push_series_mode(Role::Main, 0, &tr("chart-leg-battery"), 2, " %", 0, true, false));
+                v.push(c.push_series_mode(Role::Main, 0, &tr("chart-leg-batt-factory"), 2, " %", 0, false, true));
                 v.push(c.push_series(Role::Alt, 1, &tr("chart-leg-discharge"), 3, " W", 1));
             }
             // temperature with throttle event markers
@@ -754,9 +760,20 @@ pub fn build(nav: Box<dyn Fn(&str)>) -> gtk::Widget {
     outer.append(&grid);
 
     // Footer: where the data comes from (info popover, never a tooltip).
+    // Plus the machine uptime in the same caption line style: a figure
+    // every dashboard reader expects but no tile is worth for it. It gets
+    // its own row: sharing the source row squeezed it off-screen once the
+    // caption wrapped.
     let note = gtk::Box::new(gtk::Orientation::Horizontal, 8);
     note.append(&info::caption("dash-graph-caption"));
     outer.append(&note);
+    let up_lbl = gtk::Label::builder().label("").halign(gtk::Align::Start).build();
+    up_lbl.add_css_class("caption");
+    up_lbl.add_css_class("dim-label");
+    if let Some(s) = sensors::uptime_secs() {
+        up_lbl.set_text(&format!("{} {}", tr("dash-uptime-caption"), format_uptime(s)));
+    }
+    outer.append(&up_lbl);
     let note = gtk::Box::new(gtk::Orientation::Horizontal, 8);
     note.append(&info::caption("dash-source-caption"));
     let (info_btn, info_pop) = info::info_button_ex("dash-source-body", false);
@@ -832,6 +849,14 @@ pub fn build(nav: Box<dyn Fn(&str)>) -> gtk::Widget {
         }
         refresh_tick(&tick, false);
         adv_box.update(&crate::ui::advisory::live());
+        // uptime line below the tiles: recomputed per tick (cheap read),
+        // repainted only when the rendered text actually changes
+        if let Some(s) = sensors::uptime_secs() {
+            let txt = format!("{} {}", tr("dash-uptime-caption"), format_uptime(s));
+            if up_lbl.label().as_str() != txt.as_str() {
+                up_lbl.set_text(&txt);
+            }
+        }
         glib::ControlFlow::Continue
     });
 
@@ -869,25 +894,23 @@ fn refresh_tick(t: &Tiles, first: bool) {
             Some(tv) => {
                 let (pk, pc) = temp_pill(tv);
                 {
-                    // axis follows the VISIBLE window: recomputed each
-                    // tick so an outlier only stretches the axis while
-                    // on screen. Glitch samples (macsmc can emit 0/150
-                    // deg) never take part in the axis.
+                    // zero-based axis with a snapped ceiling: a min..max
+                    // window crop turns per-second sensor noise into a
+                    // violent zigzag. Glitch samples (macsmc can emit
+                    // 0/150 deg) never take part in the axis.
                     let sane = |v: f64| (5.0..=120.0).contains(&v);
                     let h = tile.s[0].borrow();
-                    let (mut lo, mut hi) = (tv, tv);
-                    if !sane(lo) {
-                        lo = 20.0;
-                        hi = 100.0;
-                    }
+                    let mut hi = tv;
                     for &v in h.iter() {
                         if sane(v) {
-                            lo = lo.min(v);
                             hi = hi.max(v);
                         }
                     }
                     drop(h);
-                    tile.chart.set_fixed_scale(0, lo, hi.max(lo + 5.0));
+                    if !sane(tv) {
+                        hi = 100.0;
+                    }
+                    tile.chart.set_fixed_scale(0, 0.0, (hi / 10.0).ceil() * 10.0);
                 }
                 tile.push(0, tv);
                 for (i, r) in rpms.iter().enumerate() {
@@ -920,10 +943,10 @@ fn refresh_tick(t: &Tiles, first: bool) {
         if let Some(tile) = t.tile("power") {
             let pl1 = sensors::pl1_limit_w();
             if pl1 < f64::MAX {
-                tile.chart.set_hline(pl1);
+                tile.chart.set_hline(pl1, &tr("chart-leg-pl1"));
             } else {
                 // no (or removed) PL1 cap: drop any stale reference line
-                tile.chart.set_hline(f64::NAN);
+                tile.chart.set_hline(f64::NAN, "");
             }
             match sensors::package_energy_uj() {
                 Some(e) => {
@@ -947,12 +970,11 @@ fn refresh_tick(t: &Tiles, first: bool) {
     }
 
     if let Some(tile) = t.tile("cpu").filter(|_| t.on("cpu")) {
-        if let Some((lo, hi)) = sensors::cpu_freq_bounds_ghz() {
-            // axis = the REAL bounds, set fresh each tick (the governor
-            // ceiling moves with battery/TDP; a frozen axis re-creates
-            // the "curve sticks at the bottom" bug). Samples can only
-            // raise hi, never lower the floor.
-            let lo = lo.clamp(0.4, 6.0);
+        if let Some((_lo, hi)) = sensors::cpu_freq_bounds_ghz() {
+            // zero-based axis with a snapped ceiling (the governor
+            // ceiling moves with battery/TDP; samples can only raise
+            // hi). A min..max window crop amplifies per-second clock
+            // noise into zigzag.
             let mut hi = hi.clamp(0.4, 6.0);
             {
                 let h = tile.s[0].borrow();
@@ -962,7 +984,7 @@ fn refresh_tick(t: &Tiles, first: bool) {
                     }
                 }
             }
-            tile.chart.set_fixed_scale(0, lo, hi.max(lo + 0.2));
+            tile.chart.set_fixed_scale(0, 0.0, (hi * 2.0).ceil() / 2.0);
         }
         match sensors::cpu_avg_freq_mhz() {
             Some(m) => {
@@ -987,14 +1009,17 @@ fn refresh_tick(t: &Tiles, first: bool) {
                     "Discharging" => ("pill-discharging", "t2-pill-warn"),
                     _ => ("pill-na", "t2-pill-off"),
                 };
-                // big value = percent; subtitle = the NOT-shown extras
-                // (capacity, wear grade, runtime), no doubled value.
-                // percent is relative to the DESIGN capacity: the chart
-                // then holds the current charge, the line at the level
-                // that is still reachable, and the red band of what the
-                // pack has permanently lost (original max level vs today's max, loss in %).
+                // headline and green header value = charge relative to the
+                // still reachable max (what "how full is it now" means on a
+                // worn pack); the expanded chart draws the same charge in
+                // design-capacity space so the red band shows what the pack
+                // permanently lost between factory-new and today's max.
                 let design = b.design_wh;
-                let pct = design
+                let cap_now = b.energy_full_wh;
+                let pct_now = cap_now
+                    .filter(|f| *f > 0.0)
+                    .map(|f| (b.energy_now_wh / f * 100.0).clamp(0.0, 100.0));
+                let pct_design = design
                     .filter(|f| *f > 0.0)
                     .map(|f| (b.energy_now_wh / f * 100.0).clamp(0.0, 100.0));
                 let est = b
@@ -1005,26 +1030,20 @@ fn refresh_tick(t: &Tiles, first: bool) {
                         } else {
                             tr("dash-batt-runtime")
                         };
-                        format!(" · {lbl} {}h {:02}min", m / 60, m % 60)
+                        format!("{lbl} {}h {:02}min", m / 60, m % 60)
                     })
                     .unwrap_or_default();
-                let soh = match b.soh_pct {
-                    Some(v) => format!("{:.0} % {}", v, sensors::soh_grade(v)),
-                    None => tr("pill-na").to_string(),
-                };
-                let full_txt = match b.energy_full_wh {
-                    Some(f) => format!("{} {:.1} Wh · ", tr("dash-batt-full-of"), f),
-                    None => String::new(),
-                };
-                tile.subtitle.set_text(&format!("{full_txt}{soh}{est}"));
-                match pct {
-                    Some(p) => {
+                // subtitle: only what the header cannot show (runtime left)
+                tile.subtitle.set_text(&est);
+                match (pct_now, pct_design) {
+                    (Some(pn), Some(pd)) => {
                         tile.chart.set_fixed_scale(0, 0.0, 100.0);
-                        // expanded view: green fill up to the current
-                        // charge, the whole 0..100 scale is the pack
-                        tile.chart.set_gauge(p);
-                        tile.push(0, p);
-                        tile.push(1, b.power_w.abs());
+                        // green fill up to the charge in design space (the
+                        // axis the expanded chart is drawn on)
+                        tile.chart.set_gauge(pd);
+                        tile.push(0, pn);
+                        tile.push(1, pd);
+                        tile.push(2, b.power_w.abs());
                         // fixed reference axis in 30 W steps: stable
                         // between steps (no per-sample jumping) and it
                         // grows past 60 W on a heavy discharge. The
@@ -1038,12 +1057,27 @@ fn refresh_tick(t: &Tiles, first: bool) {
                             tile.power_ref.set(hi);
                         }
                         tile.chart.set_fixed_scale(1, 0.0, tile.power_ref.get());
-                        // capacity band: current max .. design max shaded
-                        // red, loss labelled; gone when SoH is unknown
-                        match (design, b.energy_full_wh, b.soh_pct) {
+                        // header values (expanded chart top, larger font):
+                        // green current charge (same number as collapsed),
+                        // today's max vs factory max, wear with its grade
+                        let mut extras: Vec<(String, String, u8)> = Vec::new();
+                        extras.push((tr("chart-head-batt-now"), format!("{pn:.0} %"), 2));
+                        if let (Some(d), Some(f)) = (design, cap_now) {
+                            extras.push((tr("chart-head-batt-now-max"), format!("{f:.1} Wh"), 1));
+                            extras.push((tr("chart-head-batt-factory-max"), format!("{d:.1} Wh"), 0));
+                        }
+                        if let Some(v) = b.soh_pct {
+                            // grade text is the name (legend: "Zustand gut"),
+                            // the value is the state of health percent
+                            extras.push((tr(sensors::soh_grade(v)), format!("{v:.0} %"), 3));
+                        }
+                        tile.chart.set_extras(&extras);
+                        // capacity band (expanded only): today's max ..
+                        // factory max shaded red, loss labelled
+                        match (design, cap_now, b.soh_pct) {
                             (Some(d), Some(f), Some(soh)) if d > 0.0 && f > 0.0 && soh < 99.5 => {
                                 let top = (f / d * 100.0).clamp(0.0, 100.0);
-                                tile.chart.set_band(top, 100.0, &format!("-{:.0} %", 100.0 - soh));
+                                tile.chart.set_band(top, 100.0, &format!("-{:.0} %", 100.0 - soh), &tr("chart-leg-batt-lost"));
                             }
                             _ => {
                                 // no measurable capacity loss (or SoH
@@ -1053,12 +1087,14 @@ fn refresh_tick(t: &Tiles, first: bool) {
                                 tile.chart.clear_band();
                             }
                         }
-                        tile.set(&format!("{p:.0}"), "%", pk, cls);
+                        tile.set(&format!("{pn:.0}"), "%", pk, cls);
                     }
-                    None => {
+                    _ => {
                         tile.chart.clear_band();
+                        tile.chart.set_extras(&[]);
                         tile.chart.set_gauge(f64::NAN);
                         tile.push(0, b.energy_now_wh);
+                        tile.push(1, b.energy_now_wh);
                         tile.set(&format!("{:.1}", b.energy_now_wh), "Wh", pk, cls);
                     }
                 }
@@ -1066,6 +1102,7 @@ fn refresh_tick(t: &Tiles, first: bool) {
             None => {
                 tile.subtitle.set_text("");
                 tile.chart.clear_band();
+                tile.chart.set_extras(&[]);
                 tile.chart.set_gauge(f64::NAN);
                 tile.set_na("%");
             }
@@ -1091,18 +1128,16 @@ fn refresh_tick(t: &Tiles, first: bool) {
                 }
                 tile.push(0, tv);
                 let sane = |v: f64| (5.0..=120.0).contains(&v);
-                let (mut lo, mut hi) = (tv, tv);
-                if !sane(lo) {
-                    lo = 20.0;
-                    hi = 100.0;
-                }
+                let mut hi = tv;
                 for &v in tile.s[0].borrow().iter() {
                     if sane(v) {
-                        lo = lo.min(v);
                         hi = hi.max(v);
                     }
                 }
-                tile.chart.set_fixed_scale(0, lo, hi.max(lo + 5.0));
+                if !sane(tv) {
+                    hi = 100.0;
+                }
+                tile.chart.set_fixed_scale(0, 0.0, (hi / 10.0).ceil() * 10.0);
                 // big value = throttled ms inside the visible minute
                 let window_ms = tile.throttle_ms.borrow().iter().sum::<u64>();
                 tile.subtitle.set_text(&tr("dash-throttle-caption"));
@@ -1133,6 +1168,18 @@ fn refresh_tick(t: &Tiles, first: bool) {
                 }
             }
         }
+    }
+}
+
+/// uptime as "Xd HHh MMm" (days only once present); locale-neutral digits
+pub fn format_uptime(secs: u64) -> String {
+    let d = secs / 86400;
+    let h = (secs % 86400) / 3600;
+    let m = (secs % 3600) / 60;
+    if d > 0 {
+        format!("{d}d {h:02}h {m:02}m")
+    } else {
+        format!("{h:02}h {m:02}m")
     }
 }
 
