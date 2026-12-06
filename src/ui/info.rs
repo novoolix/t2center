@@ -30,6 +30,25 @@ pub fn info_button(text_key: &str, warning: bool) -> gtk::Button {
     info_button_ex(text_key, warning).0
 }
 
+/// Wrap a slider in a fixed-width box. An hexpanding slider in an
+/// ActionRow shares the row with the (hexpanding) title, so its width
+/// follows the length of the title text: two sliders in the same page
+/// ended up differently wide. A fixed box makes every slider exactly
+/// as wide as every other one, on every page.
+pub fn fixed_width(w: &impl IsA<gtk::Widget>, px: i32) -> gtk::Box {
+    let b = gtk::Box::new(gtk::Orientation::Horizontal, 0);
+    w.as_ref().set_hexpand(true);
+    w.as_ref().set_valign(gtk::Align::Center);
+    b.append(w.as_ref());
+    b.set_size_request(px, -1);
+    b.set_hexpand(false);
+    b.set_valign(gtk::Align::Center);
+    b
+}
+
+/// Fixed width every slider in the app is drawn at.
+pub const SLIDER_W: i32 = 240;
+
 /// Like `info_button` but also returns the popover.
 pub fn info_button_ex(text_key: &str, warning: bool) -> (gtk::Button, gtk::Popover) {
     let btn = gtk::Button::builder()

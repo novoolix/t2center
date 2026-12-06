@@ -189,8 +189,8 @@ pub fn build(state: &Rc<AppState>) -> gtk::Widget {
             Some(b) => (b.to_string(), true),
             None => (format!("ti-{key}-body"), false),
         };
-        row.add_suffix(&info::info_button(&ibody, warn));
         row.add_suffix(&v);
+        row.add_suffix(&info::info_button(&ibody, warn));
         row
     };
     let var_label = match variant {
@@ -219,8 +219,8 @@ pub fn build(state: &Rc<AppState>) -> gtk::Widget {
     let v_bridge = gtk::Label::builder().label(bridge_val).build();
     v_bridge.add_css_class("t2-value-sm");
     v_bridge.set_valign(gtk::Align::Center);
-    r_bridge.add_suffix(&info::info_button("ti-bridge-more", bridge != Some(true)));
     r_bridge.add_suffix(&v_bridge);
+    r_bridge.add_suffix(&info::info_button("ti-bridge-more", bridge != Some(true)));
     if bridge != Some(true) {
         let b_conn = gtk::Button::builder().label(tr("ti-bridge-connect")).valign(gtk::Align::Center).build();
         b_conn.add_css_class("suggested-action");
@@ -354,8 +354,8 @@ pub fn build(state: &Rc<AppState>) -> gtk::Widget {
             }
         });
     }
-    erow.add_suffix(&info::info_button("ti-enroll-body", false));
     erow.add_suffix(&ebtn);
+    erow.add_suffix(&info::info_button("ti-enroll-body", false));
     ga.add(&erow);
 
 // reset = drop the Linux-side binding (macOS enrollment untouched)
@@ -399,8 +399,9 @@ pub fn build(state: &Rc<AppState>) -> gtk::Widget {
             }
         });
     }
-    rrow.add_suffix(&info::info_button("pw-reset-body", true));
     rrow.add_suffix(&rbtn);
+    rrow.add_suffix(&info::info_button("ti-reset-body", false));
+    rrow.add_suffix(&info::info_button("pw-reset-body", true));
     ga.add(&rrow);
     outer.append(&ga);
 

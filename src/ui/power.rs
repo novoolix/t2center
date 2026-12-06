@@ -184,8 +184,8 @@ pub fn build(state: &Rc<AppState>) -> gtk::Widget {
             }
         });
     }
-    r_reset.add_suffix(&info::info_button("pw-reset-body", true));
     r_reset.add_suffix(&b_reset);
+    r_reset.add_suffix(&info::info_button("pw-reset-body", true));
     presets.add(&r_reset);
     outer.append(&presets);
 
@@ -222,6 +222,7 @@ pub fn build(state: &Rc<AppState>) -> gtk::Widget {
         dd.set_selected(0);
         dd.set_valign(gtk::Align::Center);
         row.add_suffix(&dd);
+        row.add_suffix(&info::info_button(&format!("{key}-body"), false));
         (row, dd)
     };
     let (r_ac, dd_ac) = mk_slot("pw-assign-ac");
@@ -235,10 +236,11 @@ pub fn build(state: &Rc<AppState>) -> gtk::Widget {
 // never shows a guessed truth
     let sw_tb = gtk::Switch::builder().valign(gtk::Align::Center).sensitive(false).build();
     r_tb.add_suffix(&sw_tb);
+    r_tb.add_suffix(&info::info_button("pw-turbo-bat-body", false));
     assign.add(&r_ac);
     assign.add(&r_bat);
     assign.add(&r_tb);
-    let b_assign = gtk::Button::builder().label(tr("pw-assign-apply")).halign(gtk::Align::End).build();
+    let b_assign = gtk::Button::builder().label(tr("pw-assign-save-btn")).halign(gtk::Align::End).build();
     b_assign.add_css_class("suggested-action");
 // until the saved state was read back, every widget value the Save
 // would write is a guess (the switch in particular sits at its
@@ -356,7 +358,16 @@ pub fn build(state: &Rc<AppState>) -> gtk::Widget {
             *la2.borrow_mut() = Some(alert);
         });
     }
-    assign.add(&b_assign);
+// own action row like every other action: title + caption + info,
+// button as suffix; the group-add of a bare button sat glued to the
+// row above
+    let r_assign = adw::ActionRow::builder()
+        .title(tr("pw-assign-apply"))
+        .subtitle(tr("pw-assign-apply-caption"))
+        .build();
+    r_assign.add_suffix(&b_assign);
+    r_assign.add_suffix(&info::info_button("pw-assign-apply-body", false));
+    assign.add(&r_assign);
     outer.append(&assign);
 // test hook: open the assignment alert after show and click its Apply
 // response (same respond_alert retry loop as the fan hook)

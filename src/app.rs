@@ -528,9 +528,10 @@ fn build_content(state: &Rc<AppState>, win: &Window) {
 // T2C size is right, only the full wordmark grows
     bp_rail.add_setter(&brand_lbl, "visible", Some(&false.to_value()));
     bp_rail.add_setter(&t2c_lbl, "visible", Some(&true.to_value()));
-// the content-page title steps aside first: icon + two buttons +
-// window controls always fit, the title name can live in the sidebar
-    bp_rail.add_setter(&page_title_lbl, "visible", Some(&false.to_value()));
+// the content header title ALWAYS stays visible: the label ellipsizes
+// on its own, so icon + title + buttons + window controls still fit at
+// the 360 px minimum. Hiding the title in rail mode was a regression:
+// the page name disappeared from the header.
     bpbin.add_breakpoint(bp_rail);
 
 // low window height: drop the logo image, keep logo box (version line)

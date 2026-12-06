@@ -101,8 +101,11 @@ pub struct Chart {
     /// time-axis labels under the plot (translated: "now", "1 min"...),
     /// one per minute boundary, drawn at the fisheye grid line positions
     time_labels: Rc<RefCell<Vec<String>>>,
-    /// suppress the legend below the plot entirely (battery: the header
-    /// readouts already name every value, a legend only repeats them)
+    /// drop the plain series names from the legend below the plot
+    /// (battery: the header readouts already name them, a legend row
+    /// only repeats them). The coloured markers for the capacity band
+    /// and the limit line stay: those colours appear nowhere else and
+    /// the red band would otherwise be an unlabelled area.
     legend_hidden: Rc<std::cell::Cell<bool>>,
     /// keep the Main series out of the legend (fan: the headline curve
     /// is the card's big number itself, a "total" row explains nothing)
@@ -391,10 +394,13 @@ impl Chart {
                     header_lines.push(row);
                 }
             }
-            let n_leg = if legend_hidden.get() {
+            // one packed row of coloured names; hidden names still need
+            // the row when a band or a reference line has to be explained
+            let marker_row = band.borrow().is_some() || hline.get().is_finite();
+            let n_leg = if legend_hidden.get() && !marker_row {
                 0
             } else {
-                1 // one packed row: coloured names side by side
+                1
             };
             let n_time = if time_labels.borrow().is_empty() { 0 } else { 1 };
             let header_h = header_lines.len() as f64 * 13.0;
@@ -661,34 +667,44 @@ impl Chart {
             // legend BELOW the plot: coloured names in ONE row, no line
             // swatches (the colour at the text already carries the
             // assignment and the swatches only eat space)
-            if full && !legend_hidden.get() {
+            // same marker_row as the height calculation above: one
+            // definition, so reservation and rendering cannot drift apart
+            if full && !(legend_hidden.get() && !marker_row) {
                 let tl = time_labels.borrow();
                 let band = band.borrow();
                 let mut items: Vec<(String, (f64, f64, f64))> = Vec::new();
-                for s in series.iter().filter(|s| visible_in(s, true)) {
-                    if legend_skip_main.get() && s.role == Role::Main {
-                        continue;
+                // legend_hidden drops the names the header readouts
+                // already print; the markers below stay because their
+                // colour exists nowhere else
+                let named = !legend_hidden.get();
+                if named {
+                    for s in series.iter().filter(|s| visible_in(s, true)) {
+                        if legend_skip_main.get() && s.role == Role::Main {
+                            continue;
+                        }
+                        if s.name.is_empty() {
+                            continue;
+                        }
+                        let alpha = match s.role {
+                            Role::Main => 0.9,
+                            Role::Ref => 0.5,
+                            Role::Alt => 0.8,
+                        } * fade;
+                        let (lr, lg, lb) = slot_rgb(s.slot);
+                        items.push((s.name.clone(), (lr * alpha.max(0.55), lg * alpha.max(0.55), lb * alpha.max(0.55))));
                     }
-                    if s.name.is_empty() {
-                        continue;
-                    }
-                    let alpha = match s.role {
-                        Role::Main => 0.9,
-                        Role::Ref => 0.5,
-                        Role::Alt => 0.8,
-                    } * fade;
-                    let (lr, lg, lb) = slot_rgb(s.slot);
-                    items.push((s.name.clone(), (lr * alpha.max(0.55), lg * alpha.max(0.55), lb * alpha.max(0.55))));
                 }
                 // header readouts already name their value; a legend
                 // entry for the same word would stand there twice, so
                 // extras only add a name the series list does not carry
-                for (name, _, slot) in extras.borrow().iter() {
-                    if items.iter().any(|(n, _)| n == name) {
-                        continue;
+                if named {
+                    for (name, _, slot) in extras.borrow().iter() {
+                        if items.iter().any(|(n, _)| n == name) {
+                            continue;
+                        }
+                        let (lr, lg, lb) = slot_rgb(*slot);
+                        items.push((name.clone(), (lr, lg, lb)));
                     }
-                    let (lr, lg, lb) = slot_rgb(*slot);
-                    items.push((name.clone(), (lr, lg, lb)));
                 }
                 if band.is_some() {
                     let bn = band_name.borrow();

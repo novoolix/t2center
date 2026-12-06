@@ -105,7 +105,6 @@ pub fn build(state: &Rc<AppState>) -> gtk::Widget {
     speed.set_range(-1.0, 1.0);
     speed.set_value(st.double("speed"));
     speed.set_hexpand(true);
-    speed.set_size_request(220, -1);
 // always-visible readout: "slow <-o-> fast" plus percent offset
     let speed_val = gtk::Label::builder()
         .label(format!("{:+.0} %", st.double("speed") * 100.0))
@@ -125,10 +124,9 @@ pub fn build(state: &Rc<AppState>) -> gtk::Widget {
             .title(tr("tp-speed"))
             .subtitle(tr("tp-speed-caption"))
             .build();
-        r.add_suffix(&speed_info_btn);
         r.add_suffix(&speed_val);
-        speed.set_valign(gtk::Align::Center);
-        r.add_suffix(&speed);
+        r.add_suffix(&info::fixed_width(&speed, info::SLIDER_W));
+        r.add_suffix(&speed_info_btn);
         r
     };
     if crate::test_hook("T2CENTER_TEST_OPEN_POPOVER").is_ok() {
@@ -283,8 +281,8 @@ pub fn build(state: &Rc<AppState>) -> gtk::Widget {
         sync_rst.set(false);
         stt6.toast(&tr("tp-defaults-applied"));
     });
-    def_row.add_suffix(&info::info_button("tp-defaults-body", false));
     def_row.add_suffix(&def_btn);
+    def_row.add_suffix(&info::info_button("tp-defaults-body", false));
     defaults_group.add(&def_row);
     outer.append(&defaults_group);
 

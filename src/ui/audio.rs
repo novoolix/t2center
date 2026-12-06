@@ -708,9 +708,9 @@ fn gain_row(
             st2.borrow_mut().insert(key.clone(), x);
         }));
     }
-    row.add_suffix(&info::info_button(body_key, false));
     row.add_suffix(&val);
-    row.add_suffix(&scale);
+    row.add_suffix(&info::fixed_width(&scale, info::SLIDER_W));
+    row.add_suffix(&info::info_button(body_key, false));
     row
 }
 
@@ -754,9 +754,9 @@ fn pct_row(
             st2.borrow_mut().insert(key.clone(), x);
         }));
     }
-    row.add_suffix(&info::info_button(body_key, false));
     row.add_suffix(&val);
-    row.add_suffix(&scale);
+    row.add_suffix(&info::fixed_width(&scale, info::SLIDER_W));
+    row.add_suffix(&info::info_button(body_key, false));
     row
 }
 
@@ -812,9 +812,9 @@ fn log_hz_row(
             st2.borrow_mut().insert(key.clone(), x);
         }));
     }
-    row.add_suffix(&info::info_button(body_key, false));
     row.add_suffix(&val);
-    row.add_suffix(&scale);
+    row.add_suffix(&info::fixed_width(&scale, info::SLIDER_W));
+    row.add_suffix(&info::info_button(body_key, false));
     row
 }
 
@@ -881,9 +881,9 @@ fn band_row(
             st2.borrow_mut().insert(key.clone(), x);
         }));
     }
-    row.add_suffix(&info::info_button(body_key, false));
     row.add_suffix(&val);
-    row.add_suffix(&scale);
+    row.add_suffix(&info::fixed_width(&scale, info::SLIDER_W));
+    row.add_suffix(&info::info_button(body_key, false));
     row
 }
 
@@ -1306,8 +1306,8 @@ pub fn build(state: &Rc<AppState>) -> gtk::Widget {
                 st2.borrow_mut().insert(key2.clone(), if x >= 0.5 { 1.0 } else { 0.0 });
             }));
         }
-        mrow.add_suffix(&info::info_button("ad-band-mute-body", false));
         mrow.add_suffix(&sw);
+        mrow.add_suffix(&info::info_button("ad-band-mute-body", false));
         g.add(&mrow);
         outer.append(&g);
     }
@@ -1365,8 +1365,8 @@ pub fn build(state: &Rc<AppState>) -> gtk::Widget {
                             st2.borrow_mut().insert(full2.clone(), x);
                         }));
                     }
-                    r.add_suffix(&info::info_button(body, false));
                     r.add_suffix(&sw);
+                    r.add_suffix(&info::info_button(body, false));
                     r
                 }
                 CtlKind::GainDb => {
@@ -1417,8 +1417,9 @@ pub fn build(state: &Rc<AppState>) -> gtk::Widget {
             },
         }
     });
-    arow.add_suffix(&info::info_button("ad-apply-body", false));
     arow.add_suffix(&apply_btn);
+    arow.add_suffix(&info::info_button("ad-apply-more", false));
+    arow.add_suffix(&info::info_button("ad-apply-body", false));
     g_apply.add(&arow);
 // factory reset: restore the shipped DSP conf (repo factory/ snapshot)
     let r_reset = adw::ActionRow::builder()
@@ -1508,8 +1509,8 @@ pub fn build(state: &Rc<AppState>) -> gtk::Widget {
             }
         });
     }
-    r_reset.add_suffix(&info::info_button("pw-reset-body", true));
     r_reset.add_suffix(&b_reset);
+    r_reset.add_suffix(&info::info_button("pw-reset-body", true));
     g_apply.add(&r_reset);
     outer.append(&g_apply);
 

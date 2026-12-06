@@ -70,12 +70,11 @@ fn fan_editor(ed: &Editor, label_key: &str) -> adw::PreferencesGroup {
     ed.low.set_digits(0);
     ed.low.set_value(crate::units::temp(ed.cfg.borrow().low_temp as f64));
     ed.low.set_hexpand(true);
-    ed.low.set_size_request(200, -1);
     let low_val = value_label(ed.low.value(), crate::units::temp_unit());
     let (low_info_btn, low_pop) = info::info_button_ex("fn-low-body", false);
-    r_low.add_suffix(&low_info_btn);
     r_low.add_suffix(&low_val);
-    r_low.add_suffix(&ed.low);
+    r_low.add_suffix(&info::fixed_width(&ed.low, info::SLIDER_W));
+    r_low.add_suffix(&low_info_btn);
     if crate::test_hook("T2CENTER_TEST_OPEN_POPOVER").is_ok() {
         let roww = r_low.clone();
         glib::timeout_add_local(std::time::Duration::from_millis(1500), move || {
@@ -99,11 +98,10 @@ fn fan_editor(ed: &Editor, label_key: &str) -> adw::PreferencesGroup {
     ed.high.set_digits(0);
     ed.high.set_value(crate::units::temp(ed.cfg.borrow().high_temp as f64));
     ed.high.set_hexpand(true);
-    ed.high.set_size_request(200, -1);
     let high_val = value_label(ed.high.value(), crate::units::temp_unit());
-    r_high.add_suffix(&info::info_button("fn-high-body", false));
     r_high.add_suffix(&high_val);
-    r_high.add_suffix(&ed.high);
+    r_high.add_suffix(&info::fixed_width(&ed.high, info::SLIDER_W));
+    r_high.add_suffix(&info::info_button("fn-high-body", false));
     g.add(&r_high);
 
     ed.curve.set_model(Some(&gtk::StringList::new(&[
@@ -127,8 +125,8 @@ fn fan_editor(ed: &Editor, label_key: &str) -> adw::PreferencesGroup {
         .build();
     ed.full.set_active(ed.cfg.borrow().always_full_speed);
     ed.full.set_valign(gtk::Align::Center);
-    r_full.add_suffix(&info::info_button("fn-full-body", false));
     r_full.add_suffix(&ed.full);
+    r_full.add_suffix(&info::info_button("fn-full-body", false));
     g.add(&r_full);
 
 // bind widget state back into the cfg cell (single source of truth)
@@ -448,8 +446,8 @@ pub fn build(state: &Rc<AppState>) -> gtk::Widget {
 // test hook (fan-reset mode) needs the reset dialog too
             *la2.borrow_mut() = Some(alert);
         });
-        r_reset.add_suffix(&info::info_button("pw-reset-body", true));
         r_reset.add_suffix(&b_reset);
+        r_reset.add_suffix(&info::info_button("pw-reset-body", true));
         actions.add(&r_reset);
     }
 

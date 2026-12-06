@@ -716,6 +716,7 @@ pub fn build(state: &Rc<AppState>) -> gtk::Widget {
         });
     }
     r_mld.add_suffix(&sw);
+    r_mld.add_suffix(&info::info_button("tb-media-default-more", false));
     g_lay.add(&r_mld);
 
     let r_dp = adw::ActionRow::builder()
@@ -739,7 +740,8 @@ pub fn build(state: &Rc<AppState>) -> gtk::Widget {
         });
     }
     r_dp.add_suffix(&dp_val);
-    r_dp.add_suffix(&dp_scale);
+    r_dp.add_suffix(&info::fixed_width(&dp_scale, info::SLIDER_W));
+    r_dp.add_suffix(&info::info_button("tb-double-press-more", false));
     g_lay.add(&r_dp);
     outer.append(&g_lay);
 
@@ -757,6 +759,7 @@ pub fn build(state: &Rc<AppState>) -> gtk::Widget {
     let load = gtk::Button::builder().label(tr("tb-preset-load")).valign(gtk::Align::Center).build();
     r_pr.add_suffix(&load);
     r_pr.add_suffix(&pdd);
+    r_pr.add_suffix(&info::info_button("tb-preset-load-more", false));
     g_pr.add(&r_pr);
     outer.append(&g_pr);
 
@@ -902,6 +905,7 @@ pub fn build(state: &Rc<AppState>) -> gtk::Widget {
         }
     });
     arow.add_suffix(&apply_btn);
+    arow.add_suffix(&info::info_button("tb-apply-more", false));
     g_ap.add(&arow);
 // factory reset: LOAD the factory layout into the editor never a delete
 // the helper's reset also copies instead of removing since 0.4.9
@@ -924,8 +928,8 @@ pub fn build(state: &Rc<AppState>) -> gtk::Widget {
             }
         });
     }
-    r_reset.add_suffix(&info::info_button("pw-reset-body", true));
     r_reset.add_suffix(&b_reset);
+    r_reset.add_suffix(&info::info_button("pw-reset-body", true));
     g_ap.add(&r_reset);
 // emergency: restart the tiny-dfr daemon without touching the config
 // fixes a black/frozen bar after a bad layout or daemon hiccup
@@ -948,6 +952,7 @@ pub fn build(state: &Rc<AppState>) -> gtk::Widget {
         });
     }
     r_rs.add_suffix(&b_rs);
+    r_rs.add_suffix(&info::info_button("tb-restart-svc-more", false));
     g_ap.add(&r_rs);
 // deep repair: the OLED panel (USB) itself can wedge (kernel -110 errors)
 // restarting the daemon alone does not help there -> re-enumerate USB.
@@ -970,6 +975,7 @@ pub fn build(state: &Rc<AppState>) -> gtk::Widget {
         });
     }
     r_rp.add_suffix(&b_rp);
+    r_rp.add_suffix(&info::info_button("tb-repair-more", false));
     g_ap.add(&r_rp);
     outer.append(&g_ap);
 

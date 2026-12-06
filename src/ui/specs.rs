@@ -26,8 +26,8 @@ fn row(title_key: &str, value: String, body: &str) -> adw::ActionRow {
     v.add_css_class("t2-value-sm");
     v.set_valign(gtk::Align::Center);
     v.set_max_width_chars(42);
-    r.add_suffix(&info::info_button(body, false));
     r.add_suffix(&v);
+    r.add_suffix(&info::info_button(body, false));
     r
 }
 
@@ -232,7 +232,8 @@ pub fn gather() -> Vec<(&'static str, String, &'static str)> {
 // disabled" and suggest the app switched something off. The tile only
 // exists where there is a dGPU to report on.
     if dgpu_present {
-        out.push(("sp-dgpu", format!("{}{}{}", dgpu_name, bar2, dstate), "sp-dgpu-body"));
+        let sep = if dstate.is_empty() { "" } else { " " };
+        out.push(("sp-dgpu", format!("{dgpu_name}{bar2}{sep}{dstate}"), "sp-dgpu-body"));
     }
 
 // SSD

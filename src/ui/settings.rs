@@ -152,6 +152,7 @@ pub fn build(state: &Rc<AppState>) -> adw::PreferencesDialog {
             apply_and_save(&st, move |cfg| cfg.theme = name.to_string());
         });
     }
+    theme_row.add_suffix(&info::info_button("theme-body", false));
     group.add(&theme_row);
 
     let lang_row = adw::ComboRow::new();
@@ -179,6 +180,7 @@ pub fn build(state: &Rc<AppState>) -> adw::PreferencesDialog {
             apply_and_save(&st, move |cfg| cfg.language = code.to_string());
         });
     }
+    lang_row.add_suffix(&info::info_button("language-body", false));
     group.add(&lang_row);
 
     let temp_row = adw::ComboRow::new();
@@ -200,6 +202,7 @@ pub fn build(state: &Rc<AppState>) -> adw::PreferencesDialog {
             apply_and_save(&st, move |cfg| cfg.temp_unit = name.to_string());
         });
     }
+    temp_row.add_suffix(&info::info_button("temp-unit-body", false));
     group.add(&temp_row);
     page.add(&group);
 
@@ -270,8 +273,8 @@ pub fn build(state: &Rc<AppState>) -> adw::PreferencesDialog {
             toast_accent(&st);
         });
     }
-    reset_row.add_suffix(&info::info_button("accent-reset-caption", false));
     reset_row.add_suffix(&reset_btn);
+    reset_row.add_suffix(&info::info_button("accent-reset-caption", false));
     accent_group.add(&reset_row);
     accent_group.add(&info::caption("accent-caption"));
     page.add(&accent_group);
@@ -308,6 +311,7 @@ pub fn build(state: &Rc<AppState>) -> adw::PreferencesDialog {
             apply_and_save(&st, move |cfg| cfg.log_level = name.to_string());
         });
     }
+    lvl_row.add_suffix(&info::info_button("diag-level-body", false));
     dgroup.add(&lvl_row);
 
     let rep_row = adw::ActionRow::builder()
@@ -350,9 +354,9 @@ pub fn build(state: &Rc<AppState>) -> adw::PreferencesDialog {
             });
         });
     }
-    rep_row.add_suffix(&info::info_button("diag-report-body", false));
     rep_row.add_suffix(&rep_btn);
     rep_row.add_suffix(&save_btn);
+    rep_row.add_suffix(&info::info_button("diag-report-body", false));
     dgroup.add(&rep_row);
 
 // one-click path from "the log I just made" to the bug form: the report
@@ -376,8 +380,8 @@ pub fn build(state: &Rc<AppState>) -> adw::PreferencesDialog {
             crate::diag::log_error("issue opener: xdg-open could not start");
         }
     });
-    issue_row.add_suffix(&info::info_button("diag-issue-body", false));
     issue_row.add_suffix(&issue_btn);
+    issue_row.add_suffix(&info::info_button("diag-issue-body", false));
     dgroup.add(&issue_row);
 
     let log_row = adw::ActionRow::builder()
@@ -393,6 +397,7 @@ pub fn build(state: &Rc<AppState>) -> adw::PreferencesDialog {
         let _ = std::process::Command::new("/usr/bin/xdg-open").arg(&p).spawn();
     });
     log_row.add_suffix(&open_btn);
+    log_row.add_suffix(&info::info_button("diag-logfile-body", false));
     dgroup.add(&log_row);
 
     dpage.add(&dgroup);
@@ -425,6 +430,7 @@ pub fn build(state: &Rc<AppState>) -> adw::PreferencesDialog {
         });
     }
     usw_row.add_suffix(&usw);
+    usw_row.add_suffix(&info::info_button("update-on-start-more", false));
     ugroup.add(&usw_row);
 
     let uc_row = adw::ActionRow::builder()
@@ -437,6 +443,7 @@ pub fn build(state: &Rc<AppState>) -> adw::PreferencesDialog {
         uc_btn.connect_clicked(move |_| crate::app::spawn_update_check(st.clone(), true));
     }
     uc_row.add_suffix(&uc_btn);
+    uc_row.add_suffix(&info::info_button("update-check-body", false));
     ugroup.add(&uc_row);
     apage.add(&ugroup);
 

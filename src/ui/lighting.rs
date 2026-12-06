@@ -123,10 +123,12 @@ fn read_status() -> (Vec<(String, String)>, Option<(Profile, Profile)>) {
 /// once, integer where the control is integer, no float noise, no dupes
 fn scale_readout(sc: &gtk::Scale, unit: &'static str) -> gtk::Label {
     let lbl = gtk::Label::builder().label("").build();
-    lbl.add_css_class("dim-label");
+// same readout class as every other page: the shared min-width in CSS
+// keeps the slider start identical across rows and pages
+    lbl.add_css_class("t2-slider-value");
     lbl.set_valign(gtk::Align::Center);
     lbl.set_halign(gtk::Align::End);
-    lbl.set_width_chars(4);
+    lbl.set_xalign(1.0);
     let upd: Rc<dyn Fn()> = {
         let (sc, lbl) = (sc.clone(), lbl.clone());
         Rc::new(move || {
@@ -257,8 +259,8 @@ fn profile_group(title_key: &str, body_key: &str, p: Profile, has_tb: bool) -> (
 
     let r1 = adw::ActionRow::builder().title(tr("lig-autodim")).build();
     let sw1 = gtk::Switch::builder().active(p.dim_after > 0).valign(gtk::Align::Center).build();
-    r1.add_suffix(&info::info_button("lig-autodim-body", false));
     r1.add_suffix(&sw1);
+    r1.add_suffix(&info::info_button("lig-autodim-body", false));
 
     let r2 = adw::ActionRow::builder().title(tr("lig-dim-after")).build();
 // a hand-edited dim_after (45 s) used to display "1 Min"
@@ -327,18 +329,22 @@ fn profile_group(title_key: &str, body_key: &str, p: Profile, has_tb: bool) -> (
         });
     }
     r2.add_suffix(&dd);
+    r2.add_suffix(&info::info_button("lig-dim-after-body", false));
 
     let r3 = adw::ActionRow::builder().title(tr("lig-kbd-link")).subtitle(tr("lig-kbd-link-body")).build();
     let sw3 = gtk::Switch::builder().active(p.link_kbd).valign(gtk::Align::Center).build();
     r3.add_suffix(&sw3);
+    r3.add_suffix(&info::info_button("lig-kbd-link-more", false));
 
     let r4 = adw::ActionRow::builder().title(tr("lig-screen")).subtitle(tr("lig-screen-body")).build();
     let sw4 = gtk::Switch::builder().active(p.screen_off_blanks).valign(gtk::Align::Center).build();
     r4.add_suffix(&sw4);
+    r4.add_suffix(&info::info_button("lig-screen-more", false));
 
     let r5 = adw::ActionRow::builder().title(tr("lig-als")).subtitle(tr("lig-als-body")).build();
     let sw5 = gtk::Switch::builder().active(p.als).valign(gtk::Align::Center).build();
     r5.add_suffix(&sw5);
+    r5.add_suffix(&info::info_button("lig-als-more", false));
 
     let r6 = adw::ActionRow::builder().title(tr("lig-kbd-level")).build();
     let sc6 = gtk::Scale::builder().orientation(gtk::Orientation::Horizontal).digits(0).round_digits(0).build();
@@ -346,7 +352,8 @@ fn profile_group(title_key: &str, body_key: &str, p: Profile, has_tb: bool) -> (
     sc6.set_value(p.kbd_max as f64);
     sc6.set_hexpand(true);
     r6.add_suffix(&scale_readout(&sc6, "%"));
-    r6.add_suffix(&sc6);
+    r6.add_suffix(&info::fixed_width(&sc6, info::SLIDER_W));
+    r6.add_suffix(&info::info_button("lig-kbd-level-body", false));
 
     let r7 = adw::ActionRow::builder().title(tr("lig-tb-level")).build();
     let sc7 = gtk::Scale::builder().orientation(gtk::Orientation::Horizontal).digits(0).round_digits(0).build();
@@ -354,12 +361,14 @@ fn profile_group(title_key: &str, body_key: &str, p: Profile, has_tb: bool) -> (
     sc7.set_value(p.tb_max as f64);
     sc7.set_hexpand(true);
     r7.add_suffix(&scale_readout(&sc7, ""));
-    r7.add_suffix(&sc7);
+    r7.add_suffix(&info::fixed_width(&sc7, info::SLIDER_W));
+    r7.add_suffix(&info::info_button("lig-tb-level-body", false));
 
 // display block (als_display)
     let r8 = adw::ActionRow::builder().title(tr("lig-disp")).subtitle(tr("lig-disp-body")).build();
     let sw8 = gtk::Switch::builder().active(p.als_display).valign(gtk::Align::Center).build();
     r8.add_suffix(&sw8);
+    r8.add_suffix(&info::info_button("lig-disp-more", false));
 
     let r9 = adw::ActionRow::builder().title(tr("lig-disp-cap")).build();
     let sc9 = gtk::Scale::builder().orientation(gtk::Orientation::Horizontal).digits(0).round_digits(0).build();
@@ -367,7 +376,8 @@ fn profile_group(title_key: &str, body_key: &str, p: Profile, has_tb: bool) -> (
     sc9.set_value(p.disp_cap as f64);
     sc9.set_hexpand(true);
     r9.add_suffix(&scale_readout(&sc9, "%"));
-    r9.add_suffix(&sc9);
+    r9.add_suffix(&info::fixed_width(&sc9, info::SLIDER_W));
+    r9.add_suffix(&info::info_button("lig-disp-cap-body", false));
 
     let r10 = adw::ActionRow::builder().title(tr("lig-disp-floor")).build();
     let sc10 = gtk::Scale::builder().orientation(gtk::Orientation::Horizontal).digits(0).round_digits(0).build();
@@ -375,7 +385,8 @@ fn profile_group(title_key: &str, body_key: &str, p: Profile, has_tb: bool) -> (
     sc10.set_value(p.disp_floor as f64);
     sc10.set_hexpand(true);
     r10.add_suffix(&scale_readout(&sc10, "%"));
-    r10.add_suffix(&sc10);
+    r10.add_suffix(&info::fixed_width(&sc10, info::SLIDER_W));
+    r10.add_suffix(&info::info_button("lig-disp-floor-body", false));
 
     let r11 = adw::ActionRow::builder().title(tr("lig-night-cap")).subtitle(tr("lig-night-cap-body")).build();
     let sc11 = gtk::Scale::builder().orientation(gtk::Orientation::Horizontal).digits(0).round_digits(0).build();
@@ -383,7 +394,8 @@ fn profile_group(title_key: &str, body_key: &str, p: Profile, has_tb: bool) -> (
     sc11.set_value(p.night_cap as f64);
     sc11.set_hexpand(true);
     r11.add_suffix(&scale_readout(&sc11, "%"));
-    r11.add_suffix(&sc11);
+    r11.add_suffix(&info::fixed_width(&sc11, info::SLIDER_W));
+    r11.add_suffix(&info::info_button("lig-night-cap-more", false));
 
     let r12 = adw::ActionRow::builder().title(tr("lig-night-window")).build();
     let dnf = hour_dd(p.night_from);
@@ -419,6 +431,7 @@ fn profile_group(title_key: &str, body_key: &str, p: Profile, has_tb: bool) -> (
     }
     r12.add_suffix(&dnf);
     r12.add_suffix(&dnt);
+    r12.add_suffix(&info::info_button("lig-night-window-body", false));
 
     for r in [&r1, &r2, &r3, &r4, &r5, &r6, &r8, &r9, &r10, &r11, &r12] {
         g.add(r);
@@ -799,6 +812,7 @@ pub fn build(state: &Rc<AppState>) -> gtk::Widget {
         });
     }
     r_ap.add_suffix(&b_ap);
+    r_ap.add_suffix(&info::info_button("lig-apply-more", false));
     g_ap.add(&r_ap);
 
 // user request: one button that puts BOTH profile blocks
@@ -819,6 +833,7 @@ pub fn build(state: &Rc<AppState>) -> gtk::Widget {
         });
     }
     r_def.add_suffix(&b_def);
+    r_def.add_suffix(&info::info_button("lig-reset-default-more", false));
     g_ap.add(&r_def);
 
     let r_off = adw::ActionRow::builder().title(tr("lig-disable")).subtitle(tr("lig-disable-body")).build();
@@ -880,6 +895,7 @@ pub fn build(state: &Rc<AppState>) -> gtk::Widget {
         });
     }
     r_off.add_suffix(&b_off);
+    r_off.add_suffix(&info::info_button("lig-disable-more", false));
     g_ap.add(&r_off);
     outer.append(&g_ap);
 

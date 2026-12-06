@@ -26,6 +26,17 @@
     font-weight: 600;
     color: alpha(@window_fg_color, 0.75);
     font-variant-numeric: tabular-nums;
+    min-width: 7ch;
+}
+
+/* one dropdown look for the whole app: a plain DropDown and the control
+   inside AdwComboRow get the same width floor, padding and hover. Only
+   the touchbar grid pins per-column widths on top (row alignment). */
+dropdown {
+    min-width: 110px;
+}
+dropdown > button {
+    min-width: 0;
 }
 
 /* big sensor numbers */

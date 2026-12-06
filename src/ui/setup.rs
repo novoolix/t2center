@@ -6,6 +6,7 @@
 use crate::app::AppState;
 use crate::i18n::tr;
 use crate::privexec;
+use crate::ui::info;
 use adw::prelude::*;
 use gtk::glib;
 use std::rc::Rc;
@@ -488,6 +489,7 @@ pub fn build(state: &Rc<AppState>) -> gtk::Widget {
         .title(tr("setup-fix-all"))
         .build();
     fix_all_row.add_suffix(&all_btn);
+    fix_all_row.add_suffix(&info::info_button("setup-fix-all-body", false));
     fix_all_row.add_prefix(&summary);
 
     fn set_pill(pill: &gtk::Label, v: &Verdict) {
