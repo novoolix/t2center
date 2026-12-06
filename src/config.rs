@@ -307,6 +307,13 @@ impl AppConfig {
         }
     }
 
+/// True when the file on disk came from a NEWER release (marker above
+/// what this binary knows). Such a file may hold fields this build
+/// would drop on rewrite, so the config stays read-only.
+    pub fn newer_than_this_build(&self) -> bool {
+        self.config_version > CURRENT_CONFIG_VERSION
+    }
+
 /// Pre-marker files (config_version 0) persisted an untouched tile
 /// selection as [], which back then meant "no choice made". The same
 /// value now means "show nothing", so an upgrading user who never
@@ -327,6 +334,14 @@ impl AppConfig {
     }
 
     pub fn save(&self) -> std::io::Result<()> {
+// a file written by a newer release may hold fields this build does
+// not know; rewriting it (even with the marker re-stamped) would
+// silently drop them. Config stays read-only for that file: the save
+// is refused, the newer original on disk keeps every field.
+        if self.newer_than_this_build() {
+            eprintln!("t2center: config.json came from a newer release; refusing to rewrite it");
+            return Ok(());
+        }
         let dir = Self::config_dir();
         std::fs::create_dir_all(&dir)?;
 // every file written here carries the marker: the next load then knows
@@ -430,5 +445,41 @@ mod tests {
         e.migrate();
         assert_eq!(e.dash_tiles, Some(Vec::new()));
         assert_eq!(e.dash_order, Some(Vec::new()));
+    }
+
+    #[test]
+    fn newer_config_stays_read_only() {
+        // a marker above what this build knows = a newer release wrote
+        // the file: migrate must not touch it and the load must flag
+        // it so save() refuses the rewrite instead of dropping fields
+        // this version does not know about.
+        let d: AppConfig = serde_json::from_str(
+            r#"{"config_version":9,"dash_tiles":[],"dash_order":["gpu"],"future_field":true}"#,
+        )
+        .unwrap();
+        assert!(d.newer_than_this_build());
+        let mut d = d;
+        d.migrate();
+        assert_eq!(d.config_version, 9);
+        assert_eq!(d.dash_tiles, Some(Vec::new()));
+        assert_eq!(d.dash_order, Some(vec!["gpu".to_string()]));
+        // save() refuses this file, so the on-disk original survives
+        let tmp = std::env::temp_dir().join(format!(
+            "t2center-newcfg-{}-{}",
+            std::process::id(),
+            d.config_version
+        ));
+        std::fs::create_dir_all(&tmp).unwrap();
+        std::env::set_var("XDG_CONFIG_HOME", &tmp);
+        let before = r#"{"config_version":9,"future_field":true}"#;
+        std::fs::create_dir_all(AppConfig::config_dir()).unwrap();
+        std::fs::write(AppConfig::config_path(), before).unwrap();
+        let mut c = AppConfig::default();
+        c.config_version = 9;
+        c.save().unwrap();
+        let after = std::fs::read_to_string(AppConfig::config_path()).unwrap();
+        assert_eq!(after, before, "newer config must not be rewritten");
+        std::env::remove_var("XDG_CONFIG_HOME");
+        let _ = std::fs::remove_dir_all(&tmp);
     }
 }
