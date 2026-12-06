@@ -292,7 +292,7 @@ save_state() { # save_state <ac> <bat> <turbo_bat>
 # leave the renamed inode with unwritten data (a torn state file makes
 # the udev hook apply nothing, the exact failure this file prevents).
   printf '%s %s %s\n' "$1" "$2" "$3" >"$st_tmp" || { rm -f "$st_tmp"; return 1; }
-  sync "$st_tmp" 2>/dev/null || sync
+  sync "$st_tmp" 2>/dev/null || sync >/dev/null 2>&1 || true
   mv -f "$st_tmp" "$STATE"
 }
 read_state() { # -> PS_AC PS_BAT TB
