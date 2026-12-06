@@ -288,11 +288,15 @@ save_state() { # save_state <ac> <bat> <turbo_bat>
   install -d -m 755 /etc/t2center || return 1
   state_guard || return 1
   st_tmp=$(mktemp /etc/t2center/power-preset.t2c.XXXXXX) || return 1
+  printf '%s %s %s\n' "$1" "$2" "$3" >"$st_tmp" || { rm -f "$st_tmp"; return 1; }
 # flush before the rename: a power loss right after the mv must not
 # leave the renamed inode with unwritten data (a torn state file makes
 # the udev hook apply nothing, the exact failure this file prevents).
-  printf '%s %s %s\n' "$1" "$2" "$3" >"$st_tmp" || { rm -f "$st_tmp"; return 1; }
-  sync "$st_tmp" 2>/dev/null || sync >/dev/null 2>&1 || true
+# If neither flush form works, abort BEFORE the rename: the old state
+# file stays intact and the caller's note ("not written") is the truth.
+  if ! sync "$st_tmp" 2>/dev/null; then
+    sync >/dev/null 2>&1 || { rm -f "$st_tmp"; return 1; }
+  fi
   mv -f "$st_tmp" "$STATE"
 }
 read_state() { # -> PS_AC PS_BAT TB
