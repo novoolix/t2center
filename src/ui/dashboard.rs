@@ -44,6 +44,10 @@ struct Tile {
     last_cls: RefCell<String>,
 /// per-tick throttled milliseconds, ring of the visible minute
     throttle_ms: RefCell<VecDeque<u64>>,
+    /// current power-axis ceiling (30 W steps) plus how many ticks the
+    /// window stayed one step below it
+    power_ref: std::cell::Cell<f64>,
+    power_low: std::cell::Cell<u32>,
     /// battery unit mode: -1 unset, 0 percent (capacity known), 1 raw Wh.
     /// a unit flip must clear the histories so percent and Wh never share
     /// one curve within the visible window.
@@ -117,6 +121,8 @@ impl Tile {
             last_text: RefCell::new(String::new()),
             last_cls: RefCell::new(String::new()),
             throttle_ms: RefCell::new(VecDeque::with_capacity(60)),
+            power_ref: std::cell::Cell::new(30.0),
+            power_low: std::cell::Cell::new(0),
             batt_mode: std::cell::Cell::new(-1),
         }
     }
@@ -196,12 +202,31 @@ impl Tile {
         }
     }
 
-    /// Power-axis ceiling in 30 W steps, read from the visible window.
-    /// A ceiling that only ever grows stays pinned to a spike from minutes
-    /// ago and glues the curve to the floor; the window itself is what the
-    /// reader compares against, so it settles once the spike scrolled out.
-    fn power_scale(&self, latest_w: f64) -> f64 {
-        let mut hi = latest_w.abs();
+    /// Power-axis ceiling in 30 W steps. It covers a new peak on the spot,
+    /// but only steps down after the window stayed one full step below the
+    /// ceiling for LOW_TICKS ticks. An axis that follows every sample
+    /// flaps across a step boundary (29.9 vs 30.1 W); an axis that only
+    /// ever grows stays pinned to a spike that already scrolled out.
+    fn power_ceiling(prev: f64, low_ticks: u32, window_hi: f64) -> (f64, u32) {
+        const STEP: f64 = 30.0;
+        const LOW_TICKS: u32 = 20;
+        let need = (window_hi / STEP).ceil().max(1.0) * STEP;
+        if need > prev {
+            return (need, 0);
+        }
+        if window_hi <= prev - STEP {
+            let n = low_ticks + 1;
+            if n >= LOW_TICKS {
+                return ((prev - STEP).max(STEP), 0);
+            }
+            return (prev, n);
+        }
+        (prev, 0)
+    }
+
+    /// Largest discharge watt value inside the visible window.
+    fn window_power_w(&self, latest_w: f64) -> f64 {
+        let mut hi = if latest_w.is_finite() { latest_w.abs() } else { 0.0 };
         if let Some(h) = self.s.get(2) {
             for &v in h.borrow().iter() {
                 if v.is_finite() {
@@ -209,7 +234,7 @@ impl Tile {
                 }
             }
         }
-        (hi / 30.0).ceil().max(1.0) * 30.0
+        hi
     }
 
     fn set(&self, value_text: &str, unit: &str, status_key: &str, cls: &str) {
@@ -1085,7 +1110,14 @@ fn refresh_tick(t: &Tiles, first: bool) {
                         tile.push(0, pn);
                         tile.push(1, pd);
                         tile.push(2, b.power_w.abs());
-                        tile.chart.set_fixed_scale(1, 0.0, tile.power_scale(b.power_w.abs()));
+                        let (ceil, low) = Tile::power_ceiling(
+                            tile.power_ref.get(),
+                            tile.power_low.get(),
+                            tile.window_power_w(b.power_w.abs()),
+                        );
+                        tile.power_ref.set(ceil);
+                        tile.power_low.set(low);
+                        tile.chart.set_fixed_scale(1, 0.0, ceil);
                         // header values (expanded chart top, larger font):
                         // green current charge (same number as collapsed),
                         // today's max vs factory max, wear with its grade
@@ -1133,10 +1165,17 @@ fn refresh_tick(t: &Tiles, first: bool) {
                             tile.clear_hist(1);
                         }
                         tile.chart.clear_fixed_scale(0);
-                        tile.chart.set_fixed_scale(1, 0.0, tile.power_scale(b.power_w.abs()));
                         tile.push(0, b.energy_now_wh);
                         tile.push(1, b.energy_now_wh);
                         tile.push(2, b.power_w.abs());
+                        let (ceil, low) = Tile::power_ceiling(
+                            tile.power_ref.get(),
+                            tile.power_low.get(),
+                            tile.window_power_w(b.power_w.abs()),
+                        );
+                        tile.power_ref.set(ceil);
+                        tile.power_low.set(low);
+                        tile.chart.set_fixed_scale(1, 0.0, ceil);
                         tile.set(&format!("{:.1}", b.energy_now_wh), "Wh", pk, cls);
                     }
                 }
@@ -1162,10 +1201,12 @@ fn refresh_tick(t: &Tiles, first: bool) {
         // accumulated throttle time across the gap is real, and dropping
         // the baseline would report the next event as 0 ms.
         let throttle_sample = match sensors::package_throttle() {
-            Some((_c, ms)) => {
-                let prev = t.prev_throttle.replace(Some((_c, ms)));
+            Some((c, ms)) => {
+                let prev = t.prev_throttle.replace(Some((c, ms)));
                 match prev {
-                    Some((_pc, pms)) if ms >= pms => ms - pms,
+                    // both counters must keep rising: a sysfs re-creation
+                    // resets them and the delta across it is meaningless
+                    Some((pc, pms)) if ms >= pms && c >= pc => ms - pms,
                     _ => 0,
                 }
             }
@@ -1272,6 +1313,29 @@ mod tests {
     }
 
     #[test]
+    fn power_ceiling_jumps_up_at_once_and_only_drifts_down() {
+        // a new peak is covered immediately
+        assert_eq!(Tile::power_ceiling(30.0, 0, 145.0).0, 150.0);
+        // a value near a step boundary does not flap the axis
+        assert_eq!(Tile::power_ceiling(60.0, 0, 31.0).0, 60.0);
+        assert_eq!(Tile::power_ceiling(60.0, 0, 29.0).0, 60.0);
+        // a spike that scrolled out steps down only after it stayed low,
+        // one step per settle, never in one jump
+        let mut ceil = 150.0;
+        let mut low = 0;
+        for _ in 0..19 {
+            (ceil, low) = Tile::power_ceiling(ceil, low, 5.0);
+        }
+        assert_eq!((ceil, low), (150.0, 19));
+        (ceil, low) = Tile::power_ceiling(ceil, low, 5.0);
+        assert_eq!((ceil, low), (120.0, 0));
+        // the floor stays at one step
+        for _ in 0..200 {
+            (ceil, low) = Tile::power_ceiling(ceil, low, 0.0);
+        }
+        assert_eq!(ceil, 30.0);
+    }
+
     fn tile_selection_filters_unavailable_and_unknown() {
         let mut cfg = AppConfig::default();
         cfg.dash_tiles = Some(vec!["temp".into(), "nonsense".into()]);
