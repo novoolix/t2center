@@ -284,7 +284,6 @@ impl Chart {
             // the fisheye axis keeps the newest minute readable even
             // in the small height
             let n_vis = maxlen;
-            let skip = maxlen - n_vis;
 
             // per-axis auto range over the visible window (fixed wins).
             // Auto axes are ZERO-BASED: a window min..max crop makes
@@ -293,14 +292,6 @@ impl Chart {
             // part of the range (negative signals keep their floor).
             let sc = scales.borrow();
             let mut ranges: Vec<(f64, f64)> = Vec::with_capacity(sc.len());
-            // per-series tail window: when histories differ in length
-            // (a branch stops pushing one series), a shared `skip` would
-            // tail-align some series' newest sample to an older column
-            // and skew the whole chart. each series aligns its OWN tail.
-            let tail_skip = |s: &Series| -> usize {
-                let n = s.hist.borrow().len();
-                n.saturating_sub(maxlen)
-            };
             for ax in 0..sc.len() {
                 if let Some(f) = sc[ax] {
                     ranges.push(f);
@@ -309,7 +300,7 @@ impl Chart {
                 let (mut lo, mut hi) = (f64::INFINITY, f64::NEG_INFINITY);
                 for s in series.iter().filter(|s| s.axis == ax && (full || s.role == Role::Main) && visible_in(s, full)) {
                     let hst = s.hist.borrow();
-                    for v in hst.iter().skip(tail_skip(s)) {
+                    for v in hst.iter() {
                         if v.is_finite() {
                             lo = lo.min(*v);
                             hi = hi.max(*v);
@@ -489,14 +480,17 @@ impl Chart {
                 cr.set_dash(&[], 0.0);
             }
 
-            // throttle markers: vertical red ticks at the sample index
+            // throttle markers: vertical red ticks at the sample index.
+            // same tail alignment as the series: the newest mark always
+            // sits in the newest column, so ticks and curve never drift
             if marks_on.get() {
                 let m = marks.borrow();
+                let m_off = maxlen.saturating_sub(m.len());
                 cr.set_source_rgba(0.88, 0.11, 0.14, 0.75 * fade);
                 cr.set_line_width(1.4);
-                for (i, mark) in m.iter().skip(skip).enumerate() {
+                for (i, mark) in m.iter().enumerate() {
                     if *mark {
-                        let x = px(i);
+                        let x = px(i + m_off);
                         cr.move_to(x, pad_t);
                         let _ = cr.line_to(x, pad_t + plot_h);
                     }
@@ -512,7 +506,7 @@ impl Chart {
                     continue;
                 }
                 let hst = s.hist.borrow();
-                let n = hst.len().saturating_sub(tail_skip(s));
+                let n = hst.len();
                 if n < 2 {
                     continue;
                 }
@@ -535,13 +529,21 @@ impl Chart {
                 }
                 // a shorter history keeps its newest sample in the
                 // newest column: shift its polyline right by the gap
-                let tail_len = hst.len().saturating_sub(tail_skip(s));
-                let x_off = maxlen - tail_len;
-                for (i, v) in hst.iter().skip(tail_skip(s)).enumerate() {
+                let x_off = maxlen - hst.len();
+                // a non-finite sample (sensor gap) breaks the line: the
+                // next finite point starts a new sub-path instead of
+                // dragging the whole path into NaN
+                let mut open = false;
+                for (i, v) in hst.iter().enumerate() {
+                    if !v.is_finite() {
+                        open = false;
+                        continue;
+                    }
                     let x = px(i + x_off);
                     let y = py(*v, s.axis);
-                    if i == 0 {
+                    if !open {
                         cr.move_to(x, y);
+                        open = true;
                     } else {
                         cr.line_to(x, y);
                     }

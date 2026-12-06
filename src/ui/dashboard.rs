@@ -46,6 +46,10 @@ struct Tile {
     throttle_ms: RefCell<VecDeque<u64>>,
     /// current fixed ceiling of the battery power axis (30 W steps)
     power_ref: std::cell::Cell<f64>,
+    /// battery unit mode: -1 unset, 0 percent (capacity known), 1 raw Wh.
+    /// a unit flip must clear the histories so percent and Wh never share
+    /// one curve within the visible window.
+    batt_mode: std::cell::Cell<i8>,
 }
 
 impl Tile {
@@ -116,6 +120,7 @@ impl Tile {
             last_cls: RefCell::new(String::new()),
             throttle_ms: RefCell::new(VecDeque::with_capacity(60)),
             power_ref: std::cell::Cell::new(30.0),
+            batt_mode: std::cell::Cell::new(-1),
         }
     }
 
@@ -180,6 +185,16 @@ impl Tile {
             // the chart only refreshed when something else invalidated
             // the card (hover, resize), so an expanded chart looked
             // frozen at whatever it last drew.
+            self.chart.area.queue_draw();
+        }
+    }
+
+    /// drop a series history entirely. Used when a tile changes unit
+    /// (battery percent vs raw Wh): a history holding samples of the old
+    /// unit would render as a unit-mixed curve for the whole window.
+    fn clear_hist(&self, i: usize) {
+        if let Some(h) = self.s.get(i) {
+            h.borrow_mut().clear();
             self.chart.area.queue_draw();
         }
     }
@@ -1037,6 +1052,17 @@ fn refresh_tick(t: &Tiles, first: bool) {
                 tile.subtitle.set_text(&est);
                 match (pct_now, pct_design) {
                     (Some(pn), Some(pd)) => {
+                        // unit flip (Wh -> percent): the histories would
+                        // otherwise mix percent and Wh samples for a full
+                        // window, and the stale power_ref ceiling would
+                        // pin axis 1 to whatever the Wh phase left
+                        if tile.batt_mode.get() != 0 {
+                            tile.batt_mode.set(0);
+                            for i in 0..3 {
+                                tile.clear_hist(i);
+                            }
+                            tile.power_ref.set(30.0);
+                        }
                         tile.chart.set_fixed_scale(0, 0.0, 100.0);
                         // green fill up to the charge in design space (the
                         // axis the expanded chart is drawn on)
@@ -1094,13 +1120,26 @@ fn refresh_tick(t: &Tiles, first: bool) {
                         tile.chart.set_extras(&[]);
                         tile.chart.set_gauge(f64::NAN);
                         // capacity unknown: the tile switches from percent
-                        // to raw Wh. A fixed scale pinned for the percent
-                        // view must not survive, or Wh (~40-50) plots
-                        // squashed against a 0..100 % axis. Both axes back
-                        // to auto, and the discharge series keeps its tick
-                        // so the histories never desync.
+                        // to raw Wh. Both the percent-scale AND the percent
+                        // samples must go, or Wh (~40-50) mixes into a
+                        // percent curve for the whole window. The power
+                        // axis keeps its monotone 30 W ceiling (axis 1 is
+                        // discharge W in both modes), so its scale never
+                        // jitters across the switch.
+                        if tile.batt_mode.get() != 1 {
+                            tile.batt_mode.set(1);
+                            for i in 0..3 {
+                                tile.clear_hist(i);
+                            }
+                            tile.power_ref.set(30.0);
+                        }
                         tile.chart.clear_fixed_scale(0);
-                        tile.chart.clear_fixed_scale(1);
+                        let need = b.power_w.abs().max(30.0);
+                        let hi = (need / 30.0).ceil() * 30.0;
+                        if hi > tile.power_ref.get() {
+                            tile.power_ref.set(hi);
+                        }
+                        tile.chart.set_fixed_scale(1, 0.0, tile.power_ref.get());
                         tile.push(0, b.energy_now_wh);
                         tile.push(1, b.energy_now_wh);
                         tile.push(2, b.power_w.abs());
@@ -1119,42 +1158,54 @@ fn refresh_tick(t: &Tiles, first: bool) {
     }
 
     if let Some(tile) = t.tile("throttle").filter(|_| t.on("throttle")) {
-        match (sensors::package_throttle(), temp) {
-            (Some((_c, ms)), Some(tv)) => {
+        // marks and series are pushed in lockstep: the mark ring and the
+        // series history are only ever aligned if BOTH branches push a
+        // sample every tick. a temperature gap pushes NaN (the polyline
+        // and the auto range both ignore non-finite values) so the red
+        // ticks never drift out of their columns.
+        let throttle_sample = match (sensors::package_throttle(), temp) {
+            (Some((_c, ms)), _) => {
                 let prev = t.prev_throttle.replace(Some((_c, ms)));
-                let dms = match prev {
+                match prev {
                     Some((_pc, pms)) if ms >= pms => ms - pms,
                     _ => 0,
-                };
-                tile.chart.push_mark(dms > 0);
-                tile.chart.set_marks_on(true);
-                {
-                    let mut m = tile.throttle_ms.borrow_mut();
-                    while m.len() >= 60 {
-                        m.pop_front();
-                    }
-                    m.push_back(dms);
                 }
-                tile.push(0, tv);
-                let sane = |v: f64| (5.0..=120.0).contains(&v);
-                let mut hi = tv;
-                for &v in tile.s[0].borrow().iter() {
-                    if sane(v) {
-                        hi = hi.max(v);
-                    }
-                }
-                if !sane(tv) {
-                    hi = 100.0;
-                }
-                tile.chart.set_fixed_scale(0, 0.0, (hi / 10.0).ceil() * 10.0);
-                // big value = throttled ms inside the visible minute
-                let window_ms = tile.throttle_ms.borrow().iter().sum::<u64>();
-                tile.subtitle.set_text(&tr("dash-throttle-caption"));
-                let cls = if window_ms > 0 { "t2-pill-warn" } else { "t2-pill-ok" };
-                let pk = if window_ms > 0 { "pill-warm" } else { "pill-ok" };
-                tile.set(&format!("{window_ms}"), "ms", pk, cls);
             }
-            _ => tile.set_na("ms"),
+            (None, _) => {
+                t.prev_throttle.set(None);
+                0
+            }
+        };
+        tile.chart.push_mark(throttle_sample > 0);
+        tile.chart.set_marks_on(true);
+        {
+            let mut m = tile.throttle_ms.borrow_mut();
+            while m.len() >= 60 {
+                m.pop_front();
+            }
+            m.push_back(throttle_sample);
+        }
+        tile.push(0, temp.unwrap_or(f64::NAN));
+        let sane = |v: f64| (5.0..=120.0).contains(&v);
+        let mut hi = temp.filter(|v| sane(*v)).unwrap_or(0.0);
+        for &v in tile.s[0].borrow().iter() {
+            if sane(v) {
+                hi = hi.max(v);
+            }
+        }
+        if hi == 0.0 {
+            hi = 100.0;
+        }
+        tile.chart.set_fixed_scale(0, 0.0, (hi / 10.0).ceil() * 10.0);
+        // big value = throttled ms inside the visible minute
+        let window_ms = tile.throttle_ms.borrow().iter().sum::<u64>();
+        tile.subtitle.set_text(&tr("dash-throttle-caption"));
+        if temp.is_some() {
+            let cls = if window_ms > 0 { "t2-pill-warn" } else { "t2-pill-ok" };
+            let pk = if window_ms > 0 { "pill-warm" } else { "pill-ok" };
+            tile.set(&format!("{window_ms}"), "ms", pk, cls);
+        } else {
+            tile.set_na("ms");
         }
     }
 
