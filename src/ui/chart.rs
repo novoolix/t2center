@@ -674,6 +674,9 @@ impl Chart {
         self.area.queue_draw();
     }
 
+    /// One mark slot per pushed sample: the mark ring is only aligned with
+    /// the series histories while every tick pushes exactly one sample and
+    /// one mark (temperature gaps push NaN plus an off mark).
     pub fn push_mark(&self, mark: bool) {
         let mut m = self.marks.borrow_mut();
         while m.len() > self.window {

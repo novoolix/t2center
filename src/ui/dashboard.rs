@@ -44,8 +44,6 @@ struct Tile {
     last_cls: RefCell<String>,
 /// per-tick throttled milliseconds, ring of the visible minute
     throttle_ms: RefCell<VecDeque<u64>>,
-    /// current fixed ceiling of the battery power axis (30 W steps)
-    power_ref: std::cell::Cell<f64>,
     /// battery unit mode: -1 unset, 0 percent (capacity known), 1 raw Wh.
     /// a unit flip must clear the histories so percent and Wh never share
     /// one curve within the visible window.
@@ -119,7 +117,6 @@ impl Tile {
             last_text: RefCell::new(String::new()),
             last_cls: RefCell::new(String::new()),
             throttle_ms: RefCell::new(VecDeque::with_capacity(60)),
-            power_ref: std::cell::Cell::new(30.0),
             batt_mode: std::cell::Cell::new(-1),
         }
     }
@@ -197,6 +194,22 @@ impl Tile {
             h.borrow_mut().clear();
             self.chart.area.queue_draw();
         }
+    }
+
+    /// Power-axis ceiling in 30 W steps, read from the visible window.
+    /// A ceiling that only ever grows stays pinned to a spike from minutes
+    /// ago and glues the curve to the floor; the window itself is what the
+    /// reader compares against, so it settles once the spike scrolled out.
+    fn power_scale(&self, latest_w: f64) -> f64 {
+        let mut hi = latest_w.abs();
+        if let Some(h) = self.s.get(2) {
+            for &v in h.borrow().iter() {
+                if v.is_finite() {
+                    hi = hi.max(v.abs());
+                }
+            }
+        }
+        (hi / 30.0).ceil().max(1.0) * 30.0
     }
 
     fn set(&self, value_text: &str, unit: &str, status_key: &str, cls: &str) {
@@ -1052,16 +1065,18 @@ fn refresh_tick(t: &Tiles, first: bool) {
                 tile.subtitle.set_text(&est);
                 match (pct_now, pct_design) {
                     (Some(pn), Some(pd)) => {
-                        // unit flip (Wh -> percent): the histories would
-                        // otherwise mix percent and Wh samples for a full
-                        // window, and the stale power_ref ceiling would
-                        // pin axis 1 to whatever the Wh phase left
+                        // unit flip (Wh -> percent): series 0/1 carry the
+                        // capacity quantity, so their history would mix
+                        // percent and Wh samples for a full window and must
+                        // go. series 2 is discharge W in BOTH modes and its
+                        // window-derived ceiling survives the switch:
+                        // nothing here may touch it, or a capacity value
+                        // that flickers Some/None would empty the whole
+                        // tile every second.
                         if tile.batt_mode.get() != 0 {
                             tile.batt_mode.set(0);
-                            for i in 0..3 {
-                                tile.clear_hist(i);
-                            }
-                            tile.power_ref.set(30.0);
+                            tile.clear_hist(0);
+                            tile.clear_hist(1);
                         }
                         tile.chart.set_fixed_scale(0, 0.0, 100.0);
                         // green fill up to the charge in design space (the
@@ -1070,19 +1085,7 @@ fn refresh_tick(t: &Tiles, first: bool) {
                         tile.push(0, pn);
                         tile.push(1, pd);
                         tile.push(2, b.power_w.abs());
-                        // fixed reference axis in 30 W steps: stable
-                        // between steps (no per-sample jumping) and it
-                        // grows past 60 W on a heavy discharge. The
-                        // ceiling only ever grows: a scale that
-                        // contracts while older, larger samples are
-                        // still on screen would re-introduce the
-                        // jumping it replaces.
-                        let need = b.power_w.abs().max(30.0);
-                        let hi = (need / 30.0).ceil() * 30.0;
-                        if hi > tile.power_ref.get() {
-                            tile.power_ref.set(hi);
-                        }
-                        tile.chart.set_fixed_scale(1, 0.0, tile.power_ref.get());
+                        tile.chart.set_fixed_scale(1, 0.0, tile.power_scale(b.power_w.abs()));
                         // header values (expanded chart top, larger font):
                         // green current charge (same number as collapsed),
                         // today's max vs factory max, wear with its grade
@@ -1120,26 +1123,17 @@ fn refresh_tick(t: &Tiles, first: bool) {
                         tile.chart.set_extras(&[]);
                         tile.chart.set_gauge(f64::NAN);
                         // capacity unknown: the tile switches from percent
-                        // to raw Wh. Both the percent-scale AND the percent
-                        // samples must go, or Wh (~40-50) mixes into a
-                        // percent curve for the whole window. The power
-                        // axis keeps its monotone 30 W ceiling (axis 1 is
-                        // discharge W in both modes), so its scale never
-                        // jitters across the switch.
+                        // to raw Wh. Only the percent series (0/1) and the
+                        // percent scale must go: axis 1 carries discharge W
+                        // in both modes, so its history and ceiling survive
+                        // the switch.
                         if tile.batt_mode.get() != 1 {
                             tile.batt_mode.set(1);
-                            for i in 0..3 {
-                                tile.clear_hist(i);
-                            }
-                            tile.power_ref.set(30.0);
+                            tile.clear_hist(0);
+                            tile.clear_hist(1);
                         }
                         tile.chart.clear_fixed_scale(0);
-                        let need = b.power_w.abs().max(30.0);
-                        let hi = (need / 30.0).ceil() * 30.0;
-                        if hi > tile.power_ref.get() {
-                            tile.power_ref.set(hi);
-                        }
-                        tile.chart.set_fixed_scale(1, 0.0, tile.power_ref.get());
+                        tile.chart.set_fixed_scale(1, 0.0, tile.power_scale(b.power_w.abs()));
                         tile.push(0, b.energy_now_wh);
                         tile.push(1, b.energy_now_wh);
                         tile.push(2, b.power_w.abs());
@@ -1163,20 +1157,24 @@ fn refresh_tick(t: &Tiles, first: bool) {
         // sample every tick. a temperature gap pushes NaN (the polyline
         // and the auto range both ignore non-finite values) so the red
         // ticks never drift out of their columns.
-        let throttle_sample = match (sensors::package_throttle(), temp) {
-            (Some((_c, ms)), _) => {
+        //
+        // a missing throttle sensor keeps the previous counter: the
+        // accumulated throttle time across the gap is real, and dropping
+        // the baseline would report the next event as 0 ms.
+        let throttle_sample = match sensors::package_throttle() {
+            Some((_c, ms)) => {
                 let prev = t.prev_throttle.replace(Some((_c, ms)));
                 match prev {
                     Some((_pc, pms)) if ms >= pms => ms - pms,
                     _ => 0,
                 }
             }
-            (None, _) => {
-                t.prev_throttle.set(None);
-                0
-            }
+            None => 0,
         };
-        tile.chart.push_mark(throttle_sample > 0);
+        // a tick annotates the curve: without a temperature sample there
+        // is nothing to annotate, so the mark stays off (the ms ring below
+        // still counts the throttled time)
+        tile.chart.push_mark(throttle_sample > 0 && temp.is_some());
         tile.chart.set_marks_on(true);
         {
             let mut m = tile.throttle_ms.borrow_mut();
@@ -1193,10 +1191,12 @@ fn refresh_tick(t: &Tiles, first: bool) {
                 hi = hi.max(v);
             }
         }
-        if hi == 0.0 {
-            hi = 100.0;
+        // an empty window keeps the current scale: inventing a 0..100
+        // ceiling with nothing measured would jump the axis the moment the
+        // sensor reports again
+        if hi > 0.0 {
+            tile.chart.set_fixed_scale(0, 0.0, (hi / 10.0).ceil() * 10.0);
         }
-        tile.chart.set_fixed_scale(0, 0.0, (hi / 10.0).ceil() * 10.0);
         // big value = throttled ms inside the visible minute
         let window_ms = tile.throttle_ms.borrow().iter().sum::<u64>();
         tile.subtitle.set_text(&tr("dash-throttle-caption"));
