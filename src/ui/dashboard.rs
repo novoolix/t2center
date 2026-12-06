@@ -1026,11 +1026,15 @@ fn refresh_tick(t: &Tiles, first: bool) {
                         tile.push(0, p);
                         tile.push(1, b.power_w.abs());
                         // fixed reference axis in 30 W steps: stable
-                        // between steps (no per-sample jumping) but it
-                        // still grows past 60 W on a heavy discharge
+                        // between steps (no per-sample jumping) and it
+                        // grows past 60 W on a heavy discharge. The
+                        // ceiling only ever grows: a scale that
+                        // contracts while older, larger samples are
+                        // still on screen would re-introduce the
+                        // jumping it replaces.
                         let need = b.power_w.abs().max(30.0);
                         let hi = (need / 30.0).ceil() * 30.0;
-                        if tile.power_ref.get() != hi {
+                        if hi > tile.power_ref.get() {
                             tile.power_ref.set(hi);
                         }
                         tile.chart.set_fixed_scale(1, 0.0, tile.power_ref.get());
