@@ -482,6 +482,13 @@ PSTAT
     dirs_root_owned || exit 3
     bak_guard "$TLP_CONF.t2center-bak"
     [ ! -L "$TLP_CONF" ] || { echo "REFUSED: $TLP_CONF is a symlink" >&2; exit 4; }
+# the state symlink guard belongs with the other guards: only
+# state_guard sees /etc/t2center and the state file itself, and
+# dirs_root_owned scans /etc and /etc/tlp.d, not their contents.
+# Running it after the kernel writes meant a planted symlink still
+# factory-reset the machine and then refused the persistence part:
+# the half state this block promises to avoid.
+    state_guard || exit 4
 # Intel/kernel factory: turbo on, no perf cap, RAPL constraints 0 = uncapped.
 # Remove TLP drop-in (backup kept) so TLP falls back to its defaults.
 # reset wrote the intel_pstate nodes bare
