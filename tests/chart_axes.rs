@@ -3,7 +3,7 @@
 //! violent zigzag, so the floor is always 0 and the ceiling snaps to
 //! a coarse grid that does not jitter with every sample
 
-use t2center::ui::chart::{Role, Series, auto_range};
+use t2center::ui::chart::{Role, Series, auto_range, visible_in};
 
 fn series(compact_only: bool, expanded_only: bool, role: Role) -> Series {
     Series {
@@ -49,4 +49,13 @@ fn compact_strip_shows_only_main_and_compact_series() {
     assert!(visible_in(&alt, true) && !visible_in(&alt, false));
     assert!(!visible_in(&only_compact, true) && visible_in(&only_compact, false));
     assert!(visible_in(&only_expanded, true) && !visible_in(&only_expanded, false));
+}
+
+#[test]
+fn both_mode_flags_never_hide_a_series() {
+    // an accidental (compact_only, expanded_only) = (true, true) must not
+    // make the series invisible in both views
+    let c = series(true, true, Role::Main);
+    assert!(visible_in(&c, false));
+    assert!(visible_in(&c, true));
 }

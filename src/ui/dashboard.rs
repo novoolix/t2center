@@ -1093,8 +1093,17 @@ fn refresh_tick(t: &Tiles, first: bool) {
                         tile.chart.clear_band();
                         tile.chart.set_extras(&[]);
                         tile.chart.set_gauge(f64::NAN);
+                        // capacity unknown: the tile switches from percent
+                        // to raw Wh. A fixed scale pinned for the percent
+                        // view must not survive, or Wh (~40-50) plots
+                        // squashed against a 0..100 % axis. Both axes back
+                        // to auto, and the discharge series keeps its tick
+                        // so the histories never desync.
+                        tile.chart.clear_fixed_scale(0);
+                        tile.chart.clear_fixed_scale(1);
                         tile.push(0, b.energy_now_wh);
                         tile.push(1, b.energy_now_wh);
+                        tile.push(2, b.power_w.abs());
                         tile.set(&format!("{:.1}", b.energy_now_wh), "Wh", pk, cls);
                     }
                 }
