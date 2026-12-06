@@ -132,8 +132,12 @@ pl_table() { # pl_table <preset> <ac|bat> -> watts, "" = unknown model
     MacBookPro16,2/balanced/bat)  echo 20;;
     MacBookPro16,2/cool/ac)       echo 16;;
     MacBookPro16,2/cool/bat)      echo 15;;
+# unknown model: the battery branch always stays below its AC branch.
+# A machine that is not in the table has an unproven pack, so its
+# budget may never equal the AC budget.
     *) case "$1/$2" in
-         performance/*) echo 45;;
+         performance/ac)  echo 45;;
+         performance/bat) echo 35;;
          balanced/ac)   echo 35;; balanced/bat) echo 30;;
          cool/ac)       echo 25;; cool/bat)     echo 20;;
        esac;;
@@ -225,7 +229,11 @@ write_sysfs() {
     */energy_performance_preference)
       if [ "$ws_want" = "default" ]; then
         ws_avail_f=$(cat "${ws_node%/*}/energy_performance_available_preferences" 2>/dev/null)
-        [ -n "$ws_avail_f" ] && ws_soft=1
+# no list to validate against: the write ITSELF was accepted by the
+# driver, which is the only evidence such a kernel offers. The strict
+# literal compare would false-fail the documented alias resolution,
+# so trust the accepted write instead of counting it as an error.
+        if [ -n "$ws_avail_f" ]; then ws_soft=1; else ws_soft=trust; fi
       fi
       ;;
   esac
@@ -234,6 +242,9 @@ write_sysfs() {
     WRERR=$((WRERR + 1)); return 1
   fi
   ws_got=$(cat "$ws_node" 2>/dev/null)
+  if [ "$ws_soft" = trust ]; then
+    return 0
+  fi
   if [ -n "$ws_soft" ]; then
     for ws_try in $ws_avail_f; do
       [ "$ws_got" = "$ws_try" ] && return 0
@@ -277,7 +288,12 @@ save_state() { # save_state <ac> <bat> <turbo_bat>
   install -d -m 755 /etc/t2center || return 1
   state_guard || return 1
   st_tmp=$(mktemp /etc/t2center/power-preset.t2c.XXXXXX) || return 1
-  printf '%s %s %s\n' "$1" "$2" "$3" >"$st_tmp" && mv -f "$st_tmp" "$STATE"
+# flush before the rename: a power loss right after the mv must not
+# leave the renamed inode with unwritten data (a torn state file makes
+# the udev hook apply nothing, the exact failure this file prevents).
+  printf '%s %s %s\n' "$1" "$2" "$3" >"$st_tmp" || { rm -f "$st_tmp"; return 1; }
+  sync "$st_tmp" 2>/dev/null || sync
+  mv -f "$st_tmp" "$STATE"
 }
 read_state() { # -> PS_AC PS_BAT TB
   state_guard || return 1
@@ -338,10 +354,13 @@ case "$PRESET" in
   cool|balanced|performance)
 # One-shot apply of one preset to BOTH branches (the assignment model's
 # shortcut): the tail resolves each branch from the profile table and
-# the battery turbo switch keeps its saved value.
+# the battery turbo switch keeps its saved value. With no saved value
+# the battery branch stays turbo-off, exactly like the factory
+# behaviour of every preset: battery turbo is an explicit opt-in
+# through the assignment card, never a side effect of one click.
     if on_battery; then BR=bat; else BR=ac; fi
     PS_AC="$PRESET"; PS_BAT="$PRESET"
-    TB=1; read_tb || true
+    TB=0; read_tb || true
     ;;
   standard)
 # standard <ac-preset|-> <bat-preset|-> <turbo-on-battery 0|1>: assign
@@ -417,7 +436,9 @@ case "$PRESET" in
     echo "pl2_uw=$(cat "$RAPL/constraint_1_power_limit_uw" 2>/dev/null)"
 # saved per-source assignment (state file is 0600: the app reads it
 # only through this verb, never directly). missing/invalid = unassigned.
-    ps_ac_s="-"; ps_bat_s="-"; tb_s=1
+# nothing saved: report the behaviour the presets actually give on
+# battery (turbo off), not a switch value no preset ever set.
+    ps_ac_s="-"; ps_bat_s="-"; tb_s=0
     if read_state; then ps_ac_s="$PS_AC"; ps_bat_s="$PS_BAT"; tb_s="$TB"; fi
     echo "ps_ac=$ps_ac_s"
     echo "ps_bat=$ps_bat_s"
