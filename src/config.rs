@@ -33,6 +33,20 @@ pub struct AppConfig {
 /// the list does not mention are appended in catalogue order.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub dash_order: Option<Vec<String>>,
+/// Written by every save from this version on. A file WITHOUT it came
+/// from a release where the tile selection was a plain array: an
+/// untouched selection was routinely persisted as [], and there []
+/// meant "no choice made yet", not "show nothing". Reading such a
+/// file with the new meaning blanks the dashboard on upgrade, so the
+/// marker is what tells the two apart.
+    #[serde(default, skip_serializing_if = "is_unversioned")]
+    pub config_version: u32,
+}
+
+const CURRENT_CONFIG_VERSION: u32 = 1;
+
+fn is_unversioned(v: &u32) -> bool {
+    *v == 0
 }
 
 fn default_ambient_pref() -> bool {
@@ -53,6 +67,7 @@ impl Default for AppConfig {
             ambient_user_pref: default_ambient_pref(),
             dash_tiles: None,
             dash_order: None,
+            config_version: 0,
         }
     }
 }
@@ -276,22 +291,51 @@ impl AppConfig {
             return Self::default();
         }
         match std::fs::read_to_string(Self::config_path()) {
-            Ok(s) => serde_json::from_str(&s).unwrap_or_else(|_| {
+            Ok(s) => {
+                let mut c: Self = serde_json::from_str(&s).unwrap_or_else(|_| {
 // corrupt config: keep a forensic copy instead of silently
 // clobbering it on the next save
-                if !Self::park_broken_config("corrupt") {
-                    eprintln!("t2center: WARNING: corrupt config could NOT be backed up; the next save will overwrite it in place");
-                }
-                Self::default()
-            }),
+                    if !Self::park_broken_config("corrupt") {
+                        eprintln!("t2center: WARNING: corrupt config could NOT be backed up; the next save will overwrite it in place");
+                    }
+                    Self::default()
+                });
+                c.migrate();
+                c
+            }
             Err(_) => Self::default(),
         }
+    }
+
+/// Pre-marker files (config_version 0) persisted an untouched tile
+/// selection as [], which back then meant "no choice made". The same
+/// value now means "show nothing", so an upgrading user who never
+/// edited tiles would wake up to a blank dashboard. Read the old
+/// sentinel as no choice, and stamp the marker so the file never
+/// needs this again.
+    fn migrate(&mut self) {
+        if self.config_version != 0 {
+            return;
+        }
+        if self.dash_tiles.as_deref().is_some_and(|v| v.is_empty()) {
+            self.dash_tiles = None;
+        }
+        if self.dash_order.as_deref().is_some_and(|v| v.is_empty()) {
+            self.dash_order = None;
+        }
+        self.config_version = CURRENT_CONFIG_VERSION;
     }
 
     pub fn save(&self) -> std::io::Result<()> {
         let dir = Self::config_dir();
         std::fs::create_dir_all(&dir)?;
-        std::fs::write(Self::config_path(), serde_json::to_string_pretty(self).unwrap())?;
+// every file written here carries the marker: the next load then knows
+// the empty-list values in it are deliberate choices, not the old
+// "no choice made" sentinel, and a hide-everything selection written
+// by this version survives intact.
+        let mut out = self.clone();
+        out.config_version = CURRENT_CONFIG_VERSION;
+        std::fs::write(Self::config_path(), serde_json::to_string_pretty(&out).unwrap())?;
         Ok(())
     }
 }
@@ -311,6 +355,7 @@ mod tests {
             ambient_user_pref: true,
             dash_tiles: Some(vec!["temp".into(), "power".into()]),
             dash_order: Some(vec!["power".into(), "temp".into()]),
+            config_version: CURRENT_CONFIG_VERSION,
         };
         let s = serde_json::to_string(&c).unwrap();
         let d: AppConfig = serde_json::from_str(&s).unwrap();
@@ -358,5 +403,32 @@ mod tests {
         let sn = serde_json::to_string(&n).unwrap();
         assert!(!sn.contains("dash_tiles"), "{sn}");
         assert!(!sn.contains("dash_order"), "{sn}");
+        assert!(!sn.contains("config_version"), "{sn}");
+    }
+
+    #[test]
+    fn pre_marker_empty_tiles_migrate_to_default_set() {
+        // old releases persisted an untouched selection as [] and there
+        // [] meant "no choice made": such a file must NOT blank the
+        // dashboard on upgrade (config_version absent = pre-marker).
+        let d: AppConfig = serde_json::from_str(
+            r#"{"theme":"dark","dash_tiles":[],"dash_order":[]}"#,
+        )
+        .unwrap();
+        assert_eq!(d.config_version, 0);
+        let mut d = d;
+        d.migrate();
+        assert!(d.dash_tiles.is_none());
+        assert!(d.dash_order.is_none());
+        assert_eq!(d.config_version, CURRENT_CONFIG_VERSION);
+        // a marked file keeps an explicit hide-everything choice
+        let e: AppConfig = serde_json::from_str(
+            r#"{"config_version":1,"dash_tiles":[],"dash_order":[]}"#,
+        )
+        .unwrap();
+        let mut e = e;
+        e.migrate();
+        assert_eq!(e.dash_tiles, Some(Vec::new()));
+        assert_eq!(e.dash_order, Some(Vec::new()));
     }
 }
