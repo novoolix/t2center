@@ -5,7 +5,7 @@ body:
   - type: markdown
     attributes:
       value: >-
-        **Rules (a bot enforces them):** a bug report needs a short
+        **Rules (an automated check enforces them):** a bug report needs a short
         description, steps to reproduce, and the **diagnostic report** from
         the app. Go to **Settings > Diagnostics**, set the level to Errors
         (or Verbose while reproducing), reproduce the problem, press
