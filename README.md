@@ -218,11 +218,19 @@ The Settings dialog holds the everyday preferences:
 - **Temperature unit**: Celsius or Fahrenheit, Celsius by default. The
   switch applies everywhere: tile headlines, axis scales, axis labels,
   fan and power thresholds and the diagnostic report.
-- **Diagnostics**: the app logs its own warnings and helper failures to
-  `~/.local/state/t2center/app.log` (rotated at ~256 KB). Choose the log
+
+![Settings: Appearance](docs/screenshots/20-settings-appearance.png)
+
+- **Error logging**: the app records its own warnings and helper failures
+  to `~/.local/state/t2center/app.log` (rotated at ~256 KB). Pick the log
   level (off / errors / verbose), open the log, or press **Create
-  report**: it bundles this machine's specs plus the app log, puts it on
-  the clipboard and saves it to disk. Nothing is uploaded automatically.
+  diagnostic report**: it bundles this machine's specs plus the app log,
+  puts it on the clipboard and saves it to disk. Nothing is uploaded
+  automatically, and the **Open issue form** button only hands the
+  prefilled form to your browser.
+
+![Settings: Diagnostics](docs/screenshots/21-settings-diagnostics.png)
+
 - **Updates**: **disabled by default.** Turn it on (or press "Check now")
   and the app reads one small VERSION file from this repository at start
   (max 4 s, silent when offline) and shows a toast naming the newer
@@ -230,8 +238,6 @@ The Settings dialog holds the everyday preferences:
   you decide, on the releases page. No silent auto-updates, nothing gets
   force-patched onto your machine.
 
-![Settings: Appearance](docs/screenshots/20-settings-appearance.png)
-![Settings: Diagnostics](docs/screenshots/21-settings-diagnostics.png)
 ![Settings: About](docs/screenshots/22-settings-about.png)
 
 ## How privileged actions work
