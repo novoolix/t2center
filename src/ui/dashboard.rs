@@ -133,24 +133,26 @@ impl Tile {
         match id {
             // temperature + every installed fan
             "temp" => {
-                v.push(c.push_series(Role::Main, 0, &tr("chart-leg-temp"), 1, " °C", 1));
+                v.push(c.push_series(Role::Main, 0, &tr("chart-leg-temp"), 1, &temp_unit_lbl(), 1));
                 for i in 0..crate::sensors::fan_rpms().len().max(1) {
                     v.push(c.push_series(Role::Alt, 1, &tr(&format!("fn-live-f{}", i + 1)), if i == 0 { 0 } else { 2 }, " rpm", 0));
                 }
             }
-            // fan rpm(s) + target curve: the compact strip and the big
-            // number show ONE combined figure (the faster fan, which
-            // is what the machine sounds like); every fan gets its own
-            // line and value once the chart is expanded
+            // fan rpm(s): the headline curve (compact strip) is the
+            // MEAN of both fans (the card number says "(1 & 2)"); every
+            // fan gets its own line and value once the chart is expanded
             "fan" => {
-                v.push(c.push_series(Role::Main, 0, &tr("chart-leg-fan-total"), 1, " rpm", 0));
+                v.push(c.push_series(Role::Main, 0, "", 1, " rpm", 0));
                 for i in 0..crate::sensors::fan_rpms().len().max(1) {
                     v.push(c.push_series(Role::Alt, 0, &tr(&format!("fn-live-f{}", i + 1)), if i == 0 { 0 } else { 2 }, " rpm", 0));
                 }
             }
-            // package watts + PL1 reference line
+            // package watts + PL1 reference line; the expanded chart
+            // adds the whole-CPU load curve (own 0..100 % axis) with its
+            // value in the header above the plot
             "power" => {
                 v.push(c.push_series(Role::Main, 0, &tr("chart-leg-watts"), 1, " W", 1));
+                v.push(c.push_series(Role::Alt, 1, &tr("chart-leg-load"), 3, " %", 0));
             }
             // clock (main) + whole-cpu load (alt)
             "cpu" => {
@@ -168,15 +170,28 @@ impl Tile {
                 v.push(c.push_series_mode(Role::Main, 0, &tr("chart-leg-batt-factory"), 2, " %", 0, false, true));
                 v.push(c.push_series(Role::Alt, 1, &tr("chart-leg-discharge"), 3, " W", 1));
             }
-            // temperature with throttle event markers
+            // throttle milliseconds per tick (Main: this is the curve
+            // the collapsed strip shows, matching the big ms number) +
+            // the temperature curve (Alt, own axis) with its value in
+            // the header and the event markers over the plot
             "throttle" => {
-                v.push(c.push_series(Role::Main, 0, &tr("chart-leg-temp"), 1, " °C", 1));
+                v.push(c.push_series(Role::Main, 0, &tr("chart-leg-throttle-ms"), 3, " ms", 0));
+                v.push(c.push_series(Role::Alt, 1, &tr("chart-leg-temp"), 1, &temp_unit_lbl(), 1));
             }
             // dGPU busy percent
             "gpu" => {
                 v.push(c.push_series(Role::Main, 0, &tr("chart-leg-busy"), 1, " %", 0));
             }
             _ => {}
+        }
+        // fan: the headline curve IS the card number, no legend row for it
+        if id == "fan" {
+            c.legend_skip_main();
+        }
+        // battery: the header readouts above the plot already name every
+        // value, a legend below only repeats them
+        if id == "batt" {
+            c.hide_legend();
         }
         v
     }
@@ -284,6 +299,10 @@ const TILE_ORDER: [&str; 7] = ["temp", "fan", "power", "cpu", "batt", "throttle"
 fn tile_title(id: &str) -> &'static str {
     match id {
         "temp" => "dash-card-temp",
+        // a dual-fan machine spells it out in the title: the number is
+        // the mean of both fans; a single-fan machine has nothing to
+        // average and stays on the plain name
+        "fan" if crate::sensors::fan_rpms().len() > 1 => "dash-card-fan-dual",
         "fan" => "dash-card-fan",
         "power" => "dash-card-power",
         "cpu" => "dash-card-cpu",
@@ -554,6 +573,52 @@ pub fn build(nav: Box<dyn Fn(&str)>) -> gtk::Widget {
         // the window never changes: both modes show the full five
         // minutes, only the time axis is fisheye-scaled
         t.chart.set_window_label(&tr("dash-window-5m"));
+        // translated minute labels under the plot: right edge = now,
+        // then one per elapsed minute
+        let now = tr("dash-time-now");
+        let unit_min = tr("dash-time-min");
+        let labels: Vec<String> = (0..(WIN / crate::ui::chart::MINUTE_S))
+            .map(|k| {
+                if k == 0 {
+                    now.clone()
+                } else {
+                    format!("{k} {unit_min}")
+                }
+            })
+            .collect();
+        t.chart.set_time_labels(&labels);
+        // value-axis end labels: temperature always on the RIGHT edge,
+        // the primary signal on the left, a secondary signal on the right
+        match t.id {
+            "temp" => {
+                t.chart.set_axis_unit(0, crate::units::temp_unit());
+                t.chart.set_axis_right(0, true);
+                t.chart.set_axis_unit(1, "rpm");
+            }
+            "fan" => t.chart.set_axis_unit(0, "rpm"),
+            "power" => {
+                t.chart.set_axis_unit(0, "W");
+                t.chart.set_axis_unit(1, "%");
+                t.chart.set_axis_right(1, true);
+            }
+            "cpu" => {
+                t.chart.set_axis_unit(0, "GHz");
+                t.chart.set_axis_unit(1, "%");
+                t.chart.set_axis_right(1, true);
+            }
+            "batt" => {
+                t.chart.set_axis_unit(0, "%");
+                t.chart.set_axis_unit(1, "W");
+                t.chart.set_axis_right(1, true);
+            }
+            "throttle" => {
+                t.chart.set_axis_unit(0, "ms");
+                t.chart.set_axis_unit(1, crate::units::temp_unit());
+                t.chart.set_axis_right(1, true);
+            }
+            "gpu" => t.chart.set_axis_unit(0, "%"),
+            _ => {}
+        }
         let chev = gtk::Button::builder()
             .icon_name("pan-down-symbolic")
             .css_classes(["flat", "t2-chart-expand"])
@@ -943,42 +1008,69 @@ impl Tiles {
     }
 }
 
+/// Fixed rpm axis from the hardware: 0 up to the highest fan ceiling
+/// the machine reports. Falls back to a sane desktop maximum when the
+/// sensor has no limits (then the curve simply looks low).
+/// ms axis ceiling for the throttle tile: a stepped scale. A quiet run
+/// must NOT be blown up (a few milliseconds against a 250 ms window
+/// would look like violent throttling), but a real event must be
+/// readable the second it happens.
+fn ms_axis_ceil(hi_ms: f64) -> f64 {
+    if !(hi_ms.is_finite()) || hi_ms <= 0.0 {
+        return 50.0;
+    }
+    if hi_ms <= 10.0 {
+        10.0
+    } else if hi_ms <= 50.0 {
+        50.0
+    } else if hi_ms <= 250.0 {
+        250.0
+    } else {
+        (hi_ms / 250.0).ceil() * 250.0
+    }
+}
+
+/// Series unit suffix for a temperature curve (leading space kept for
+/// the small print next to the value).
+fn temp_unit_lbl() -> String {
+    format!(" {}", crate::units::temp_unit())
+}
+
+fn fan_axis() -> (f64, f64) {
+    (0.0, sensors::fan_max_rpm().unwrap_or(6000) as f64)
+}
+
 fn refresh_tick(t: &Tiles, first: bool) {
     let rpms = sensors::fan_rpms();
     let temp = sensors::cpu_package_temp();
+    // /proc/stat deltas re-seed their baseline on every call, so the
+    // load percent is sampled exactly once per tick and shared by the
+    // tiles that show it
+    let load_pct = sensors::cpu_load_pct();
 
     // fan target curve needs the daemon's config + the rpm bounds
-
     if let Some(tile) = t.tile("temp").filter(|_| t.on("temp")) {
         match temp {
             Some(tv) => {
                 let (pk, pc) = temp_pill(tv);
                 {
-                    // zero-based axis with a snapped ceiling: a min..max
-                    // window crop turns per-second sensor noise into a
-                    // violent zigzag. Glitch samples (macsmc can emit
-                    // 0/150 deg) never take part in the axis.
-                    let sane = |v: f64| (5.0..=120.0).contains(&v);
-                    let h = tile.s[0].borrow();
-                    let mut hi = tv;
-                    for &v in h.iter() {
-                        if sane(v) {
-                            hi = hi.max(v);
-                        }
-                    }
-                    drop(h);
-                    if !sane(tv) {
-                        hi = 100.0;
-                    }
-                    tile.chart.set_fixed_scale(0, 0.0, (hi / 10.0).ceil() * 10.0);
+                    // fixed full-scale axis: 0 at the bottom, 110 at the
+                    // top (in the chosen display unit), always the whole
+                    // span, so the axis never zooms into a window
+                    let (flo, fhi) = (crate::units::temp(0.0), crate::units::temp(110.0));
+                    tile.chart.set_fixed_scale(0, flo, fhi);
+                    // fan curves inside this tile share the hardware rpm
+                    // ceiling, not an auto window
+                    let (flo2, fhi2) = fan_axis();
+                    tile.chart.set_fixed_scale(1, flo2, fhi2);
                 }
-                tile.push(0, tv);
+                tile.push(0, crate::units::temp(tv));
                 for (i, r) in rpms.iter().enumerate() {
                     tile.push(1 + i, *r as f64);
                 }
-                tile.set(&format!("{tv:.0}"), "°C", pk, pc);
+                tile.set(&format!("{:.0}", crate::units::temp(tv)), crate::units::temp_unit(), pk, pc);
             }
-            None => tile.set_na("°C"),
+            None => tile.set_na(crate::units::temp_unit()),
         }
     }
 
@@ -987,11 +1079,16 @@ fn refresh_tick(t: &Tiles, first: bool) {
             Some(_) => {
                 let top = rpms.iter().copied().max().unwrap_or(0);
                 let (pk, pc) = if top == 0 { ("pill-off", "t2-pill-off") } else { ("pill-ok", "t2-pill-ok") };
-                tile.push(0, top as f64);
+                // headline curve and big number: the MEAN of all fans
+                // (the card title says "(1 & 2)" with the mean marker)
+                let mean = rpms.iter().copied().sum::<u32>() as f64 / rpms.len() as f64;
+                tile.push(0, mean);
                 for (i, rv) in rpms.iter().enumerate() {
                     tile.push(1 + i, *rv as f64);
                 }
-                tile.set(&format!("{top}"), "rpm", pk, pc);
+                let (flo, fhi) = fan_axis();
+                tile.chart.set_fixed_scale(0, flo, fhi);
+                tile.set(&format!("{mean:.0}"), "rpm", pk, pc);
             }
             None => tile.set_na("rpm"),
         }
@@ -1023,6 +1120,13 @@ fn refresh_tick(t: &Tiles, first: bool) {
                     } else if first {
                         tile.set_na("W");
                     }
+                    // CPU load percent rides its own 0..100 axis; its
+                    // value shows up automatically as the small header
+                    // readout above the expanded plot (Alt series rule)
+                    if let Some(l) = load_pct {
+                        tile.push(1, l);
+                    }
+                    tile.chart.set_fixed_scale(1, 0.0, 100.0);
                 }
                 None => tile.set_na("W"),
             }
@@ -1049,7 +1153,7 @@ fn refresh_tick(t: &Tiles, first: bool) {
         match sensors::cpu_avg_freq_mhz() {
             Some(m) => {
                 tile.push(0, m / 1000.0);
-                match sensors::cpu_load_pct() {
+                match load_pct {
                     Some(l) => tile.push(1, l),
                     None => {}
                 }
@@ -1111,6 +1215,7 @@ fn refresh_tick(t: &Tiles, first: bool) {
                             tile.clear_hist(1);
                         }
                         tile.chart.set_fixed_scale(0, 0.0, 100.0);
+                        tile.chart.set_axis_unit(0, "%");
                         // green fill up to the charge in design space (the
                         // axis the expanded chart is drawn on)
                         tile.chart.set_gauge(pd);
@@ -1172,6 +1277,8 @@ fn refresh_tick(t: &Tiles, first: bool) {
                             tile.clear_hist(1);
                         }
                         tile.chart.clear_fixed_scale(0);
+                        // the axis label must follow the unit being drawn
+                        tile.chart.set_axis_unit(0, "Wh");
                         tile.push(0, b.energy_now_wh);
                         tile.push(1, b.energy_now_wh);
                         tile.push(2, b.power_w.abs());
@@ -1231,19 +1338,21 @@ fn refresh_tick(t: &Tiles, first: bool) {
             }
             m.push_back(throttle_sample);
         }
-        tile.push(0, temp.unwrap_or(f64::NAN));
-        let sane = |v: f64| (5.0..=120.0).contains(&v);
-        let mut hi = temp.filter(|v| sane(*v)).unwrap_or(0.0);
-        for &v in tile.s[0].borrow().iter() {
-            if sane(v) {
-                hi = hi.max(v);
+        // series 0 = throttled ms (the collapsed strip shows this curve,
+        // matching the big ms number), series 1 = temperature on its own
+        // full-scale axis, only visible once the chart is expanded
+        tile.push(0, throttle_sample as f64);
+        tile.push(1, temp.map(crate::units::temp).unwrap_or(f64::NAN));
+        {
+            let mut hi = throttle_sample as f64;
+            for &v in tile.s[0].borrow().iter() {
+                if v.is_finite() {
+                    hi = hi.max(v);
+                }
             }
-        }
-        // an empty window keeps the current scale: inventing a 0..100
-        // ceiling with nothing measured would jump the axis the moment the
-        // sensor reports again
-        if hi > 0.0 {
-            tile.chart.set_fixed_scale(0, 0.0, (hi / 10.0).ceil() * 10.0);
+            let (flo, fhi) = (crate::units::temp(0.0), crate::units::temp(110.0));
+            tile.chart.set_fixed_scale(0, 0.0, ms_axis_ceil(hi));
+            tile.chart.set_fixed_scale(1, flo, fhi);
         }
         // big value = throttled ms inside the visible minute
         let window_ms = tile.throttle_ms.borrow().iter().sum::<u64>();
@@ -1383,5 +1492,20 @@ mod tests {
         cfg.dash_tiles = None;
         let d = active_tiles(&cfg);
         assert!(d.iter().any(|t| t == "temp"));
+    }
+
+    #[test]
+    fn throttle_ms_axis_steps_stay_coarse_when_quiet() {
+        // quiet: nothing throttled, the axis must not zoom into jitter
+        assert_eq!(ms_axis_ceil(0.0), 50.0);
+        assert_eq!(ms_axis_ceil(-3.0), 50.0);
+        assert_eq!(ms_axis_ceil(f64::NAN), 50.0);
+        // a small event snaps one step up, never to the sample itself
+        assert_eq!(ms_axis_ceil(4.0), 10.0);
+        assert_eq!(ms_axis_ceil(12.0), 50.0);
+        assert_eq!(ms_axis_ceil(240.0), 250.0);
+        // big events keep the 250 ms ladder
+        assert_eq!(ms_axis_ceil(251.0), 500.0);
+        assert_eq!(ms_axis_ceil(1400.0), 1500.0);
     }
 }

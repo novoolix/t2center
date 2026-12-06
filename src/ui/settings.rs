@@ -60,7 +60,14 @@ fn apply_and_save(state: &Rc<AppState>, save: impl FnOnce(&mut crate::config::Ap
     crate::diag::set_level(crate::diag::level_from_str(&cfg.log_level));
     crate::theme::apply_scheme(&cfg);
     crate::theme::apply_accent(&cfg);
-    if crate::i18n::detect_language(&cfg.language) != rust_i18n::locale().to_string() {
+    let fahr = crate::units::fahrenheit_from_cfg(&cfg.temp_unit);
+    let unit_changed = fahr != crate::units::fahrenheit();
+    crate::units::set_fahrenheit(fahr);
+    // a unit change relabels axis units and chart value units, which are
+    // written once per tile build: rebuild so they match the new unit
+    if unit_changed
+        || crate::i18n::detect_language(&cfg.language) != rust_i18n::locale().to_string()
+    {
         drop(cfg);
         state.rebuild_ui();
     }
@@ -173,6 +180,27 @@ pub fn build(state: &Rc<AppState>) -> adw::PreferencesDialog {
         });
     }
     group.add(&lang_row);
+
+    let temp_row = adw::ComboRow::new();
+    temp_row.set_title(&tr("temp-unit"));
+    temp_row.set_subtitle(&tr("temp-unit-caption"));
+    let temp_txt = [tr("temp-unit-c"), tr("temp-unit-f")];
+    temp_row.set_model(Some(&gtk::StringList::new(
+        &temp_txt.iter().map(String::as_str).collect::<Vec<_>>(),
+    )));
+    temp_row.set_selected(if crate::units::fahrenheit_from_cfg(&state.config.borrow().temp_unit) {
+        1
+    } else {
+        0
+    });
+    {
+        let st = state.clone();
+        temp_row.connect_selected_notify(move |row| {
+            let name = if row.selected() == 1 { "f" } else { "c" };
+            apply_and_save(&st, move |cfg| cfg.temp_unit = name.to_string());
+        });
+    }
+    group.add(&temp_row);
     page.add(&group);
 
 // Accent group

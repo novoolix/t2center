@@ -61,12 +61,17 @@ fn fan_editor(ed: &Editor, label_key: &str) -> adw::PreferencesGroup {
         .title(tr("fn-low"))
         .subtitle(tr("fn-low-caption"))
         .build();
-    ed.low.set_range(40.0, 90.0);
+    // the slider carries the display unit: in Fahrenheit mode its range
+    // and value are Fahrenheit and the stored Celsius is converted back
+    // on every change, so config.json stays Celsius-only
+    let fahr = crate::units::fahrenheit();
+    let (lo_lo, lo_hi) = if fahr { (104.0, 194.0) } else { (40.0, 90.0) };
+    ed.low.set_range(lo_lo, lo_hi);
     ed.low.set_digits(0);
-    ed.low.set_value(ed.cfg.borrow().low_temp as f64);
+    ed.low.set_value(crate::units::temp(ed.cfg.borrow().low_temp as f64));
     ed.low.set_hexpand(true);
     ed.low.set_size_request(200, -1);
-    let low_val = value_label(ed.low.value(), "°C");
+    let low_val = value_label(ed.low.value(), crate::units::temp_unit());
     let (low_info_btn, low_pop) = info::info_button_ex("fn-low-body", false);
     r_low.add_suffix(&low_info_btn);
     r_low.add_suffix(&low_val);
@@ -89,12 +94,13 @@ fn fan_editor(ed: &Editor, label_key: &str) -> adw::PreferencesGroup {
         .title(tr("fn-high"))
         .subtitle(tr("fn-high-caption"))
         .build();
-    ed.high.set_range(50.0, 100.0);
+    let (hi_lo, hi_hi) = if fahr { (122.0, 212.0) } else { (50.0, 100.0) };
+    ed.high.set_range(hi_lo, hi_hi);
     ed.high.set_digits(0);
-    ed.high.set_value(ed.cfg.borrow().high_temp as f64);
+    ed.high.set_value(crate::units::temp(ed.cfg.borrow().high_temp as f64));
     ed.high.set_hexpand(true);
     ed.high.set_size_request(200, -1);
-    let high_val = value_label(ed.high.value(), "°C");
+    let high_val = value_label(ed.high.value(), crate::units::temp_unit());
     r_high.add_suffix(&info::info_button("fn-high-body", false));
     r_high.add_suffix(&high_val);
     r_high.add_suffix(&ed.high);
@@ -131,15 +137,15 @@ fn fan_editor(ed: &Editor, label_key: &str) -> adw::PreferencesGroup {
         let cfg = ed.cfg.clone();
         let lv = low_val.clone();
         low.connect_value_changed(move |w| {
-            cfg.borrow_mut().low_temp = w.value().round() as i32;
-            lv.set_text(&format!("{:.0} °C", w.value()));
+            cfg.borrow_mut().low_temp = crate::units::to_celsius(w.value()).round() as i32;
+            lv.set_text(&format!("{:.0} {}", w.value(), crate::units::temp_unit()));
         });
         let high = ed.high.clone();
         let cfg2 = ed.cfg.clone();
         let hv = high_val.clone();
         high.connect_value_changed(move |w| {
-            cfg2.borrow_mut().high_temp = w.value().round() as i32;
-            hv.set_text(&format!("{:.0} °C", w.value()));
+            cfg2.borrow_mut().high_temp = crate::units::to_celsius(w.value()).round() as i32;
+            hv.set_text(&format!("{:.0} {}", w.value(), crate::units::temp_unit()));
         });
         let curve = ed.curve.clone();
         let cfg3 = ed.cfg.clone();
@@ -225,7 +231,7 @@ fn update_live(f1: &gtk::Label, f2: &gtk::Label, cpu: &gtk::Label) {
         }
     }
     match sensors::cpu_package_temp() {
-        Some(t) => cpu.set_text(&format!("{t:.0} °C")),
+        Some(t) => cpu.set_text(&format!("{:.0} {}", crate::units::temp(t), crate::units::temp_unit())),
         None => cpu.set_text("-"),
     }
 }

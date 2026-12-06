@@ -1098,6 +1098,9 @@ pub fn run() {
         if let Ok(l) = crate::test_hook("T2CENTER_TEST_LANG") {
             cfg.language = l;
         }
+        if let Ok(u) = crate::test_hook("T2CENTER_TEST_TEMP_UNIT") {
+            cfg.temp_unit = u;
+        }
         let fullscreen = crate::test_hook("T2CENTER_TEST_FULLSCREEN").is_ok();
         let test_accent = crate::test_hook("T2CENTER_TEST_ACCENT").ok();
         let open_settings = crate::test_hook("T2CENTER_TEST_OPEN_SETTINGS").is_ok();
@@ -1106,6 +1109,7 @@ pub fn run() {
         let test_page = crate::test_hook("T2CENTER_TEST_PAGE").ok();
         crate::diag::set_level(crate::diag::level_from_str(&cfg.log_level));
         crate::diag::install_gtk_capture();
+        crate::units::set_fahrenheit(crate::units::fahrenheit_from_cfg(&cfg.temp_unit));
         crate::theme::apply_scheme(&cfg);
         crate::theme::apply_accent(&cfg);
         load_styles_css();

@@ -90,6 +90,23 @@ pub struct Chart {
     extras: Rc<RefCell<Vec<(String, String, u8)>>>,
     /// legend name for the band swatch (battery: unusable capacity)
     band_name: Rc<RefCell<String>>,
+    /// value-axis end labels: unit text per axis (empty = no labels);
+    /// the chart draws "0 <unit>" at the bottom and the ceiling with
+    /// the unit at the top, so the axis span is readable without
+    /// hunting the header
+    axis_unit: Rc<RefCell<Vec<String>>>,
+    /// axes whose labels sit at the RIGHT edge (temperature always;
+    /// everything else defaults to the left edge)
+    axis_right: Rc<RefCell<Vec<bool>>>,
+    /// time-axis labels under the plot (translated: "now", "1 min"...),
+    /// one per minute boundary, drawn at the fisheye grid line positions
+    time_labels: Rc<RefCell<Vec<String>>>,
+    /// suppress the legend below the plot entirely (battery: the header
+    /// readouts already name every value, a legend only repeats them)
+    legend_hidden: Rc<std::cell::Cell<bool>>,
+    /// keep the Main series out of the legend (fan: the headline curve
+    /// is the card's big number itself, a "total" row explains nothing)
+    legend_skip_main: Rc<std::cell::Cell<bool>>,
 }
 
 /// legend row height below the plot
@@ -104,22 +121,33 @@ pub const MINUTE_S: usize = 60;
 /// minute, two thirds for the four older minutes compressed
 const RECENT_SHARE: f64 = 1.0 / 3.0;
 
-/// horizontal position of sample i as a fraction of the plot width
-/// (0 left, 1 right): linear while the window holds <= one minute,
-/// then the fisheye split (older minutes in the first 1-RECENT_SHARE,
-/// the newest minute stretching over RECENT_SHARE)
-pub fn fisheye_frac(i: usize, n_vis: usize) -> f64 {
-    let n = n_vis.max(2);
-    let old_n = n.saturating_sub(MINUTE_S);
-    if old_n == 0 {
-        return i as f64 / (n - 1) as f64;
-    }
-    let w_old = 1.0 - RECENT_SHARE;
-    if i < old_n {
-        i as f64 / old_n as f64 * w_old
+/// horizontal position of a sample `age` ticks before the newest one,
+/// as a fraction of the plot width (1 right edge = now, 0 left edge =
+/// `window` ticks ago): the newest minute ALWAYS occupies
+/// RECENT_SHARE of the width, the rest of the window shares the
+/// remainder linearly. The map is TIME based, not sample-count based:
+/// a cold chart (few samples after start) already draws the full
+/// fisheye grid and keeps the curves at their final positions instead
+/// of stretching what little data exists across the whole width
+pub fn fisheye_age_frac(age: usize, window: usize) -> f64 {
+    let w = window.max(2) as f64;
+    let min = (MINUTE_S as f64).min(w - 1.0);
+    let a = age as f64;
+    if a < min {
+        1.0 - (a / min) * RECENT_SHARE
     } else {
-        let denom = (n - old_n - 1).max(1) as f64;
-        w_old + ((i - old_n) as f64 / denom) * RECENT_SHARE
+        let rest = (w - min).max(1.0);
+        (1.0 - RECENT_SHARE) * (1.0 - ((a - min) / rest).min(1.0))
+    }
+}
+
+/// axis number formatting for the end labels: whole numbers without
+/// decimals, everything else one decimal
+pub fn axis_label(v: f64) -> String {
+    if v.fract() == 0.0 {
+        format!("{}", v as i64)
+    } else {
+        format!("{:.1}", v)
     }
 }
 
@@ -188,6 +216,11 @@ impl Chart {
             wlabel: Rc::new(RefCell::new(String::new())),
             extras: Rc::new(RefCell::new(Vec::new())),
             band_name: Rc::new(RefCell::new(String::new())),
+            axis_unit: Rc::new(RefCell::new(Vec::new())),
+            axis_right: Rc::new(RefCell::new(Vec::new())),
+            time_labels: Rc::new(RefCell::new(Vec::new())),
+            legend_hidden: Rc::new(Cell::new(false)),
+            legend_skip_main: Rc::new(Cell::new(false)),
         }
     }
 
@@ -243,6 +276,12 @@ impl Chart {
         let extras = self.extras.clone();
         let band_name = self.band_name.clone();
         let hline_name = self.hline_name.clone();
+        let axis_unit = self.axis_unit.clone();
+        let axis_right = self.axis_right.clone();
+        let time_labels = self.time_labels.clone();
+        let legend_hidden = self.legend_hidden.clone();
+        let legend_skip_main = self.legend_skip_main.clone();
+        let win = self.window;
         self.area.set_draw_func(move |wgt, cr: &cairo::Context, w, h| {
             let full = expanded.get();
             // StyleContext sampling is deprecated in 4.10 but there is no
@@ -276,14 +315,10 @@ impl Chart {
                 }
             };
 
-            let maxlen = series.iter().map(|s| s.hist.borrow().len()).max().unwrap_or(0);
-            if maxlen < 2 {
-                return;
-            }
-            // always the full 5-minute window, compact strip included:
-            // the fisheye axis keeps the newest minute readable even
-            // in the small height
-            let n_vis = maxlen;
+            // no early return on a cold chart: the grid, the axis labels
+            // and the minute markers must be readable from the very
+            // first frame; only the series strokes need >=2 samples
+            // (guarded at the stroke itself)
 
             // per-axis auto range over the visible window (fixed wins).
             // Auto axes are ZERO-BASED: a window min..max crop makes
@@ -327,6 +362,10 @@ impl Chart {
                         continue;
                     }
                     let Some(v) = s.hist.borrow().back().copied() else { continue };
+                    // a sensor gap pushes NaN: no point reading out "NaN"
+                    if !v.is_finite() {
+                        continue;
+                    }
                     let txt = format!("{} {:.*}{}", s.name, s.decimals as usize, v, s.unit);
                     items.push((txt, slot_rgb(s.slot)));
                 }
@@ -352,20 +391,28 @@ impl Chart {
                     header_lines.push(row);
                 }
             }
-            let n_leg = series.iter().filter(|s| visible_in(s, true)).count()
-                + extras.borrow().len()
-                + if band.borrow().is_some() && !band_name.borrow().is_empty() { 1 } else { 0 }
-                + if full && hline.get().is_finite() && !hline_name.borrow().is_empty() { 1 } else { 0 };
+            let n_leg = if legend_hidden.get() {
+                0
+            } else {
+                1 // one packed row: coloured names side by side
+            };
+            let n_time = if time_labels.borrow().is_empty() { 0 } else { 1 };
             let header_h = header_lines.len() as f64 * 13.0;
-            let (pad_t, pad_b) = if full { (18.0 + header_h, 10.0 + n_leg as f64 * LEGEND_ROW_H) } else { (4.0, 4.0) };
+            let (pad_t, pad_b) = if full {
+                (18.0 + header_h, 10.0 + n_time as f64 * 11.0 + n_leg as f64 * LEGEND_ROW_H)
+            } else {
+                (4.0, 4.0)
+            };
             let plot_h = (h as f64 - pad_t - pad_b).max(4.0);
             let plot_w = (w as f64 - 4.0).max(4.0);
-            // fisheye time axis (fraction per sample index, unit test
-            // below): the newest minute occupies RECENT_SHARE of the
-            // width, older minutes share the rest; while fewer than a
-            // minute of samples exists the map is plain linear
-            let fx = |i: usize| fisheye_frac(i, n_vis);
-            let px = |i: usize| -> f64 { 2.0 + fx(i) * plot_w };
+            // fisheye time axis driven by AGE (ticks before the newest
+            // sample), not by sample count: the newest minute always
+            // spans RECENT_SHARE of the width and the full window spans
+            // the plot, so a cold chart (seconds after start) already
+            // shows the final grid and the curve grows INTO the right
+            // edge instead of being stretched across the whole width
+            let fx_age = |age: usize| fisheye_age_frac(age, win);
+            let px_age = |age: usize| -> f64 { 2.0 + fx_age(age) * plot_w };
             let win_lbl = wlabel.borrow().clone();
             let py = |v: f64, ax: usize| {
                 let (lo, hi) = ranges[ax];
@@ -392,19 +439,42 @@ impl Chart {
 
             if full {
                 // minute boundaries: one faint VERTICAL grey line per
-                // elapsed minute mark of the 5-minute window, so the
-                // fisheye widths can be read against the clock
+                // elapsed minute mark of the window PLUS a translated
+                // label under the plot ("now", "1 min", ...). Positions
+                // are age based on the fixed window, so the grid is
+                // complete from the first frame, not only once enough
+                // samples arrived
                 cr.set_source_rgba(0.55, 0.55, 0.55, 0.35 * fade);
                 cr.set_line_width(1.0);
                 let mut m = MINUTE_S;
-                while m < n_vis {
-                    if let Ok(x) = usize::try_from(px(m) as i64) {
-                        cr.move_to(x as f64 + 0.5, pad_t);
-                        let _ = cr.line_to(x as f64 + 0.5, pad_t + plot_h);
-                    }
+                while m < win {
+                    let x = px_age(m);
+                    cr.move_to(x, pad_t);
+                    let _ = cr.line_to(x, pad_t + plot_h);
                     m += MINUTE_S;
                 }
+                // right edge = now
+                let x_now = px_age(0);
+                cr.move_to(x_now, pad_t);
+                let _ = cr.line_to(x_now, pad_t + plot_h);
                 let _ = cr.stroke();
+                // time labels under the plot, centred on each grid line
+                let tl = time_labels.borrow();
+                if !tl.is_empty() {
+                    cr.set_font_size(9.0);
+                    cr.set_source_rgba(r, g, b, 0.6 * fade);
+                    for (k, lab) in tl.iter().enumerate() {
+                        if lab.is_empty() {
+                            continue;
+                        }
+                        let x = px_age(k * MINUTE_S);
+                        let tw = cr.text_extents(lab).map(|e| e.width()).unwrap_or(lab.len() as f64 * 5.0);
+                        let lx = x - tw / 2.0;
+                        let lx = lx.clamp(2.0, (w as f64 - tw - 2.0).max(2.0));
+                        cr.move_to(lx, pad_t + plot_h + 10.0);
+                        let _ = cr.show_text(lab);
+                    }
+                }
                 // time-window caption, left above the plot
                 if !win_lbl.is_empty() {
                     cr.set_source_rgba(r, g, b, 0.5 * fade);
@@ -481,16 +551,16 @@ impl Chart {
             }
 
             // throttle markers: vertical red ticks at the sample index.
-            // same tail alignment as the series: the newest mark always
-            // sits in the newest column, so ticks and curve never drift
+            // age based like the series: the newest mark always sits at
+            // the right edge, so ticks and curve never drift
             if marks_on.get() {
                 let m = marks.borrow();
-                let m_off = maxlen.saturating_sub(m.len());
                 cr.set_source_rgba(0.88, 0.11, 0.14, 0.75 * fade);
                 cr.set_line_width(1.4);
+                let mlen = m.len();
                 for (i, mark) in m.iter().enumerate() {
                     if *mark {
-                        let x = px(i + m_off);
+                        let x = px_age(mlen.saturating_sub(1 + i));
                         cr.move_to(x, pad_t);
                         let _ = cr.line_to(x, pad_t + plot_h);
                     }
@@ -527,9 +597,10 @@ impl Chart {
                 } else {
                     cr.set_dash(&[], 0.0);
                 }
-                // a shorter history keeps its newest sample in the
-                // newest column: shift its polyline right by the gap
-                let x_off = maxlen - hst.len();
+                // the newest sample of this series always sits at the
+                // right edge: the horizontal position comes from the
+                // sample's AGE, so a short history simply occupies the
+                // right part of the plot instead of being stretched
                 // a non-finite sample (sensor gap) breaks the line: the
                 // next finite point starts a new sub-path instead of
                 // dragging the whole path into NaN
@@ -539,7 +610,7 @@ impl Chart {
                         open = false;
                         continue;
                     }
-                    let x = px(i + x_off);
+                    let x = px_age(n.saturating_sub(1 + i));
                     let y = py(*v, s.axis);
                     if !open {
                         cr.move_to(x, y);
@@ -551,67 +622,99 @@ impl Chart {
                 let _ = cr.stroke();
             }
 
-            // legend BELOW the plot (never over the curves): one row per
-            // visible series, one per header extra, one for the band
+            // value-axis end labels: floor at the bottom, ceiling at
+            // the top, unit spelled into the numbers. Temperature axes
+            // sit on the RIGHT edge, every other axis on the left
+            // (primary value left, secondary right)
             if full {
-                cr.set_font_size(9.5);
-                let mut ly = pad_t + plot_h + 10.0;
+                let units = axis_unit.borrow();
+                let right = axis_right.borrow();
+                cr.set_font_size(9.0);
+                for ax in 0..ranges.len() {
+                    let u = units.get(ax).cloned().unwrap_or_default();
+                    if u.is_empty() {
+                        continue;
+                    }
+                    let (lo, hi) = ranges[ax];
+                    let lo_s = format!("{} {}", axis_label(lo), u);
+                    let hi_s = format!("{} {}", axis_label(hi), u);
+                    cr.set_source_rgba(r, g, b, 0.6 * fade);
+                    let on_right = right.get(ax).copied().unwrap_or(false);
+                    // inside the plot corners: the band under the plot
+                    // belongs to the time labels and the legend, so the
+                    // axis end labels sit just inside the grid lines
+                    if on_right {
+                        for (txt, y) in [(&hi_s, pad_t + 10.0), (&lo_s, pad_t + plot_h - 4.0)] {
+                            let tw = cr.text_extents(txt).map(|e| e.width()).unwrap_or(txt.len() as f64 * 5.0);
+                            cr.move_to((w as f64 - tw - 4.0).max(2.0), y);
+                            let _ = cr.show_text(txt);
+                        }
+                    } else {
+                        for (txt, y) in [(&hi_s, pad_t + 10.0), (&lo_s, pad_t + plot_h - 4.0)] {
+                            cr.move_to(4.0, y);
+                            let _ = cr.show_text(txt);
+                        }
+                    }
+                }
+            }
+
+            // legend BELOW the plot: coloured names in ONE row, no line
+            // swatches (the colour at the text already carries the
+            // assignment and the swatches only eat space)
+            if full && !legend_hidden.get() {
+                let tl = time_labels.borrow();
+                let band = band.borrow();
+                let mut items: Vec<(String, (f64, f64, f64))> = Vec::new();
                 for s in series.iter().filter(|s| visible_in(s, true)) {
+                    if legend_skip_main.get() && s.role == Role::Main {
+                        continue;
+                    }
+                    if s.name.is_empty() {
+                        continue;
+                    }
                     let alpha = match s.role {
                         Role::Main => 0.9,
                         Role::Ref => 0.5,
                         Role::Alt => 0.8,
                     } * fade;
                     let (lr, lg, lb) = slot_rgb(s.slot);
-                    cr.set_source_rgba(lr, lg, lb, alpha);
-                    cr.set_line_width(2.0);
-                    if s.role == Role::Ref {
-                        cr.set_dash(&[5.0, 4.0], 0.0);
-                    } else {
-                        cr.set_dash(&[], 0.0);
-                    }
-                    cr.move_to(2.0, ly - 3.0);
-                    let _ = cr.line_to(16.0, ly - 3.0);
-                    let _ = cr.stroke();
-                    cr.set_dash(&[], 0.0);
-                    cr.move_to(22.0, ly);
-                    let _ = cr.show_text(&s.name);
-                    ly += LEGEND_ROW_H;
+                    items.push((s.name.clone(), (lr * alpha.max(0.55), lg * alpha.max(0.55), lb * alpha.max(0.55))));
                 }
+                // header readouts already name their value; a legend
+                // entry for the same word would stand there twice, so
+                // extras only add a name the series list does not carry
                 for (name, _, slot) in extras.borrow().iter() {
+                    if items.iter().any(|(n, _)| n == name) {
+                        continue;
+                    }
                     let (lr, lg, lb) = slot_rgb(*slot);
-                    cr.set_source_rgba(lr, lg, lb, 0.35 * fade);
-                    let _ = cr.rectangle(2.0, ly - 8.0, 14.0, 7.0);
-                    let _ = cr.fill();
-                    cr.set_source_rgba(lr, lg, lb, 0.9 * fade);
-                    cr.move_to(22.0, ly);
-                    let _ = cr.show_text(name);
-                    ly += LEGEND_ROW_H;
+                    items.push((name.clone(), (lr, lg, lb)));
                 }
-                if band.borrow().is_some() {
+                if band.is_some() {
                     let bn = band_name.borrow();
                     if !bn.is_empty() {
-                        cr.set_source_rgba(0.88, 0.11, 0.14, 0.35 * fade);
-                        let _ = cr.rectangle(2.0, ly - 8.0, 14.0, 7.0);
-                        let _ = cr.fill();
-                        cr.set_source_rgba(0.88, 0.11, 0.14, 0.9 * fade);
-                        cr.move_to(22.0, ly);
-                        let _ = cr.show_text(&bn);
-                        ly += LEGEND_ROW_H;
+                        items.push((bn.clone(), (0.88, 0.11, 0.14)));
                     }
                 }
                 if hl.is_finite() {
                     let hn = hline_name.borrow();
                     if !hn.is_empty() {
-                        cr.set_source_rgba(r, g, b, 0.55 * fade);
-                        cr.set_line_width(1.0);
-                        cr.set_dash(&[4.0, 4.0], 0.0);
-                        cr.move_to(2.0, ly - 3.0);
-                        let _ = cr.line_to(16.0, ly - 3.0);
-                        let _ = cr.stroke();
-                        cr.set_dash(&[], 0.0);
-                        cr.move_to(22.0, ly);
-                        let _ = cr.show_text(&hn);
+                        items.push((hn.clone(), (r * 0.7, g * 0.7, b * 0.7)));
+                    }
+                }
+                if !items.is_empty() {
+                    cr.set_font_size(9.5);
+                    let ly = pad_t + plot_h + 10.0 + if tl.is_empty() { 0.0 } else { 11.0 };
+                    let mut x = 2.0_f64;
+                    for (txt, (lr, lg, lb)) in items.iter() {
+                        let tw = cr.text_extents(txt).map(|e| e.width()).unwrap_or(txt.len() as f64 * 5.5);
+                        if x > 2.0 && x + tw > w as f64 - 4.0 {
+                            break; // one row only: drop what does not fit
+                        }
+                        cr.set_source_rgba(*lr, *lg, *lb, 0.9 * fade);
+                        cr.move_to(x, ly);
+                        let _ = cr.show_text(txt);
+                        x += tw + 12.0;
                     }
                 }
             }
@@ -621,6 +724,49 @@ impl Chart {
     /// caption naming the visible time window, drawn in the expanded chart
     pub fn set_window_label(&self, text: &str) {
         *self.wlabel.borrow_mut() = text.to_string();
+    }
+
+    /// unit text for the value-axis end labels of one axis
+    /// ("" = no labels); the chart paints floor and ceiling with it
+    pub fn set_axis_unit(&self, axis: usize, unit: &str) {
+        let mut u = self.axis_unit.borrow_mut();
+        if u.len() <= axis {
+            u.resize(axis + 1, String::new());
+        }
+        u[axis] = unit.to_string();
+        self.area.queue_draw();
+    }
+
+    /// paint this axis' end labels at the RIGHT edge (temperature);
+    /// every other axis keeps them on the left
+    pub fn set_axis_right(&self, axis: usize, on: bool) {
+        let mut r = self.axis_right.borrow_mut();
+        if r.len() <= axis {
+            r.resize(axis + 1, false);
+        }
+        r[axis] = on;
+        self.area.queue_draw();
+    }
+
+    /// translated labels for the minute grid lines, index 0 = the right
+    /// edge ("now"), then one per elapsed minute
+    pub fn set_time_labels(&self, labels: &[String]) {
+        *self.time_labels.borrow_mut() = labels.to_vec();
+        self.area.queue_draw();
+    }
+
+    /// no legend below the plot at all (battery tile: the header values
+    /// already name everything the curves show)
+    pub fn hide_legend(&self) {
+        self.legend_hidden.set(true);
+        self.area.queue_draw();
+    }
+
+    /// the Main series is the card's headline number, so its name does
+    /// not belong in the legend (fan "total")
+    pub fn legend_skip_main(&self) {
+        self.legend_skip_main.set(true);
+        self.area.queue_draw();
     }
 
     pub fn set_fixed_scale(&self, axis: usize, lo: f64, hi: f64) {
