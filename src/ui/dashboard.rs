@@ -203,7 +203,7 @@ impl Tile {
     }
 
     /// Power-axis ceiling in 30 W steps. It covers a new peak on the spot,
-    /// but only steps down after the window stayed one full step below the
+    /// but steps down only after the window's own step stayed below the
     /// ceiling for LOW_TICKS ticks. An axis that follows every sample
     /// flaps across a step boundary (29.9 vs 30.1 W); an axis that only
     /// ever grows stays pinned to a spike that already scrolled out.
@@ -214,14 +214,18 @@ impl Tile {
         if need > prev {
             return (need, 0);
         }
-        if window_hi <= prev - STEP {
+        // settle counts as long as the window no longer needs the ceiling;
+        // it resets only when the window forces a step back UP (or the
+        // ceiling actually steps down). Counting inside the current step
+        // band would make a spike stick for minutes under noisy load.
+        if need < prev {
             let n = low_ticks + 1;
             if n >= LOW_TICKS {
-                return ((prev - STEP).max(STEP), 0);
+                return (need, 0);
             }
             return (prev, n);
         }
-        (prev, 0)
+        (prev, low_ticks)
     }
 
     /// Largest discharge watt value inside the visible window.
@@ -1319,8 +1323,8 @@ mod tests {
         // a value near a step boundary does not flap the axis
         assert_eq!(Tile::power_ceiling(60.0, 0, 31.0).0, 60.0);
         assert_eq!(Tile::power_ceiling(60.0, 0, 29.0).0, 60.0);
-        // a spike that scrolled out steps down only after it stayed low,
-        // one step per settle, never in one jump
+        // a spike that scrolled out steps down only after the window's own
+        // step stayed below the ceiling, one step per settle, never at once
         let mut ceil = 150.0;
         let mut low = 0;
         for _ in 0..19 {
@@ -1328,7 +1332,15 @@ mod tests {
         }
         assert_eq!((ceil, low), (150.0, 19));
         (ceil, low) = Tile::power_ceiling(ceil, low, 5.0);
-        assert_eq!((ceil, low), (120.0, 0));
+        // settled: one move straight to the step the window needs
+        assert_eq!((ceil, low), (30.0, 0));
+        // load inside the ceiling's own step band (121..150 W under a
+        // 150 W ceiling): the ceiling is genuinely correct there, so the
+        // settle counter holds instead of being reset by noise
+        let (c2, l2) = Tile::power_ceiling(150.0, 15, 130.0);
+        assert_eq!((c2, l2), (150.0, 15));
+        // just below the band the counter keeps running to the settle
+        assert_eq!(Tile::power_ceiling(150.0, 15, 118.0), (150.0, 16));
         // the floor stays at one step
         for _ in 0..200 {
             (ceil, low) = Tile::power_ceiling(ceil, low, 0.0);
@@ -1336,6 +1348,7 @@ mod tests {
         assert_eq!(ceil, 30.0);
     }
 
+    #[test]
     fn tile_selection_filters_unavailable_and_unknown() {
         let mut cfg = AppConfig::default();
         cfg.dash_tiles = Some(vec!["temp".into(), "nonsense".into()]);
