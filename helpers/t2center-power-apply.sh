@@ -513,6 +513,10 @@ PSTAT
 # was NOT reset and udev must keep following the old tuning. Clearing
 # the state before the gate would silently fall the hook back to
 # factory behaviour after a reported failure.
+# This guard is deliberately a SECOND check (the first one above the
+# kernel writes): each call protects the act that follows it. Here the
+# act is the unlink of $STATE/$BRANCH_MARK, re-checked immediately
+# before it rather than trusting the older answer.
     state_guard || exit 4
     if [ "$WRERR" -gt 0 ]; then
       echo "error: factory reset incomplete: $WRERR sysfs write(s) failed (see above); TLP drop-in kept" >&2
