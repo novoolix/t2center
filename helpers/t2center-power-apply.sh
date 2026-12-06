@@ -474,19 +474,18 @@ PSTAT
     write_sysfs "$PSTATE/max_perf_pct" 100 || true
     write_sysfs "$RAPL/constraint_0_power_limit_uw" 0 || true
     write_sysfs "$RAPL/constraint_1_power_limit_uw" 0 || true
-# the per-source assignment belongs to the tuning as well: the udev
-# hook must fall back to factory behaviour, not re-apply a preset the
-# user just discarded.
+# kernel writes FIRST, persistence removal only once they all stuck
+# (same ordering the TLP drop-in below documents): a rejected write
+# must leave the per-source assignment intact, because the machine
+# was NOT reset and udev must keep following the old tuning. Clearing
+# the state before the gate would silently fall the hook back to
+# factory behaviour after a reported failure.
     state_guard || exit 4
-    rm -f "$STATE" "$BRANCH_MARK"
-# kernel writes FIRST, drop-in removal only once they all stuck:
-# the old order rm-ed the TLP profile and restarted tlp BEFORE the
-# WRERR gate, so a rejected kernel write left the machine still capped
-# with its persistent profile gone: a worse state than before the click.
     if [ "$WRERR" -gt 0 ]; then
       echo "error: factory reset incomplete: $WRERR sysfs write(s) failed (see above); TLP drop-in kept" >&2
       exit 1
     fi
+    rm -f "$STATE" "$BRANCH_MARK"
     if [ -f "$TLP_CONF" ]; then
 # unconditional cp -a overwrote the pristine backup with the
 # already-tuned state on every apply: same drift the
