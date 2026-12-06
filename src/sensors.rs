@@ -117,6 +117,22 @@ pub fn fan_rpms() -> Vec<u32> {
         .collect()
 }
 
+/// Highest rpm the installed fans report as their hardware ceiling.
+/// Used for a fixed rpm axis: a 13" machine spins near 7000, a 16"
+/// one near 5600, so the axis must follow the hardware, not a guess.
+pub fn fan_max_rpm() -> Option<u32> {
+    let dir = hwmon_by_name("macsmc_hwmon")?;
+    let mut hi: Option<u32> = None;
+    for i in fan_indices(&dir) {
+        if let Some(v) = read_i64(&format!("{dir}/fan{i}_max")) {
+            if v > 0 {
+                hi = Some(hi.map_or(v as u32, |h| h.max(v as u32)));
+            }
+        }
+    }
+    hi
+}
+
 /// Discover fan channel indices by scanning fanN_input files.
 fn fan_indices(dir: &str) -> Vec<u32> {
     let mut idx: Vec<u32> = std::fs::read_dir(dir)

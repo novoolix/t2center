@@ -70,6 +70,7 @@ pub mod model;
 pub mod privexec;
 pub mod sensors;
 pub mod theme;
+pub mod units;
 pub mod update;
 pub mod ui;
 

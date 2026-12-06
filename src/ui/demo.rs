@@ -131,8 +131,11 @@ pub fn build(state: &Rc<AppState>) -> gtk::Widget {
     grid.set_homogeneous(true);
     grid.set_column_spacing(12);
     grid.set_row_spacing(12);
+    // the demo temperature sample is a Celsius reading like every
+    // other: the value must convert with the unit, not only its label
+    let temp_value = format!("{:.0}", crate::units::temp(70.0));
     for (key, value, unit, pill_key, pill_cls) in [
-        ("demo-card-temp", "70", "°C", "demo-pill-warn", "t2-pill-warn"),
+        ("demo-card-temp", temp_value.as_str(), crate::units::temp_unit(), "demo-pill-warn", "t2-pill-warn"),
         ("demo-card-fan", "2150", "rpm", "demo-pill-ok", "t2-pill-ok"),
         ("demo-card-cpu", "1.6", "GHz", "demo-pill-ok", "t2-pill-ok"),
         ("demo-card-batt", "86", "%", "demo-pill-off", "t2-pill-off"),

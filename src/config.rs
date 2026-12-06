@@ -12,6 +12,10 @@ pub struct AppConfig {
     pub accent: String,
 /// Language override (e.g. "de"); empty = follow system locale.
     pub language: String,
+/// Temperature display unit: "c" (default) | "f". Sensors always report
+/// Celsius; only the display converts (see units.rs).
+    #[serde(default = "default_temp_unit")]
+    pub temp_unit: String,
 /// Diagnostic log level: "off" | "errors" | "verbose" (default errors).
     pub log_level: String,
 /// Check GitHub VERSION file for a newer release at startup (default off).
@@ -53,6 +57,10 @@ fn default_ambient_pref() -> bool {
     true
 }
 
+fn default_temp_unit() -> String {
+    "c".to_string()
+}
+
 // with #[derive(Default)] the Rust default said false while serde
 // said true: the oversized/Err load paths (Self::default) silently lost
 // the ambient pref. Hand-written Default: ONE default everywhere.
@@ -62,6 +70,7 @@ impl Default for AppConfig {
             theme: String::new(),
             accent: String::new(),
             language: String::new(),
+            temp_unit: default_temp_unit(),
             log_level: String::new(),
             update_on_start: false,
             ambient_user_pref: default_ambient_pref(),
@@ -368,6 +377,7 @@ mod tests {
             theme: "dark".into(),
             accent: "#ff8800".into(),
             language: "de".into(),
+            temp_unit: "f".into(),
             log_level: "verbose".into(),
             update_on_start: true,
             ambient_user_pref: true,
@@ -390,6 +400,8 @@ mod tests {
         let d: AppConfig = serde_json::from_str("{}").unwrap();
         assert_eq!(d.log_level, "");
         assert_eq!(d.theme, "");
+        // a config written before the unit existed must stay on Celsius
+        assert_eq!(d.temp_unit, "c");
 // the pref MUST default to true (GNOME default) or an
 // old config.json silently loses the ambient-restore information
         assert!(d.ambient_user_pref);
