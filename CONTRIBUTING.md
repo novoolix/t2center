@@ -1,13 +1,13 @@
 # Contributing
 
 Thanks for using T2 Center on your T2 Mac. This file is short on purpose:
-the rules below exist so reports get fixed instead of stalling, and a checker
-enforces exactly these rules on every issue.
+the rules below exist so reports get fixed instead of stalling, and an
+automated check enforces exactly these rules on every issue.
 
 ## Reporting a bug
 
 Use the **bug report** form (the free-text issue box is disabled). The form
-asks for four things, and the report checker verifies all four:
+asks for four things, and the automated check verifies all four:
 
 1. **What happened** in a few sentences (what, which page, since when).
 2. **Steps to reproduce**, the exact clicks in order.
@@ -38,7 +38,7 @@ report, and the comment in each one explains exactly what was missing.
 
 ## Pull requests
 
-- `cargo test --lib` must pass (117 tests cover the helpers, model tables
+- `cargo test --lib` must pass (the lib tests cover the helpers, model tables
   and locale parity).
 - UI strings: add the key to **all 16** `locales/*.toml` files in the same
   commit; a test fails otherwise.

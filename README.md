@@ -90,6 +90,22 @@ wraps exactly that layer:
 
 ## Pages
 
+### Overview
+Live tiles, one per sensor group: CPU temperature, fan speed
+(the headline is the mean of both fans, marked `1 Ø 2`), package power,
+CPU clock, battery, throttling and the dGPU; the default set is
+temperature, fan, power, battery and dGPU, and tiles can be shown, hidden
+and reordered in **Edit tiles**. Every tile carries a 5-minute
+graph: the newest minute is stretched on the right so recent movement stays
+readable, and the minute grid plus `now / 1 min` up to `4 min` labels are
+there from the first frame. Each chart keeps the primary value on the left
+axis and the secondary on the right (rpm, load percent, the temperature
+overlay), and the temperature axis always sits right. A chevron on each
+tile expands it to a full chart with both axes labelled; the compact strip
+stays a sparkline.
+
+![Overview, all tiles expanded](docs/screenshots/12-overview-expanded.png)
+
 ### GPU / dGPU
 Live view of the actual wiring: mux state (Intel-first / AMD-first /
 unknown), amdgpu driver state, detected GPUs. The **Repair** action
@@ -110,8 +126,9 @@ cycles / charge time, dGPU presence and state, T2 bridge service states.
 
 ### Fan curve
 Presets for the T2 fan daemon: Quiet (70 to 95 °C, logarithmic), Standard
-(65 to 85 °C), Maximum (50 to 70 °C, linear), plus a custom curve editor.
-Apply is one privileged action with an explicit confirmation step.
+(65 to 85 °C, logarithmic), Maximum (50 to 70 °C, linear, and full speed
+permanently), plus a custom curve editor per fan. Apply is one privileged
+action with an explicit confirmation step.
 
 ![Fan curve](docs/screenshots/04-fan.png)
 
@@ -198,6 +215,9 @@ The Settings dialog holds the everyday preferences:
   suggested-action buttons in both modes, with a custom color picker and
   a reset back to the GNOME accent.
 - **Language**: 16 interface languages, English fallback.
+- **Temperature unit**: Celsius or Fahrenheit, Celsius by default. The
+  switch applies everywhere: tile headlines, axis scales, axis labels,
+  fan and power thresholds and the diagnostic report.
 - **Diagnostics**: the app logs its own warnings and helper failures to
   `~/.local/state/t2center/app.log` (rotated at ~256 KB). Choose the log
   level (off / errors / verbose), open the log, or press **Create
@@ -209,6 +229,10 @@ The Settings dialog holds the everyday preferences:
   version. It never downloads, installs or replaces anything by itself:
   you decide, on the releases page. No silent auto-updates, nothing gets
   force-patched onto your machine.
+
+![Settings: Appearance](docs/screenshots/20-settings-appearance.png)
+![Settings: Diagnostics](docs/screenshots/21-settings-diagnostics.png)
+![Settings: About](docs/screenshots/22-settings-about.png)
 
 ## How privileged actions work
 
@@ -296,7 +320,7 @@ new string must be added to every locale file in the same change.
 
 Use the [bug report form](https://github.com/novoolix/t2center/issues/new?template=bug_report.yml):
 it asks for the reproduction steps and the built-in diagnostic report, and
-a report checker verifies new issues against exactly those rules (see
+an automated check verifies new issues against exactly those rules (see
 [CONTRIBUTING](CONTRIBUTING.md)). Short version:
 
 1. Open **Settings → Diagnostics** and set the log level to Errors (or
@@ -304,9 +328,9 @@ a report checker verifies new issues against exactly those rules (see
 2. Reproduce the problem, then press **Create report**. The report
    (hardware specs plus the app log) lands on the clipboard and is saved
    on disk; the toast shows the path.
-3. Fill the form and paste the report. If something is missing, the checker
-   closes the issue with a list of what was missing, and reopens it
-   automatically once you edit it in.
+3. Fill the form and paste the report. If something is missing, the
+   automated check closes the issue with a list of what was missing, and
+   reopens it automatically once you edit it in.
 
 Why the rules: the same symptom on a 13" and on a 16" Mac has different
 root causes, so only reports naming model, kernel and log can be
