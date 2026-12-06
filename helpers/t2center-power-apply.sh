@@ -127,6 +127,7 @@ pl_table() { # pl_table <preset> <ac|bat> -> watts, "" = unknown model
     MacBookPro16,1/cool/ac)       echo 25;;
     MacBookPro16,1/cool/bat)      echo 20;;
     MacBookPro16,2/performance/*) echo 28;;
+    MacBookPro16,2/factory/*)     echo 28;;
     MacBookPro16,2/balanced/ac)   echo 22;;
     MacBookPro16,2/balanced/bat)  echo 20;;
     MacBookPro16,2/cool/ac)       echo 16;;
